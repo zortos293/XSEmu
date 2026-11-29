@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QThreadPool>
 
 namespace {
@@ -385,6 +386,8 @@ RunnerManager::Status RunnerManager::status(const QString& id) const
     if (!rec.isEmpty()) {
         s.installedVersion = rec.value(QLatin1String("version")).toString();
         s.executable = QDir(spec->installDir()).filePath(rec.value(QLatin1String("executable")).toString());
+        if (QFileInfo(spec->installDir() + QStringLiteral(".old")).isDir())
+            s.previousVersion = rec.value(QLatin1String("previousVersion")).toString();
     }
     if (m_taskId == id && m_task) {
         s.state = State::Installing;
@@ -486,25 +489,92 @@ RunnerManager::Target RunnerManager::target(const RunnerSpec& spec, const QStrin
     return want;
 }
 
-RunnerSpec RunnerManager::updateSpec(const RunnerSpec& spec) const
+RunnerSpec RunnerManager::updateSpec(const RunnerSpec& spec) const { return specForEntry(spec, m_updates->entry(spec.id)); }
+
+namespace {
+
+// Swaps two directories through a third name: a -> via, b -> a, via -> b. A step that fails puts
+// back what the step before it moved, so either both swapped or neither moved.
+bool swapDirectories(const QString& a, const QString& b, const QString& via)
 {
-    const RunnerUpdate::Entry entry = m_updates->entry(spec.id);
-    RunnerSpec update = spec;
-    if (entry.kind == RunnerUpdate::Kind::Commit) {
-        update.commit = entry.commit;
-        // the tree of a commit upstream has moved to is not pinned here; the commit id itself is checked
-        update.tree.clear();
-        return update;
+    QDir(via).removeRecursively();
+    if (!QDir().rename(a, via))
+        return false;
+    if (!QDir().rename(b, a)) {
+        QDir().rename(via, a);
+        return false;
     }
-    update.releaseTag = entry.tag;
-    update.assetName = entry.assetName;
-    update.assetUrl = entry.assetUrl;
-    // empty when the release published no digest: the card says Unverified and the install unpacks
-    // and checks the program before it replaces anything
-    update.assetSha256 = entry.sha256;
-    // the pinned release's per-file hashes belong to that release, not to another one
-    update.fileSha256.clear();
-    return update;
+    if (!QDir().rename(via, b)) {
+        QDir().rename(a, b);
+        QDir().rename(via, a);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool RunnerManager::rollback(const QString& id, QString* error)
+{
+    auto refuse = [error](const QString& why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    const RunnerSpec* spec = this->spec(id);
+    if (!spec || spec->isBuiltIn())
+        return refuse(QStringLiteral("XSEmu Core comes with the launcher and cannot be rolled back here."));
+    if (const QString busy = busyReason(id); !busy.isEmpty())
+        return refuse(busy);
+    const QJsonObject rec = installRecord(id);
+    const QString app = spec->installDir();
+    const QString old = app + QStringLiteral(".old");
+    const QString previous = rec.value(QLatin1String("previousVersion")).toString();
+    const QString previousExe = rec.value(QLatin1String("previousExecutable")).toString(spec->executable);
+    if (previous.isEmpty() || !QFileInfo(old).isDir())
+        return refuse(QStringLiteral("%1 has no copy from before its last install to go back to.").arg(spec->name));
+    if (!QFileInfo::exists(QDir(old).filePath(previousExe)))
+        return refuse(QStringLiteral("The kept copy of %1 is incomplete; install the version you want instead.").arg(spec->name));
+    // the two copies swap places, so a second rollback undoes the first
+    const QString parking = app + QStringLiteral(".rollback");
+    QDir(parking).removeRecursively();
+    if (!QDir().rename(app, parking)) {
+        return refuse(QStringLiteral("The installed %1 is in use; stop it and try again.").arg(spec->name));
+    }
+    if (!QDir().rename(old, app)) {
+        QDir().rename(parking, app);
+        return refuse(QStringLiteral("Could not put the kept copy of %1 back.").arg(spec->name));
+    }
+    if (!QDir().rename(parking, old)) {
+        QDir().rename(app, old);
+        QDir().rename(parking, app);
+        return refuse(QStringLiteral("Could not keep the copy of %1 being replaced.").arg(spec->name));
+    }
+    QSaveFile record(QDir(Paths::runnerDir(id)).filePath(QStringLiteral("runner.json")));
+    const bool written = record.open(QIODevice::WriteOnly)
+                         && record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
+                                                                   {QStringLiteral("version"), previous},
+                                                                   {QStringLiteral("executable"), previousExe},
+                                                                   {QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                                                                   {QStringLiteral("previousVersion"), rec.value(QLatin1String("version"))},
+                                                                   {QStringLiteral("previousExecutable"), rec.value(QLatin1String("executable"))}})
+                                                .toJson())
+                                > 0
+                         && record.commit();
+    if (!written) {
+        // The record still names the copy the rollback replaced, which the swap above moved to
+        // `old`: swap the two back so status() and the folders agree again.
+        const bool putBack = swapDirectories(app, old, parking);
+        return refuse(putBack ? QStringLiteral("Could not record the rollback of %1, so the version it had is still installed.").arg(spec->name)
+                              : QStringLiteral("Could not record the rollback of %1, and its two copies could not be put back in order; install the version you want again.")
+                                    .arg(spec->name));
+    }
+    QFile::remove(RunnerInstall::failurePath(id));
+    m_errors.remove(id);
+    m_sizes.remove(id);
+    emit changed(id);
+    emit stateChanged(id);
+    return true;
 }
 
 bool RunnerManager::hasInstall(const QString& id) const { return !installRecord(id).isEmpty(); }
@@ -600,6 +670,65 @@ bool RunnerManager::installVersion(const QString& id, const QString& installedVe
     const Target want = target(*spec, installedVersion);
     if (!spec->isPinned() && !want.upstream)
         return refuse(QStringLiteral("%1 is not available yet: no release is pinned for this launcher version.").arg(spec->name));
+    RunnerSpec chosen;
+    if (want.upstream) {
+        chosen = updateSpec(*spec);
+    } else if (!installedVersion.isEmpty() && specForVersion(*spec, installedVersion, &chosen)) {
+        // a repair or a rebuild keeps the version the copy has when this launcher can make it again,
+        // so a copy newer than the pin is not silently replaced by it
+    } else {
+        chosen = *spec;
+    }
+    return startInstall(id, chosen, error, std::move(starting));
+}
+
+bool RunnerManager::installChosen(const QString& id, const RunnerUpdate::Entry& version, QString* error)
+{
+    auto refuse = [error](const QString& why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    const RunnerSpec* spec = this->spec(id);
+    if (!spec || spec->isBuiltIn())
+        return refuse(QStringLiteral("XSEmu Core comes with the launcher and has nothing to install."));
+    if (spec->custom)
+        return refuse(QStringLiteral("%1 is a runner you added, so it stays at the commit you imported.").arg(spec->name));
+    if (version.version().isEmpty())
+        return refuse(QStringLiteral("That version of %1 cannot be installed from here.").arg(spec->name));
+    return startInstall(id, specForEntry(*spec, version), error);
+}
+
+RunnerSpec RunnerManager::specForEntry(const RunnerSpec& spec, const RunnerUpdate::Entry& version) const
+{
+    RunnerSpec chosen = spec;
+    if (version.kind == RunnerUpdate::Kind::Commit) {
+        chosen.commit = version.commit;
+        // the tree of a commit upstream has moved to is not pinned here; the commit id itself is checked
+        chosen.tree.clear();
+        return chosen;
+    }
+    chosen.releaseTag = version.tag;
+    chosen.assetName = version.assetName;
+    chosen.assetUrl = version.assetUrl;
+    // empty when the release published no digest: the dialog says Unverified and the install unpacks
+    // and checks the program before it replaces anything
+    chosen.assetSha256 = version.sha256;
+    // the pinned release's per-file hashes belong to that release, not to another one
+    chosen.fileSha256.clear();
+    return chosen;
+}
+
+bool RunnerManager::startInstall(const QString& id, const RunnerSpec& chosen, QString* error, std::function<void()> starting)
+{
+    auto refuse = [error](const QString& why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    const RunnerSpec* spec = this->spec(id);
+    if (!spec || spec->isBuiltIn())
+        return refuse(QStringLiteral("XSEmu Core comes with the launcher and has nothing to install."));
     if (spec->custom && m_inUse) {
         if (const QString busy = m_inUse(id); !busy.isEmpty())
             return refuse(busy);
@@ -611,15 +740,6 @@ bool RunnerManager::installVersion(const QString& id, const QString& installedVe
     if (m_move || m_removing.contains(id))
         return refuse(busyReason(id));
     m_errors.remove(id);
-    RunnerSpec chosen;
-    if (want.upstream) {
-        chosen = updateSpec(*spec);
-    } else if (!installedVersion.isEmpty() && specForVersion(*spec, installedVersion, &chosen)) {
-        // a repair or a rebuild keeps the version the copy has when this launcher can make it again,
-        // so a copy newer than the pin is not silently replaced by it
-    } else {
-        chosen = *spec;
-    }
     m_taskId = id;
     m_task = new RunnerInstall(chosen, this);
     connect(m_task, &RunnerInstall::progressChanged, this, [this, id] { emit changed(id); });

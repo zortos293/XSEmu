@@ -606,6 +606,14 @@ void RunnerInstall::finishInstall(const QString& stagingDir)
             return;
         }
     }
+    // The copy being replaced is kept beside the new one, and named in the record, so the Runners
+    // page can put it back with one click (RunnerManager::rollback).
+    QJsonObject previous;
+    {
+        QFile f(QDir(m_dir).filePath(QStringLiteral("runner.json")));
+        if (f.open(QIODevice::ReadOnly))
+            previous = QJsonDocument::fromJson(f.readAll()).object();
+    }
     const QString old = app + QStringLiteral(".old");
     QDir(old).removeRecursively();
     if (QFileInfo::exists(app) && !QDir().rename(app, old)) {
@@ -617,19 +625,22 @@ void RunnerInstall::finishInstall(const QString& stagingDir)
         fail(QStringLiteral("Cannot move %1 into place.").arg(m_spec.name));
         return;
     }
-    QDir(old).removeRecursively();
     QFile::setPermissions(QDir(app).filePath(executable), QFile::permissions(QDir(app).filePath(executable)) | QFile::ExeOwner);
     // the install record is what makes the runner Installed: a copy without one is not installed
     QSaveFile f(QDir(m_dir).filePath(QStringLiteral("runner.json")));
-    const bool recorded = f.open(QIODevice::WriteOnly)
-                          && f.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), m_spec.id},
-                                                               {QStringLiteral("version"), m_spec.pinnedVersion()},
-                                                               {QStringLiteral("executable"), executable},
-                                                               {QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}})
-                                         .toJson())
-                                 > 0
-                          && f.commit();
+    QJsonObject record{{QStringLiteral("id"), m_spec.id},
+                       {QStringLiteral("version"), m_spec.pinnedVersion()},
+                       {QStringLiteral("executable"), executable},
+                       {QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
+    if (!previous.value(QLatin1String("version")).toString().isEmpty()) {
+        record.insert(QStringLiteral("previousVersion"), previous.value(QLatin1String("version")));
+        record.insert(QStringLiteral("previousExecutable"), previous.value(QLatin1String("executable")).toString(m_spec.executable));
+    }
+    const bool recorded = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(record).toJson()) > 0 && f.commit();
     if (!recorded) {
+        // put the working copy back: a record that could not be written is not an install
+        QDir(app).removeRecursively();
+        QDir().rename(old, app);
         fail(QStringLiteral("%1 was built but its install record %2 could not be written: %3").arg(m_spec.name, QDir::toNativeSeparators(f.fileName()), f.errorString()));
         return;
     }

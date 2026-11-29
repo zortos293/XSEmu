@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Runner.h"
+#include "RunnerUpdate.h"
 
 #include <QDateTime>
 #include <QHash>
@@ -61,6 +62,8 @@ public:
         // and this launcher can make it again; empty when a repair takes the pin.
         QString repairVersion;
         bool repairVerified = true;
+        // The copy kept from before the last install, for one-click rollback; empty when there is none.
+        QString previousVersion;
         QDateTime updateCheckedAt;       // the last clean upstream check, for the page's small line
         bool updateCheckFailed = false;  // that check could not ask everyone; said quietly
     };
@@ -106,6 +109,13 @@ public:
     // release and install another; the caller asks again with the new state.
     bool installConfirmed(const QString& id, const Status& confirmed, QString* error = nullptr,
                           std::function<void()> starting = {});
+    // Install the version a picker listed, exactly as listed: its release asset and digest, or its
+    // commit. A deliberate choice, so an older version may be picked; the confirmation says so. The
+    // copy installed before it is kept for rollback().
+    bool installChosen(const QString& id, const RunnerUpdate::Entry& version, QString* error = nullptr);
+    // Put the copy kept from before the last install back (the last two versions swap places), so a
+    // bad update or a version picked by mistake is one click away from working again.
+    bool rollback(const QString& id, QString* error = nullptr);
     void cancel();
     // Delete the runner's folder on a worker thread (state Uninstalling meanwhile; uninstalled()
     // follows). Refused with *error while busyReason() says why, a running game or pre-cache included.
@@ -186,6 +196,11 @@ private:
     // The spec that installs this exact version again (a repair and a rebuild keep what is installed,
     // even when it is newer than the pin): false when this launcher cannot make it again.
     bool specForVersion(const RunnerSpec& spec, const QString& version, RunnerSpec* out) const;
+    // The spec that installs one listed version: its asset, digest and tag, or its commit.
+    RunnerSpec specForEntry(const RunnerSpec& spec, const RunnerUpdate::Entry& version) const;
+    // The busy checks and RunnerInstall wiring shared by every install path.
+    bool startInstall(const QString& id, const RunnerSpec& chosen, QString* error,
+                      std::function<void()> starting = {});
     // install(), resolved against installedVersion rather than the record where it now lives.
     bool installVersion(const QString& id, const QString& installedVersion, QString* error,
                         std::function<void()> starting = {});

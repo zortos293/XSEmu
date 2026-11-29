@@ -109,6 +109,7 @@ QString readRelease(const QByteArray& body, const RunnerSpec& spec, RunnerUpdate
         return QStringLiteral("the release has no tag");
     entry->kind = RunnerUpdate::Kind::Release;
     entry->tag = tag;
+    entry->prerelease = release.value(QLatin1String("prerelease")).toBool();
     entry->publishedAt = QDateTime::fromString(release.value(QLatin1String("published_at")).toString(), Qt::ISODate);
     const QJsonObject asset = pickAsset(release.value(QLatin1String("assets")).toArray(), spec, tag);
     if (asset.isEmpty())
@@ -120,6 +121,21 @@ QString readRelease(const QByteArray& body, const RunnerSpec& spec, RunnerUpdate
     return {};
 }
 
+bool readCommitObject(const QJsonObject& object, RunnerUpdate::Entry* entry)
+{
+    static const QRegularExpression notHex(QStringLiteral("[^0-9a-f]"));
+    const QString sha = object.value(QLatin1String("sha")).toString().trimmed().toLower();
+    if (sha.size() != 40 || sha.contains(notHex))
+        return false;
+    entry->kind = RunnerUpdate::Kind::Commit;
+    entry->commit = sha;
+    entry->publishedAt = QDateTime::fromString(object.value(QLatin1String("commit")).toObject()
+                                                   .value(QLatin1String("committer")).toObject()
+                                                   .value(QLatin1String("date")).toString(),
+                                               Qt::ISODate);
+    return true;
+}
+
 QString readCommit(const QByteArray& body, RunnerUpdate::Entry* entry)
 {
     const QJsonDocument doc = QJsonDocument::fromJson(body);
@@ -129,17 +145,117 @@ QString readCommit(const QByteArray& body, RunnerUpdate::Entry* entry)
     const QJsonArray commits = doc.array();
     if (commits.isEmpty())
         return {};
-    const QJsonObject first = commits.first().toObject();
-    const QString sha = first.value(QLatin1String("sha")).toString().trimmed().toLower();
-    static const QRegularExpression notHex(QStringLiteral("[^0-9a-f]"));
-    if (sha.size() != 40 || sha.contains(notHex))
+    if (!readCommitObject(commits.first().toObject(), entry))
         return QStringLiteral("the newest commit has no id");
-    entry->commit = sha;
-    entry->publishedAt = QDateTime::fromString(first.value(QLatin1String("commit")).toObject()
-                                                   .value(QLatin1String("committer")).toObject()
-                                                   .value(QLatin1String("date")).toString(),
-                                               Qt::ISODate);
     return {};
+}
+
+QJsonObject entryToJson(const RunnerUpdate::Entry& entry)
+{
+    QJsonObject o{{QStringLiteral("kind"), entry.kind == RunnerUpdate::Kind::Release ? QStringLiteral("release") : QStringLiteral("commit")}};
+    if (entry.kind == RunnerUpdate::Kind::Release) {
+        o.insert(QStringLiteral("tag"), entry.tag);
+        o.insert(QStringLiteral("asset"), entry.assetName);
+        o.insert(QStringLiteral("url"), entry.assetUrl);
+        o.insert(QStringLiteral("sha256"), entry.sha256);
+        o.insert(QStringLiteral("prerelease"), entry.prerelease);
+    } else {
+        o.insert(QStringLiteral("commit"), entry.commit);
+        o.insert(QStringLiteral("tag"), entry.tag);
+    }
+    if (entry.publishedAt.isValid())
+        o.insert(QStringLiteral("publishedAt"), entry.publishedAt.toUTC().toString(Qt::ISODate));
+    return o;
+}
+
+RunnerUpdate::Entry entryFromJson(const QJsonObject& o)
+{
+    RunnerUpdate::Entry entry;
+    const QString kind = o.value(QLatin1String("kind")).toString();
+    if (kind == QLatin1String("release")) {
+        entry.kind = RunnerUpdate::Kind::Release;
+        entry.tag = o.value(QLatin1String("tag")).toString();
+        entry.assetName = o.value(QLatin1String("asset")).toString();
+        entry.assetUrl = o.value(QLatin1String("url")).toString();
+        entry.sha256 = o.value(QLatin1String("sha256")).toString();
+        entry.prerelease = o.value(QLatin1String("prerelease")).toBool();
+    } else if (kind == QLatin1String("commit")) {
+        entry.kind = RunnerUpdate::Kind::Commit;
+        entry.commit = o.value(QLatin1String("commit")).toString();
+        entry.tag = o.value(QLatin1String("tag")).toString();
+    }
+    entry.publishedAt = QDateTime::fromString(o.value(QLatin1String("publishedAt")).toString(), Qt::ISODate);
+    return entry;
+}
+
+// A whole page of releases, in the order GitHub lists them (newest first). Releases whose asset this
+// launcher cannot take are left out: there is nothing to install for them.
+QList<RunnerUpdate::Entry> readReleaseList(const QByteArray& body, const RunnerSpec& spec, QString* why)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (!doc.isArray()) {
+        *why = QStringLiteral("GitHub's answer was not a list of releases");
+        return {};
+    }
+    QList<RunnerUpdate::Entry> out;
+    for (const QJsonValue& value : doc.array()) {
+        const QJsonObject release = value.toObject();
+        if (release.value(QLatin1String("draft")).toBool())
+            continue;
+        const QString tag = release.value(QLatin1String("tag_name")).toString().trimmed();
+        if (tag.isEmpty())
+            continue;
+        const QJsonObject asset = pickAsset(release.value(QLatin1String("assets")).toArray(), spec, tag);
+        if (asset.isEmpty())
+            continue;
+        RunnerUpdate::Entry entry;
+        entry.kind = RunnerUpdate::Kind::Release;
+        entry.tag = tag;
+        entry.prerelease = release.value(QLatin1String("prerelease")).toBool();
+        entry.publishedAt = QDateTime::fromString(release.value(QLatin1String("published_at")).toString(), Qt::ISODate);
+        entry.assetName = asset.value(QLatin1String("name")).toString();
+        entry.assetUrl = asset.value(QLatin1String("browser_download_url")).toString();
+        entry.sha256 = hexDigest(asset.value(QLatin1String("digest")));
+        if (!entry.version().isEmpty())
+            out << entry;
+    }
+    return out;
+}
+
+QList<RunnerUpdate::Entry> readTagList(const QByteArray& body, QString* why)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (!doc.isArray()) {
+        *why = QStringLiteral("GitHub's answer was not a list of tags");
+        return {};
+    }
+    QList<RunnerUpdate::Entry> out;
+    for (const QJsonValue& value : doc.array()) {
+        const QJsonObject tag = value.toObject();
+        const QString name = tag.value(QLatin1String("name")).toString().trimmed();
+        RunnerUpdate::Entry entry;
+        if (name.isEmpty() || !readCommitObject(tag.value(QLatin1String("commit")).toObject(), &entry))
+            continue;
+        entry.tag = name;
+        out << entry;
+    }
+    return out;
+}
+
+QList<RunnerUpdate::Entry> readCommitList(const QByteArray& body, QString* why)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (!doc.isArray()) {
+        *why = QStringLiteral("GitHub's answer was not a list of commits");
+        return {};
+    }
+    QList<RunnerUpdate::Entry> out;
+    for (const QJsonValue& value : doc.array()) {
+        RunnerUpdate::Entry entry;
+        if (readCommitObject(value.toObject(), &entry))
+            out << entry;
+    }
+    return out;
 }
 
 QList<qint64> numericParts(const QString& tag)
@@ -236,27 +352,26 @@ void RunnerUpdate::load()
         return;
     const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
     m_checkedAt = QDateTime::fromString(root.value(QLatin1String("checkedAt")).toString(), Qt::ISODate);
+    m_versions.clear();
+    m_versionsAt.clear();
+    m_versionsError.clear();
     const QJsonObject runners = root.value(QLatin1String("runners")).toObject();
     for (auto it = runners.begin(); it != runners.end(); ++it) {
         const QJsonObject o = it.value().toObject();
-        Entry entry;
-        const QString kind = o.value(QLatin1String("kind")).toString();
-        if (kind == QLatin1String("release")) {
-            entry.kind = Kind::Release;
-            entry.tag = o.value(QLatin1String("tag")).toString();
-            entry.assetName = o.value(QLatin1String("asset")).toString();
-            entry.assetUrl = o.value(QLatin1String("url")).toString();
-            entry.sha256 = o.value(QLatin1String("sha256")).toString();
-        } else if (kind == QLatin1String("commit")) {
-            entry.kind = Kind::Commit;
-            entry.commit = o.value(QLatin1String("commit")).toString();
-        } else {
-            continue;
+        const Entry entry = entryFromJson(o);
+        if (!entry.version().isEmpty())
+            m_entries.insert(it.key(), entry);
+        const QJsonArray versions = o.value(QLatin1String("versions")).toArray();
+        if (!versions.isEmpty() || o.contains(QLatin1String("versionsAt"))) {
+            QList<Entry> list;
+            for (const QJsonValue& v : versions) {
+                const Entry listed = entryFromJson(v.toObject());
+                if (!listed.version().isEmpty())
+                    list << listed;
+            }
+            m_versions.insert(it.key(), list);
+            m_versionsAt.insert(it.key(), QDateTime::fromString(o.value(QLatin1String("versionsAt")).toString(), Qt::ISODate));
         }
-        entry.publishedAt = QDateTime::fromString(o.value(QLatin1String("publishedAt")).toString(), Qt::ISODate);
-        if (entry.version().isEmpty())
-            continue;
-        m_entries.insert(it.key(), entry);
     }
 }
 
@@ -356,6 +471,139 @@ void RunnerUpdate::answer(QNetworkReply* reply, const Pending& pending)
         emit changed();
 }
 
+bool RunnerUpdate::fetchVersions(const RunnerSpec& spec)
+{
+    // a runner the user added only ever installs the commit they imported: there is no version to pick
+    if (spec.custom || m_simulated || m_fetches.contains(spec.id))
+        return false;
+    const QString repo = githubRepo(spec.repo);
+    if (repo.isEmpty())
+        return false;
+    ListFetch fetch;
+    fetch.spec = spec;
+    fetch.outstanding = spec.install == RunnerSpec::Install::ReleaseAsset ? 1 : 2;
+    m_fetches.insert(spec.id, fetch);
+    m_versionsError.remove(spec.id);
+    if (spec.install == RunnerSpec::Install::ReleaseAsset) {
+        askList(spec, ListKind::Releases);
+    } else {
+        askList(spec, ListKind::Tags);
+        askList(spec, ListKind::Commits);
+    }
+    emit versionsChanged(spec.id); // the dialog says it is asking
+    return true;
+}
+
+void RunnerUpdate::askList(const RunnerSpec& spec, ListKind kind)
+{
+    QUrl url = apiBase();
+    QString path = url.path();
+    if (path.endsWith(QLatin1Char('/')))
+        path.chop(1);
+    const QString repo = githubRepo(spec.repo);
+    const QString endpoint = kind == ListKind::Releases ? QStringLiteral("/repos/%1/releases").arg(repo)
+                             : kind == ListKind::Tags   ? QStringLiteral("/repos/%1/tags").arg(repo)
+                                                        : QStringLiteral("/repos/%1/commits").arg(repo);
+    url.setPath(path + endpoint);
+    url.setQuery(QStringLiteral("per_page=20"));
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("XSEmuLauncher/%1").arg(QStringLiteral(XSEMU_VERSION)));
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(kTimeoutMs);
+    const QString id = spec.id;
+    QNetworkReply* reply = m_net->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, id, kind] { answerList(reply, id, kind); });
+}
+
+void RunnerUpdate::answerList(QNetworkReply* reply, const QString& id, ListKind kind)
+{
+    reply->deleteLater();
+    auto it = m_fetches.find(id);
+    if (it == m_fetches.end())
+        return;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray body = reply->readAll();
+    if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
+        it->failed = true;
+        if (it->error.isEmpty()) {
+            if (status == 403 || status == 429)
+                it->error = QStringLiteral("GitHub's rate limit was reached");
+            else if (status == 404)
+                it->error = QStringLiteral("the repository was not found");
+            else if (status > 0)
+                it->error = QStringLiteral("GitHub answered %1").arg(status);
+            else
+                it->error = reply->errorString();
+        }
+    } else {
+        QString why;
+        QList<Entry> parsed;
+        if (kind == ListKind::Releases)
+            parsed = readReleaseList(body, it->spec, &why);
+        else if (kind == ListKind::Tags)
+            parsed = readTagList(body, &why);
+        else
+            parsed = readCommitList(body, &why);
+        if (!why.isEmpty()) {
+            it->failed = true;
+            if (it->error.isEmpty())
+                it->error = why;
+        } else if (kind == ListKind::Releases) {
+            it->releases = parsed;
+        } else if (kind == ListKind::Tags) {
+            it->tags = parsed;
+        } else {
+            it->commits = parsed;
+        }
+    }
+    --it->outstanding;
+    if (it->outstanding == 0)
+        finishList(id);
+    else
+        emit versionsChanged(id);
+}
+
+void RunnerUpdate::finishList(const QString& id)
+{
+    const ListFetch fetch = m_fetches.take(id);
+    if (fetch.failed) {
+        m_versionsError.insert(id, fetch.error.isEmpty() ? QStringLiteral("the list could not be fetched") : fetch.error);
+        emit versionsChanged(id);
+        return;
+    }
+    QList<Entry> list;
+    if (fetch.spec.install == RunnerSpec::Install::ReleaseAsset) {
+        list = fetch.releases;
+    } else {
+        list = fetch.commits;
+        for (Entry& entry : list) {
+            for (const Entry& tag : fetch.tags) {
+                if (tag.commit.startsWith(entry.commit, Qt::CaseInsensitive)) {
+                    entry.tag = tag.tag; // a named release of that commit
+                    break;
+                }
+            }
+        }
+        for (const Entry& tag : fetch.tags) {
+            bool listed = false;
+            for (const Entry& entry : std::as_const(list)) {
+                if (entry.commit.startsWith(tag.commit, Qt::CaseInsensitive)) {
+                    listed = true;
+                    break;
+                }
+            }
+            if (!listed)
+                list << tag;
+        }
+    }
+    m_versions.insert(id, list);
+    m_versionsAt.insert(id, QDateTime::currentDateTimeUtc());
+    m_versionsError.remove(id);
+    save();
+    emit versionsChanged(id);
+}
+
 void RunnerUpdate::finishPass()
 {
     m_quietError = m_anyFailed ? (m_firstError.isEmpty() ? QStringLiteral("the check did not finish") : m_firstError) : QString();
@@ -374,22 +622,27 @@ void RunnerUpdate::save() const
         return;
     QDir().mkpath(QFileInfo(cachePath()).absolutePath());
     QJsonObject runners;
-    for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
-        const Entry& entry = it.value();
-        if (entry.version().isEmpty())
-            continue;
-        QJsonObject o{{QStringLiteral("kind"), entry.kind == Kind::Release ? QStringLiteral("release") : QStringLiteral("commit")}};
-        if (entry.kind == Kind::Release) {
-            o.insert(QStringLiteral("tag"), entry.tag);
-            o.insert(QStringLiteral("asset"), entry.assetName);
-            o.insert(QStringLiteral("url"), entry.assetUrl);
-            o.insert(QStringLiteral("sha256"), entry.sha256);
-        } else {
-            o.insert(QStringLiteral("commit"), entry.commit);
+    QStringList ids = m_entries.keys();
+    for (const QString& id : m_versions.keys()) {
+        if (!ids.contains(id))
+            ids << id;
+    }
+    for (const QString& id : std::as_const(ids)) {
+        QJsonObject o;
+        const Entry entry = m_entries.value(id);
+        if (!entry.version().isEmpty())
+            o = entryToJson(entry);
+        QJsonArray versions;
+        for (const Entry& listed : m_versions.value(id)) {
+            if (!listed.version().isEmpty())
+                versions.append(entryToJson(listed));
         }
-        if (entry.publishedAt.isValid())
-            o.insert(QStringLiteral("publishedAt"), entry.publishedAt.toUTC().toString(Qt::ISODate));
-        runners.insert(it.key(), o);
+        if (m_versionsAt.contains(id)) {
+            o.insert(QStringLiteral("versions"), versions);
+            o.insert(QStringLiteral("versionsAt"), m_versionsAt.value(id).toUTC().toString(Qt::ISODate));
+        }
+        if (!o.isEmpty())
+            runners.insert(id, o);
     }
     QSaveFile file(cachePath());
     if (!file.open(QIODevice::WriteOnly))
@@ -400,11 +653,16 @@ void RunnerUpdate::save() const
         file.commit();
 }
 
-void RunnerUpdate::simulateForScreenshot(const QHash<QString, Entry>& entries, const QDateTime& checkedAt, const QString& quietError)
+void RunnerUpdate::simulateForScreenshot(const QHash<QString, Entry>& entries, const QDateTime& checkedAt, const QString& quietError,
+                                         const QHash<QString, QList<Entry>>& versions)
 {
     m_entries = entries;
     m_checkedAt = checkedAt;
     m_quietError = quietError;
+    m_versions = versions;
+    m_versionsAt.clear();
+    for (auto it = versions.cbegin(); it != versions.cend(); ++it)
+        m_versionsAt.insert(it.key(), checkedAt);
     m_simulated = true;
     emit changed();
 }

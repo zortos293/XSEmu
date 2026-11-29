@@ -19,8 +19,10 @@ Badge* vendorBadge(const RunnerSpec& spec);   // nullptr when the runner has no 
 void updatePrecacheBadge(Badge* badge, const RunnerSpec& spec, bool coreWarmupEnabled);
 Badge* statusBadge(const RunnerManager::Status& status, bool isDefault);
 void updateStatusBadge(Badge* badge, const RunnerManager::Status& status);
-// What the runner's card says under its status ("Installed 26 Nov · 186 MB", "Builds from source on this PC").
+// What the runner's card says under its status ("v0.2.1 · installed 26 Nov · 186 MB", "Builds from source on this PC").
 QString statusDetail(Services& s, const RunnerSpec& spec, const RunnerManager::Status& status);
+// A version as a person reads it: "v0.2.1", or "commit 1a2b3c4" for a source build.
+QString versionLabel(const RunnerSpec& spec, const QString& version);
 // The recommendation for this PC, computed from the real GPU, RAM and install states.
 Runners::Recommendation recommendation(Services& s);
 // The curated runners in display order: `first` (an install in progress), XSEmu, the recommended one,
@@ -48,5 +50,15 @@ void confirmRemoveCustomRunner(QWidget* window, Services& s, const QString& runn
 // "Find VIctory's folder": a folder picker for a runner whose folder is gone, pointing it at the
 // folder it moved to (its own folder, or the folder that now holds it). The entry stays.
 void locateCustomRunner(QWidget* window, Services& s, const QString& runnerId);
+
+// "Versions of Kelvaroq": the recent releases of its repository (or the tags and commits of a source
+// build), newest first, the pinned one marked and the installed one named; Install on a row asks
+// confirmVersion() for exactly that version. The list is fetched when the dialog opens and cached.
+void openVersionPicker(QWidget* window, Services& s, const QString& runnerId);
+// "Install v0.2.1?": the version a picker row named, its integrity, and a note when it is older than
+// the installed copy; installs exactly that entry through RunnerManager::installChosen(). starting()
+// runs once the install is accepted, so the picker can close itself.
+void confirmVersion(QWidget* window, Services& s, const QString& runnerId, const RunnerUpdate::Entry& version,
+                    std::function<void()> starting = {});
 
 }

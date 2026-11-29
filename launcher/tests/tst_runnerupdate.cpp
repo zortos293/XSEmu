@@ -10,6 +10,7 @@
 #include "RunnerManager.h"
 #include "RunnerUpdate.h"
 #include "app/Services.h"
+#include "pages/RunnerUi.h"
 #include "shell/MainWindow.h"
 #include "theme/Theme.h"
 #include "widgets/Badge.h"
@@ -25,6 +26,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPointer>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -129,6 +131,39 @@ QByteArray releaseBody(const QString& tag, const QList<QJsonObject>& assets)
         .toJson();
 }
 
+QJsonObject releaseJson(const QString& tag, const QString& asset, const QString& url, const QString& digest, bool prerelease = false)
+{
+    return QJsonObject{{QStringLiteral("tag_name"), tag},
+                       {QStringLiteral("published_at"), QStringLiteral("2026-11-28T10:00:00Z")},
+                       {QStringLiteral("prerelease"), prerelease},
+                       {QStringLiteral("assets"), QJsonArray{releaseAsset(asset, url, digest)}}};
+}
+
+QByteArray releasesBody(const QList<QJsonObject>& releases)
+{
+    QJsonArray array;
+    for (const QJsonObject& release : releases)
+        array.append(release);
+    return QJsonDocument(array).toJson();
+}
+
+QByteArray tagsBody(const QList<QPair<QString, QString>>& tags)
+{
+    QJsonArray array;
+    for (const auto& [name, sha] : tags)
+        array.append(QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("commit"), QJsonObject{{QStringLiteral("sha"), sha}}}});
+    return QJsonDocument(array).toJson();
+}
+
+QByteArray commitsBody(const QStringList& shas)
+{
+    QJsonArray array;
+    for (const QString& sha : shas)
+        array.append(QJsonObject{{QStringLiteral("sha"), sha},
+                                 {QStringLiteral("commit"), QJsonObject{{QStringLiteral("committer"), QJsonObject{{QStringLiteral("date"), QStringLiteral("2026-11-28T10:00:00Z")}}}}}});
+    return QJsonDocument(array).toJson();
+}
+
 QByteArray commitsBody(const QString& sha)
 {
     return QJsonDocument(QJsonArray{QJsonObject{{QStringLiteral("sha"), sha},
@@ -178,10 +213,14 @@ private slots:
     void aRebuildInAnotherFolderKeepsTheInstalledVersion();
     void theRunnersPageOffersUpdatesAndChecksOnAClick();
     void theCheckButtonFollowsTheFirstInstall();
+    void theCardPicksAVersionAndRollsBack();
     void theConfirmationInstallsOnlyTheVersionItShowed();
     void aReinstallShowsTheTargetItWillInstall();
     void aRepairKeepsTheInstalledRelease();
     void aCustomRunnerIsNeverOfferedAnUpstreamCommit();
+    void thePickerListsTheNewestReleasesFirst();
+    void aChosenReleaseInstallsAndRollsBack();
+    void aSourcePickerListsTagsAndCommits();
 
 private:
     // A manager with no cached answers, pointed at the local API.
@@ -558,6 +597,10 @@ void TestRunnerUpdate::aFailedUpdateKeepsTheWorkingInstall()
 {
     auto manager = freshManager();
     const RunnerSpec* spec = Runners::find(installId());
+    // a copy an earlier test left, with its kept one, would be a previousVersion this test did not make
+    QDir(spec->installDir()).removeRecursively();
+    QDir(spec->installDir() + QStringLiteral(".old")).removeRecursively();
+    QFile::remove(runnerJson(installId()));
     const QString executable = QDir(spec->installDir()).filePath(spec->executable);
     QSignalSpy installed(&*manager, &RunnerManager::installFinished);
     QVERIFY(manager->install(installId()));
@@ -758,6 +801,81 @@ void TestRunnerUpdate::aRebuildInAnotherFolderKeepsTheInstalledVersion()
     QVERIFY(QFileInfo::exists(st.executable));
 }
 
+void TestRunnerUpdate::theCardPicksAVersionAndRollsBack()
+{
+    QFile::remove(QDir(Paths::launcherDataDir()).filePath(QStringLiteral("runner-updates.json")));
+    m_github.routes.clear();
+    m_github.asked.clear();
+    qputenv("XSEMU_GITHUB_API", m_github.base().toUtf8());
+    const RunnerSpec* spec = Runners::find(installId());
+    QDir(spec->installDir()).removeRecursively();
+    QDir(spec->installDir() + QStringLiteral(".old")).removeRecursively();
+    QFile::remove(runnerJson(installId()));
+    installedRecord(*spec, QStringLiteral("v0.2.0"));
+
+    Services s;
+    s.settings.setFirstLaunchDone(true);
+    MainWindow w(s);
+    w.resize(1280, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.showPage(Page::Runners);
+    QApplication::processEvents();
+
+    QWidget* card = w.findChild<QWidget*>(QStringLiteral("runner-") + installId());
+    QVERIFY(card);
+    auto* versions = card->findChild<QAbstractButton*>(QStringLiteral("versions-") + installId());
+    auto* rollback = card->findChild<QAbstractButton*>(QStringLiteral("rollback-") + installId());
+    QVERIFY(versions && versions->isVisibleTo(card));
+    QVERIFY(rollback && !rollback->isVisibleTo(card));
+    QVERIFY2(anyContains(shown(card), QStringLiteral("v0.2.0")), "the card names the installed version");
+
+    m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases?per_page=20"),
+                           {200, releasesBody({releaseJson(QStringLiteral("v0.2.1"), QStringLiteral("kelvaroq-engine.exe"),
+                                                           QUrl::fromLocalFile(m_engineNew).toString(), sha256(m_engineNew)),
+                                               releaseJson(QStringLiteral("v0.2.0"), QStringLiteral("kelvaroq-engine.exe"),
+                                                           QUrl::fromLocalFile(m_enginePin).toString(), sha256(m_enginePin))})});
+    QTest::mouseClick(versions, Qt::LeftButton);
+    QApplication::processEvents();
+    QPointer<Dialog> picker = w.findChild<Dialog*>(QStringLiteral("versionPicker"));
+    QVERIFY(picker && picker->isVisible());
+    QTRY_VERIFY(picker->findChild<QWidget*>(QStringLiteral("version-%1-v0.2.1").arg(installId())));
+    const QStringList texts = shown(picker);
+    QVERIFY2(anyContains(texts, QStringLiteral("v0.2.1")), qPrintable(texts.join(QLatin1Char('|'))));
+    QVERIFY2(anyContains(texts, QStringLiteral("Pinned")), qPrintable(texts.join(QLatin1Char('|'))));
+    QVERIFY2(anyContains(texts, QStringLiteral("Installed")), qPrintable(texts.join(QLatin1Char('|'))));
+    QVERIFY(!picker->findChild<QWidget*>(QStringLiteral("versionPickerEmpty")));
+
+    // picking a row asks about that version, then installs exactly it
+    auto* pick = picker->findChild<QAbstractButton*>(QStringLiteral("versionInstall-%1-v0.2.1").arg(installId()));
+    QVERIFY(pick && pick->isVisibleTo(picker));
+    QTest::mouseClick(pick, Qt::LeftButton);
+    QApplication::processEvents();
+    QPointer<Dialog> confirm = w.findChild<Dialog*>(QStringLiteral("confirmVersion"));
+    QVERIFY(confirm && confirm->isVisible());
+    QVERIFY2(anyContains(shown(confirm), QStringLiteral("Verified")), qPrintable(shown(confirm).join(QLatin1Char('|'))));
+    QVERIFY(s.runners.busyId().isEmpty()); // the click only asked
+    QSignalSpy installed(&s.runners, &RunnerManager::installFinished);
+    QTest::mouseClick(confirm->findChild<QAbstractButton*>(QStringLiteral("confirmVersionInstall")), Qt::LeftButton);
+    QVERIFY(installed.wait(30000));
+    QVERIFY2(installed.first().at(1).toBool(), qPrintable(installed.first().at(2).toString()));
+    QCOMPARE(s.runners.status(installId()).installedVersion, QStringLiteral("v0.2.1"));
+    // the picker closed when the install started (and deletes itself when it closes)
+    QVERIFY(!picker || !picker->isVisible());
+
+    // the card names the new version and offers the copy it kept
+    QTRY_VERIFY(anyContains(shown(card), QStringLiteral("v0.2.1")));
+    QVERIFY(rollback->isVisibleTo(card));
+    QCOMPARE(rollback->text(), QStringLiteral("Roll back to v0.2.0"));
+    QTest::mouseClick(rollback, Qt::LeftButton);
+    QApplication::processEvents();
+    QCOMPARE(s.runners.status(installId()).installedVersion, QStringLiteral("v0.2.0"));
+    // the two swapped, so the button now offers the version rolled away from
+    QVERIFY(rollback->isVisibleTo(card));
+    QTRY_COMPARE(rollback->text(), QStringLiteral("Roll back to v0.2.1"));
+    QVERIFY(anyContains(shown(card), QStringLiteral("Put v0.2.0 back.")));
+}
+
 void TestRunnerUpdate::theCheckButtonFollowsTheFirstInstall()
 {
     clearInstalledRecords();
@@ -942,6 +1060,166 @@ void TestRunnerUpdate::aCustomRunnerIsNeverOfferedAnUpstreamCommit()
     QVERIFY2(error.contains(QStringLiteral("Move it instead of rebuilding")), qPrintable(error));
     QVERIFY2(!error.contains(QStringLiteral("Check for updates")), qPrintable(error));
     QVERIFY(second.busyId().isEmpty());
+
+    // and there is no version list to pick from, nor a chosen install that would take one
+    QVERIFY(!manager->updates().fetchVersions(*custom));
+    RunnerUpdate::Entry other;
+    other.kind = RunnerUpdate::Kind::Commit;
+    other.commit = m_tip;
+    error.clear();
+    QVERIFY(!manager->installChosen(custom->id, other, &error));
+    QVERIFY2(error.contains(QStringLiteral("stays at the commit you imported")), qPrintable(error));
+    QVERIFY(manager->busyId().isEmpty());
+}
+
+
+void TestRunnerUpdate::thePickerListsTheNewestReleasesFirst()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.0"));
+    const QString route = QStringLiteral("/repos/stellarr-studio/kelvaroq/releases?per_page=20");
+    m_github.routes.insert(route, {200, releasesBody({releaseJson(QStringLiteral("v0.2.1"), QStringLiteral("kelvaroq-engine.exe"),
+                                                              QUrl::fromLocalFile(m_engineNew).toString(), sha256(m_engineNew)),
+                                                     releaseJson(QStringLiteral("v0.2.0-beta.2"), QStringLiteral("kelvaroq-engine.exe"),
+                                                                 QUrl::fromLocalFile(m_enginePin).toString(), {}, true),
+                                                     releaseJson(QStringLiteral("v0.1.9"), QStringLiteral("kelvaroq-engine.exe"),
+                                                                 QUrl::fromLocalFile(m_engineBad).toString(), sha256(m_engineBad))})});
+    QSignalSpy listed(&manager->updates(), &RunnerUpdate::versionsChanged);
+    QVERIFY(manager->updates().fetchVersions(*spec));
+    QVERIFY(listed.wait(15000));
+    QTRY_VERIFY(!manager->updates().versionsFetching(installId()));
+
+    const QList<RunnerUpdate::Entry> versions = manager->updates().versions(installId());
+    QCOMPARE(versions.size(), 3);
+    QCOMPARE(versions.at(0).tag, QStringLiteral("v0.2.1"));
+    QVERIFY(versions.at(0).verified());
+    QCOMPARE(versions.at(0).version(), QStringLiteral("v0.2.1"));
+    QVERIFY(versions.at(1).prerelease);
+    QCOMPARE(versions.at(2).tag, QStringLiteral("v0.1.9"));
+    QCOMPARE(versions.at(2).sha256, sha256(m_engineBad));
+    QVERIFY(versions.at(2).publishedAt.isValid());
+    QVERIFY(manager->updates().versionsError(installId()).isEmpty());
+
+    // the list is cached with its time, so a picker opens on it while GitHub is asked again
+    {
+        RunnerManager restarted;
+        QCOMPARE(restarted.updates().versions(installId()).size(), 3);
+        QVERIFY(restarted.updates().versionsFetchedAt(installId()).isValid());
+    }
+
+    // a failed fetch keeps the list it has and says why, quietly
+    m_github.routes.insert(route, {403, "{\"message\":\"API rate limit exceeded\"}"});
+    QSignalSpy again(&manager->updates(), &RunnerUpdate::versionsChanged);
+    QVERIFY(manager->updates().fetchVersions(*spec));
+    QVERIFY(again.wait(15000));
+    QTRY_VERIFY(!manager->updates().versionsFetching(installId()));
+    QCOMPARE(manager->updates().versions(installId()).size(), 3);
+    QVERIFY2(manager->updates().versionsError(installId()).contains(QStringLiteral("rate limit"), Qt::CaseInsensitive),
+             qPrintable(manager->updates().versionsError(installId())));
+}
+
+void TestRunnerUpdate::aChosenReleaseInstallsAndRollsBack()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    // a copy an earlier test left, with its kept one, would be a previousVersion this test did not make
+    QDir(spec->installDir()).removeRecursively();
+    QDir(spec->installDir() + QStringLiteral(".old")).removeRecursively();
+    QFile::remove(runnerJson(installId()));
+    const QString executable = QDir(spec->installDir()).filePath(spec->executable);
+    QSignalSpy installed(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(installId()));
+    QVERIFY(installed.wait(30000));
+    QVERIFY2(installed.first().at(1).toBool(), qPrintable(installed.first().at(2).toString()));
+    QCOMPARE(manager->status(installId()).installedVersion, QStringLiteral("v0.2.0"));
+    QVERIFY(manager->status(installId()).previousVersion.isEmpty());
+
+    // a version picked on purpose, older than the pin: it installs as it was listed, not the pin again
+    RunnerUpdate::Entry older;
+    older.kind = RunnerUpdate::Kind::Release;
+    older.tag = QStringLiteral("v0.1.9");
+    older.assetName = QStringLiteral("kelvaroq-engine.exe");
+    older.assetUrl = QUrl::fromLocalFile(m_engineBad).toString();
+    older.sha256 = sha256(m_engineBad);
+    QSignalSpy chosen(&*manager, &RunnerManager::installFinished);
+    QString error;
+    QVERIFY2(manager->installChosen(installId(), older, &error), qPrintable(error));
+    QVERIFY(chosen.wait(30000));
+    QVERIFY2(chosen.first().at(1).toBool(), qPrintable(chosen.first().at(2).toString()));
+    RunnerManager::Status st = manager->status(installId());
+    QCOMPARE(st.installedVersion, QStringLiteral("v0.1.9"));
+    QCOMPARE(st.previousVersion, QStringLiteral("v0.2.0"));
+    QCOMPARE(readAll(executable), QByteArray("not what the digest says\n"));
+
+    // roll back: the copy from before the chosen install comes back, and the two swap places
+    QVERIFY2(manager->rollback(installId(), &error), qPrintable(error));
+    st = manager->status(installId());
+    QCOMPARE(st.installedVersion, QStringLiteral("v0.2.0"));
+    QCOMPARE(st.previousVersion, QStringLiteral("v0.1.9"));
+    QCOMPARE(readAll(executable), QByteArray("pin build\n"));
+    QVERIFY2(manager->rollback(installId(), &error), qPrintable(error));
+    QCOMPARE(manager->status(installId()).installedVersion, QStringLiteral("v0.1.9"));
+    QCOMPARE(readAll(executable), QByteArray("not what the digest says\n"));
+
+    // a failed chosen install changes nothing: the working copy and its rollback stay
+    RunnerUpdate::Entry broken = older;
+    broken.tag = QStringLiteral("v0.1.8");
+    broken.sha256 = sha256(m_enginePin); // the digest is for other bytes than the download
+    QSignalSpy failed(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->installChosen(installId(), broken, &error));
+    QVERIFY(failed.wait(30000));
+    QCOMPARE(failed.first().at(1).toBool(), false);
+    st = manager->status(installId());
+    QCOMPARE(st.installedVersion, QStringLiteral("v0.1.9"));
+    QCOMPARE(st.previousVersion, QStringLiteral("v0.2.0"));
+    QCOMPARE(readAll(executable), QByteArray("not what the digest says\n"));
+}
+
+void TestRunnerUpdate::aSourcePickerListsTagsAndCommits()
+{
+    if (!m_haveGit)
+        QSKIP("git is not installed");
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(sourceId());
+    m_github.routes.insert(QStringLiteral("/repos/Mars/VIctory/commits?per_page=20"), {200, commitsBody({m_tip, m_pin})});
+    m_github.routes.insert(QStringLiteral("/repos/Mars/VIctory/tags?per_page=20"), {200, tagsBody({{QStringLiteral("v0.9.0"), m_tip}})});
+    QSignalSpy listed(&manager->updates(), &RunnerUpdate::versionsChanged);
+    QVERIFY(manager->updates().fetchVersions(*spec));
+    QVERIFY(listed.wait(15000));
+    QTRY_VERIFY(!manager->updates().versionsFetching(sourceId()));
+
+    const QList<RunnerUpdate::Entry> versions = manager->updates().versions(sourceId());
+    QCOMPARE(versions.size(), 2);
+    QCOMPARE(versions.at(0).commit, m_tip);
+    QCOMPARE(versions.at(0).tag, QStringLiteral("v0.9.0")); // the tag that names that commit
+    QCOMPARE(versions.at(0).version(), QStringLiteral("commit ") + m_tip.left(7));
+    QCOMPARE(versions.at(1).commit, m_pin);
+    QVERIFY(versions.at(1).tag.isEmpty());
+    QVERIFY(versions.at(1).verified());
+    // the picker compares what it shows: "commit 1a2b3c4" against the bare sha in the record
+    QCOMPARE(RunnerUi::versionLabel(*spec, versions.at(0).version()), RunnerUi::versionLabel(*spec, m_tip.left(7)));
+    QCOMPARE(RunnerUi::versionLabel(*spec, versions.at(1).version()), RunnerUi::versionLabel(*spec, m_pin.left(7)));
+
+    // picking an older commit builds it instead of the tip the update check found
+    QSignalSpy installed(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(sourceId()));
+    QVERIFY(installed.wait(60000));
+    QVERIFY2(installed.first().at(1).toBool(), qPrintable(installed.first().at(2).toString()));
+    QCOMPARE(manager->status(sourceId()).installedVersion, m_pin.left(7));
+    RunnerUpdate::Entry tip;
+    tip.kind = RunnerUpdate::Kind::Commit;
+    tip.commit = m_tip;
+    QString error;
+    QSignalSpy built(&*manager, &RunnerManager::installFinished);
+    QVERIFY2(manager->installChosen(sourceId(), tip, &error), qPrintable(error));
+    QVERIFY(built.wait(60000));
+    QVERIFY2(built.first().at(1).toBool(), qPrintable(built.first().at(2).toString()));
+    RunnerManager::Status st = manager->status(sourceId());
+    QCOMPARE(st.installedVersion, m_tip.left(7));
+    QCOMPARE(st.previousVersion, m_pin.left(7));
+    QVERIFY2(manager->rollback(sourceId(), &error), qPrintable(error));
+    QCOMPARE(manager->status(sourceId()).installedVersion, m_pin.left(7));
 }
 
 void TestRunnerUpdate::aRepairKeepsTheInstalledRelease()

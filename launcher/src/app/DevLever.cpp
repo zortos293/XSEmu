@@ -172,20 +172,32 @@ WarmupController::Progress runningProgress()
 // A small shader cache and one crash dump in the temporary fixture folders, so Settings has numbers.
 // Runner installs as RunnerInstall leaves them, with fake-xsemu copied in as each runner's program
 // (it acts as the runner its file name names), so playing with a runner in a fixture state is real.
-void seedRunner(const QString& id, const QString& version, qint64 agoS)
+void seedRunner(const QString& id, const QString& version, qint64 agoS, const QString& previous = {})
 {
     const RunnerSpec* spec = Runners::find(id);
+    const QString fake = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("fake-xsemu"));
     const QString exe = QDir(spec->installDir()).filePath(spec->executable);
     QDir().mkpath(QFileInfo(exe).absolutePath());
     QFile::remove(exe);
-    QFile::copy(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("fake-xsemu")), exe);
+    QFile::copy(fake, exe);
+    QJsonObject record{{QStringLiteral("id"), id},
+                       {QStringLiteral("version"), version},
+                       {QStringLiteral("executable"), spec->executable},
+                       {QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().addSecs(-agoS).toString(Qt::ISODate)}};
+    if (!previous.isEmpty()) {
+        // the copy a rollback would put back, as an install that replaced one leaves it
+        const QString kept = QDir(spec->installDir() + QStringLiteral(".old")).filePath(spec->executable);
+        QDir().mkpath(QFileInfo(kept).absolutePath());
+        QFile::remove(kept);
+        QFile::copy(fake, kept);
+        record.insert(QStringLiteral("previousVersion"), previous);
+        record.insert(QStringLiteral("previousExecutable"), spec->executable);
+    } else {
+        QDir(spec->installDir() + QStringLiteral(".old")).removeRecursively();
+    }
     QFile f(QDir(spec->dataDir()).filePath(QStringLiteral("runner.json")));
     if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        f.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
-                                          {QStringLiteral("version"), version},
-                                          {QStringLiteral("executable"), spec->executable},
-                                          {QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().addSecs(-agoS).toString(Qt::ISODate)}})
-                    .toJson());
+        f.write(QJsonDocument(record).toJson());
 }
 
 void seedRunners()
@@ -595,6 +607,7 @@ QStringList DevLever::states()
         QStringLiteral("runners"), QStringLiteral("runners-install-confirm"), QStringLiteral("runners-building"),
         QStringLiteral("runners-options"),
         QStringLiteral("runners-install-error"), QStringLiteral("runners-change-location"), QStringLiteral("runners-update-available"),
+        QStringLiteral("runners-versions"), QStringLiteral("runners-rollback"),
         QStringLiteral("runners-custom-not-found"), QStringLiteral("runners-custom-remove-confirm"),
         QStringLiteral("details-runs-with-kelvaroq"),
         QStringLiteral("details-runs-with-picker"), QStringLiteral("details-run-profile"), QStringLiteral("details-artwork"), QStringLiteral("details-artwork-match"),
@@ -1063,6 +1076,32 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
             found.insert(QStringLiteral("kelvaroq"), verified);
             found.insert(QStringLiteral("percyscarlett"), unverified);
             s.runners.updates().simulateForScreenshot(found, QDateTime::currentDateTime().addSecs(-7 * 60));
+        } else if (st == QLatin1String("runners-versions")) {
+            // an installed copy with a kept one, and the repository's recent releases: the version picker
+            seedRunner(QStringLiteral("kelvaroq"), Runners::find(QStringLiteral("kelvaroq"))->pinnedVersion(), 26 * 3600, QStringLiteral("v0.2.1"));
+            const auto release = [](const QString& tag, int daysAgo, const QString& digest, bool prerelease = false) {
+                RunnerUpdate::Entry e;
+                e.kind = RunnerUpdate::Kind::Release;
+                e.tag = tag;
+                e.assetName = QStringLiteral("Kelvaroq-%1-windows-x64.zip").arg(tag.mid(1));
+                e.assetUrl = QStringLiteral("https://github.com/stellarr-studio/kelvaroq/releases/download/%1/%2").arg(tag, e.assetName);
+                e.sha256 = digest;
+                e.prerelease = prerelease;
+                e.publishedAt = QDateTime::currentDateTime().addDays(-daysAgo);
+                return e;
+            };
+            QHash<QString, QList<RunnerUpdate::Entry>> lists;
+            lists.insert(QStringLiteral("kelvaroq"),
+                         {release(QStringLiteral("v0.2.2"), 2, QString(64, QLatin1Char('4'))),
+                          release(QStringLiteral("v0.2.1"), 12, QString(64, QLatin1Char('2'))),
+                          release(QStringLiteral("v0.2.0"), 40, QString(64, QLatin1Char('2'))),
+                          release(QStringLiteral("v0.2.0-beta.3"), 46, QString(64, QLatin1Char('7')), true),
+                          release(QStringLiteral("v0.1.9"), 70, {})});
+            s.runners.updates().simulateForScreenshot({}, QDateTime::currentDateTime().addSecs(-7 * 60), {}, lists);
+        } else if (st == QLatin1String("runners-rollback")) {
+            // a copy that went back to the pinned release: the one it kept is one click away
+            seedRunner(QStringLiteral("kelvaroq"), Runners::find(QStringLiteral("kelvaroq"))->pinnedVersion(), 3 * 3600,
+                       QStringLiteral("v0.2.1"));
         }
     } else if (st == QLatin1String("first-launch-network"))
         w.firstLaunchPage()->setStep(1);
@@ -1115,6 +1154,8 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
         });
     if (st == QLatin1String("details-artwork-match"))
         QTimer::singleShot(0, &w, [&w] { w.gameDetailsPage()->findChild<ArtworkCard*>()->chooseMatch(); });
+    if (st == QLatin1String("runners-versions"))
+        QTimer::singleShot(0, &w, [&w, &s] { RunnerUi::openVersionPicker(&w, s, QStringLiteral("kelvaroq")); });
     if (st == QLatin1String("runners-install-confirm"))
         QTimer::singleShot(0, &w, [&w, &s] { RunnerUi::confirmInstall(&w, s, QStringLiteral("victory-7900xtx")); });
     if (st == QLatin1String("runners-custom-remove-confirm"))
@@ -1148,6 +1189,20 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
         // an installed runner moving to another drive with little room left on it (the free space is invented)
         DiskSpace::setFreeBytesFunction([](const QString&) { return 14LL * 1024 * 1024 * 1024; });
         QTimer::singleShot(0, &w, [&w, &s] { RunnerUi::changeLocation(&w, s, QStringLiteral("victory-dexnom"), root(QStringLiteral("Games/Runners"))); });
+    }
+    if (st == QLatin1String("runners-rollback")) {
+        // the kept copy's card in the middle of the page, with the cards around it
+        QTimer::singleShot(0, &w, [&w] {
+            QWidget* card = w.findChild<QWidget*>(QStringLiteral("runner-kelvaroq"));
+            for (QWidget* parent = card ? card->parentWidget() : nullptr; parent; parent = parent->parentWidget()) {
+                if (auto* scroll = qobject_cast<QScrollArea*>(parent)) {
+                    QScrollBar* bar = scroll->verticalScrollBar();
+                    bar->setValue(bar->value() + card->mapTo(scroll->viewport(), QPoint()).y()
+                                  - (scroll->viewport()->height() - card->height()) / 2);
+                    break;
+                }
+            }
+        });
     }
     if (st == QLatin1String("runners-update-available")) {
         // bring the unverified second update into the same view as the verified one

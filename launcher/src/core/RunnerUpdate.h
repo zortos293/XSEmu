@@ -14,7 +14,8 @@ class QNetworkReply;
 // What a runner's own GitHub repository has published past the version installed on this PC: the
 // newest release for a ReleaseAsset runner (its tag and the asset to download) or the newest commit
 // on the default branch for a BuildFromSource one. The compiled pin stays the fresh-install default;
-// this only reports what upstream has, so a person can choose to update.
+// this only reports what upstream has, so a person can choose to update. It can also list the recent
+// versions of a runner for the version picker, fetched when the picker opens.
 //
 // Nothing is downloaded or installed here. One pass makes one unauthenticated request per runner and
 // caches the answers in <launcher data>\runner-updates.json with the time of the last clean check, so
@@ -34,6 +35,7 @@ public:
         QString assetUrl;  // Release: its browser_download_url
         QString sha256;    // Release: lowercase hex of the asset's published digest; empty: none published
         QDateTime publishedAt;
+        bool prerelease = false; // a release GitHub marks as a pre-release (listed, never offered by the check)
 
         // The version a card shows: the tag, or "commit 1a2b3c4". Empty when there is nothing to
         // install (a release without an asset we know how to take, no commits).
@@ -68,27 +70,59 @@ public:
     QString quietError() const { return m_quietError; }
     Entry entry(const QString& id) const { return m_entries.value(id); }
 
+    // The version picker's list, newest first: the recent releases of a release runner, or the recent
+    // tags and commits of a source build. Empty until fetchVersions() ran for it.
+    QList<Entry> versions(const QString& id) const { return m_versions.value(id); }
+    bool versionsFetched(const QString& id) const { return m_versionsAt.contains(id); }
+    QDateTime versionsFetchedAt(const QString& id) const { return m_versionsAt.value(id); }
+    QString versionsError(const QString& id) const { return m_versionsError.value(id); }
+    bool versionsFetching(const QString& id) const { return m_fetches.contains(id); }
+    // Ask GitHub for that list: one request for a release runner, two for a source build (tags and
+    // commits). False when one for this runner is running, it has no GitHub repository, or a
+    // screenshot fixture is showing instead. versionsChanged(id) follows.
+    bool fetchVersions(const RunnerSpec& spec);
+
     // Screenshot fixtures: show these results (and this time) as if a pass had just finished, until
     // the next real pass. Nothing is fetched or written.
-    void simulateForScreenshot(const QHash<QString, Entry>& entries, const QDateTime& checkedAt, const QString& quietError = {});
+    void simulateForScreenshot(const QHash<QString, Entry>& entries, const QDateTime& checkedAt, const QString& quietError = {},
+                               const QHash<QString, QList<Entry>>& versions = {});
 
 signals:
     void changed();
     // One pass ended. ok is false when a request was refused or failed; error says why, quietly.
     void finished(bool ok, const QString& error);
+    // The version list of this runner was fetched, or the fetch failed and the previous one is kept.
+    void versionsChanged(const QString& id);
 
 private:
     struct Pending {
         QString id;
         RunnerSpec spec;
     };
+    enum class ListKind { Releases, Tags, Commits };
+    struct ListFetch {
+        RunnerSpec spec;
+        int outstanding = 0;
+        bool failed = false;
+        QString error;
+        QList<Entry> releases;
+        QList<Entry> tags;
+        QList<Entry> commits;
+    };
     void ask(const RunnerSpec& spec, bool release);
     void answer(QNetworkReply* reply, const Pending& pending);
     void finishPass();
+    void askList(const RunnerSpec& spec, ListKind kind);
+    void answerList(QNetworkReply* reply, const QString& id, ListKind kind);
+    void finishList(const QString& id);
     void save() const;
 
     QNetworkAccessManager* m_net = nullptr;
     QHash<QString, Entry> m_entries;
+    QHash<QString, QList<Entry>> m_versions;
+    QHash<QString, QDateTime> m_versionsAt;
+    QHash<QString, QString> m_versionsError;
+    QHash<QString, ListFetch> m_fetches;
     int m_outstanding = 0;
     bool m_anyFailed = false;
     QString m_firstError;
