@@ -204,6 +204,16 @@ void TestRunners::curatedList()
             QCOMPARE(r.embed, RunnerSpec::Embed::Docked);
         }
     }
+    // only VIctory (DexNom) has a single console: it has no Series S mode, so games that use it run as Series X
+    for (const RunnerSpec& r : list) {
+        if (r.id == QLatin1String("victory-dexnom"))
+            QCOMPARE(r.consoleOnly, QStringLiteral("anaconda"));
+        else
+            QVERIFY2(r.consoleOnly.isEmpty(), qPrintable(r.id));
+    }
+    QVERIFY(!Runners::xsemu().pinsConsole());
+    QVERIFY(Runners::find(QStringLiteral("victory-dexnom"))->pinsConsole());
+
     const RunnerSpec* k = Runners::find(QStringLiteral("kelvaroq"));
     QCOMPARE(k->precache.size(), 2);
     QVERIFY(k->precache.first().check);

@@ -1,0 +1,997 @@
+// Installed runners checked against their own GitHub repository: a newer release (with its published
+// digest, or without one, which is then labelled unverified) or a newer commit on the default branch.
+// The check runs over HTTP against a local stand-in for the REST API, its answers are cached on disk
+// with their time, and an update is a deliberate install that keeps the working copy until the new one
+// has passed its check.
+#include "AppSettings.h"
+#include "CustomRunner.h"
+#include "Paths.h"
+#include "Runner.h"
+#include "RunnerManager.h"
+#include "RunnerUpdate.h"
+#include "app/Services.h"
+#include "shell/MainWindow.h"
+#include "theme/Theme.h"
+#include "widgets/Badge.h"
+#include "widgets/Dialog.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QUrl>
+
+#include <memory>
+#include <tuple>
+
+namespace {
+
+// The GitHub REST API as far as a runner check uses it: one GET per runner, answered from a table.
+class FakeGitHub : public QObject {
+public:
+    struct Reply {
+        int status = 200;
+        QByteArray body;
+    };
+
+    FakeGitHub()
+    {
+        m_server.listen(QHostAddress::LocalHost);
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket* socket = m_server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] { serve(socket); });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QString base() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
+
+    QHash<QString, Reply> routes; // "path?query", as the request line carries it
+    QStringList asked;
+
+private:
+    void serve(QTcpSocket* socket)
+    {
+        QByteArray& buffer = m_buffers[socket];
+        buffer += socket->readAll();
+        const qsizetype end = buffer.indexOf("\r\n\r\n");
+        if (end < 0)
+            return;
+        const QList<QByteArray> lines = buffer.left(end).split('\n');
+        buffer.clear();
+        const QString path = QString::fromLatin1(lines.first().split(' ').value(1));
+        asked << path;
+        const Reply reply = routes.value(path, Reply{404, "{\"message\":\"Not Found\"}"});
+        const QByteArray out = "HTTP/1.1 " + QByteArray::number(reply.status) + " X\r\nContent-Type: application/json\r\nContent-Length: "
+                               + QByteArray::number(reply.body.size()) + "\r\nConnection: close\r\n\r\n" + reply.body;
+        socket->write(out);
+        socket->disconnectFromHost();
+    }
+
+    QTcpServer m_server;
+    QHash<QTcpSocket*, QByteArray> m_buffers;
+};
+
+QByteArray readAll(const QString& path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+QString sha256(const QString& path)
+{
+    QFile f(path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    hash.addData(&f);
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+void writeFile(const QString& path, const QByteArray& bytes)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(bytes);
+}
+
+QJsonObject releaseAsset(const QString& name, const QString& url, const QString& digest = {})
+{
+    QJsonObject o{{QStringLiteral("name"), name}, {QStringLiteral("browser_download_url"), url}, {QStringLiteral("state"), QStringLiteral("uploaded")}};
+    if (!digest.isEmpty())
+        o.insert(QStringLiteral("digest"), QStringLiteral("sha256:") + digest);
+    return o;
+}
+
+QByteArray releaseBody(const QString& tag, const QList<QJsonObject>& assets)
+{
+    QJsonArray array;
+    for (const QJsonObject& a : assets)
+        array.append(a);
+    return QJsonDocument(QJsonObject{{QStringLiteral("tag_name"), tag},
+                                     {QStringLiteral("published_at"), QStringLiteral("2026-11-28T10:00:00Z")},
+                                     {QStringLiteral("assets"), array}})
+        .toJson();
+}
+
+QByteArray commitsBody(const QString& sha)
+{
+    return QJsonDocument(QJsonArray{QJsonObject{{QStringLiteral("sha"), sha},
+                                                {QStringLiteral("commit"), QJsonObject{{QStringLiteral("committer"), QJsonObject{{QStringLiteral("date"), QStringLiteral("2026-11-28T10:00:00Z")}}}}}}})
+        .toJson();
+}
+
+QStringList shown(const QWidget* root)
+{
+    QStringList out;
+    for (const QLabel* label : root->findChildren<QLabel*>()) {
+        if (label->isVisibleTo(root) && !label->text().isEmpty())
+            out << label->text();
+    }
+    for (const Badge* badge : root->findChildren<Badge*>()) {
+        if (badge->isVisibleTo(root) && !badge->text().isEmpty())
+            out << badge->text();
+    }
+    return out;
+}
+
+bool anyContains(const QStringList& texts, const QString& needle)
+{
+    for (const QString& text : texts) {
+        if (text.contains(needle, Qt::CaseInsensitive))
+            return true;
+    }
+    return false;
+}
+
+}
+
+class TestRunnerUpdate : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase();
+    void newerReleaseWithADigestIsAVerifiedUpdate();
+    void aReleaseWithoutADigestIsUnverified();
+    void theSameTagIsNotAnUpdate();
+    void aRateLimitKeepsThePreviousResultQuietly();
+    void aNewerCommitOffersACommitUpdate();
+    void theCacheIsReusedAndAManualCheckRefreshesIt();
+    void anInstalledPinIsNeverDowngraded();
+    void aFreshInstallStillTakesTheCompiledPin();
+    void aFailedUpdateKeepsTheWorkingInstall();
+    void aSourceUpdateBuildsTheNewCommit();
+    void aRebuildInAnotherFolderKeepsTheInstalledVersion();
+    void theRunnersPageOffersUpdatesAndChecksOnAClick();
+    void theCheckButtonFollowsTheFirstInstall();
+    void theConfirmationInstallsOnlyTheVersionItShowed();
+    void aReinstallShowsTheTargetItWillInstall();
+    void aRepairKeepsTheInstalledRelease();
+    void aCustomRunnerIsNeverOfferedAnUpstreamCommit();
+
+private:
+    // A manager with no cached answers, pointed at the local API.
+    std::unique_ptr<RunnerManager> freshManager();
+    // runner.json plus a program, as an install leaves them.
+    void installedRecord(const RunnerSpec& spec, const QString& version);
+    QString runnerJson(const QString& id) const;
+    void clearInstalledRecords();
+    QString installId() const { return QStringLiteral("kelvaroq"); }
+    QString sourceId() const { return QStringLiteral("victory-dexnom"); }
+
+    QTemporaryDir m_dir;
+    FakeGitHub m_github;
+    QString m_pin;       // the source build's pinned commit (or 40 fake hex without git)
+    QString m_tip;       // the newer commit the repository has now
+    QString m_enginePin; // the release asset the pin installs
+    QString m_engineNew; // the newer release's asset
+    QString m_engineBad; // an asset whose content does not match the digest the release publishes
+    bool m_haveGit = false;
+};
+
+void TestRunnerUpdate::initTestCase()
+{
+    QVERIFY(m_dir.isValid());
+    qputenv("XSEMU_RUNNERS_DIR", m_dir.filePath(QStringLiteral("runners")).toUtf8());
+    qputenv("XSEMU_LAUNCHER_DATA", m_dir.filePath(QStringLiteral("launcher")).toUtf8());
+    qputenv("XCL_DATA_ROOT", m_dir.filePath(QStringLiteral("xcl")).toUtf8());
+    qputenv("XSEMU_GITHUB_API", m_github.base().toUtf8());
+
+    m_enginePin = m_dir.filePath(QStringLiteral("engine-pin.bin"));
+    m_engineNew = m_dir.filePath(QStringLiteral("engine-new.bin"));
+    m_engineBad = m_dir.filePath(QStringLiteral("engine-bad.bin"));
+    writeFile(m_enginePin, "pin build\n");
+    writeFile(m_engineNew, "new build\n");
+    writeFile(m_engineBad, "not what the digest says\n");
+
+    m_haveGit = !QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty();
+    m_pin = QString(40, QLatin1Char('a'));
+    m_tip = QString(40, QLatin1Char('b'));
+    QString repo;
+    QJsonArray buildSteps;
+    if (m_haveGit) {
+        repo = m_dir.filePath(QStringLiteral("repo"));
+        QVERIFY(QDir().mkpath(repo));
+        const QStringList id = {QStringLiteral("-c"), QStringLiteral("user.name=t"), QStringLiteral("-c"), QStringLiteral("user.email=t@t")};
+        const auto git = [&repo](const QStringList& args) {
+            QProcess p;
+            p.setWorkingDirectory(repo);
+            p.start(QStringLiteral("git"), args);
+            return p.waitForFinished(30000) && p.exitCode() == 0;
+        };
+        QVERIFY(git({QStringLiteral("init"), QStringLiteral("-q")}));
+        writeFile(QDir(repo).filePath(QStringLiteral("Cargo.toml")), "[workspace]\n");
+        QVERIFY(git({QStringLiteral("add"), QStringLiteral("Cargo.toml")}));
+        QVERIFY(git(id + QStringList{QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("pin")}));
+        QProcess rev;
+        rev.setWorkingDirectory(repo);
+        rev.start(QStringLiteral("git"), {QStringLiteral("rev-parse"), QStringLiteral("HEAD")});
+        QVERIFY(rev.waitForFinished());
+        m_pin = QString::fromLatin1(rev.readAllStandardOutput()).trimmed();
+        writeFile(QDir(repo).filePath(QStringLiteral("Cargo.toml")), "[workspace]\n# newer\n");
+        QVERIFY(git({QStringLiteral("add"), QStringLiteral("Cargo.toml")}));
+        QVERIFY(git(id + QStringList{QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("tip")}));
+        rev.start(QStringLiteral("git"), {QStringLiteral("rev-parse"), QStringLiteral("HEAD")});
+        QVERIFY(rev.waitForFinished());
+        m_tip = QString::fromLatin1(rev.readAllStandardOutput()).trimmed();
+        // the update fetches a commit by id, not only a branch tip
+        QVERIFY(git({QStringLiteral("config"), QStringLiteral("uploadpack.allowReachableSHA1InWant"), QStringLiteral("true")}));
+        buildSteps.append(QJsonArray{QStringLiteral("git"), QStringLiteral("archive"), QStringLiteral("-o"), QStringLiteral("{targetDir}/runner.tar"), QStringLiteral("HEAD")});
+    }
+
+    // re-pin the runners these tests install before the curated list is first read
+    QJsonObject feed;
+    for (const auto& [id, tag, asset, engine] : {std::tuple{QStringLiteral("kelvaroq"), QStringLiteral("v0.2.0"), QStringLiteral("kelvaroq-engine.exe"), m_enginePin},
+                                                std::tuple{QStringLiteral("percyscarlett"), QStringLiteral("v1.0.0"), QStringLiteral("percyscarlett-engine.exe"), m_enginePin}}) {
+        feed.insert(id, QJsonObject{{QStringLiteral("tag"), tag},
+                                    {QStringLiteral("asset"), asset},
+                                    {QStringLiteral("sha256"), sha256(engine)},
+                                    {QStringLiteral("url"), QUrl::fromLocalFile(engine).toString()},
+                                    {QStringLiteral("executable"), asset}});
+    }
+    QJsonObject source{{QStringLiteral("commit"), m_pin},
+                       {QStringLiteral("repo"), QStringLiteral("Mars/VIctory")},
+                       {QStringLiteral("executable"), QStringLiteral("runner.tar")}};
+    if (m_haveGit) {
+        // the API is asked about the GitHub repository, the commit is fetched from the local copy of it
+        source.insert(QStringLiteral("remotes"), QJsonArray{QUrl::fromLocalFile(repo).toString()});
+        source.insert(QStringLiteral("buildSteps"), buildSteps);
+        source.insert(QStringLiteral("artifacts"), QJsonObject{{QStringLiteral("runner.tar"), QStringLiteral("runner.tar")}});
+    }
+    feed.insert(sourceId(), source);
+    const QString feedPath = m_dir.filePath(QStringLiteral("feed.json"));
+    writeFile(feedPath, QJsonDocument(feed).toJson());
+    qputenv("XSEMU_RUNNER_FEED", feedPath.toUtf8());
+
+    QVERIFY(Runners::find(installId()) != nullptr);
+    QCOMPARE(Runners::find(installId())->pinnedVersion(), QStringLiteral("v0.2.0"));
+    QCOMPARE(Runners::find(sourceId())->pinnedVersion(), m_pin.left(7));
+    Theme::instance().install(*qApp);
+}
+
+std::unique_ptr<RunnerManager> TestRunnerUpdate::freshManager()
+{
+    QFile::remove(QDir(Paths::launcherDataDir()).filePath(QStringLiteral("runner-updates.json")));
+    m_github.routes.clear();
+    m_github.asked.clear();
+    qputenv("XSEMU_GITHUB_API", m_github.base().toUtf8());
+    return std::make_unique<RunnerManager>();
+}
+
+QString TestRunnerUpdate::runnerJson(const QString& id) const { return QDir(Paths::runnerDir(id)).filePath(QStringLiteral("runner.json")); }
+
+void TestRunnerUpdate::clearInstalledRecords()
+{
+    for (const RunnerSpec& spec : Runners::curated()) {
+        if (!spec.isBuiltIn())
+            QFile::remove(runnerJson(spec.id));
+    }
+}
+
+void TestRunnerUpdate::installedRecord(const RunnerSpec& spec, const QString& version)
+{
+    const QString exe = QDir(spec.installDir()).filePath(spec.executable);
+    writeFile(exe, "installed build\n");
+    writeFile(runnerJson(spec.id), QJsonDocument(QJsonObject{{QStringLiteral("id"), spec.id},
+                                                              {QStringLiteral("version"), version},
+                                                              {QStringLiteral("executable"), spec.executable},
+                                                              {QStringLiteral("installedAt"), QStringLiteral("2026-11-01T10:00:00Z")}})
+                                           .toJson());
+}
+
+void TestRunnerUpdate::newerReleaseWithADigestIsAVerifiedUpdate()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.0"));
+    m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest"),
+                           {200, releaseBody(QStringLiteral("v0.2.1"),
+                                             {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('c')))})});
+
+    QSignalSpy done(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(done.wait(15000));
+    QVERIFY2(done.first().at(0).toBool(), qPrintable(done.first().at(1).toString()));
+
+    const RunnerManager::Status st = manager->status(installId());
+    QCOMPARE(st.state, RunnerManager::State::UpdateAvailable);
+    QCOMPARE(st.installedVersion, QStringLiteral("v0.2.0"));
+    QCOMPARE(st.updateVersion, QStringLiteral("v0.2.1"));
+    QVERIFY(st.updateFromUpstream);
+    QVERIFY(st.updateVerified);
+    QVERIFY(st.updateCheckedAt.isValid());
+    QVERIFY(!st.updateCheckFailed);
+
+    // the answer is cached with its time
+    const QByteArray cache = readAll(manager->updates().cachePath());
+    QVERIFY2(cache.contains("\"checkedAt\""), cache.constData());
+    QVERIFY(cache.contains("\"tag\": \"v0.2.1\""));
+
+    // the compiled pin is untouched: someone who never installed this runner still gets v0.2.0
+    QCOMPARE(spec->pinnedVersion(), QStringLiteral("v0.2.0"));
+}
+
+void TestRunnerUpdate::aReleaseWithoutADigestIsUnverified()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(QStringLiteral("percyscarlett"));
+    QVERIFY(spec);
+    installedRecord(*spec, QStringLiteral("v1.0.0"));
+    m_github.routes.insert(QStringLiteral("/repos/rpatty-dev/PercyScarlett/releases/latest"),
+                           {200, releaseBody(QStringLiteral("v1.1.0"),
+                                             {releaseAsset(QStringLiteral("percyscarlett-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString())})});
+
+    QSignalSpy done(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(done.wait(15000));
+    QVERIFY(done.first().at(0).toBool());
+
+    const RunnerManager::Status st = manager->status(QStringLiteral("percyscarlett"));
+    QCOMPARE(st.state, RunnerManager::State::UpdateAvailable);
+    QCOMPARE(st.updateVersion, QStringLiteral("v1.1.0"));
+    QVERIFY(st.updateFromUpstream);
+    QVERIFY(!st.updateVerified);
+    QVERIFY(manager->updates().entry(QStringLiteral("percyscarlett")).sha256.isEmpty());
+}
+
+void TestRunnerUpdate::theSameTagIsNotAnUpdate()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.0"));
+    m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest"),
+                           {200, releaseBody(QStringLiteral("v0.2.0"),
+                                             {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_enginePin).toString(), sha256(m_enginePin))})});
+    QSignalSpy done(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(done.wait(15000));
+    QVERIFY(done.first().at(0).toBool());
+
+    const RunnerManager::Status st = manager->status(installId());
+    QCOMPARE(st.state, RunnerManager::State::Installed);
+    QVERIFY(st.updateVersion.isEmpty());
+    QVERIFY(!st.updateFromUpstream);
+}
+
+void TestRunnerUpdate::aRateLimitKeepsThePreviousResultQuietly()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.0"));
+    const QString route = QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest");
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.1"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('d')))})});
+    QSignalSpy first(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(first.wait(15000));
+    QVERIFY(first.first().at(0).toBool());
+    const qint64 checked = manager->updates().checkedAt().toSecsSinceEpoch();
+    QCOMPARE(manager->updates().entry(installId()).tag, QStringLiteral("v0.2.1"));
+
+    // GitHub's unauthenticated rate limit for this pass
+    m_github.routes.insert(route, {403, "{\"message\":\"API rate limit exceeded for 203.0.113.7\"}"});
+    QSignalSpy second(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(second.wait(15000));
+    QCOMPARE(second.first().at(0).toBool(), false);
+    QVERIFY(manager->updates().failed());
+    QVERIFY2(manager->updates().quietError().contains(QStringLiteral("rate limit"), Qt::CaseInsensitive),
+             qPrintable(manager->updates().quietError()));
+    // the previous answer and its time are kept, and nothing is installed or uninstalled
+    QCOMPARE(manager->updates().entry(installId()).tag, QStringLiteral("v0.2.1"));
+    QCOMPARE(manager->updates().checkedAt().toSecsSinceEpoch(), checked);
+    const RunnerManager::Status after = manager->status(installId());
+    QCOMPARE(after.state, RunnerManager::State::UpdateAvailable);
+    QCOMPARE(after.updateVersion, QStringLiteral("v0.2.1"));
+    QVERIFY(after.updateCheckFailed);
+
+    // a network that is simply not there is just as quiet
+    qputenv("XSEMU_GITHUB_API", "http://127.0.0.1:9");
+    QSignalSpy third(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(third.wait(20000));
+    QCOMPARE(third.first().at(0).toBool(), false);
+    QVERIFY(manager->updates().failed());
+    QCOMPARE(manager->updates().entry(installId()).tag, QStringLiteral("v0.2.1"));
+    QCOMPARE(manager->updates().checkedAt().toSecsSinceEpoch(), checked);
+    QCOMPARE(manager->status(installId()).updateVersion, QStringLiteral("v0.2.1"));
+}
+
+void TestRunnerUpdate::aNewerCommitOffersACommitUpdate()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(sourceId());
+    QVERIFY(spec);
+    installedRecord(*spec, m_pin.left(7));
+    const QString route = QStringLiteral("/repos/Mars/VIctory/commits?per_page=1");
+    m_github.routes.insert(route, {200, commitsBody(m_tip)});
+    QSignalSpy done(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(done.wait(15000));
+    QVERIFY(done.first().at(0).toBool());
+
+    RunnerManager::Status st = manager->status(sourceId());
+    QCOMPARE(st.state, RunnerManager::State::UpdateAvailable);
+    QCOMPARE(st.updateVersion, QStringLiteral("commit ") + m_tip.left(7));
+    QVERIFY(st.updateFromUpstream);
+    QVERIFY(st.updateVerified); // an exact commit id is its own check
+
+    // the installed commit being the newest one means there is nothing to do, pin or no pin
+    m_github.routes.insert(route, {200, commitsBody(m_pin)});
+    QSignalSpy again(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(again.wait(15000));
+    QVERIFY(again.first().at(0).toBool());
+    st = manager->status(sourceId());
+    QCOMPARE(st.state, RunnerManager::State::Installed);
+    QVERIFY(st.updateVersion.isEmpty());
+}
+
+void TestRunnerUpdate::theCacheIsReusedAndAManualCheckRefreshesIt()
+{
+    qint64 checked = 0;
+    {
+        auto manager = freshManager();
+        installedRecord(*Runners::find(installId()), QStringLiteral("v0.2.0"));
+        m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest"),
+                               {200, releaseBody(QStringLiteral("v0.2.1"),
+                                                 {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('e')))})});
+        QSignalSpy done(&manager->updates(), &RunnerUpdate::finished);
+        QVERIFY(manager->checkForUpdates());
+        QVERIFY(done.wait(15000));
+        QVERIFY(done.first().at(0).toBool());
+        checked = manager->updates().checkedAt().toSecsSinceEpoch();
+        QVERIFY(checked > 0);
+    }
+
+    // a new launcher instance reads the cache: the answer and its time, without a single request
+    m_github.asked.clear();
+    auto manager = std::make_unique<RunnerManager>();
+    QCOMPARE(manager->updates().entry(installId()).tag, QStringLiteral("v0.2.1"));
+    QCOMPARE(manager->updates().checkedAt().toSecsSinceEpoch(), checked);
+    QCOMPARE(m_github.asked.size(), 0);
+    QCOMPARE(manager->status(installId()).updateVersion, QStringLiteral("v0.2.1"));
+
+    // the manual check asks again and replaces both the answer and its time
+    m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest"),
+                           {200, releaseBody(QStringLiteral("v0.2.2"),
+                                             {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('f')))})});
+    QSignalSpy done(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(done.wait(15000));
+    QVERIFY(done.first().at(0).toBool());
+    QCOMPARE(manager->updates().entry(installId()).tag, QStringLiteral("v0.2.2"));
+    QVERIFY(manager->updates().checkedAt().toSecsSinceEpoch() >= checked);
+    QCOMPARE(manager->status(installId()).updateVersion, QStringLiteral("v0.2.2"));
+    QVERIFY(readAll(manager->updates().cachePath()).contains("\"tag\": \"v0.2.2\""));
+}
+
+void TestRunnerUpdate::anInstalledPinIsNeverDowngraded()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.0"));
+    QCOMPARE(spec->pinnedVersion(), QStringLiteral("v0.2.0"));
+    // upstream's newest release is older than what is installed and than the pin
+    m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest"),
+                           {200, releaseBody(QStringLiteral("v0.1.0"),
+                                             {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_enginePin).toString(), sha256(m_enginePin))})});
+    QSignalSpy done(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(done.wait(15000));
+    QVERIFY(done.first().at(0).toBool());
+
+    const RunnerManager::Status st = manager->status(installId());
+    QCOMPARE(st.state, RunnerManager::State::Installed);
+    QVERIFY(st.updateVersion.isEmpty());
+    QCOMPARE(st.pinnedVersion, QStringLiteral("v0.2.0"));
+    // the cache still has the answer, and it is not offered
+    QCOMPARE(manager->updates().entry(installId()).tag, QStringLiteral("v0.1.0"));
+    QVERIFY(!manager->updates().entry(installId()).isNewerThan(st.installedVersion));
+}
+
+void TestRunnerUpdate::aFreshInstallStillTakesTheCompiledPin()
+{
+    auto manager = freshManager();
+    QSignalSpy installed(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(installId()));
+    QVERIFY(installed.wait(30000));
+    QVERIFY(installed.first().at(1).toBool());
+    m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest"),
+                           {200, releaseBody(QStringLiteral("v0.2.1"),
+                                             {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('2')))})});
+    QSignalSpy checked(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(checked.wait(15000));
+    QCOMPARE(manager->status(installId()).updateVersion, QStringLiteral("v0.2.1"));
+
+    // the runner is removed; the cached answer for it stays, and a fresh install still takes the pin
+    QSignalSpy gone(&*manager, &RunnerManager::uninstalled);
+    QString error;
+    QVERIFY2(manager->uninstall(installId(), &error), qPrintable(error));
+    QVERIFY(gone.wait(15000));
+    QCOMPARE(manager->status(installId()).state, RunnerManager::State::NotInstalled);
+    QSignalSpy again(&*manager, &RunnerManager::installFinished);
+    QVERIFY2(manager->install(installId(), &error), qPrintable(error));
+    QVERIFY(again.wait(30000));
+    QVERIFY2(again.first().at(1).toBool(), qPrintable(again.first().at(2).toString()));
+    QCOMPARE(manager->status(installId()).installedVersion, QStringLiteral("v0.2.0"));
+    QCOMPARE(manager->status(installId()).state, RunnerManager::State::UpdateAvailable); // the newer release is still offered
+    QCOMPARE(manager->status(installId()).updateVersion, QStringLiteral("v0.2.1"));
+}
+
+void TestRunnerUpdate::aFailedUpdateKeepsTheWorkingInstall()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    const QString executable = QDir(spec->installDir()).filePath(spec->executable);
+    QSignalSpy installed(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(installId()));
+    QVERIFY(installed.wait(30000));
+    QVERIFY2(installed.first().at(1).toBool(), qPrintable(installed.first().at(2).toString()));
+    QCOMPARE(manager->status(installId()).state, RunnerManager::State::Installed);
+    QCOMPARE(manager->status(installId()).installedVersion, QStringLiteral("v0.2.0"));
+    QCOMPARE(readAll(executable), QByteArray("pin build\n"));
+
+    // the release's digest is for other bytes than the asset it names
+    const QString route = QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest");
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.1"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), sha256(m_engineBad))})});
+    QSignalSpy checked(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(checked.wait(15000));
+    QVERIFY(checked.first().at(0).toBool());
+    QCOMPARE(manager->status(installId()).updateVersion, QStringLiteral("v0.2.1"));
+
+    QSignalSpy failed(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(installId()));
+    QVERIFY(failed.wait(30000));
+    QCOMPARE(failed.first().at(1).toBool(), false);
+    const RunnerManager::Status after = manager->status(installId());
+    QVERIFY2(after.error.contains(QStringLiteral("SHA-256")), qPrintable(after.error));
+    QCOMPARE(after.installedVersion, QStringLiteral("v0.2.0"));
+    QVERIFY(manager->isRunnable(installId()));
+    QCOMPARE(readAll(executable), QByteArray("pin build\n")); // the working copy was never replaced
+    QCOMPARE(after.state, RunnerManager::State::UpdateAvailable); // and the update is still offered
+
+    // the same release with the right digest replaces it, and the older pin is not offered afterwards
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.1"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), sha256(m_engineNew))})});
+    QSignalSpy rechecked(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(rechecked.wait(15000));
+    QVERIFY(rechecked.first().at(0).toBool());
+    QSignalSpy updated(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(installId()));
+    QVERIFY(updated.wait(30000));
+    QVERIFY2(updated.first().at(1).toBool(), qPrintable(updated.first().at(2).toString()));
+    const RunnerManager::Status done = manager->status(installId());
+    QCOMPARE(done.state, RunnerManager::State::Installed);
+    QCOMPARE(done.installedVersion, QStringLiteral("v0.2.1"));
+    QVERIFY(done.updateVersion.isEmpty());
+    QCOMPARE(readAll(executable), QByteArray("new build\n"));
+}
+
+void TestRunnerUpdate::aSourceUpdateBuildsTheNewCommit()
+{
+    if (!m_haveGit)
+        QSKIP("git is not installed");
+    auto manager = freshManager();
+    QSignalSpy installed(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(sourceId()));
+    QVERIFY(installed.wait(60000));
+    QVERIFY2(installed.first().at(1).toBool(), qPrintable(installed.first().at(2).toString()));
+    QCOMPARE(manager->status(sourceId()).installedVersion, m_pin.left(7));
+
+    m_github.routes.insert(QStringLiteral("/repos/Mars/VIctory/commits?per_page=1"), {200, commitsBody(m_tip)});
+    QSignalSpy checked(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(checked.wait(15000));
+    QVERIFY(checked.first().at(0).toBool());
+    QCOMPARE(manager->status(sourceId()).updateVersion, QStringLiteral("commit ") + m_tip.left(7));
+
+    QSignalSpy updated(&*manager, &RunnerManager::installFinished);
+    QVERIFY(manager->install(sourceId()));
+    QVERIFY(updated.wait(120000));
+    QVERIFY2(updated.first().at(1).toBool(), qPrintable(updated.first().at(2).toString()));
+    const RunnerManager::Status done = manager->status(sourceId());
+    QCOMPARE(done.installedVersion, m_tip.left(7));
+    QCOMPARE(done.state, RunnerManager::State::Installed); // the older pin is not an update
+    QVERIFY(done.updateVersion.isEmpty());
+    QVERIFY(QFileInfo::exists(done.executable));
+}
+
+void TestRunnerUpdate::theRunnersPageOffersUpdatesAndChecksOnAClick()
+{
+    QFile::remove(QDir(Paths::launcherDataDir()).filePath(QStringLiteral("runner-updates.json")));
+    m_github.routes.clear();
+    m_github.asked.clear();
+    qputenv("XSEMU_GITHUB_API", m_github.base().toUtf8());
+    installedRecord(*Runners::find(installId()), QStringLiteral("v0.2.0"));
+    installedRecord(*Runners::find(QStringLiteral("percyscarlett")), QStringLiteral("v1.0.0"));
+    const QString kelvaroqRoute = QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest");
+    const QString percyRoute = QStringLiteral("/repos/rpatty-dev/PercyScarlett/releases/latest");
+
+    Services s;
+    s.settings.setFirstLaunchDone(true);
+    MainWindow w(s);
+    w.resize(1280, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.showPage(Page::Runners);
+    QApplication::processEvents();
+
+    auto* check = w.findChild<QAbstractButton*>(QStringLiteral("checkRunnerUpdates"));
+    auto* checked = w.findChild<QLabel*>(QStringLiteral("runnerUpdateChecked"));
+    QVERIFY(check && checked);
+    QVERIFY(check->isEnabled());
+    QVERIFY2(checked->text().contains(QStringLiteral("Not checked"), Qt::CaseInsensitive), qPrintable(checked->text()));
+
+    m_github.routes.insert(kelvaroqRoute, {200, releaseBody(QStringLiteral("v0.2.1"),
+                                                            {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('1')))})});
+    m_github.routes.insert(percyRoute, {200, releaseBody(QStringLiteral("v1.1.0"),
+                                                         {releaseAsset(QStringLiteral("percyscarlett-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString())})});
+    QSignalSpy done(&s.runners.updates(), &RunnerUpdate::finished);
+    QTest::mouseClick(check, Qt::LeftButton);
+    // the page shows the pass from its first moment, not only once an answer arrives
+    QVERIFY(s.runners.updates().checking());
+    QCOMPARE(check->text(), QStringLiteral("Checking..."));
+    QVERIFY(!check->isEnabled());
+    QVERIFY(done.wait(15000));
+    QApplication::processEvents();
+
+    QWidget* kelvaroq = w.findChild<QWidget*>(QStringLiteral("runner-") + installId());
+    QVERIFY(kelvaroq);
+    const QStringList kelvaroqTexts = shown(kelvaroq);
+    QVERIFY2(anyContains(kelvaroqTexts, QStringLiteral("Update available: v0.2.1")), qPrintable(kelvaroqTexts.join(QLatin1Char('|'))));
+    QVERIFY2(anyContains(kelvaroqTexts, QStringLiteral("Verified")), qPrintable(kelvaroqTexts.join(QLatin1Char('|'))));
+    QVERIFY2(!anyContains(kelvaroqTexts, QStringLiteral("Unverified")), qPrintable(kelvaroqTexts.join(QLatin1Char('|'))));
+    auto* update = kelvaroq->findChild<QAbstractButton*>(QStringLiteral("install-") + installId());
+    QVERIFY(update && update->isVisibleTo(kelvaroq));
+    QCOMPARE(update->text(), QStringLiteral("Update"));
+
+    QWidget* percy = w.findChild<QWidget*>(QStringLiteral("runner-percyscarlett"));
+    QVERIFY(percy);
+    const QStringList percyTexts = shown(percy);
+    QVERIFY2(anyContains(percyTexts, QStringLiteral("Update available: v1.1.0")), qPrintable(percyTexts.join(QLatin1Char('|'))));
+    QVERIFY2(anyContains(percyTexts, QStringLiteral("Unverified")), qPrintable(percyTexts.join(QLatin1Char('|'))));
+    QVERIFY(checked->text().contains(QStringLiteral("Checked"), Qt::CaseInsensitive));
+
+    // a rate limit now: the cards keep their answer, the line says so quietly, and no error dialog opens
+    m_github.routes.insert(kelvaroqRoute, {403, "{\"message\":\"API rate limit exceeded\"}"});
+    m_github.routes.insert(percyRoute, {403, "{\"message\":\"API rate limit exceeded\"}"});
+    QSignalSpy limited(&s.runners.updates(), &RunnerUpdate::finished);
+    QTest::mouseClick(check, Qt::LeftButton);
+    QVERIFY(limited.wait(15000));
+    QApplication::processEvents();
+    QVERIFY(limited.first().at(0).toBool() == false);
+    QVERIFY(anyContains(shown(w.findChild<QWidget*>(QStringLiteral("runner-") + installId())), QStringLiteral("Update available: v0.2.1")));
+    QVERIFY2(checked->text().contains(QStringLiteral("Couldn't check"), Qt::CaseInsensitive), qPrintable(checked->text()));
+    int dialogs = 0;
+    for (const Dialog* dialog : w.findChildren<Dialog*>())
+        dialogs += dialog->isVisible() ? 1 : 0;
+    QCOMPARE(dialogs, 0);
+
+    // Update is a click that asks first; the unverified release says so before anything is downloaded
+    auto* percyUpdate = percy->findChild<QAbstractButton*>(QStringLiteral("install-percyscarlett"));
+    QVERIFY(percyUpdate && percyUpdate->isVisibleTo(percy));
+    QCOMPARE(percyUpdate->text(), QStringLiteral("Update"));
+    QTest::mouseClick(percyUpdate, Qt::LeftButton);
+    QApplication::processEvents();
+    Dialog* dialog = w.findChild<Dialog*>();
+    QVERIFY(dialog && dialog->isVisible());
+    const QStringList dialogTexts = shown(dialog);
+    QVERIFY2(anyContains(dialogTexts, QStringLiteral("Unverified")), qPrintable(dialogTexts.join(QLatin1Char('|'))));
+    QVERIFY2(anyContains(dialogTexts, QStringLiteral("v1.1.0")), qPrintable(dialogTexts.join(QLatin1Char('|'))));
+    QVERIFY(s.runners.busyId().isEmpty()); // nothing has started: the click only asked
+    QMetaObject::invokeMethod(dialog, "dismiss");
+}
+
+void TestRunnerUpdate::aRebuildInAnotherFolderKeepsTheInstalledVersion()
+{
+    Services s;
+    s.settings.setGameFolders({});
+    clearInstalledRecords();
+    QCOMPARE(s.runners.status(installId()).state, RunnerManager::State::NotInstalled);
+    QSignalSpy installed(&s.runners, &RunnerManager::installFinished);
+    QVERIFY(s.runners.install(installId()));
+    QVERIFY(installed.wait(30000));
+    QVERIFY(installed.first().at(1).toBool());
+    m_github.routes.insert(QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest"),
+                           {200, releaseBody(QStringLiteral("v0.2.1"),
+                                             {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), sha256(m_engineNew))})});
+    QSignalSpy checked(&s.runners.updates(), &RunnerUpdate::finished);
+    QVERIFY(s.runners.checkForUpdates());
+    QVERIFY(checked.wait(15000));
+    QSignalSpy updated(&s.runners, &RunnerManager::installFinished);
+    QVERIFY(s.runners.install(installId()));
+    QVERIFY(updated.wait(30000));
+    QVERIFY2(updated.first().at(1).toBool(), qPrintable(updated.first().at(2).toString()));
+    QCOMPARE(s.runners.status(installId()).installedVersion, QStringLiteral("v0.2.1"));
+
+    // Rebuild there must make the installed version again, not fall back to the older pin
+    const QString elsewhere = m_dir.filePath(QStringLiteral("Rebuilt/runners"));
+    QSignalSpy moved(&s.runners, &RunnerManager::relocated);
+    QString error;
+    QVERIFY2(s.runners.relocate(installId(), elsewhere, RunnerManager::Relocation::Rebuild, &error), qPrintable(error));
+    QVERIFY(moved.wait(60000));
+    QVERIFY2(moved.first().at(1).toBool(), qPrintable(moved.first().at(2).toString()));
+    const RunnerManager::Status st = s.runners.status(installId());
+    QCOMPARE(st.installedVersion, QStringLiteral("v0.2.1"));
+    QCOMPARE(st.state, RunnerManager::State::Installed);
+    QVERIFY(st.updateVersion.isEmpty());
+    QCOMPARE(QDir::cleanPath(st.executable), QDir::cleanPath(QDir(elsewhere).filePath(installId() + QStringLiteral("/app/kelvaroq-engine.exe"))));
+    QVERIFY(QFileInfo::exists(st.executable));
+}
+
+void TestRunnerUpdate::theCheckButtonFollowsTheFirstInstall()
+{
+    clearInstalledRecords();
+    QFile::remove(QDir(Paths::launcherDataDir()).filePath(QStringLiteral("runner-updates.json")));
+    Services s;
+    s.settings.setFirstLaunchDone(true);
+    MainWindow w(s);
+    w.resize(1280, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.showPage(Page::Runners);
+    QApplication::processEvents();
+    auto* check = w.findChild<QAbstractButton*>(QStringLiteral("checkRunnerUpdates"));
+    auto* checked = w.findChild<QLabel*>(QStringLiteral("runnerUpdateChecked"));
+    QVERIFY(check && checked);
+    QVERIFY(!check->isEnabled());
+    QVERIFY2(checked->text().contains(QStringLiteral("No runners installed"), Qt::CaseInsensitive), qPrintable(checked->text()));
+
+    QSignalSpy installed(&s.runners, &RunnerManager::installFinished);
+    QVERIFY(s.runners.install(installId()));
+    QVERIFY(installed.wait(30000));
+    QVERIFY(installed.first().at(1).toBool());
+    QApplication::processEvents();
+    QVERIFY(check->isEnabled());
+    QVERIFY2(!checked->text().contains(QStringLiteral("No runners installed"), Qt::CaseInsensitive), qPrintable(checked->text()));
+}
+
+void TestRunnerUpdate::theConfirmationInstallsOnlyTheVersionItShowed()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.0"));
+    const QString route = QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest");
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.1"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('3')))})});
+    QSignalSpy checked(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(checked.wait(15000));
+    QCOMPARE(manager->status(installId()).updateVersion, QStringLiteral("v0.2.1"));
+
+    Services s;
+    s.settings.setFirstLaunchDone(true);
+    MainWindow w(s);
+    w.resize(1280, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.showPage(Page::Runners);
+    QApplication::processEvents();
+    QWidget* card = w.findChild<QWidget*>(QStringLiteral("runner-") + installId());
+    QVERIFY(card);
+    QTest::mouseClick(card->findChild<QAbstractButton*>(QStringLiteral("install-") + installId()), Qt::LeftButton);
+    QApplication::processEvents();
+    Dialog* dialog = w.findChild<Dialog*>();
+    QVERIFY(dialog && dialog->isVisible());
+    QVERIFY(anyContains(shown(dialog), QStringLiteral("v0.2.1")));
+
+    // a check finds a newer release while the dialog is still open
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.2"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('4')))})});
+    QSignalSpy rechecked(&s.runners.updates(), &RunnerUpdate::finished);
+    QVERIFY(s.runners.checkForUpdates());
+    QVERIFY(rechecked.wait(15000));
+    QCOMPARE(s.runners.status(installId()).updateVersion, QStringLiteral("v0.2.2"));
+
+    auto* go = dialog->findChild<QAbstractButton*>(QStringLiteral("confirmInstall"));
+    QVERIFY(go);
+    QTest::mouseClick(go, Qt::LeftButton);
+    QApplication::processEvents();
+    // it refuses rather than installing a release the dialog never showed
+    QVERIFY(dialog->isVisible());
+    QVERIFY2(anyContains(shown(dialog), QStringLiteral("changed")), qPrintable(shown(dialog).join(QLatin1Char('|'))));
+    QVERIFY(s.runners.busyId().isEmpty());
+    QCOMPARE(s.runners.status(installId()).installedVersion, QStringLiteral("v0.2.0"));
+    QMetaObject::invokeMethod(dialog, "dismiss");
+}
+
+void TestRunnerUpdate::aReinstallShowsTheTargetItWillInstall()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.1"));
+    QVERIFY(QFile::remove(QDir(spec->installDir()).filePath(spec->executable))); // a left-over copy: record, no program
+    const QString route = QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest");
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.2"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), sha256(m_engineNew))})});
+    QSignalSpy checked(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(checked.wait(15000));
+    const RunnerManager::Status broken = manager->status(installId());
+    QCOMPARE(broken.state, RunnerManager::State::Failed);
+    QCOMPARE(broken.updateVersion, QStringLiteral("v0.2.2")); // what the repair dialog says install() will take
+
+    Services s;
+    s.settings.setFirstLaunchDone(true);
+    MainWindow w(s);
+    w.resize(1280, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.showPage(Page::Runners);
+    QApplication::processEvents();
+    QWidget* card = w.findChild<QWidget*>(QStringLiteral("runner-") + installId());
+    QVERIFY(card);
+    auto* reinstall = card->findChild<QAbstractButton*>(QStringLiteral("install-") + installId());
+    QVERIFY(reinstall && reinstall->isVisibleTo(card));
+    QCOMPARE(reinstall->text(), QStringLiteral("Reinstall"));
+    QTest::mouseClick(reinstall, Qt::LeftButton);
+    QApplication::processEvents();
+    Dialog* dialog = w.findChild<Dialog*>();
+    QVERIFY(dialog && dialog->isVisible());
+    const QStringList texts = shown(dialog);
+    QVERIFY2(anyContains(texts, QStringLiteral("v0.2.2")), qPrintable(texts.join(QLatin1Char('|'))));
+    QVERIFY2(anyContains(texts, QStringLiteral("New release")), qPrintable(texts.join(QLatin1Char('|'))));
+
+    // a check that finds a newer release before the click refuses rather than installing what was not shown
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.3"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), QString(64, QLatin1Char('5')))})});
+    QSignalSpy rechecked(&s.runners.updates(), &RunnerUpdate::finished);
+    QVERIFY(s.runners.checkForUpdates());
+    QVERIFY(rechecked.wait(15000));
+    QCOMPARE(s.runners.status(installId()).updateVersion, QStringLiteral("v0.2.3"));
+    QTest::mouseClick(dialog->findChild<QAbstractButton*>(QStringLiteral("confirmInstall")), Qt::LeftButton);
+    QApplication::processEvents();
+    QVERIFY(dialog->isVisible());
+    QVERIFY2(anyContains(shown(dialog), QStringLiteral("changed")), qPrintable(shown(dialog).join(QLatin1Char('|'))));
+    QVERIFY(s.runners.busyId().isEmpty());
+    QMetaObject::invokeMethod(dialog, "dismiss");
+}
+
+void TestRunnerUpdate::aCustomRunnerIsNeverOfferedAnUpstreamCommit()
+{
+    clearInstalledRecords();
+    auto manager = freshManager();
+    AppSettings settings(m_dir.filePath(QStringLiteral("custom-runner-settings.ini")));
+    const QString repo = QStringLiteral("fixture/victorycustom");
+    const QJsonObject source{{QStringLiteral("commit"), m_pin},
+                             {QStringLiteral("tree"), QString(40, QLatin1Char('b'))},
+                             {QStringLiteral("needsTables"), false}};
+    settings.setCustomRunner(repo, source.toVariantMap());
+    manager->setSettings(&settings);
+    const auto custom = CustomRunner::victory(repo, source);
+    QVERIFY(custom);
+    QCOMPARE(manager->spec(custom->id)->installDir(), custom->installDir());
+    QVERIFY(custom->custom);
+    installedRecord(*custom, custom->pinnedVersion()); // a custom runner's record names its full commit
+    QCOMPARE(manager->status(custom->id).state, RunnerManager::State::Installed);
+
+    // a custom runner is the commit the user imported: the check never asks its repository
+    m_github.routes.insert(QStringLiteral("/repos/fixture/victorycustom/commits?per_page=1"), {200, commitsBody(m_tip)});
+    QVERIFY(!manager->checkForUpdates());
+    QVERIFY2(m_github.asked.isEmpty(), qPrintable(m_github.asked.join(QLatin1Char('|'))));
+
+    // and an answer cached for it (by a launcher that did ask) offers the imported commit, never that answer
+    RunnerUpdate::Entry newer;
+    newer.kind = RunnerUpdate::Kind::Commit;
+    newer.commit = m_tip;
+    manager->updates().simulateForScreenshot({{custom->id, newer}}, QDateTime::currentDateTime());
+    const RunnerManager::Status st = manager->status(custom->id);
+    QVERIFY(st.updateVersion.isEmpty()); // it has the imported commit already
+    QVERIFY(!st.updateFromUpstream);
+    QCOMPARE(st.state, RunnerManager::State::Installed);
+
+    // the copy a pre-fix launcher updated sits at a cached commit X: it is offered the imported commit,
+    // a repair rebuilds it from there, and a rebuild refuses with advice that does not point at an
+    // update check that skips custom runners
+    installedRecord(*custom, m_tip); // what a pre-fix launcher recorded: the upstream commit
+    QVERIFY(QDir(custom->installDir()).removeRecursively()); // the program is gone: the card offers a repair
+    RunnerManager second;
+    second.setSettings(&settings);
+    second.updates().simulateForScreenshot({{custom->id, newer}}, QDateTime::currentDateTime());
+    const RunnerManager::Status left = second.status(custom->id);
+    QCOMPARE(left.state, RunnerManager::State::Failed);
+    QVERIFY2(left.repairVersion.isEmpty(), qPrintable(left.repairVersion));
+#ifdef Q_OS_WIN
+    QCOMPARE(left.updateVersion, custom->pinnedVersion()); // the imported commit, not the cached one
+#else
+    // a custom runner is Windows-only, so it is not pinned on this PC and has nothing to install
+    QVERIFY(left.updateVersion.isEmpty());
+#endif
+    QVERIFY(!left.updateFromUpstream);
+    QString error;
+    QVERIFY(!second.relocate(custom->id, m_dir.filePath(QStringLiteral("moved-custom")), RunnerManager::Relocation::Rebuild, &error));
+    QVERIFY2(error.contains(QStringLiteral("Move it instead of rebuilding")), qPrintable(error));
+    QVERIFY2(!error.contains(QStringLiteral("Check for updates")), qPrintable(error));
+    QVERIFY(second.busyId().isEmpty());
+}
+
+void TestRunnerUpdate::aRepairKeepsTheInstalledRelease()
+{
+    auto manager = freshManager();
+    const RunnerSpec* spec = Runners::find(installId());
+    installedRecord(*spec, QStringLiteral("v0.2.2"));
+    const QString route = QStringLiteral("/repos/stellarr-studio/kelvaroq/releases/latest");
+    m_github.routes.insert(route, {200, releaseBody(QStringLiteral("v0.2.2"),
+                                                    {releaseAsset(QStringLiteral("kelvaroq-engine.exe"), QUrl::fromLocalFile(m_engineNew).toString(), sha256(m_engineNew))})});
+    QSignalSpy checked(&manager->updates(), &RunnerUpdate::finished);
+    QVERIFY(manager->checkForUpdates());
+    QVERIFY(checked.wait(15000));
+    QCOMPARE(manager->updates().entry(installId()).tag, QStringLiteral("v0.2.2"));
+
+    // its program is gone: a left-over copy at an upstream release, newer than the pin
+    QVERIFY(QFile::remove(QDir(spec->installDir()).filePath(spec->executable)));
+    const RunnerManager::Status broken = manager->status(installId());
+    QCOMPARE(broken.state, RunnerManager::State::Failed);
+    QVERIFY(broken.updateVersion.isEmpty());
+    QCOMPARE(broken.repairVersion, QStringLiteral("v0.2.2"));
+
+    Services s;
+    s.settings.setFirstLaunchDone(true);
+    MainWindow w(s);
+    w.resize(1280, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.showPage(Page::Runners);
+    QApplication::processEvents();
+    QWidget* card = w.findChild<QWidget*>(QStringLiteral("runner-") + installId());
+    QVERIFY(card);
+    auto* reinstall = card->findChild<QAbstractButton*>(QStringLiteral("install-") + installId());
+    QVERIFY(reinstall && reinstall->isVisibleTo(card));
+    QTest::mouseClick(reinstall, Qt::LeftButton);
+    QApplication::processEvents();
+    Dialog* dialog = w.findChild<Dialog*>();
+    QVERIFY(dialog && dialog->isVisible());
+    const QStringList texts = shown(dialog);
+    QVERIFY2(anyContains(texts, QStringLiteral("Installed release")), qPrintable(texts.join(QLatin1Char('|'))));
+    QVERIFY2(anyContains(texts, QStringLiteral("v0.2.2")), qPrintable(texts.join(QLatin1Char('|'))));
+    QSignalSpy repaired(&s.runners, &RunnerManager::installFinished);
+    QTest::mouseClick(dialog->findChild<QAbstractButton*>(QStringLiteral("confirmInstall")), Qt::LeftButton);
+    QVERIFY(repaired.wait(30000));
+    QVERIFY2(repaired.first().at(1).toBool(), qPrintable(repaired.first().at(2).toString()));
+    const RunnerManager::Status st = s.runners.status(installId());
+    QCOMPARE(st.installedVersion, QStringLiteral("v0.2.2")); // the release it had, not the older pin
+    QCOMPARE(st.state, RunnerManager::State::Installed);
+    QVERIFY(QFileInfo::exists(st.executable));
+}
+
+QTEST_MAIN(TestRunnerUpdate)
+#include "tst_runnerupdate.moc"

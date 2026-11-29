@@ -163,6 +163,13 @@ public:
     QHash<QString, QString> runnerLocations() const;
     QVariantMap customRunners() const;
     void setCustomRunner(const QString& repo, const QVariantMap& source);
+    // It has been installed at least once: from now on a folder that is gone makes it "Not found"
+    // rather than never installed, so the card offers Locate/Remove instead of Install.
+    void markCustomRunnerInstalled(const QString& repo);
+    // Forget a user-added runner (the entry whose repo matches, in any letter case): its entry, its
+    // location, its switches, a default that named it (which becomes fallbackRunner) and every game's
+    // "runner" override naming it. Files on disk are left alone.
+    void removeCustomRunner(const QString& repo, const QString& runnerId, const QString& fallbackRunner);
     void setRunnerLocation(const QString& id, const QString& folder);
     // A runner's switches (RunnerSpec::options) the user turned on or off; one not set keeps its default.
     QHash<QString, bool> runnerOptions(const QString& id) const;

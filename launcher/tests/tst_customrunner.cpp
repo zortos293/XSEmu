@@ -1,13 +1,17 @@
 #include "app/Services.h"
+#include "core/AppSettings.h"
 #include "core/CustomRunner.h"
 #include "core/DevFixtures.h"
+#include "core/Paths.h"
 #include "core/RunnerInstall.h"
 #include "pages/FirstLaunchPage.h"
 #include "pages/GameDetailsPage.h"
+#include "pages/RunnerUi.h"
 #include "pages/RunnersPage.h"
 #include "pages/RunsWithPicker.h"
 #include "pages/WarmupPage.h"
 #include "theme/Theme.h"
+#include "widgets/Badge.h"
 #include "widgets/Button.h"
 #include "widgets/Dialog.h"
 #include "widgets/Text.h"
@@ -16,6 +20,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QRadioButton>
 #include <QScopeGuard>
@@ -23,15 +30,105 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 
 #include <utility>
+#include <vector>
 
 namespace {
 
 QJsonObject source()
 {
     return {{QStringLiteral("commit"), QString(40, QLatin1Char('a'))},
-            {QStringLiteral("tree"), QString(40, QLatin1Char('b'))}, {QStringLiteral("needsTables"), true}};
+            {QStringLiteral("tree"), QString(40, QLatin1Char('b'))}, {QStringLiteral("needsTables"), true},
+            {QStringLiteral("precache"), QStringLiteral("warm")}};
+}
+
+// A source as AppSettings keeps it, with the "installed once" mark a finished build records.
+QJsonObject customSource(bool installed)
+{
+    QJsonObject data{{QStringLiteral("commit"), QString(40, QLatin1Char('a'))},
+                     {QStringLiteral("tree"), QString(40, QLatin1Char('b'))}, {QStringLiteral("needsTables"), false}};
+    if (installed)
+        data.insert(QStringLiteral("installed"), true);
+    return data;
+}
+
+// The launcher's folders for one test, under its temporary directory; the environment is put back
+// when the test ends (Services must be destroyed before this, so declare it first).
+class TempLauncherEnv {
+public:
+    explicit TempLauncherEnv(const QTemporaryDir& dir)
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        set("XSEMU_LAUNCHER_DATA", dir.filePath(QStringLiteral("launcher")));
+        set("XSEMU_RUNNERS_DIR", dir.filePath(QStringLiteral("runners")));
+        set("XCL_DATA_ROOT", dir.filePath(QStringLiteral("xcl")));
+        set("XCL_DXIL_CACHE", dir.filePath(QStringLiteral("dxil")));
+    }
+    ~TempLauncherEnv()
+    {
+        for (const auto& saved : m_saved) {
+            if (saved.second.isNull())
+                qunsetenv(saved.first.constData());
+            else
+                qputenv(saved.first.constData(), saved.second);
+        }
+    }
+    TempLauncherEnv(const TempLauncherEnv&) = delete;
+    TempLauncherEnv& operator=(const TempLauncherEnv&) = delete;
+
+private:
+    void set(const char* name, const QString& value)
+    {
+        m_saved.push_back({QByteArray(name), qgetenv(name)});
+        qputenv(name, value.toUtf8());
+    }
+    std::vector<std::pair<QByteArray, QByteArray>> m_saved;
+};
+
+// The install record, the program and one file of the user's that a finished build leaves behind.
+bool writeCustomInstall(const RunnerSpec& spec, const QString& version)
+{
+    const QString exe = QDir(spec.installDir()).filePath(spec.executable);
+    if (!QDir().mkpath(QFileInfo(exe).absolutePath()))
+        return false;
+    QFile program(exe);
+    if (!program.open(QIODevice::WriteOnly | QIODevice::Truncate) || program.write("MZ") != 2)
+        return false;
+    QFile mine(QDir(spec.dataDir()).filePath(QStringLiteral("user-file.bin")));
+    if (!mine.open(QIODevice::WriteOnly | QIODevice::Truncate) || mine.write("do not delete") != 13)
+        return false;
+    QFile record(QDir(spec.dataDir()).filePath(QStringLiteral("runner.json")));
+    if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), spec.id},
+                                           {QStringLiteral("version"), version.isEmpty() ? spec.commit : version},
+                                           {QStringLiteral("executable"), spec.executable},
+                                           {QStringLiteral("installedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}})
+                     .toJson());
+    return true;
+}
+
+void seedCustomSettings(const QString& repo, const QJsonObject& data)
+{
+    AppSettings settings(Paths::settingsFile());
+    settings.setCustomRunner(repo, data.toVariantMap());
+}
+
+// Every label and badge text a person can see under root.
+QStringList visibleTexts(const QWidget* root)
+{
+    QStringList out;
+    for (const QLabel* l : root->findChildren<QLabel*>()) {
+        if (l->isVisibleTo(root) && !l->text().isEmpty())
+            out << l->text();
+    }
+    for (const Badge* b : root->findChildren<Badge*>()) {
+        if (b->isVisibleTo(root) && !b->text().isEmpty())
+            out << b->text();
+    }
+    return out;
 }
 
 QJsonObject entry(const QString& path, const QString& mode = QStringLiteral("100644"))
@@ -47,12 +144,19 @@ class TestCustomRunner : public QObject {
 private slots:
     void onlyAcceptsGitHubRepositoryUrls();
     void detectsCompatibleLayoutAndOptionalTables();
+    void readsTheForksPrecacheCommand();
     void pinSurvivesRestartWithoutChangingRecommendations();
     void launchCommandUsesSelectedConsole();
     void rejectsNonWindowsBuildOutput();
     void buildsPinnedSourceAndPublishesTheExe();
     void opensImportAndChecksInputWithoutStartingBuild();
     void addingRunnerUpdatesAllSurfacesAndSurvivesRestart();
+    void removingAnInstalledCustomRunnerKeepsItsFiles();
+    void notFoundCustomRunnerOffersLocate();
+    void locateRefusesAnIncompleteCopy();
+    void removeAsksOnlyForAnInstalledRunner();
+    void removingRepairsTheDefaultAndGameChoices();
+    void customRunnerCardOffersRemoveInEveryState();
 };
 
 void TestCustomRunner::onlyAcceptsGitHubRepositoryUrls()
@@ -85,6 +189,40 @@ void TestCustomRunner::detectsCompatibleLayoutAndOptionalTables()
     QVERIFY(!CustomRunner::matchesVictory({{QStringLiteral("tree"), files}}, &needsTables));
 }
 
+// The fork's CLI is read from its own source at the pinned commit: the two shapes the VIctory
+// lineage uses to fill the shader cache, and a fork that has neither.
+void TestCustomRunner::readsTheForksPrecacheCommand()
+{
+    const QByteArray warm = R"(
+    /// Translate the shaders of a title's archives into the cache and make
+    /// their compute pipelines, so that a run finds them there.
+    Warm {
+        #[command(flatten)]
+        rays: RayOptions,
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        jobs: Option<usize>,
+        #[arg(long)]
+        no_pipelines: bool,
+    },
+)";
+    const QByteArray translate = R"(
+    Translate {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        validate: bool,
+        #[arg(long)]
+        pipelines: bool,
+        #[arg(long, conflicts_with_all = ["validate", "list"])]
+        cache: bool,
+    },
+)";
+    QCOMPARE(CustomRunner::precacheContract(warm), QStringLiteral("warm"));
+    QCOMPARE(CustomRunner::precacheContract(translate), QStringLiteral("translate"));
+    QCOMPARE(CustomRunner::precacheContract(QByteArray("fn main() { Run { } }")), QString());
+    QCOMPARE(CustomRunner::precacheContract({}), QString());
+}
+
 void TestCustomRunner::pinSurvivesRestartWithoutChangingRecommendations()
 {
     QTemporaryDir dir;
@@ -96,7 +234,27 @@ void TestCustomRunner::pinSurvivesRestartWithoutChangingRecommendations()
     QCOMPARE(spec->pinnedVersion(), spec->commit);
     QCOMPARE(spec->artifacts.first().second, QStringLiteral("victory.exe"));
     QCOMPARE(spec->fetches.size(), 1);
-    QVERIFY(!spec->supportsPrecache());
+    // the fork's own CLI, read at import, decides the pre-cache command: a "warm" fork gets warm
+    QVERIFY(spec->supportsPrecache());
+    QCOMPARE(spec->precache.size(), 1);
+    const QString gameDir = QDir::toNativeSeparators(QStringLiteral("C:/game"));
+    const auto tokens = spec->tokens(QStringLiteral("C:/game"), QStringLiteral("C:/game/game.exe"), QStringLiteral("title"), QStringLiteral("anaconda"), 0);
+    QCOMPARE(RunnerSpec::expand(spec->precache.first().args, tokens),
+             (QStringList{QStringLiteral("warm"), QStringLiteral("--jobs"), QString::number(qMax(1, QThread::idealThreadCount())), gameDir}));
+    QCOMPARE(spec->precache.first().label, QStringLiteral("Translating shaders"));
+    // a "translate --cache --pipelines" fork gets that command
+    QJsonObject translated = source();
+    translated.insert(QStringLiteral("precache"), QStringLiteral("translate"));
+    const auto translate = CustomRunner::victory(QStringLiteral("dexnom/victory"), translated);
+    QVERIFY(translate && translate->supportsPrecache());
+    QCOMPARE(RunnerSpec::expand(translate->precache.first().args, translate->tokens(QStringLiteral("C:/game"), QStringLiteral("C:/game/game.exe"), QStringLiteral("title"), QStringLiteral("anaconda"), 0)),
+             (QStringList{QStringLiteral("translate"), QStringLiteral("--cache"), QStringLiteral("--pipelines"), QStringLiteral("--jobs"),
+                          QString::number(qMax(1, QThread::idealThreadCount())), gameDir}));
+    // a fork whose source defines neither is offered none, instead of a command it does not have
+    QJsonObject neither = source();
+    neither.remove(QStringLiteral("precache"));
+    const auto plain = CustomRunner::victory(QStringLiteral("dexnom/victory"), neither);
+    QVERIFY(plain && !plain->supportsPrecache());
     QVERIFY(!CustomRunner::victory(QStringLiteral("../victory"), source()));
     QVERIFY(!CustomRunner::victory(QStringLiteral("dexnom/victory"), {{QStringLiteral("commit"), QStringLiteral("main")}}));
     const QString ini = dir.filePath(QStringLiteral("settings.ini"));
@@ -316,6 +474,333 @@ void TestCustomRunner::addingRunnerUpdatesAllSurfacesAndSurvivesRestart()
     RunnersPage runners(s);
     FirstLaunchPage quickStart(s);
     checkSurfaces(s, runners, quickStart);
+}
+
+void TestCustomRunner::removingAnInstalledCustomRunnerKeepsItsFiles()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TempLauncherEnv env(dir);
+    Theme::instance().install(*qApp);
+    const QString repo = QStringLiteral("fixture/victory");
+    const auto spec = CustomRunner::victory(repo, customSource(true));
+    QVERIFY(spec);
+    QVERIFY(writeCustomInstall(*spec, {}));
+    seedCustomSettings(repo, customSource(true));
+    QString error;
+    {
+        Services s;
+        QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Installed);
+        QVERIFY(s.runners.isRunnable(spec->id));
+        QVERIFY2(!s.runners.removeCustomRunner(QStringLiteral("victory-dexnom"), QStringLiteral("xsemu"), &error),
+                 "a curated runner must never be removable");
+        QVERIFY2(error.contains(QStringLiteral("comes with")), qPrintable(error));
+        s.runners.setInUseCheck([](const QString&) { return QStringLiteral("It is running a game; stop it first."); });
+        QVERIFY(!s.runners.removeCustomRunner(spec->id, QStringLiteral("xsemu"), &error));
+        QVERIFY2(error.contains(QStringLiteral("running")), qPrintable(error));
+        s.runners.setInUseCheck({});
+        QSignalSpy catalog(&s.runners, &RunnerManager::catalogChanged);
+        QSignalSpy removed(&s.runners, &RunnerManager::customRunnerRemoved);
+        QVERIFY2(s.runners.removeCustomRunner(spec->id, QStringLiteral("xsemu"), &error), qPrintable(error));
+        QCOMPARE(catalog.count(), 1);
+        QCOMPARE(removed.count(), 1);
+        QVERIFY(removed.first().at(1).toBool());
+        QVERIFY(!s.runners.spec(spec->id));
+        QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Unavailable);
+        QVERIFY(s.settings.customRunners().isEmpty());
+        // Remove changes the launcher's configuration only: the program, the install record and the
+        // user's own file in the folder are all still there
+        QVERIFY(QFileInfo::exists(QDir(spec->installDir()).filePath(spec->executable)));
+        QVERIFY(QFileInfo::exists(QDir(spec->dataDir()).filePath(QStringLiteral("runner.json"))));
+        QVERIFY(QFileInfo::exists(QDir(spec->dataDir()).filePath(QStringLiteral("user-file.bin"))));
+    }
+    Services restarted;
+    QVERIFY(!restarted.runners.spec(spec->id));
+    QVERIFY(restarted.settings.customRunners().isEmpty());
+}
+
+void TestCustomRunner::notFoundCustomRunnerOffersLocate()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TempLauncherEnv env(dir);
+    Theme::instance().install(*qApp);
+    const QString repo = QStringLiteral("fixture/victory");
+    const auto spec = CustomRunner::victory(repo, customSource(true));
+    QVERIFY(spec);
+    // it was installed here once; the folder was deleted or moved away, so only the entry is left
+    seedCustomSettings(repo, customSource(true));
+    QVERIFY(!QFileInfo::exists(spec->dataDir()));
+    QString error;
+    QString moved;
+    {
+        Services s;
+        const RunnerManager::Status st = s.runners.status(spec->id);
+        QCOMPARE(st.state, RunnerManager::State::Missing);
+        QVERIFY(st.error.isEmpty());
+        QVERIFY(!s.runners.isRunnable(spec->id));
+        QVERIFY(RunnerUi::statusDetail(s, *spec, st).contains(QStringLiteral("gone")));
+
+        RunnersPage page(s);
+        page.resize(1280, 800);
+        page.show();
+        QWidget* card = page.findChild<QWidget*>(QStringLiteral("runner-") + spec->id);
+        QVERIFY(card);
+        QVERIFY(visibleTexts(card).contains(QStringLiteral("Not found")));
+        auto* locate = card->findChild<Button*>(QStringLiteral("locate-") + spec->id);
+        auto* remove = card->findChild<Button*>(QStringLiteral("remove-") + spec->id);
+        QVERIFY(locate && locate->isVisibleTo(card) && locate->isEnabled());
+        QVERIFY(remove && remove->isVisibleTo(card) && remove->isEnabled());
+        auto* install = card->findChild<Button*>(QStringLiteral("install-") + spec->id);
+        QVERIFY(install && !install->isVisibleTo(card));
+        auto* uninstall = card->findChild<Button*>(QStringLiteral("uninstall-") + spec->id);
+        QVERIFY(uninstall && !uninstall->isVisibleTo(card));
+
+        // a folder with no install in it is refused, and the entry stays as it was
+        QVERIFY(!s.runners.locate(spec->id, dir.path(), &error));
+        QVERIFY2(error.contains(QStringLiteral("does not hold")), qPrintable(error));
+        QVERIFY(s.runners.spec(spec->id));
+        QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Missing);
+
+        // the user moved its folder: picking the folder that now holds it points the entry there
+        const QString holder = dir.filePath(QStringLiteral("moved"));
+        moved = QDir(holder).filePath(spec->id);
+        {
+            QVERIFY(QDir().mkpath(QDir(moved).filePath(QStringLiteral("bin"))));
+            QFile program(QDir(moved).filePath(QStringLiteral("bin/victory.exe")));
+            QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(program.write("MZ") == 2);
+            QFile record(QDir(moved).filePath(QStringLiteral("runner.json")));
+            QVERIFY(record.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), spec->id},
+                                                  {QStringLiteral("version"), spec->commit},
+                                                  {QStringLiteral("executable"), spec->executable}})
+                             .toJson());
+        }
+        QVERIFY2(s.runners.locate(spec->id, holder, &error), qPrintable(error));
+        QCOMPARE(QDir::cleanPath(s.runners.location(spec->id)), QDir::cleanPath(holder));
+        QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Installed);
+        QVERIFY(s.runners.spec(spec->id));
+    }
+    Services restarted;
+    QVERIFY(restarted.runners.spec(spec->id));
+    QCOMPARE(restarted.runners.status(spec->id).state, RunnerManager::State::Installed);
+    QCOMPARE(QDir::cleanPath(restarted.runners.location(spec->id)), QDir::cleanPath(QFileInfo(moved).absolutePath()));
+}
+
+void TestCustomRunner::locateRefusesAnIncompleteCopy()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TempLauncherEnv env(dir);
+    Theme::instance().install(*qApp);
+    const QString repo = QStringLiteral("fixture/victory");
+    const auto spec = CustomRunner::victory(repo, customSource(true));
+    QVERIFY(spec);
+    seedCustomSettings(repo, customSource(true));
+    Services s;
+    QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Missing);
+    QString error;
+    // a half-copied folder: the record is there, the program is not. Pointing the entry at it would
+    // show a broken install and take Locate away, so it is refused and the entry stays missing
+    const QString holder = dir.filePath(QStringLiteral("half"));
+    const QString moved = QDir(holder).filePath(spec->id);
+    QVERIFY(QDir().mkpath(QDir(moved).filePath(QStringLiteral("bin"))));
+    {
+        QFile record(QDir(moved).filePath(QStringLiteral("runner.json")));
+        QVERIFY(record.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), spec->id},
+                                              {QStringLiteral("version"), spec->commit},
+                                              {QStringLiteral("executable"), spec->executable}})
+                         .toJson());
+    }
+    QVERIFY(!s.runners.locate(spec->id, holder, &error));
+    QVERIFY2(error.contains(QStringLiteral("incomplete")), qPrintable(error));
+    QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Missing);
+    QVERIFY(s.settings.runnerLocations().value(spec->id).isEmpty());
+    // a record that does not name a program is no install either
+    {
+        QFile record(QDir(moved).filePath(QStringLiteral("runner.json")));
+        QVERIFY(record.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        record.write("{}");
+    }
+    QVERIFY(!s.runners.locate(spec->id, holder, &error));
+    QVERIFY2(error.contains(QStringLiteral("does not name its program")), qPrintable(error));
+    // the whole copy is accepted, and the runner is installed there
+    {
+        QFile program(QDir(moved).filePath(QStringLiteral("bin/victory.exe")));
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(program.write("MZ") == 2);
+        QFile record(QDir(moved).filePath(QStringLiteral("runner.json")));
+        QVERIFY(record.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), spec->id},
+                                              {QStringLiteral("version"), spec->commit},
+                                              {QStringLiteral("executable"), spec->executable}})
+                         .toJson());
+    }
+    QVERIFY2(s.runners.locate(spec->id, holder, &error), qPrintable(error));
+    QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Installed);
+    QCOMPARE(QDir::cleanPath(s.runners.location(spec->id)), QDir::cleanPath(holder));
+}
+
+void TestCustomRunner::removeAsksOnlyForAnInstalledRunner()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TempLauncherEnv env(dir);
+    Theme::instance().install(*qApp);
+    const QString repo = QStringLiteral("fixture/victory");
+    const auto spec = CustomRunner::victory(repo, customSource(true));
+    QVERIFY(spec);
+    seedCustomSettings(repo, customSource(true));
+    {
+        // already missing: nothing can be lost, so one click removes it and no question is asked
+        Services s;
+        QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Missing);
+        RunnersPage page(s);
+        page.resize(1280, 800);
+        page.show();
+        QWidget* card = page.findChild<QWidget*>(QStringLiteral("runner-") + spec->id);
+        QVERIFY(card);
+        auto* remove = card->findChild<Button*>(QStringLiteral("remove-") + spec->id);
+        QVERIFY(remove && remove->isVisibleTo(card));
+        remove->click();
+        QVERIFY(!page.findChild<Dialog*>(QStringLiteral("removeCustomRunner")));
+        QVERIFY(!s.runners.spec(spec->id));
+        QVERIFY(s.settings.customRunners().isEmpty());
+    }
+    QVERIFY(writeCustomInstall(*spec, {}));
+    seedCustomSettings(repo, customSource(true));
+    {
+        // still installed: the question comes first, and nothing changes until it is answered
+        Services s;
+        QCOMPARE(s.runners.status(spec->id).state, RunnerManager::State::Installed);
+        RunnersPage page(s);
+        page.resize(1280, 800);
+        page.show();
+        QWidget* card = page.findChild<QWidget*>(QStringLiteral("runner-") + spec->id);
+        QVERIFY(card);
+        auto* remove = card->findChild<Button*>(QStringLiteral("remove-") + spec->id);
+        QVERIFY(remove && remove->isVisibleTo(card));
+        remove->click();
+        auto* dialog = page.findChild<Dialog*>(QStringLiteral("removeCustomRunner"));
+        QVERIFY(dialog && dialog->isVisible());
+        QVERIFY(s.runners.spec(spec->id));
+        QVERIFY(!s.settings.customRunners().isEmpty());
+        auto* confirm = dialog->findChild<Button*>(QStringLiteral("confirmRemoveCustomRunner"));
+        QVERIFY(confirm);
+        confirm->click();
+        QVERIFY(!s.runners.spec(spec->id));
+        QVERIFY(s.settings.customRunners().isEmpty());
+        QVERIFY(QFileInfo::exists(QDir(spec->dataDir()).filePath(QStringLiteral("runner.json"))));
+        QVERIFY(QFileInfo::exists(QDir(spec->dataDir()).filePath(QStringLiteral("user-file.bin"))));
+    }
+}
+
+void TestCustomRunner::removingRepairsTheDefaultAndGameChoices()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TempLauncherEnv env(dir);
+    Theme::instance().install(*qApp);
+    const QByteArray oldGpu = qgetenv("XSEMU_GPU");
+    qputenv("XSEMU_GPU", "10de:NVIDIA GPU (sample)");
+    const auto restoreGpu = qScopeGuard([oldGpu] {
+        if (oldGpu.isNull())
+            qunsetenv("XSEMU_GPU");
+        else
+            qputenv("XSEMU_GPU", oldGpu);
+    });
+    const QString repo = QStringLiteral("fixture/victory");
+    const auto spec = CustomRunner::victory(repo, customSource(true));
+    QVERIFY(spec);
+    QVERIFY(writeCustomInstall(*spec, {}));
+    seedCustomSettings(repo, customSource(true));
+    QString recommended;
+    {
+        Services s;
+        QTRY_VERIFY_WITH_TIMEOUT(s.hardware.ready(), 10000);
+        recommended = RunnerUi::recommendation(s).runnerId;
+        QVERIFY(recommended != spec->id);
+#ifdef Q_OS_WIN
+        // a custom runner is Windows-only, so on this PC the recommendation is a curated one; on Linux
+        // every curated third-party runner is unpinned, and XSEmu Core is the recommendation
+        QVERIFY2(recommended != QLatin1String("xsemu"), "the fixture PC is NVIDIA, so a curated runner is recommended");
+#endif
+        s.settings.setDefaultRunner(spec->id);
+        s.settings.setGameOverride(QStringLiteral("title-a"), QStringLiteral("runner"), spec->id);
+        s.settings.setGameOverride(QStringLiteral("title-b"), QStringLiteral("runner"), QStringLiteral("xsemu"));
+        QCOMPARE(s.settings.runnerFor(QStringLiteral("title-a")), spec->id);
+        QString error;
+        QVERIFY2(RunnerUi::removeCustomRunner(s, spec->id, &error), qPrintable(error));
+        QCOMPARE(s.settings.defaultRunner(), recommended);
+        QVERIFY(!s.settings.gameOverrides(QStringLiteral("title-a")).contains(QStringLiteral("runner")));
+        QCOMPARE(s.settings.runnerFor(QStringLiteral("title-a")), recommended);
+        // a game that chose another runner keeps its choice
+        QCOMPARE(s.settings.gameOverrides(QStringLiteral("title-b")).value(QStringLiteral("runner")).toString(), QStringLiteral("xsemu"));
+    }
+    Services restarted;
+    QVERIFY(!restarted.runners.spec(spec->id));
+    QCOMPARE(restarted.settings.defaultRunner(), recommended);
+    QVERIFY(!restarted.settings.gameOverrides(QStringLiteral("title-a")).contains(QStringLiteral("runner")));
+    QCOMPARE(restarted.settings.runnerFor(QStringLiteral("title-a")), recommended);
+}
+
+void TestCustomRunner::customRunnerCardOffersRemoveInEveryState()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TempLauncherEnv env(dir);
+    Theme::instance().install(*qApp);
+    const QString repo = QStringLiteral("fixture/victory");
+    const auto spec = CustomRunner::victory(repo, customSource(true));
+    QVERIFY(spec);
+    struct StateCase {
+        RunnerManager::State state;
+        QString version; // empty: the pinned commit
+        bool program;
+        bool folder;
+        bool installedBefore;
+    };
+    const StateCase cases[] = {
+        {RunnerManager::State::Installed, {}, true, true, true},
+#ifdef Q_OS_WIN
+        // an installed version that is not the pinned commit; a custom runner is Windows-only, so a
+        // Linux build never sees this state
+        {RunnerManager::State::UpdateAvailable, QStringLiteral("0ld0c0mm"), true, true, true},
+#endif
+        {RunnerManager::State::Failed, {}, false, true, true},
+#ifdef Q_OS_WIN
+        // a custom runner is Windows-only: elsewhere it is "Not available on this PC", not "Not installed"
+        {RunnerManager::State::NotInstalled, {}, false, false, false},
+#endif
+        {RunnerManager::State::Missing, {}, false, false, true},
+    };
+    for (const StateCase& c : cases) {
+        QDir(spec->dataDir()).removeRecursively();
+        if (c.folder) {
+            QVERIFY(writeCustomInstall(*spec, c.version));
+            if (!c.program)
+                QVERIFY(QFile::remove(QDir(spec->installDir()).filePath(spec->executable)));
+        }
+        seedCustomSettings(repo, customSource(c.installedBefore));
+        Services s;
+        const RunnerManager::Status st = s.runners.status(spec->id);
+        QVERIFY2(st.state == c.state, qPrintable(QStringLiteral("state %1, wanted %2").arg(int(st.state)).arg(int(c.state))));
+        RunnersPage page(s);
+        page.resize(1280, 800);
+        page.show();
+        QWidget* card = page.findChild<QWidget*>(QStringLiteral("runner-") + spec->id);
+        QVERIFY(card);
+        auto* remove = card->findChild<Button*>(QStringLiteral("remove-") + spec->id);
+        auto* locate = card->findChild<Button*>(QStringLiteral("locate-") + spec->id);
+        auto* uninstall = card->findChild<Button*>(QStringLiteral("uninstall-") + spec->id);
+        QVERIFY(remove && locate && uninstall);
+        QVERIFY2(remove->isVisibleTo(card), qPrintable(QStringLiteral("no Remove in state %1").arg(int(c.state))));
+        QVERIFY(remove->isEnabled());
+        QCOMPARE(locate->isVisibleTo(card), c.state == RunnerManager::State::Missing);
+        QVERIFY(!uninstall->isVisibleTo(card));
+    }
 }
 
 QTEST_MAIN(TestCustomRunner)

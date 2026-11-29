@@ -1,5 +1,6 @@
 // EmulatorController and WarmupController against fake-xsemu: real processes, real pipe, real JSON.
 #include "AppSettings.h"
+#include "CustomRunner.h"
 #include "DevFixtures.h"
 #include "EmulatorBuild.h"
 #include "EmulatorController.h"
@@ -47,10 +48,13 @@ private slots:
     void runnerPrecacheRunsEachStep();
     void runnerPrecacheCancelClosesStdin();
     void victoryConfigWrittenForPrecacheAndLaunch();
+    void customRunnerPrecaches();
+    void dexnomRunsAsSeriesXOnly();
     void xtxWarmWaitsForThePipelineBook();
     void kelvaroqNothingToBuildYet();
     void silentPrecacheIsNotFinished();
     void coolfoxRunsWithItsOwnEnvironment();
+    void eachRunnerTakesItsOwnGameSettings();
     void gameRunPauseResumeStop();
     void playAndWarmupShareTheRunEnvironment();
     void gameCrash();
@@ -370,6 +374,95 @@ static QJsonObject lastRecord(const QString& path)
     return lines.isEmpty() ? QJsonObject() : QJsonDocument::fromJson(lines.last().toUtf8()).object();
 }
 
+// VIctory (DexNom) has no Series S mode: even a saved Series S starts it as Series X, and the
+// override is written to the title's launcher log rather than passing silently.
+void TestControllers::dexnomRunsAsSeriesXOnly()
+{
+    const QString id = QStringLiteral("victory-dexnom");
+    installFakeRunner(id);
+    const QString record = m_dir->filePath(QStringLiteral("record.jsonl"));
+    qputenv("FAKE_XSEMU_RECORD", record.toUtf8());
+    const Game game = fixtureGame(QStringLiteral("Signal Garden"));
+    m_settings->setGameOverride(game.titleId(), QStringLiteral("runner"), id);
+    m_settings->setGameOverride(game.titleId(), QStringLiteral("device_type"), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::chosenDeviceType(*m_settings, game.titleId()), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::deviceType(*m_settings, game.titleId()), QStringLiteral("anaconda"));
+
+    RunnerManager runners;
+    EmulatorController emu(*m_settings, *m_gate);
+    emu.setRunners(&runners);
+    QSignalSpy exited(&emu, &EmulatorController::exited);
+    QSignalSpy logged(&emu, &EmulatorController::logLine);
+    QString error;
+    QVERIFY2(emu.start(game, 0, &error), qPrintable(error));
+    // the fake records once its process is up, a moment after startTree returns
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(record), 5000);
+    const QJsonArray args = lastRecord(record).value(QStringLiteral("args")).toArray();
+    int flag = -1;
+    for (int i = 0; i + 1 < args.size(); ++i) {
+        if (args.at(i).toString() == QLatin1String("--console"))
+            flag = i;
+    }
+    QVERIFY(flag >= 0);
+    QCOMPARE(args.at(flag + 1).toString(), QStringLiteral("series-x"));
+    QVERIFY(!exited.wait(1500));
+    QVERIFY(emu.isActive());
+    bool announced = false;
+    for (const QList<QVariant>& line : logged) {
+        if (line.value(0).toString().contains(QStringLiteral("Series X only")))
+            announced = true;
+    }
+    QVERIFY2(announced, "the launch says the console was overridden");
+    const QString launcherLog = QDir(Paths::logsDir(game.titleId())).filePath(QStringLiteral("launcher.log"));
+    QVERIFY2(readText(launcherLog).contains(QStringLiteral("instead of Series S")), qPrintable(readText(launcherLog)));
+    emu.stop();
+    QTRY_COMPARE_WITH_TIMEOUT(emu.state(), EmulatorController::State::Idle, 15000);
+    qunsetenv("FAKE_XSEMU_RECORD");
+}
+
+// A custom runner pre-caches with the command its own fork defines; the import reads that from the
+// fork's source at the pinned commit, and the Warm-up run must reach the runner's binary with it.
+void TestControllers::customRunnerPrecaches()
+{
+    const QJsonObject source{{QStringLiteral("commit"), QStringLiteral("64bd58f5fb794216894bc0e33e03a3a64d19c347")},
+                             {QStringLiteral("tree"), QStringLiteral("34844940e7b4325f8c7cc5a202b29460d29cfa74")},
+                             {QStringLiteral("needsTables"), false},
+                             {QStringLiteral("precache"), QStringLiteral("warm")}};
+    const auto spec = CustomRunner::victory(QStringLiteral("fixture/victory"), source);
+    QVERIFY(spec);
+    QVERIFY(spec->supportsPrecache());
+    QCOMPARE(spec->precache.size(), 1);
+    m_settings->setCustomRunner(spec->repo, source.toVariantMap());
+    const QString exe = QDir(spec->installDir()).filePath(spec->executable);
+    QDir().mkpath(QFileInfo(exe).absolutePath());
+    QVERIFY(QFile::copy(QStringLiteral(XSEMU_FAKE_EMULATOR_PATH), exe));
+    QFile record(QDir(spec->dataDir()).filePath(QStringLiteral("runner.json")));
+    QVERIFY(record.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), spec->id},
+                                           {QStringLiteral("version"), spec->pinnedVersion()},
+                                           {QStringLiteral("executable"), spec->executable}}).toJson());
+    record.close();
+    const QString recordFile = m_dir->filePath(QStringLiteral("custom-record.jsonl"));
+    qputenv("FAKE_XSEMU_RECORD", recordFile.toUtf8());
+
+    const Game game = fixtureGame(QStringLiteral("Signal Garden"));
+    m_settings->setGameOverride(game.titleId(), QStringLiteral("runner"), spec->id);
+    RunnerManager runners;
+    runners.setSettings(m_settings.get());
+    QCOMPARE(runners.status(spec->id).state, RunnerManager::State::Installed);
+    WarmupController w(*m_settings, *m_gate);
+    w.setRunners(&runners);
+    QSignalSpy finished(&w, &WarmupController::finished);
+    QVERIFY2(w.start(false, game), qPrintable(w.checkStart(game)));
+    QVERIFY(finished.wait(20000));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(recordFile), 5000);
+    const QJsonArray args = lastRecord(recordFile).value(QStringLiteral("args")).toArray();
+    QCOMPARE(args.at(0).toString(), QStringLiteral("warm"));
+    QCOMPARE(args.at(1).toString(), QStringLiteral("--jobs"));
+    QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(args.at(3).toString())), QDir::cleanPath(game.folder));
+    qunsetenv("FAKE_XSEMU_RECORD");
+}
+
 void TestControllers::coolfoxRunsWithItsOwnEnvironment()
 {
     const QString id = QStringLiteral("coolfox");
@@ -449,6 +542,130 @@ void TestControllers::coolfoxRunsWithItsOwnEnvironment()
     qunsetenv("FAKE_XSEMU_RECORD");
     qunsetenv("VICTORY_KEYS");
     qunsetenv("VICTORY_CONFIG");
+}
+
+// The switches a fork offers beyond the launcher's own, and only for the fork that reads one: its
+// declaration carries the runner's own default (an empty value) and the form it reads it in, and a
+// game's choice reaches that game's run in exactly that form. Nothing is invented for a fork whose
+// pin offers no player switch.
+void TestControllers::eachRunnerTakesItsOwnGameSettings()
+{
+    const auto setting = [](const RunnerSpec& r, const QString& key) -> const RunnerSpec::Setting* {
+        for (const RunnerSpec::Setting& s : r.settings) {
+            if (s.key == key)
+                return &s;
+        }
+        return nullptr;
+    };
+    for (const RunnerSpec& r : Runners::curated()) {
+        for (const RunnerSpec::Setting& s : r.settings) {
+            QVERIFY2(s.labels.size() == s.values.size(), qPrintable(r.id + QLatin1Char(' ') + s.key));
+            QVERIFY2(!s.values.isEmpty() && s.values.first().isEmpty(), qPrintable(s.key));
+            QCOMPARE(s.values.count(QString()), 1);
+            QVERIFY2(s.variable.isEmpty() != s.arguments.isEmpty(), qPrintable(s.key));
+            QVERIFY2(!s.label.isEmpty() && !s.description.isEmpty(), qPrintable(s.key));
+        }
+    }
+
+    // VIctory 7900 XTX at c9c932c reads VICTORY_OUTPUT (resolution.rs) and VICTORY_AMBIENT (ambient.rs)
+    const RunnerSpec& xtx = *Runners::find(QStringLiteral("victory-7900xtx"));
+    const RunnerSpec::Setting* output = setting(xtx, QStringLiteral("output"));
+    QVERIFY(output);
+    QCOMPARE(output->variable, QStringLiteral("VICTORY_OUTPUT"));
+    QVERIFY(output->arguments.isEmpty());
+    QCOMPARE(output->values, (QStringList{QString(), QStringLiteral("1280x720"), QStringLiteral("1920x1080"), QStringLiteral("2560x1440"), QStringLiteral("3840x2160")}));
+    QCOMPARE(xtx.options.size(), 1);
+    QCOMPARE(xtx.options.first().key, QStringLiteral("ambient"));
+    QVERIFY(!xtx.options.first().on); // off in the fork; only its own play script sets it
+
+    // DexNom's 64bd58f has neither: no VICTORY_OUTPUT, and its light is VICTORY_AMBIENT_FALLBACK
+    const RunnerSpec& dexnom = *Runners::find(QStringLiteral("victory-dexnom"));
+    QVERIFY(dexnom.settings.isEmpty());
+    QVERIFY(dexnom.options.isEmpty());
+    QCOMPARE(dexnom.launchArgs, xtx.launchArgs + QStringList{QStringLiteral("{rtFlag}")}); // the 7900 XTX line plus its own ray-tracing switch
+
+    // VIctory-NVIDIA's `play` clears every VICTORY_* variable but its paths and reads its own
+    // victory-settings.txt over its --fps/--dlss/--framegen flags, so only its `--set` (applied after
+    // that file, play.rs settings()) is offered: the frame cap, as the switch the layer reads
+    const RunnerSpec& nv = *Runners::find(QStringLiteral("victory-nvidia"));
+    const RunnerSpec::Setting* fps = setting(nv, QStringLiteral("fps"));
+    QVERIFY(fps);
+    QVERIFY(fps->variable.isEmpty());
+    QCOMPARE(fps->arguments, (QStringList{QStringLiteral("--set"), QStringLiteral("VICTORY_FRAME_INTERVAL_US={value}")}));
+    QCOMPARE(fps->values, (QStringList{QString(), QStringLiteral("33333"), QStringLiteral("16667"), QStringLiteral("8333")})); // 30, 60 and 120 a second
+    QCOMPARE(nv.settings.size(), 1);
+    QVERIFY(!setting(nv, QStringLiteral("output")));
+
+    // xvalkyrie's `exec` and OpenScarlett's `run` both take --backend; OpenScarlett's console comes
+    // from OPENSCARLETT_CONSOLE_TYPE (kernelx_shim.cpp), in xcl.toml's spelling
+    const RunnerSpec& xv = *Runners::find(QStringLiteral("xvalkyrie"));
+    const RunnerSpec& os = *Runners::find(QStringLiteral("openscarlett"));
+    QCOMPARE(setting(xv, QStringLiteral("backend"))->values, (QStringList{QString(), QStringLiteral("d3d11"), QStringLiteral("vulkan")}));
+    QCOMPARE(setting(os, QStringLiteral("backend"))->values, (QStringList{QString(), QStringLiteral("d3d12"), QStringLiteral("vulkan")}));
+    QCOMPARE(os.environment, (QList<QPair<QString, QString>>{{QStringLiteral("OPENSCARLETT_CONSOLE_TYPE"), QStringLiteral("{consoleType}")}}));
+    QCOMPARE(os.processEnvironment(os.tokens({}, {}, {}, QStringLiteral("anaconda"), 0), {}).value(QStringLiteral("OPENSCARLETT_CONSOLE_TYPE")),
+             QStringLiteral("anaconda"));
+    QCOMPARE(os.processEnvironment(os.tokens({}, {}, {}, QStringLiteral("lockhart"), 0), {}).value(QStringLiteral("OPENSCARLETT_CONSOLE_TYPE")),
+             QStringLiteral("lockhart"));
+
+    // a fork whose pin offers none keeps none; cool_fox keeps the one switch it had
+    for (const QString& id : {QStringLiteral("kelvaroq"), QStringLiteral("percyscarlett")}) {
+        const RunnerSpec& r = *Runners::find(id);
+        QVERIFY2(r.settings.isEmpty(), qPrintable(id));
+        QVERIFY2(r.options.isEmpty(), qPrintable(id));
+    }
+    const RunnerSpec& f = *Runners::find(QStringLiteral("coolfox"));
+    QVERIFY(f.settings.isEmpty());
+    QCOMPARE(f.options.size(), 1);
+    QCOMPARE(f.options.first().key, QStringLiteral("ambient"));
+    QVERIFY(Runners::xsemu().settings.isEmpty());
+    QVERIFY(Runners::xsemu().options.isEmpty());
+
+    const Game game = fixtureGame(QStringLiteral("Signal Garden"));
+    const QString record = m_dir->filePath(QStringLiteral("record-settings.jsonl"));
+    QFile::remove(record);
+    qputenv("FAKE_XSEMU_RECORD", record.toUtf8());
+
+    // 7900 XTX: the output size is the game's, and only when it chose one the fork declares
+    installFakeRunner(xtx.id);
+    QJsonObject got;
+    const auto launch = [&](const RunnerSpec& spec) {
+        m_settings->setGameOverride(game.titleId(), QStringLiteral("runner"), spec.id);
+        RunnerManager runners;
+        EmulatorController emu(*m_settings, *m_gate);
+        emu.setRunners(&runners);
+        QSignalSpy exited(&emu, &EmulatorController::exited);
+        QString error;
+        QVERIFY2(emu.start(game, 0, &error), qPrintable(error));
+        QVERIFY(!exited.wait(1500));
+        QVERIFY(emu.isActive());
+        emu.stop();
+        QTRY_COMPARE_WITH_TIMEOUT(emu.state(), EmulatorController::State::Idle, 15000);
+        got = lastRecord(record);
+    };
+    m_settings->setGameOverride(game.titleId(), QStringLiteral("output"), QStringLiteral("2560x1440"));
+    launch(xtx);
+    QCOMPARE(got.value(QStringLiteral("env")).toObject().value(QStringLiteral("VICTORY_OUTPUT")).toString(), QStringLiteral("2560x1440"));
+    QCOMPARE(got.value(QStringLiteral("args")).toArray().size(), 5); // the fork's own command line, unchanged
+    m_settings->setGameOverride(game.titleId(), QStringLiteral("output"), QStringLiteral("1234x567"));
+    QFile::remove(record);
+    launch(xtx);
+    QVERIFY(!got.value(QStringLiteral("env")).toObject().contains(QStringLiteral("VICTORY_OUTPUT")));
+    m_settings->clearGameOverride(game.titleId(), QStringLiteral("output"));
+
+    // VIctory-NVIDIA: the game's frame cap goes after its own `play` line, as the switch that wins
+    // over what its F1 menu saved
+    installFakeRunner(nv.id);
+    m_settings->setGameOverride(game.titleId(), QStringLiteral("fps"), QStringLiteral("16667")); // 60 a second
+    QFile::remove(record);
+    launch(nv);
+    QStringList args;
+    for (const QJsonValue& a : got.value(QStringLiteral("args")).toArray())
+        args << a.toString();
+    QCOMPARE(args, (QStringList{QStringLiteral("play"), QDir::toNativeSeparators(QDir(game.folder).filePath(game.exe)), QStringLiteral("--series-s"),
+                                QStringLiteral("--set"), QStringLiteral("VICTORY_FRAME_INTERVAL_US=16667")}));
+    QVERIFY(!got.value(QStringLiteral("env")).toObject().contains(QStringLiteral("VICTORY_OUTPUT")));
+    qunsetenv("FAKE_XSEMU_RECORD");
 }
 
 void TestControllers::warmupFinishesThroughEveryPhase()

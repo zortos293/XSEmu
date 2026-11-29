@@ -36,7 +36,7 @@ void TestSavesPage::savesPageTransfersAndRestoresASlot()
                                     {{QStringLiteral("Save Game Data"), "old VIctory"}}};
     SaveTransfer::Target core;
     SaveTransfer::Target victory;
-    for (const auto& target : SaveTransfer::targets(s.settings)) {
+    for (const auto& target : SaveTransfer::targets(s.settings, s.runners.specs())) {
         if (target.runner == QLatin1String("xsemu"))
             core = target;
         else if (target.runner == QLatin1String("victory-nvidia"))

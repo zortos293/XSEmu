@@ -85,7 +85,8 @@ private:
         m_status->setText(message);
     }
 
-    void request(const QString& suffix, std::function<void(const QJsonObject&)> done)
+    // onError, when given, replaces the failure text; it gets the HTTP status (0 for a network error)
+    void request(const QString& suffix, std::function<void(const QJsonObject&)> done, std::function<void(int)> onError = {})
     {
         QNetworkRequest request(QUrl(QStringLiteral("https://api.github.com/repos/") + m_repo + suffix));
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
@@ -101,11 +102,15 @@ private:
                 reply->abort();
         };
         connect(reply, &QNetworkReply::readyRead, this, receive);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, bytes, done = std::move(done), receive] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, bytes, done = std::move(done), receive, onError = std::move(onError)] {
             receive();
             reply->deleteLater();
             if (reply->error() != QNetworkReply::NoError || bytes->size() > kGithubResponseLimit) {
                 const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                if (onError) {
+                    onError(code);
+                    return;
+                }
                 failed(code == 404 ? QStringLiteral("GitHub couldn’t find a public repository at this URL.")
                                    : QStringLiteral("Couldn’t inspect the repository on GitHub. Check your connection or try again later."));
                 return;
@@ -144,14 +149,36 @@ private:
                     return;
                 }
                 source.insert(QStringLiteral("needsTables"), needsTables);
-                m_source = source;
-                m_url->setReadOnly(false);
-                m_action->setText(QStringLiteral("Build and install"));
-                m_action->setEnabled(pin.isPinned());
-                m_status->setText(QStringLiteral("VIctory layout found at commit %1.\n\n%2").arg(
-                    pin.commit, pin.isPinned()
-                        ? QStringLiteral("Build and install compiles victory.exe on this PC. The project and its dependencies can run code during the build. Continue only if you trust this source. The executable won’t launch automatically.")
-                        : QStringLiteral("Building this runner requires 64-bit Windows.")));
+                // what this fork's own CLI can do decides whether it can pre-cache, and with which
+                // command: read it at the pinned commit rather than guessing from the layout
+                const auto ready = [this, pin](QJsonObject pinned) {
+                    m_source = pinned;
+                    m_url->setReadOnly(false);
+                    m_action->setText(QStringLiteral("Build and install"));
+                    m_action->setEnabled(pin.isPinned());
+                    m_status->setText(QStringLiteral("VIctory layout found at commit %1.\n\n%2").arg(
+                        pin.commit, pin.isPinned()
+                            ? QStringLiteral("Build and install compiles victory.exe on this PC. The project and its dependencies can run code during the build. Continue only if you trust this source. The executable won’t launch automatically.")
+                            : QStringLiteral("Building this runner requires 64-bit Windows.")));
+                };
+                request(QStringLiteral("/contents/apps/victory/src/main.rs?ref=%1").arg(pin.commit),
+                        [ready, source](const QJsonObject& file) {
+                            QJsonObject pinned = source;
+                            const QString contract = CustomRunner::precacheContract(
+                                QByteArray::fromBase64(file.value(QStringLiteral("content")).toString().toUtf8()));
+                            if (!contract.isEmpty())
+                                pinned.insert(QStringLiteral("precache"), contract);
+                            ready(pinned);
+                        },
+                        [this, ready, source](int code) {
+                            // no such file: the fork has no CLI to read, so no pre-cache. Any other
+                            // failure is transient (offline, rate limit) and must not be frozen into
+                            // the saved runner, which would drop its pre-cache for good.
+                            if (code == 404)
+                                ready(source);
+                            else
+                                failed(QStringLiteral("Couldn’t read this fork’s command line from GitHub. Check your connection, or try again when GitHub’s rate limit resets."));
+                        });
             });
         });
     }

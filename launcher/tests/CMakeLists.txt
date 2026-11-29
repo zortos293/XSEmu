@@ -41,6 +41,11 @@ target_link_libraries(tst_savespage PRIVATE xsemu_ui)
 
 # a DexNom-shaped source build read back through every runner surface, then after a restart
 # (cargo is a small program here, so the build step starts the same way on every OS)
+# installed runners checked against their own GitHub repository (a local stand-in in the test), and
+# the deliberate update that follows
+xsemu_test(tst_runnerupdate)
+target_link_libraries(tst_runnerupdate PRIVATE xsemu_ui)
+
 add_executable(fake-cargo fake-cargo.cpp)
 xsemu_warnings(fake-cargo)
 xsemu_test(tst_runnerstate)

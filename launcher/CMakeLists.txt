@@ -79,6 +79,7 @@ add_library(xsemu_core STATIC
     src/core/Runner.cpp src/core/Runner.h
     src/core/RunnerInstall.cpp src/core/RunnerInstall.h
     src/core/RunnerManager.cpp src/core/RunnerManager.h
+    src/core/RunnerUpdate.cpp src/core/RunnerUpdate.h
     src/core/SaveArchive.cpp src/core/SaveArchive.h src/core/SaveData.h
     src/core/SaveImport.cpp src/core/SaveImport.h
     src/core/SaveNativeZip.cpp src/core/SaveNativeZip.h

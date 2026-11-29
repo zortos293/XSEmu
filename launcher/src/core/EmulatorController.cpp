@@ -11,7 +11,9 @@
 #include "RunnerManager.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -163,6 +165,19 @@ bool EmulatorController::start(const Game& game, quintptr hostWindow, QString* e
     m_gameWindow = 0;
     m_windowReady = false;
     m_recentOutput.clear();
+    // a runner that has one console preset: say so in the run log when the saved setting differs
+    const QString console = LaunchConfig::deviceType(m_settings, game.titleId());
+    const QString chosenConsole = LaunchConfig::chosenDeviceType(m_settings, game.titleId());
+    if (!spec.consoleOnly.isEmpty() && console == spec.consoleOnly && chosenConsole != console) {
+        const QString line = QStringLiteral("%1 runs as %2 only, so %3 starts as %2 instead of %4.").arg(
+            spec.name, LaunchConfig::consoleLabel(console), game.title(), LaunchConfig::consoleLabel(chosenConsole));
+        emit logLine(line);
+        m_recentOutput << line;
+        QDir().mkpath(Paths::logsDir(game.titleId()));
+        QFile log(QDir(Paths::logsDir(game.titleId())).filePath(QStringLiteral("launcher.log")));
+        if (log.open(QIODevice::WriteOnly | QIODevice::Append))
+            log.write((QDateTime::currentDateTime().toString(Qt::ISODate) + QLatin1Char(' ') + line + QLatin1Char('\n')).toUtf8());
+    }
     m_game = game;
     m_stats = {};
     m_hello.reset();
@@ -252,6 +267,7 @@ bool EmulatorController::startRunner(const RunnerSpec& spec, const Game& game, Q
     const QString program = m_runners->status(spec.id).executable;
     const QString exe = QDir(game.folder).filePath(game.exe);
     const auto tokens = spec.tokens(game.folder, exe, game.titleId(), LaunchConfig::deviceType(m_settings, game.titleId()), 0);
+    const QVariantMap overrides = m_settings.gameOverrides(game.titleId());
     if (const QString why = spec.writeConfig(tokens); !why.isEmpty()) {
         if (error)
             *error = why;
@@ -260,7 +276,7 @@ bool EmulatorController::startRunner(const RunnerSpec& spec, const Game& game, Q
     }
     auto* p = new ProcessTree(this);
     m_process = p;
-    p->setProcessEnvironment(spec.processEnvironment(tokens, m_settings.runnerOptions(spec.id)));
+    p->setProcessEnvironment(spec.processEnvironment(tokens, m_settings.runnerOptions(spec.id), true, overrides));
     p->setWorkingDirectory(QFileInfo(program).absolutePath());
     p->setProcessChannelMode(QProcess::MergedChannels);
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
@@ -275,7 +291,7 @@ bool EmulatorController::startRunner(const RunnerSpec& spec, const Game& game, Q
     m_windowReady = spec.windowReadyLine.isEmpty();
     m_killTimer.setInterval(spec.stopGraceMs);
     setState(State::Booting);
-    p->startTree(program, RunnerSpec::expand(spec.launchArgs, tokens));
+    p->startTree(program, RunnerSpec::expand(spec.launchArgs, tokens) + spec.settingArguments(overrides, tokens));
     m_windowTimer.start();
     m_memoryTimer.start();
     pollMemory();

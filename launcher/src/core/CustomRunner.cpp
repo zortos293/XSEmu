@@ -47,6 +47,20 @@ bool matchesVictory(const QJsonObject& tree, bool* needsTables)
     return required.isEmpty();
 }
 
+QString precacheContract(const QByteArray& mainRs)
+{
+    const QString source = QString::fromUtf8(mainRs);
+    // the CLI's command enum: `Warm { ... }`, or `Translate { ..., cache: bool, ... }` — the two
+    // shapes the VIctory lineage uses to fill the shader cache ahead of a run
+    static const QRegularExpression warm(QStringLiteral(R"(\bWarm\s*\{)"));
+    static const QRegularExpression translate(QStringLiteral(R"(\bTranslate\s*\{[^}]*\bcache\b)"));
+    if (warm.match(source).hasMatch())
+        return QStringLiteral("warm");
+    if (translate.match(source).hasMatch())
+        return QStringLiteral("translate");
+    return {};
+}
+
 std::optional<RunnerSpec> victory(const QString& repo, const QJsonObject& source)
 {
     const QString commit = source.value(QStringLiteral("commit")).toString();
@@ -86,6 +100,21 @@ std::optional<RunnerSpec> victory(const QString& repo, const QJsonObject& source
     spec.configPaths = {{QStringLiteral("game_dir"), QStringLiteral("{gameDir}"), false},
                         {QStringLiteral("cache_dir"), spec.cacheDir, true},
                         {QStringLiteral("data_dir"), QStringLiteral("{runnerDir}/data"), true}};
+    // forks differ: the import read the fork's own CLI at the pinned commit and recorded which
+    // pre-cache command it has, so the steps are that command and a fork with neither gets none
+    const QString contract = source.value(QStringLiteral("precache")).toString();
+    if (contract == QLatin1String("warm")) {
+        spec.precache = {{{QStringLiteral("warm"), QStringLiteral("--jobs"), QStringLiteral("{jobs}"), QStringLiteral("{gameDir}")},
+                          QStringLiteral("victory-dexnom"), false, RunnerSpec::PrecacheCancel::Kill, QStringLiteral("Translating shaders")}};
+        spec.precacheMethod = QStringLiteral("victory.exe warm");
+        spec.precacheNote = QStringLiteral("Translates the game's shaders and builds its compute pipelines.");
+    } else if (contract == QLatin1String("translate")) {
+        spec.precache = {{{QStringLiteral("translate"), QStringLiteral("--cache"), QStringLiteral("--pipelines"), QStringLiteral("--jobs"),
+                           QStringLiteral("{jobs}"), QStringLiteral("{gameDir}")},
+                          {}, false, RunnerSpec::PrecacheCancel::Kill, QStringLiteral("Translating shaders")}};
+        spec.precacheMethod = QStringLiteral("victory.exe translate --cache --pipelines");
+        spec.precacheNote = QStringLiteral("Translates the game's shaders into its cache and builds their host pipelines here.");
+    }
     spec.clearEnvironment = {QStringLiteral("VICTORY_KEYS")};
     return spec;
 }

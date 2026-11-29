@@ -15,6 +15,7 @@
 class AppSettings;
 class QJsonObject;
 class RunnerInstall;
+class RunnerUpdate;
 
 // What is installed under runners\<id>\ (Paths::runnerDir: %LOCALAPPDATA%\XSEmu\runners by default,
 // or where the user put the Runners folder or moved one runner) and the actions on it. One install,
@@ -27,7 +28,9 @@ class RunnerInstall;
 class RunnerManager : public QObject {
     Q_OBJECT
 public:
-    enum class State { BuiltIn, Unavailable, NotInstalled, Installing, Moving, Uninstalling, Installed, UpdateAvailable, Failed };
+    // Missing: a user-added runner that finished an install once and whose folder is gone now (the user
+    // deleted or moved it). Its entry and everything pointing at it are still the settings'.
+    enum class State { BuiltIn, Unavailable, NotInstalled, Installing, Moving, Uninstalling, Installed, UpdateAvailable, Failed, Missing };
 
     struct Progress {
         QString step;      // "Downloading", "Checking the download", "Unpacking", "Building", "Moving"...
@@ -48,6 +51,18 @@ public:
         QString executable;       // absolute path of the installed program; empty when not installed
         Progress progress;        // Installing, Moving
         QString error;            // why the last install stopped (Failed, or a failed update of an installed copy)
+        // What Update would install, when it is more than the installed copy has: a release tag, or
+        // "commit 1a2b3c4". Empty when nothing newer is known (the compiled pin, or an upstream result
+        // from RunnerUpdate); state is UpdateAvailable exactly when this is not empty.
+        QString updateVersion;
+        bool updateFromUpstream = false; // a newer release or commit from the runner's own repository
+        bool updateVerified = true;      // the release published a SHA-256 (a commit id is its own check)
+        // A repair installs the version a left-over copy already has, when that is newer than the pin
+        // and this launcher can make it again; empty when a repair takes the pin.
+        QString repairVersion;
+        bool repairVerified = true;
+        QDateTime updateCheckedAt;       // the last clean upstream check, for the page's small line
+        bool updateCheckFailed = false;  // that check could not ask everyone; said quietly
     };
 
     explicit RunnerManager(QObject* parent = nullptr);
@@ -65,6 +80,8 @@ public:
 
     Status status(const QString& id) const;
     bool isRunnable(const QString& id) const; // built in, or installed (an update may be pending)
+    // True when the runner's folder holds an install record: what an update check asks about.
+    bool hasInstall(const QString& id) const;
     // Installed or installable now: what the recommendation may pick.
     bool isInstallable(const QString& id) const;
     QString busyId() const; // the runner being installed, or empty
@@ -72,12 +89,37 @@ public:
     // uninstalled, running a game or a pre-cache), or empty.
     QString busyReason(const QString& id) const;
 
-    // Install, or update to the curated pin. Returns false with *error when it cannot start now.
-    bool install(const QString& id, QString* error = nullptr);
+    // What upstream has for the installed runners: the newest release, or the newest commit on the
+    // default branch. One pass, one request per installed runner, cached with its time; false when a
+    // pass is already running or nothing is installed. Never downloads or installs anything.
+    bool checkForUpdates();
+    RunnerUpdate& updates() const; // the cached results, the last check time, and the quiet failure
+
+    // Install, or update to the newest version there is: the compiled pin, or a newer release or
+    // commit the update check found. Returns false with *error when it cannot start now. `starting`
+    // runs once the install is accepted, immediately before its first step: a synchronous failure
+    // reports installFinished inside this call, so a caller that records the install for its progress
+    // UI does it here, not after the call returns.
+    bool install(const QString& id, QString* error = nullptr, std::function<void()> starting = {});
+    // Install exactly the update a confirmation showed (Status::updateVersion and its verification).
+    // Refused with *error when a check found something else meanwhile, so a dialog cannot confirm one
+    // release and install another; the caller asks again with the new state.
+    bool installConfirmed(const QString& id, const Status& confirmed, QString* error = nullptr,
+                          std::function<void()> starting = {});
     void cancel();
     // Delete the runner's folder on a worker thread (state Uninstalling meanwhile; uninstalled()
     // follows). Refused with *error while busyReason() says why, a running game or pre-cache included.
     bool uninstall(const QString& id, QString* error = nullptr);
+
+    // Forget a user-added runner: its AppSettings entry, its location and switches, a default that
+    // named it (which becomes fallbackRunner) and the games that chose it. Its files stay on disk: the
+    // user may have moved the folder somewhere. Refused for a built-in or curated runner and while
+    // busyReason() says why. customRunnerRemoved() follows.
+    bool removeCustomRunner(QString id, const QString& fallbackRunner, QString* error = nullptr);
+    // Point a user-added runner whose folder is gone at where the user moved it: folder is either its
+    // own folder (it holds runner.json) or the folder that now holds it. Returns false with *error
+    // when there is no install there; the entry then stays as it was.
+    bool locate(const QString& id, const QString& folder, QString* error = nullptr);
 
     // The folder that holds the runner's own folder (Paths::runnerLocation).
     QString location(const QString& id) const;
@@ -116,12 +158,38 @@ signals:
     // location): what pages that only show Installed or not follow, without a refresh per progress line.
     void stateChanged(const QString& id);
     void installFinished(const QString& id, bool ok, const QString& error);
-    // A relocate() ended; note or error says what to tell the user (empty when there is nothing).
+    // A runner update check started, found something, failed quietly, or ended: what the Runners page
+    // and every card showing Update follow.
+    void updatesChanged();
+    // A relocate() or locate() ended; note or error says what to tell the user (empty when there is nothing).
     void relocated(const QString& id, bool ok, const QString& message);
     // An uninstall() ended; error says what is left when files were in use.
     void uninstalled(const QString& id, bool ok, const QString& error);
+    // A removeCustomRunner() ended: the entry is gone from the launcher's settings (ok), or error says
+    // why it stayed. Nothing on disk was touched either way.
+    void customRunnerRemoved(const QString& id, bool ok, const QString& error);
 
 private:
+    // What an install would take now. The pin unless a newer release or commit is cached: upstream
+    // results only ever replace the pin when they are newer, so a check can never offer a downgrade.
+    struct Target {
+        bool upstream = false;
+        QString version;   // what the card shows; empty: the installed copy is current
+        bool verified = true;
+    };
+    Target target(const RunnerSpec& spec, const QString& installed) const;
+    // The spec with the cached upstream release or commit where the pin would be.
+    RunnerSpec updateSpec(const RunnerSpec& spec) const;
+    // True when this launcher can install this exact version again: the pin, or the release or commit
+    // the update check cached for it.
+    bool isKnownVersion(const RunnerSpec& spec, const QString& version) const;
+    // The spec that installs this exact version again (a repair and a rebuild keep what is installed,
+    // even when it is newer than the pin): false when this launcher cannot make it again.
+    bool specForVersion(const RunnerSpec& spec, const QString& version, RunnerSpec* out) const;
+    // install(), resolved against installedVersion rather than the record where it now lives.
+    bool installVersion(const QString& id, const QString& installedVersion, QString* error,
+                        std::function<void()> starting = {});
+
     void applyLocations();
     void setLocation(const QString& id, const QString& folder);
     void finishMove(bool ok, const QString& message);
@@ -130,7 +198,9 @@ private:
     // and that must not depend on `Services` destroying its settings after this manager.
     QPointer<AppSettings> m_settings;
     std::map<QString, RunnerSpec> m_custom;
+    QSet<QString> m_installedCustom; // user-added runners that have finished an install once
     std::function<QString(const QString&)> m_inUse;
+    RunnerUpdate* m_updates = nullptr;
     QPointer<RunnerInstall> m_task;
     QString m_taskId;
     QHash<QString, QString> m_errors;
@@ -147,8 +217,9 @@ private:
     std::optional<Move> m_move;
     struct Rebuild {
         QString id;
-        QString previous; // the location setting before (empty: the Runners folder)
-        QString oldDir;   // the runner's folder before
+        QString previous;         // the location setting before (empty: the Runners folder)
+        QString oldDir;           // the runner's folder before
+        QString installedVersion; // what the copy being rebuilt is, so the rebuild does not fall back to the pin
     };
     std::optional<Rebuild> m_rebuild;
     QSet<QString> m_removing; // being uninstalled

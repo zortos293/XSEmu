@@ -6,6 +6,8 @@
 #include "app/Services.h"
 #include "core/Format.h"
 #include "core/HardwareInfo.h"
+#include "core/LaunchConfig.h"
+#include "core/RunnerUpdate.h"
 #include "widgets/Badge.h"
 #include "widgets/FlowLayout.h"
 #include "widgets/Button.h"
@@ -71,7 +73,7 @@ public:
     RunnerCard(Services& s, const RunnerSpec& spec)
         : Shell(spec.name)
         , m_s(s)
-        , m_spec(spec)
+        , m_spec(spec) // a copy: the manager can erase the catalogue entry while this card is still alive
     {
         setObjectName(QStringLiteral("runner-") + spec.id);
         // the strip: the runner, who makes it and its state
@@ -82,8 +84,11 @@ public:
         m_status = new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip);
         m_default = new Badge(QStringLiteral("Default"), Theme::Tone::Neutral, Badge::Kind::Chip);
         m_default->setDotVisible(false);
+        m_verify = new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip);
+        m_verify->setObjectName(QStringLiteral("runnerUpdateVerify"));
         addHeaderWidget(m_recommended);
         addHeaderWidget(m_default);
+        addHeaderWidget(m_verify);
         addHeaderWidget(m_status);
 
         // what it is and what it can do, with its actions on the right
@@ -99,6 +104,12 @@ public:
         auto* capabilities = new FlowLayout(8, 6);
         if (Badge* b = RunnerUi::vendorBadge(spec))
             capabilities->addWidget(b);
+        if (spec.pinsConsole()) {
+            auto* console = new Badge(QStringLiteral("%1 only").arg(LaunchConfig::consoleLabel(spec.consoleOnly)),
+                                      Theme::Tone::Neutral, Badge::Kind::Outline);
+            console->setObjectName(QStringLiteral("runnerConsole"));
+            capabilities->addWidget(console);
+        }
         m_precache = new Badge;
         m_precache->setObjectName(QStringLiteral("runnerPrecache"));
         capabilities->addWidget(m_precache);
@@ -114,10 +125,14 @@ public:
         m_makeDefault->setToolTip(QStringLiteral("Games without their own choice run with the default runner"));
         m_uninstall = new Button(QStringLiteral("Uninstall"), Button::Variant::Ghost, Button::Size::Small);
         m_uninstall->setObjectName(QStringLiteral("uninstall-") + spec.id);
+        m_locate = new Button(QStringLiteral("Locate\u2026"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("folder"));
+        m_locate->setObjectName(QStringLiteral("locate-") + spec.id);
+        m_remove = new Button(QStringLiteral("Remove"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("trash"));
+        m_remove->setObjectName(QStringLiteral("remove-") + spec.id);
         m_cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
         m_install = new Button(QStringLiteral("Install"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("download"));
         m_install->setObjectName(QStringLiteral("install-") + spec.id);
-        for (Button* b : {m_makeDefault, m_uninstall, m_cancel, m_install})
+        for (Button* b : {m_makeDefault, m_uninstall, m_locate, m_remove, m_cancel, m_install})
             actions->addWidget(b);
         right->addLayout(actions);
         m_detail = new Label({}, Label::Style::Caption, Theme::Role::Text3);
@@ -256,6 +271,8 @@ public:
         connect(m_install, &Button::clicked, this, [this] { RunnerUi::confirmInstall(window(), m_s, m_spec.id); });
         connect(m_cancel, &Button::clicked, this, [this] { m_s.runners.cancel(); });
         connect(m_location, &Button::clicked, this, [this] { RunnerUi::changeLocation(window(), m_s, m_spec.id); });
+        connect(m_locate, &Button::clicked, this, [this] { RunnerUi::locateCustomRunner(window(), m_s, m_spec.id); });
+        connect(m_remove, &Button::clicked, this, [this] { RunnerUi::confirmRemoveCustomRunner(window(), m_s, m_spec.id); });
         connect(m_executable, &Button::clicked, this, [this] {
             const auto state = m_s.runners.status(m_spec.id);
             if (m_s.runners.isRunnable(m_spec.id))
@@ -266,6 +283,10 @@ public:
                 showNote(ok, message);
         });
         connect(&m_s.runners, &RunnerManager::uninstalled, this, [this](const QString& id, bool ok, const QString& error) {
+            if (id == m_spec.id)
+                showNote(ok, error);
+        });
+        connect(&m_s.runners, &RunnerManager::customRunnerRemoved, this, [this](const QString& id, bool ok, const QString& error) {
             if (id == m_spec.id)
                 showNote(ok, error);
         });
@@ -283,6 +304,16 @@ public:
         using S = RunnerManager::State;
         const RunnerManager::Status st = m_s.runners.status(m_spec.id);
         RunnerUi::updateStatusBadge(m_status, st);
+        const bool update = st.state == S::UpdateAvailable;
+        m_verify->setVisible(update);
+        if (update) {
+            m_verify->setText(st.updateVerified ? QStringLiteral("Verified") : QStringLiteral("Unverified"));
+            m_verify->setTone(st.updateVerified ? Theme::Tone::Success : Theme::Tone::Warning);
+            m_verify->setToolTip(st.updateVerified
+                                     ? (st.updateFromUpstream ? QStringLiteral("The release publishes its SHA-256, and the download must match it before it is installed.")
+                                                              : QStringLiteral("The pinned release's SHA-256 is compiled into the launcher."))
+                                     : QStringLiteral("This release publishes no SHA-256, so the download cannot be checked against the publisher's hash."));
+        }
         RunnerUi::updatePrecacheBadge(m_precache, m_spec, m_s.settings.xsemuWarmup());
         m_default->setVisible(m_s.settings.defaultRunner() == m_spec.id);
         m_recommended->setVisible(!m_spec.isBuiltIn() && RunnerUi::recommendation(m_s).runnerId == m_spec.id);
@@ -290,17 +321,27 @@ public:
         m_detail->setMinimumWidth(qMin(260, QFontMetrics(m_detail->font()).horizontalAdvance(m_detail->text()) + 2));
         m_detail->setVisible(st.state != S::Failed);
         const bool leftOver = st.state == S::Failed && !st.installedVersion.isEmpty();
-        m_uninstall->setVisible(st.state == S::Installed || st.state == S::UpdateAvailable || leftOver);
+        const bool missing = st.state == S::Missing;
+        // a curated runner is uninstalled (its files deleted); one the user added is removed (forget the
+        // entry only), so no button on a custom card ever deletes the user's files
+        m_uninstall->setVisible(!m_spec.custom && (st.state == S::Installed || st.state == S::UpdateAvailable || leftOver));
         const QString busy = m_s.runners.busyReason(m_spec.id);
         m_uninstall->setEnabled(busy.isEmpty());
         m_uninstall->setToolTip(busy);
         m_makeDefault->setVisible(m_s.runners.isRunnable(m_spec.id) && m_s.settings.defaultRunner() != m_spec.id);
         m_cancel->setVisible(st.state == S::Installing);
-        m_location->setVisible(!m_spec.isBuiltIn()
+        m_location->setVisible(!m_spec.isBuiltIn() && !missing
                                && (st.state == S::NotInstalled || st.state == S::Failed || st.state == S::Installed || st.state == S::UpdateAvailable));
         if (m_path)
             m_path->setFullText(QDir::toNativeSeparators(m_spec.dataDir()));
         m_location->setToolTip(QStringLiteral("In %1. Keep its source, build, program and cache in another folder or drive.").arg(QDir::toNativeSeparators(m_spec.dataDir())));
+        m_locate->setVisible(m_spec.custom && missing);
+        m_locate->setEnabled(busy.isEmpty());
+        m_locate->setToolTip(busy.isEmpty() ? QStringLiteral("Pick the folder you moved it to. Its files are not copied or changed.")
+                                            : busy);
+        m_remove->setVisible(m_spec.custom);
+        m_remove->setEnabled(busy.isEmpty());
+        m_remove->setToolTip(busy.isEmpty() ? QStringLiteral("Removes it from XSEmu Launcher only; its files stay on disk.") : busy);
         m_executable->setVisible(m_spec.custom && (st.state == S::Installed || st.state == S::UpdateAvailable));
         m_install->setVisible(st.state == S::NotInstalled || st.state == S::UpdateAvailable || st.state == S::Failed);
         m_install->setEnabled(m_s.runners.busyId().isEmpty());
@@ -362,14 +403,17 @@ private:
     }
 
     Services& m_s;
-    const RunnerSpec& m_spec;
+    RunnerSpec m_spec;
     Badge* m_recommended;
     Badge* m_precache;
+    Badge* m_verify;
     Badge* m_status;
     Badge* m_default;
     Label* m_detail;
     Button* m_makeDefault;
     Button* m_uninstall;
+    Button* m_locate;
+    Button* m_remove;
     Button* m_cancel;
     Button* m_install;
     Button* m_location;
@@ -396,6 +440,12 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     add->setObjectName(QStringLiteral("addCustomRunner"));
     connect(add, &Button::clicked, this, [this] { openCustomRunnerDialog(window(), m_s); });
     page.header->addAction(add);
+    // The installed runners' own repositories, asked on a click (and once at start): the results are
+    // cached, and each card offers what is newer than the copy it has.
+    auto* check = new Button(QStringLiteral("Check for updates"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh"));
+    check->setObjectName(QStringLiteral("checkRunnerUpdates"));
+    check->setToolTip(QStringLiteral("Asks each installed runner's GitHub repository for its newest release or commit. Nothing is installed without a click."));
+    page.header->addAction(check);
     auto* gpu = new Card(Card::Kind::Surface, Metrics::RadiusLg);
     gpu->setObjectName(QStringLiteral("detectedGpu"));
     auto* gl = new QHBoxLayout(gpu);
@@ -407,6 +457,10 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     gl->addWidget(gpuName);
     page.header->addAction(gpu);
 
+    // how old the cached update answers are, on the right of the first heading
+    auto* checked = new Label({}, Label::Style::Caption, Theme::Role::Text3);
+    checked->setObjectName(QStringLiteral("runnerUpdateChecked"));
+    checked->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     const auto head = [](const QString& title, Label** count) {
         auto* w = new QWidget;
         auto* h = new QHBoxLayout(w);
@@ -419,6 +473,7 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
         return w;
     };
     m_installedHead = head(QStringLiteral("On this PC"), &m_installedCount);
+    m_installedHead->layout()->addWidget(checked);
     m_availableHead = head(QStringLiteral("Available to install"), &m_availableCount);
     m_list = new QVBoxLayout;
     m_list->setSpacing(16);
@@ -433,7 +488,8 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     why->setWordWrap(true);
     page.content->addSpacing(12);
     page.content->addWidget(why);
-    auto* foot = new Label(QStringLiteral("Pick a runner per game in its details. Community runners are projects by their authors, run as separate programs; XSEmu Launcher installs the pinned version and never updates past it."),
+    auto* foot = new Label(QStringLiteral("Pick a runner per game in its details. Community runners are projects by their authors, run as separate programs. "
+                                          "XSEmu Launcher installs the pinned version; when the runner's own repository has a newer release or commit, its card offers that update as a click."),
                            Label::Style::Caption, Theme::Role::Text3);
     foot->setWordWrap(true);
     page.content->addSpacing(4);
@@ -441,9 +497,50 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     page.content->addStretch(1);
     reorder();
 
+    const auto refreshChecked = [this, check, checked] {
+        RunnerUpdate& updates = m_s.runners.updates();
+        bool installed = false;
+        for (const RunnerSpec* runner : m_s.runners.specs())
+            installed = installed || (!runner->isBuiltIn() && m_s.runners.hasInstall(runner->id));
+        const bool checking = updates.checking();
+        check->setEnabled(!checking && installed);
+        check->setText(checking ? QStringLiteral("Checking...") : QStringLiteral("Check for updates"));
+        const QDateTime at = updates.checkedAt().toLocalTime();
+        if (updates.failed()) {
+            const QString ago = at.isValid() ? Format::ago(at) : QString();
+            checked->setText(ago.isEmpty() ? QStringLiteral("Couldn't check runner updates")
+                                           : QStringLiteral("Couldn't check runner updates \u00B7 last check %1").arg(ago));
+        } else if (checking) {
+            checked->setText(QStringLiteral("Asking GitHub for the newest runner releases and commits..."));
+        } else if (at.isValid()) {
+            const QString ago = Format::ago(at);
+            checked->setText(ago == QLatin1String("Just now") ? QStringLiteral("Runner updates checked just now")
+                                                              : QStringLiteral("Runner updates checked %1").arg(ago));
+        } else {
+            checked->setText(installed ? QStringLiteral("Runner updates not checked yet") : QStringLiteral("No runners installed yet"));
+        }
+        checked->setRole(updates.failed() ? Theme::Role::Text2 : Theme::Role::Text3);
+        checked->setToolTip(updates.failed() ? updates.quietError() : QString());
+    };
+    refreshChecked();
+    connect(check, &Button::clicked, this, [this] { m_s.runners.checkForUpdates(); });
+    connect(&m_s.runners, &RunnerManager::updatesChanged, this, [this, refreshChecked] {
+        refreshChecked();
+        for (RunnerCard* c : std::as_const(m_cards))
+            c->refresh();
+    });
+    // the first install makes the button usable, and an uninstall can take the last one away
+    connect(&m_s.runners, &RunnerManager::stateChanged, this, [refreshChecked](const QString&) { refreshChecked(); });
+    connect(&m_s.runners, &RunnerManager::catalogChanged, this, [refreshChecked](const QString&) { refreshChecked(); });
+
     connect(&m_s.runners, &RunnerManager::catalogChanged, this, [this](const QString& id) {
-        delete m_cards.take(id);
-        m_cards.insert(id, new RunnerCard(m_s, *m_s.runners.spec(id)));
+        // removed from the catalogue, or changed enough to need a new card: reorder() builds the one
+        // the current spec calls for. deleteLater, because a card's own button may be what removed it.
+        if (RunnerCard* card = m_cards.take(id)) {
+            m_list->removeWidget(card);
+            card->hide();
+            card->deleteLater();
+        }
         reorder();
     });
     connect(&m_s.runners, &RunnerManager::changed, this, [this](const QString& id) {
@@ -504,7 +601,10 @@ void RunnersPage::reorder()
     QList<RunnerCard*> here;
     QList<RunnerCard*> available;
     for (const RunnerSpec* r : RunnerUi::displayOrder(m_s, m_busy)) {
-        (m_onPc.contains(r->id) ? here : available) << m_cards.value(r->id);
+        auto card = m_cards.constFind(r->id);
+        if (card == m_cards.cend())
+            card = m_cards.insert(r->id, new RunnerCard(m_s, *r));
+        (m_onPc.contains(r->id) ? here : available) << *card;
     }
     m_installedCount->setText(QString::number(here.size()));
     m_availableCount->setText(QString::number(available.size()));

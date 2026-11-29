@@ -1,4 +1,7 @@
 #include "AppSettings.h"
+#include "CustomRunner.h"
+#include "Runner.h"
+#include "RunnerManager.h"
 #include "Paths.h"
 #include "SaveArchive.h"
 #include "SaveTransfer.h"
@@ -29,7 +32,10 @@ private slots:
         qputenv("XSEMU_RUNNERS_DIR", temp.filePath(QStringLiteral("runners")).toUtf8());
         qputenv("XCL_DATA_ROOT", temp.filePath(QStringLiteral("core")).toUtf8());
         AppSettings settings;
-        const auto targets = SaveTransfer::targets(settings);
+        QList<const RunnerSpec*> curated;
+        for (const RunnerSpec& spec : Runners::curated())
+            curated << &spec;
+        const auto targets = SaveTransfer::targets(settings, curated);
         qsizetype usable = 0;
         for (const auto& target : targets) {
             if (target.runner == QLatin1String("xsemu")) {
@@ -47,6 +53,72 @@ private slots:
         QCOMPARE(usable, 7);
         QCOMPARE(targets.size(), 9);
         QVERIFY(!QDir(temp.filePath(QStringLiteral("runners"))).exists());
+    }
+
+    // A custom runner is a VIctory-lineage fork, so its profile is a save location like the curated
+    // ones: it must appear as a transfer source and destination, not be missing from the list.
+    void customRunnerIsATransferTarget()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        qputenv("XSEMU_LAUNCHER_DATA", temp.filePath(QStringLiteral("launcher")).toUtf8());
+        qputenv("XSEMU_RUNNERS_DIR", temp.filePath(QStringLiteral("runners")).toUtf8());
+        qputenv("XCL_DATA_ROOT", temp.filePath(QStringLiteral("core")).toUtf8());
+        AppSettings settings(temp.filePath(QStringLiteral("settings.ini")));
+        const QJsonObject source{{QStringLiteral("commit"), QString(40, QLatin1Char('a'))},
+                                 {QStringLiteral("tree"), QString(40, QLatin1Char('b'))},
+                                 {QStringLiteral("needsTables"), false},
+                                 {QStringLiteral("precache"), QStringLiteral("warm")}};
+        const auto custom = CustomRunner::victory(QStringLiteral("fixture/victory"), source);
+        QVERIFY(custom);
+        settings.setCustomRunner(custom->repo, source.toVariantMap());
+        RunnerManager runners;
+        runners.setSettings(&settings);
+        const auto targets = SaveTransfer::targets(settings, runners.specs());
+        const SaveTransfer::Target* target = nullptr;
+        for (const auto& candidate : targets) {
+            if (candidate.runner == custom->id)
+                target = &candidate;
+        }
+        QVERIFY2(target, "the custom runner is in the transfer list");
+        QCOMPARE(target->format, SaveStore::Format::Victory);
+        QCOMPARE(QDir::cleanPath(target->root),
+                 QDir::cleanPath(QDir(Paths::runnerDir(custom->id)).filePath(QStringLiteral("data/7952987A/saves/0009000000000001/00000000-0000-0000-0000-00007952987a"))));
+
+        // and a slot transfers into it with the same backup rule as a built-in runner
+        const auto incoming = slot("custom runner data");
+        const QString data = temp.filePath(QStringLiteral("app"));
+        QString error;
+        QVERIFY2(SaveStore::write(target->root, *target->format, slot("old custom data"), &error), qPrintable(error));
+        QVERIFY2(SaveTransfer::install(*target, incoming, data, {}, &error), qPrintable(error));
+        const auto written = SaveStore::read(target->root, *target->format, incoming.name, &error);
+        QVERIFY2(written, qPrintable(error));
+        QCOMPARE(written->blobs, incoming.blobs);
+        QCOMPARE(SaveTransfer::backups(*target, data).size(), 1);
+    }
+
+    // Only a runner's own declared profile counts: a VICTORY_DATA_DIR in the launcher's environment
+    // (a standalone VIctory install on the same PC) must not turn a runner into a save destination.
+    void inheritedEnvironmentIsNotASaveLayout()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        qputenv("XSEMU_LAUNCHER_DATA", temp.filePath(QStringLiteral("launcher")).toUtf8());
+        qputenv("XSEMU_RUNNERS_DIR", temp.filePath(QStringLiteral("runners")).toUtf8());
+        qputenv("XCL_DATA_ROOT", temp.filePath(QStringLiteral("core")).toUtf8());
+        qputenv("VICTORY_DATA_DIR", temp.filePath(QStringLiteral("elsewhere/VIctory")).toUtf8());
+        AppSettings settings;
+        QList<const RunnerSpec*> curated;
+        for (const RunnerSpec& spec : Runners::curated())
+            curated << &spec;
+        const auto targets = SaveTransfer::targets(settings, curated);
+        qunsetenv("VICTORY_DATA_DIR");
+        for (const auto& target : targets) {
+            if (target.runner == QLatin1String("xvalkyrie") || target.runner == QLatin1String("openscarlett")) {
+                QVERIFY2(!target.format, qPrintable(target.runner));
+                QVERIFY2(target.root.isEmpty(), qPrintable(target.root));
+            }
+        }
     }
 
     void backsUpOverwrittenSlotsAndRestoresBothDirections()

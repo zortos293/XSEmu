@@ -4,6 +4,7 @@
 #include "app/Services.h"
 #include "core/Format.h"
 #include "core/HardwareInfo.h"
+#include "core/LaunchConfig.h"
 #include "settings/SettingsKit.h"
 #include "shell/LaunchErrors.h"
 #include "theme/Theme.h"
@@ -26,6 +27,7 @@
 #include <QPainter>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QVBoxLayout>
@@ -615,6 +617,12 @@ FirstLaunchPage::RunnerRow FirstLaunchPage::buildRunnerRow(const RunnerSpec& spe
     top->addWidget(pick);
     Badge* vendor = RunnerUi::vendorBadge(spec);
     top->addWidget(vendor ? vendor : new Badge(QStringLiteral("No GPU preference"), Theme::Tone::Neutral, Badge::Kind::Outline));
+    if (spec.pinsConsole()) {
+        auto* console = new Badge(QStringLiteral("%1 only").arg(LaunchConfig::consoleLabel(spec.consoleOnly)),
+                                  Theme::Tone::Neutral, Badge::Kind::Outline);
+        console->setObjectName(QStringLiteral("runnerConsole"));
+        top->addWidget(console);
+    }
     auto* recommended = new Badge(QStringLiteral("Recommended for your GPU"), Theme::Tone::Accent);
     recommended->setIcon(QStringLiteral("check"));
     top->addWidget(recommended);
@@ -660,7 +668,7 @@ void FirstLaunchPage::refreshRunners()
         return;
     using State = RunnerManager::State;
     const auto rec = RunnerUi::recommendation(m_s);
-    if (!m_runnerPicked)
+    if (!m_runnerPicked || !m_s.runners.spec(m_runnerChoice))
         m_runnerChoice = rec.runnerId;
     const bool pending = !m_installRunner.isEmpty();
     const bool hasGame = m_runnerGame->currentData().isValid();
@@ -676,7 +684,9 @@ void FirstLaunchPage::refreshRunners()
     m_runnerGame->setEnabled(hasGame && !pending && !scanning);
 
     int i = 0;
+    QSet<QString> shown;
     for (const RunnerSpec* spec : RunnerUi::displayOrder(m_s, rec.runnerId)) {
+        shown.insert(spec->id);
         auto built = m_runnerCards.constFind(spec->id);
         if (built == m_runnerCards.cend())
             built = m_runnerCards.insert(spec->id, buildRunnerRow(*spec));
@@ -701,6 +711,17 @@ void FirstLaunchPage::refreshRunners()
         if (status.state == State::Unavailable && spec->windowsOnly)
             row.status->setToolTip(QStringLiteral("Runs on Windows only."));
     }
+    // a runner the catalogue no longer has (the user removed one) leaves no row behind
+    for (auto it = m_runnerCards.begin(); it != m_runnerCards.end();) {
+        if (shown.contains(it.key())) {
+            ++it;
+            continue;
+        }
+        m_runnerRows->removeWidget(it.value().card);
+        it.value().card->hide();
+        it.value().card->deleteLater();
+        it = m_runnerCards.erase(it);
+    }
     refreshRunnerAction();
 }
 
@@ -709,6 +730,8 @@ void FirstLaunchPage::refreshRunnerAction()
     using State = RunnerManager::State;
     const QString& id = m_runnerChoice;
     const RunnerSpec* spec = m_s.runners.spec(id);
+    if (!spec) // its catalogue entry was removed; refreshRunners() picks another one
+        return;
     const auto status = m_s.runners.status(id);
     const bool hasGame = m_runnerGame->currentData().isValid();
     const bool pending = !m_installRunner.isEmpty();
@@ -735,6 +758,11 @@ void FirstLaunchPage::refreshRunnerAction()
         else
             notice = spec->precacheNote;
     }
+    if (spec && spec->pinsConsole()) {
+        const QString pin = QStringLiteral("%1 supports %2 only, so a game that uses it always starts as %2.")
+                                .arg(spec->name, LaunchConfig::consoleLabel(spec->consoleOnly));
+        notice = notice.isEmpty() ? pin : notice + QLatin1Char(' ') + pin;
+    }
     m_runnerNotice->setText(notice);
     m_runnerNotice->setVisible(!notice.isEmpty());
 }
@@ -752,18 +780,14 @@ void FirstLaunchPage::applyRunner()
         finish();
         return;
     }
+    // the dialog starts the install through installConfirmed(), which runs this as it starts: the page
+    // is pending before the first step, so a failure inside that call still clears it
     RunnerUi::confirmInstall(window(), m_s, id, [this, id, titleId] {
-        if (m_step != RunnerStep || m_s.settings.firstLaunchDone() || !m_installRunner.isEmpty() || !m_s.library.game(titleId).isValid())
-            return;
         m_runnerChoice = id;
         m_runnerPicked = true;
         m_installRunner = id;
         m_installGame = titleId;
         m_runnerMessage.clear();
-        if (!m_s.runners.install(id, &m_runnerMessage)) {
-            m_installRunner.clear();
-            m_installGame.clear();
-        }
         refreshRunners();
     });
 }

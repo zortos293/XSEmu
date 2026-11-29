@@ -31,7 +31,7 @@ int main(int argc, char** argv)
         QTextStream(stdout) << DevLever::states().join(QLatin1Char('\n')) << Qt::endl;
         return 0;
     }
-    if (useLever && !DevLever::prepare(&leverError)) {
+    if (useLever && !DevLever::prepare(lever, &leverError)) {
         QTextStream(stderr) << leverError << Qt::endl;
         return 2;
     }
@@ -68,6 +68,10 @@ int main(int argc, char** argv)
     if (testLever == QLatin1String("install")
         || (services.settings.checkForUpdates() && services.settings.firstLaunchDone()))
         QTimer::singleShot(6000, &services.updates, [&services] { services.updates.check(false); });
+    // Each installed runner's own repository, once per start, so the Runners page can offer what its
+    // author published since. One request per installed runner, cached; nothing is installed by it.
+    if (services.settings.checkForUpdates() && services.settings.firstLaunchDone())
+        QTimer::singleShot(8000, &services.runners, [&services] { services.runners.checkForUpdates(); });
     // The launcher's files are staged and its updater script runs: quit so it can replace them.
     QObject::connect(&services.updates, &UpdateService::launcherUpdateReady, &app, &QCoreApplication::quit);
     return QApplication::exec();

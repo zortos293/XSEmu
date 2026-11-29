@@ -64,6 +64,7 @@ QList<QPair<QString, QString>> RunnerSpec::tokens(const QString& gameDir, const 
             {QStringLiteral("gameExeDir"), gameExe.isEmpty() ? QString() : native(QFileInfo(gameExe).absolutePath())},
             {QStringLiteral("titleId"), titleId},
             {QStringLiteral("console"), deviceType == QLatin1String("anaconda") ? QStringLiteral("series-x") : QStringLiteral("series-s")},
+            {QStringLiteral("consoleType"), deviceType == QLatin1String("anaconda") ? QStringLiteral("anaconda") : QStringLiteral("lockhart")},
             {QStringLiteral("runnerDir"), native(dataDir())},
             {QStringLiteral("installDir"), native(installDir())},
             {QStringLiteral("cacheDir"), native(resolvedCacheDir())},
@@ -80,8 +81,40 @@ QString RunnerSpec::resolvedCacheDir() const
     return QDir::isAbsolutePath(d) ? d : QDir(Paths::localAppDataDir()).filePath(d);
 }
 
+QString RunnerSpec::settingValue(const Setting& setting, const QVariantMap& overrides)
+{
+    const QString value = overrides.value(setting.key).toString();
+    // only what the runner declares: a stale or hand-edited choice is the runner's own default
+    return setting.values.contains(value) ? value : QString();
+}
+
+QList<QPair<QString, QString>> RunnerSpec::settingEnvironment(const QVariantMap& overrides) const
+{
+    QList<QPair<QString, QString>> out;
+    for (const Setting& s : settings) {
+        const QString value = settingValue(s, overrides);
+        if (!s.variable.isEmpty() && !value.isEmpty())
+            out << qMakePair(s.variable, value);
+    }
+    return out;
+}
+
+QStringList RunnerSpec::settingArguments(const QVariantMap& overrides, const QList<QPair<QString, QString>>& tokens) const
+{
+    QStringList out;
+    for (const Setting& s : settings) {
+        const QString value = settingValue(s, overrides);
+        if (s.arguments.isEmpty() || value.isEmpty())
+            continue;
+        QList<QPair<QString, QString>> values = tokens;
+        values << qMakePair(QStringLiteral("value"), value);
+        out << expand(s.arguments, values);
+    }
+    return out;
+}
+
 QProcessEnvironment RunnerSpec::processEnvironment(const QList<QPair<QString, QString>>& values, const QHash<QString, bool>& choices,
-                                                   bool prepareDirectories) const
+                                                   bool prepareDirectories, const QVariantMap& overrides) const
 {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     for (const QString& name : clearEnvironment)
@@ -91,6 +124,7 @@ QProcessEnvironment RunnerSpec::processEnvironment(const QList<QPair<QString, QS
         if (optionOn(o, choices))
             all += o.environment;
     }
+    all += settingEnvironment(overrides);
     for (const auto& [name, value] : all) {
         const QString v = expand(value, values);
         env.insert(name, v);
@@ -228,6 +262,18 @@ QList<RunnerSpec> build()
     v1.precacheNote = QStringLiteral("Translates every shader in the game, then builds the pipelines earlier runs used. Its warm-up wants 64 GB of RAM.");
     v1.precacheMethod = QStringLiteral("Shaders + warm --used");
     v1.cacheDir = victoryCache;
+    // its source reads the size the title renders at (victory-loader resolution.rs, the title's own
+    // five modes) and the stand-in light of ambient.rs; neither has any interface but the environment
+    v1.settings = {{QStringLiteral("output"), QStringLiteral("Output size"),
+                    QStringLiteral("VICTORY_OUTPUT: the size the title renders at, from its own list of display modes. Sharper and slower as it grows."),
+                    {QStringLiteral("Default (the title's)"), QStringLiteral("720p"), QStringLiteral("1080p"), QStringLiteral("1440p"), QStringLiteral("4K")},
+                    {QString(), QStringLiteral("1280x720"), QStringLiteral("1920x1080"), QStringLiteral("2560x1440"), QStringLiteral("3840x2160")},
+                    QStringLiteral("VICTORY_OUTPUT"), {}}};
+    v1.options = {{QStringLiteral("ambient"), QStringLiteral("Author's light estimate"),
+                   QStringLiteral("A stand-in for the indirect light the title traces rays for (VICTORY_AMBIENT=0.8, VICTORY_AMBIENT_AIR=1.5). "
+                                  "Off, rooms with no lamp are black. Not the game's own lighting."),
+                   false,
+                   {{QStringLiteral("VICTORY_AMBIENT"), QStringLiteral("0.8")}, {QStringLiteral("VICTORY_AMBIENT_AIR"), QStringLiteral("1.5")}}}};
     v1.stop = RunnerSpec::Stop::SysCommandClose;
     v1.stopGraceMs = 5000;
     v1.embed = RunnerSpec::Embed::Docked;
@@ -244,8 +290,14 @@ QList<RunnerSpec> build()
     v2.recommendWhy = QStringLiteral("VIctory (DexNom) is tested on a Radeon RX 7900 XTX");
     v2.recommendMinRamBytes = 0;
     v2.summary = QStringLiteral("VIctory fork tested on a Radeon RX 7900 XTX.");
-    v2.note.clear();
+    // this fork has no Series S mode: its launch always asks the game for the Series X preset
+    v2.consoleOnly = QStringLiteral("anaconda");
+    v2.note = QStringLiteral("Runs as Series X only: this fork has no Series S mode, so games that use it always start as Series X.");
     v2.environment = victoryEnvironment;
+    // the 7900 XTX's switches are not this fork's: 64bd58f has no VICTORY_OUTPUT and its light is
+    // VICTORY_AMBIENT_FALLBACK, so it keeps none of them
+    v2.options.clear();
+    v2.settings.clear();
     v2.commit = QStringLiteral("64bd58f5fb794216894bc0e33e03a3a64d19c347");
     v2.tree = QStringLiteral("34844940e7b4325f8c7cc5a202b29460d29cfa74");
     // the BCPack format tables the build embeds, fetched from where its own setup script fetches them
@@ -365,6 +417,16 @@ QList<RunnerSpec> build()
                       {QStringLiteral("VICTORY_PIPELINE_BOOK"), QStringLiteral("1")},
                       {QStringLiteral("VICTORY_HOST_WAVE"), QStringLiteral("32")}};
     nv.clearEnvironment = {QStringLiteral("VICTORY_CONFIG"), QStringLiteral("VICTORY_KEYS")};
+    // `victory play` clears every other VICTORY_* variable it was started with, so a switch has to be
+    // an argument. Its F1 menu saves VICTORY_MENU_* choices to victory-settings.txt and reads them
+    // over its own --fps/--dlss/--framegen flags, so only what wins over that file is offered here:
+    // `--set` is applied after the saved choices (play.rs, settings()). DLSS and frame generation
+    // stay in its F1 menu, which is where the file those two live in is written.
+    nv.settings = {{QStringLiteral("fps"), QStringLiteral("Frame rate cap"),
+                    QStringLiteral("VICTORY_FRAME_INTERVAL_US: the rate frames begin at, over whatever the F1 menu saved. 30 is the title's own rate."),
+                    {QStringLiteral("Default (no cap)"), QStringLiteral("30"), QStringLiteral("60"), QStringLiteral("120")},
+                    {QString(), QStringLiteral("33333"), QStringLiteral("16667"), QStringLiteral("8333")},
+                    {}, {QStringLiteral("--set"), QStringLiteral("VICTORY_FRAME_INTERVAL_US={value}")}}};
     nv.cacheDir = QStringLiteral("{runnerDir}/cache");
     nv.precache = {{{QStringLiteral("warm")}, QStringLiteral("victory-warm"), false,
                     RunnerSpec::PrecacheCancel::Kill, QStringLiteral("Building pipelines"),
@@ -387,7 +449,14 @@ QList<RunnerSpec> build()
     xv.assetName = QStringLiteral("XValkyrie-Win-x86_64-Portable.zip");
     xv.assetSha256 = QStringLiteral("0b2d50694c0300965847c2fff73ffea69c3f31cd8f0a7c155eb0888799949ecf");
     xv.executable = QStringLiteral("xvboot.exe");
+    // `xvboot exec TITLE [--allow-missing] [--trace] [--mute] [--backend d3d11|vulkan]`: the backend
+    // is the one switch a player picks; without it its window's Options > Graphics choice applies.
     xv.launchArgs = {QStringLiteral("exec"), QStringLiteral("{gameExe}")};
+    xv.settings = {{QStringLiteral("backend"), QStringLiteral("Graphics backend"),
+                    QStringLiteral("--backend: without it the choice in its own window's Options > Graphics applies. Vulkan needs the Vulkan DLLs its release ships beside xvboot.exe."),
+                    {QStringLiteral("Default (Direct3D 11)"), QStringLiteral("Direct3D 11"), QStringLiteral("Vulkan")},
+                    {QString(), QStringLiteral("d3d11"), QStringLiteral("vulkan")},
+                    {}, {QStringLiteral("--backend"), QStringLiteral("{value}")}}};
     list << xv;
 
     RunnerSpec os;
@@ -403,7 +472,15 @@ QList<RunnerSpec> build()
     os.assetName = QStringLiteral("OpenScarlett-v0.6.0-alpha-win64.zip");
     os.assetSha256 = QStringLiteral("9d846a59db9cd2d87d9f531ff2d45b2ddb4b7bf0a6a9a47b3c907769e9090c14");
     os.executable = QStringLiteral("openscarlett.exe");
+    // `run <title> [--backend d3d12|vulkan]`: Direct3D 12 unless the backend is named. It reads the
+    // console from OPENSCARLETT_CONSOLE_TYPE (lockhart/anaconda), so the game's own console reaches it.
     os.launchArgs = {QStringLiteral("run"), QStringLiteral("{gameExe}")};
+    os.environment = {{QStringLiteral("OPENSCARLETT_CONSOLE_TYPE"), QStringLiteral("{consoleType}")}};
+    os.settings = {{QStringLiteral("backend"), QStringLiteral("GPU backend"),
+                    QStringLiteral("--backend: Direct3D 12 unless named. Vulkan is the alternative its own release ships."),
+                    {QStringLiteral("Default (Direct3D 12)"), QStringLiteral("Direct3D 12"), QStringLiteral("Vulkan")},
+                    {QString(), QStringLiteral("d3d12"), QStringLiteral("vulkan")},
+                    {}, {QStringLiteral("--backend"), QStringLiteral("{value}")}}};
     list << os;
 
     // codec_d's cool_fox at f4b48ad (tree 832b1ea), audited 2026-11-26: avatarmanz's VIctory 7900 XTX
@@ -529,6 +606,7 @@ static void applyFeed(QList<RunnerSpec>& list)
         r.toolchains.clear();
         r.environment.clear();
         r.options.clear();
+        r.settings.clear();
         r.configFile.clear();
         r.configPaths.clear();
         if (o.contains(QLatin1String("buildSteps"))) {

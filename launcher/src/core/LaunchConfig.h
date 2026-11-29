@@ -39,9 +39,20 @@ const GraphicsPreset::Preset* qualityPreset(const AppSettings& settings, const Q
 // The values to write into the title's xcl.toml before it starts (tested).
 QVariantMap titleValues(const AppSettings& settings, const QString& titleId);
 
-// The console a game runs as: its per-game override, else the launcher default ("lockhart" or
-// "anaconda"). Third-party runners get it as a token; xcl.toml is XSEmu's and is not read for it.
+// The console the settings ask for, before a runner pins it: the game's per-game override, else the
+// launcher default ("lockhart" or "anaconda") (tested).
+QString chosenDeviceType(const AppSettings& settings, const QString& titleId);
+
+// The console the game's runner requires ("anaconda" for VIctory (DexNom), which has no Series S
+// mode); empty when the runner runs as either (tested).
+QString pinnedDeviceType(const AppSettings& settings, const QString& titleId);
+
+// The console a game runs as: its runner's pinned console when it has one, else chosenDeviceType.
+// Third-party runners get it as a token; xcl.toml is XSEmu's and is not read for it.
 QString deviceType(const AppSettings& settings, const QString& titleId);
+
+// "Series X" or "Series S", for a device_type value.
+QString consoleLabel(const QString& deviceType);
 
 // Writes titleValues() into the title's xcl.toml where they differ, and creates the crash dump folder
 // when crash dumps are on. False when xcl.toml cannot be written.

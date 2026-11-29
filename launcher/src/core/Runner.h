@@ -5,11 +5,13 @@
 #include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 // A runner is a program that can run a game for the launcher: XSEmu itself, or a third-party port that
 // we start as a separate program (we never link or copy their code). The list is curated and compiled
-// in: every third-party runner is pinned to one release asset (with its SHA-256) or one commit, and
-// "update available" only ever means the pin in this list changed.
+// in: every third-party runner is pinned to one release asset (with its SHA-256) or one commit, which
+// is what a fresh install takes. "Update available" is either a pin this launcher moved or a newer
+// release or commit the runner's own repository has (RunnerUpdate); a check never offers a downgrade.
 //
 //   const RunnerSpec* r = Runners::find(QStringLiteral("victory-dexnom"));
 //   QStringList args = r->expand(r->launchArgs, {{"gameDir", game.folder()}});
@@ -36,6 +38,9 @@ struct RunnerSpec {
     QString summary;         // one line for the picker
     QString licence;         // SPDX id of the runner's licence
     QString note;            // behaviour the user must know about (licence handling); empty: none
+    // The only console preset the runner can use ("anaconda" or "lockhart"); empty when it accepts
+    // either. A game that runs with it starts as that console whatever the settings say.
+    QString consoleOnly;
     bool custom = false;
     bool windowsOnly = false; // ships for Windows only
 
@@ -62,7 +67,8 @@ struct RunnerSpec {
     QString buildNote;       // shown before a source build starts
 
     // Tokens in arguments and environment: {gameDir} {gameExe} {gameExeDir} {titleId} {console}
-    // ("series-s"/"series-x") {runnerDir} (runners\<id>) {installDir} {cacheDir} {jobs} {rtFlag} {hostHwnd}.
+    // ("series-s"/"series-x") {consoleType} ("lockhart"/"anaconda", as xcl.toml names them)
+    // {runnerDir} (runners\<id>) {installDir} {cacheDir} {jobs} {rtFlag} {hostHwnd}.
     QStringList launchArgs;
     QList<QPair<QString, QString>> environment; // set for runs and pre-cache runs
     QStringList clearEnvironment; // never passed on from the launcher's own environment
@@ -75,6 +81,20 @@ struct RunnerSpec {
         QList<QPair<QString, QString>> environment;
     };
     QList<Option> options;
+    // A choice one title needs and the runner reads for that game's runs only, offered on Game
+    // details: one environment variable, or launch arguments with {value} in them. values[0] is
+    // empty and means the runner's own default, so nothing is set; a stored choice the runner does
+    // not declare is ignored. AppSettings::gameOverrides keeps it under key.
+    struct Setting {
+        QString key;           // "output"
+        QString label;         // "Output size"
+        QString description;   // one line, shown when the row is hovered
+        QStringList labels;    // {"Default (the title's)", "720p", ...}
+        QStringList values;    // {"", "1280x720", ...}
+        QString variable;      // the environment variable it is set as, or
+        QStringList arguments; // the arguments it is added as; {value} becomes the value
+    };
+    QList<Setting> settings;
     struct PrecacheStep {
         QStringList args;
         QString parser;      // ProgressParsers id
@@ -106,6 +126,7 @@ struct RunnerSpec {
     bool canOverlay = false;
 
     bool isBuiltIn() const { return install == Install::BuiltIn; }
+    bool pinsConsole() const { return !consoleOnly.isEmpty(); }
 
     bool supportsPrecache() const { return isBuiltIn() || !precache.isEmpty(); }
     // One sentence for the disabled control and the tooltip that say a pre-cache cannot be offered:
@@ -127,10 +148,17 @@ struct RunnerSpec {
                                           const QString& deviceType, quintptr hostHwnd) const;
     // The cache dir with its tokens filled in; empty when unknown.
     QString resolvedCacheDir() const;
+    // The choice a game made among this runner's settings, or empty for the runner's own default.
+    static QString settingValue(const Setting& setting, const QVariantMap& overrides);
+    // What the game's choices add to its runs: environment entries, and arguments after launchArgs.
+    // The pre-cache runs with the same environment but keeps its own arguments.
+    QList<QPair<QString, QString>> settingEnvironment(const QVariantMap& overrides) const;
+    QStringList settingArguments(const QVariantMap& overrides, const QList<QPair<QString, QString>>& tokens) const;
     // The system environment less clearEnvironment, plus the spec's and that of each option on (choices
-    // from AppSettings::runnerOptions, else its default), tokens filled in; creates the *_DIR folders it names.
+    // from AppSettings::runnerOptions, else its default), plus the game's settings (AppSettings::
+    // gameOverrides), tokens filled in; creates the *_DIR folders it names.
     QProcessEnvironment processEnvironment(const QList<QPair<QString, QString>>& tokens, const QHash<QString, bool>& choices,
-                                           bool prepareDirectories = true) const;
+                                           bool prepareDirectories = true, const QVariantMap& overrides = {}) const;
     static bool optionOn(const Option& option, const QHash<QString, bool>& choices) { return choices.value(option.key, option.on); }
     // Writes configFile atomically and makes the folders it names; returns why it could not (empty: written or none).
     QString writeConfig(const QList<QPair<QString, QString>>& tokens) const;

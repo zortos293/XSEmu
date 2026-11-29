@@ -29,6 +29,7 @@ private:
     };
     using Job = std::function<QString(const Saves::Progress&)>;
 
+    QString runnerName(const QString& id) const; // the runner's own name, custom runners included
     void refresh();
     void render(const QList<Inventory>& inventory);
     void exportZip(const SaveTransfer::Target& source, const SaveStore::Entry& entry);

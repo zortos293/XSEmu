@@ -82,10 +82,14 @@ void updateStatusBadge(Badge* b, const RunnerManager::Status& st)
     switch (st.state) {
     case S::BuiltIn:
     case S::Installed: b->setText(QStringLiteral("Installed")); b->setTone(Theme::Tone::Success); break;
-    case S::UpdateAvailable: b->setText(QStringLiteral("Update available")); b->setTone(Theme::Tone::Accent); break;
+    case S::UpdateAvailable:
+        b->setText(st.updateVersion.isEmpty() ? QStringLiteral("Update available") : QStringLiteral("Update available: %1").arg(st.updateVersion));
+        b->setTone(Theme::Tone::Accent);
+        break;
     case S::NotInstalled: b->setText(QStringLiteral("Not installed")); b->setTone(Theme::Tone::Neutral); break;
     case S::Unavailable: b->setText(QStringLiteral("Not available on this PC")); b->setTone(Theme::Tone::Neutral); break;
     case S::Failed: b->setText(QStringLiteral("Install failed")); b->setTone(Theme::Tone::Danger); break;
+    case S::Missing: b->setText(QStringLiteral("Not found")); b->setTone(Theme::Tone::Warning); break;
     case S::Uninstalling: b->setText(QStringLiteral("Uninstalling")); b->setTone(Theme::Tone::Neutral); break;
     case S::Moving: {
         const bool known = st.progress.total > 0 && st.progress.done >= 0;
@@ -121,7 +125,7 @@ QString statusDetail(Services& s, const RunnerSpec& spec, const RunnerManager::S
         const QString when = at.isValid() ? QStringLiteral("Installed %1").arg(QLocale().toString(at.date(), QStringLiteral("d MMM"))) : QStringLiteral("Installed");
         if (st.state == S::UpdateAvailable)
             return QStringLiteral("%1 \u2192 %2").arg(spec.custom ? st.installedVersion.left(7) : st.installedVersion,
-                                                       spec.custom ? st.pinnedVersion.left(7) : st.pinnedVersion);
+                                                       st.updateVersion.isEmpty() ? st.pinnedVersion : st.updateVersion);
         const qint64 bytes = s.runners.installedBytes(spec.id);
         return bytes < 0 ? when : QStringLiteral("%1 \u00B7 %2").arg(when, Format::bytes(bytes));
     }
@@ -135,6 +139,7 @@ QString statusDetail(Services& s, const RunnerSpec& spec, const RunnerManager::S
                                                                     : QStringLiteral("Downloads %1").arg(spec.assetName);
     case S::Unavailable: return spec.windowsOnly ? QStringLiteral("Runs on Windows only.") : QStringLiteral("No version is pinned yet.");
     case S::Failed: return st.error;
+    case S::Missing: return QStringLiteral("Its folder %1 is gone.").arg(QDir::toNativeSeparators(spec.dataDir()));
     }
     return {};
 }
@@ -167,14 +172,24 @@ void confirmInstall(QWidget* window, Services& s, const QString& runnerId, std::
     const RunnerSpec* spec = s.runners.spec(runnerId);
     if (!spec)
         return;
+    const RunnerManager::Status st = s.runners.status(runnerId);
     const bool build = spec->install == RunnerSpec::Install::BuildFromSource;
-    const bool update = s.runners.status(runnerId).state == RunnerManager::State::UpdateAvailable;
+    const bool update = st.state == RunnerManager::State::UpdateAvailable;
+    // what install() will take, also when a failed copy is being repaired: the dialog names it
+    const bool newer = !st.updateVersion.isEmpty();
+    const bool repair = !newer && !st.repairVersion.isEmpty();
+    const bool upstream = st.updateFromUpstream;
+    const QString target = newer ? st.updateVersion : repair ? st.repairVersion : spec->pinnedVersion();
     auto* d = new Dialog(window, 520);
     d->setIcon(QStringLiteral("download"), int(Theme::Tone::Accent));
     d->setTitle(QStringLiteral("%1 %2?").arg(update ? QStringLiteral("Update") : QStringLiteral("Install"), spec->name));
     auto* lead = new Label(spec->custom ? QStringLiteral("This project and its dependencies can run code during the build. Continue only if you trust the pinned source.")
-                                       : build ? QStringLiteral("XSEmu Launcher downloads the pinned source and builds it on this PC.")
-                                               : QStringLiteral("XSEmu Launcher downloads the pinned release and checks it against its SHA-256 before anything runs."),
+                                       : build ? (newer ? QStringLiteral("XSEmu Launcher fetches the newer source and builds it on this PC; the copy you have keeps working until that finishes.")
+                                               : repair ? QStringLiteral("XSEmu Launcher builds the version you have again on this PC; what is left of it keeps working until that finishes.")
+                                                        : QStringLiteral("XSEmu Launcher downloads the pinned source and builds it on this PC."))
+                                               : (newer ? QStringLiteral("XSEmu Launcher downloads the newer release and checks it before it replaces the copy you have.")
+                                                  : repair ? QStringLiteral("XSEmu Launcher downloads the version you have again and checks it before it replaces what is left.")
+                                                           : QStringLiteral("XSEmu Launcher downloads the pinned release and checks it against its SHA-256 before anything runs.")),
                            Label::Style::Small, Theme::Role::Text2);
     lead->setWordWrap(true);
     d->body()->addWidget(lead);
@@ -186,22 +201,33 @@ void confirmInstall(QWidget* window, Services& s, const QString& runnerId, std::
     g->setHorizontalSpacing(16);
     g->setVerticalSpacing(8);
     QList<QPair<QString, QString>> rows{{QStringLiteral("Source"), QStringLiteral("github.com/%1").arg(spec->repo)},
-                                        {build ? QStringLiteral("Pinned commit") : QStringLiteral("Pinned release"),
-                                         build ? (spec->custom ? spec->commit : spec->commit.left(7)) : spec->releaseTag},
+                                        {build ? (newer ? QStringLiteral("New commit") : repair ? QStringLiteral("Installed commit") : QStringLiteral("Pinned commit"))
+                                               : (newer ? QStringLiteral("New release") : repair ? QStringLiteral("Installed release") : QStringLiteral("Pinned release")),
+                                         target},
                                         {QStringLiteral("Licence"), spec->custom ? QStringLiteral("See the source repository") : spec->licence}};
     if (build)
         rows << qMakePair(QStringLiteral("Build time"), QStringLiteral("Not measured yet"));
+    else if (upstream || repair)
+        rows << qMakePair(QStringLiteral("Integrity"), (upstream ? st.updateVerified : st.repairVerified)
+                                                         ? QStringLiteral("Verified \u00B7 the release publishes its SHA-256")
+                                                         : QStringLiteral("Unverified \u00B7 no SHA-256 published"));
     else
         rows << qMakePair(QStringLiteral("SHA-256"), spec->assetSha256.left(16) + QStringLiteral("\u2026"));
     rows << qMakePair(QStringLiteral("Installs to"), QDir::toNativeSeparators(spec->dataDir()));
     for (int i = 0; i < rows.size(); ++i) {
         g->addWidget(new Label(rows[i].first, Label::Style::Small, Theme::Role::Text3), i, 0);
-        const bool code = i != 2 && rows[i].first != QLatin1String("Build time");
+        const bool code = i != 2 && rows[i].first != QLatin1String("Build time") && rows[i].first != QLatin1String("Integrity");
         auto* v = new Label(rows[i].second, code ? Label::Style::Mono : Label::Style::Small, Theme::Role::Text);
         v->setTextInteractionFlags(Qt::TextSelectableByMouse);
         g->addWidget(v, i, 1, Qt::AlignRight);
     }
     d->body()->addWidget(table);
+    if ((upstream && !st.updateVerified) || (repair && !st.repairVerified)) {
+        d->body()->addSpacing(10);
+        d->body()->addWidget(new InfoNote(QStringLiteral("This release publishes no SHA-256, so the download cannot be checked against the publisher's hash. "
+                                                         "XSEmu Launcher still keeps your working copy until the new one is unpacked and its program is found."),
+                                          Theme::Tone::Warning, QStringLiteral("warning")));
+    }
 
     const HardwareInfo& hw = s.hardware.info();
     const Runners::Recommendation rec = recommendation(s);
@@ -229,12 +255,16 @@ void confirmInstall(QWidget* window, Services& s, const QString& runnerId, std::
     d->addButton(cancel);
     auto* go = new Button(build ? QStringLiteral("Build and install") : QStringLiteral("Download and install"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("download"));
     go->setObjectName(QStringLiteral("confirmInstall"));
-    QObject::connect(go, &Button::clicked, d, [d, &s, runnerId, confirmed = std::move(confirmed)] {
+    QObject::connect(go, &Button::clicked, d, [d, &s, runnerId, st, lead, confirmed = std::move(confirmed)] {
+        // exactly the version this dialog showed: a check that found something else meanwhile refuses,
+        // rather than installing a release the person never saw. confirmed() runs as the install starts.
+        QString error;
+        if (!s.runners.installConfirmed(runnerId, st, &error, confirmed)) {
+            lead->setText(error);
+            lead->setRole(Theme::Role::Danger);
+            return;
+        }
         d->dismiss();
-        if (confirmed)
-            confirmed();
-        else
-            s.runners.install(runnerId);
     });
     d->addButton(go);
     d->open();
@@ -303,8 +333,8 @@ void changeLocation(QWidget* window, Services& s, const QString& runnerId, const
                               QStringLiteral("Nothing is built again; on the same drive it takes a moment."), QStringLiteral("RECOMMENDED"));
         move->setObjectName(QStringLiteral("locationMove"));
         rebuild = new ChoiceCard(QStringLiteral("Rebuild there"),
-                                 build ? QStringLiteral("Builds the pinned source again in the new folder, then deletes the old one.")
-                                       : QStringLiteral("Downloads the pinned release again into the new folder, then deletes the old one."),
+                                 build ? QStringLiteral("Installs the runner again in the new folder, then deletes the old one.")
+                                       : QStringLiteral("Downloads the release again into the new folder, then deletes the old one."),
                                  QStringLiteral("If that fails, %1 keeps running from where it is now.").arg(spec->name));
         rebuild->setObjectName(QStringLiteral("locationRebuild"));
         auto* group = new QButtonGroup(d);
@@ -378,6 +408,87 @@ void changeLocation(QWidget* window, Services& s, const QString& runnerId, const
         d->dismiss();
     });
     d->open();
+}
+
+bool removeCustomRunner(Services& s, const QString& runnerId, QString* error)
+{
+    const RunnerSpec* spec = s.runners.spec(runnerId);
+    if (!spec || !spec->custom) {
+        if (error)
+            *error = QStringLiteral("Only a runner you added yourself can be removed.");
+        return false;
+    }
+    // a default that named it goes to the runner this PC is recommended, XSEmu Core when there is none
+    return s.runners.removeCustomRunner(runnerId, recommendation(s).runnerId, error);
+}
+
+void confirmRemoveCustomRunner(QWidget* window, Services& s, const QString& runnerId)
+{
+    const RunnerSpec* spec = s.runners.spec(runnerId);
+    if (!spec || !spec->custom)
+        return;
+    // the dialog outlives this call, and the runner may be erased by the time its button is clicked
+    const QString id = runnerId;
+    using S = RunnerManager::State;
+    const S state = s.runners.status(id).state;
+    if (state != S::Installed && state != S::UpdateAvailable) {
+        // its files are gone or never arrived: there is nothing to lose by forgetting it, so no question
+        QString error;
+        removeCustomRunner(s, id, &error);
+        return;
+    }
+    auto* d = new Dialog(window, 540);
+    d->setObjectName(QStringLiteral("removeCustomRunner"));
+    d->setIcon(QStringLiteral("trash"), int(Theme::Tone::Warning));
+    d->setTitle(QStringLiteral("Remove %1?").arg(spec->name));
+    auto* lead = new Label(QStringLiteral("XSEmu Launcher stops listing it, and games that chose it run with the default runner again, "
+                                          "which is the one recommended for this PC. Its files stay where they are: nothing on disk "
+                                          "is deleted or moved, so you can add it again from its repository."),
+                           Label::Style::Small, Theme::Role::Text2);
+    lead->setWordWrap(true);
+    d->body()->addWidget(lead);
+    d->body()->addSpacing(14);
+    auto* table = new Card(Card::Kind::Sunken, Metrics::RadiusLg);
+    auto* g = new QGridLayout(table);
+    g->setContentsMargins(14, 12, 14, 12);
+    g->setHorizontalSpacing(16);
+    g->setVerticalSpacing(8);
+    auto addRow = [g](int row, const QString& name, const QString& value) {
+        g->addWidget(new Label(name, Label::Style::Small, Theme::Role::Text3), row, 0);
+        auto* v = new Label(value, Label::Style::Mono, Theme::Role::Text);
+        v->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        g->addWidget(v, row, 1, Qt::AlignRight);
+    };
+    addRow(0, QStringLiteral("Source"), QStringLiteral("github.com/%1").arg(spec->repo));
+    addRow(1, QStringLiteral("Installed"), s.runners.status(id).installedVersion.left(7));
+    d->body()->addWidget(table);
+    auto* cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
+    QObject::connect(cancel, &Button::clicked, d, &Dialog::dismiss);
+    d->addButton(cancel);
+    auto* go = new Button(QStringLiteral("Remove"), Button::Variant::Danger, Button::Size::Small, QStringLiteral("trash"));
+    go->setObjectName(QStringLiteral("confirmRemoveCustomRunner"));
+    QObject::connect(go, &Button::clicked, d, [d, &s, id] {
+        d->dismiss();
+        QString error;
+        removeCustomRunner(s, id, &error);
+    });
+    d->addButton(go);
+    d->open();
+}
+
+void locateCustomRunner(QWidget* window, Services& s, const QString& runnerId)
+{
+    const RunnerSpec* spec = s.runners.spec(runnerId);
+    if (!spec || !spec->custom)
+        return;
+    const QString id = runnerId;
+    const QString start = QFileInfo(spec->dataDir()).absolutePath();
+    const QString folder = QFileDialog::getExistingDirectory(window, QStringLiteral("Find %1's folder").arg(spec->name),
+                                                             QFileInfo::exists(start) ? start : QDir::homePath());
+    if (folder.isEmpty())
+        return;
+    // a refusal reaches the card as a note, through RunnerManager::relocated
+    s.runners.locate(id, folder);
 }
 
 }

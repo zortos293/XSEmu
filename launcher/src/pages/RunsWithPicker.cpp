@@ -3,6 +3,7 @@
 #include "RunnerUi.h"
 #include "app/Services.h"
 #include "core/HardwareInfo.h"
+#include "core/LaunchConfig.h"
 #include "widgets/Badge.h"
 #include "widgets/Button.h"
 #include "widgets/Card.h"
@@ -31,20 +32,25 @@ QString pickerLine(Services& s, const RunnerSpec& spec)
     using S = RunnerManager::State;
     const RunnerManager::Status st = s.runners.status(spec.id);
     const QString shows = spec.isBuiltIn() ? QStringLiteral("embeds the game in this window") : QStringLiteral("opens its own window");
+    QString line;
     switch (st.state) {
-    case S::BuiltIn: return QStringLiteral("Built in \u00B7 %1").arg(shows);
-    case S::Installed: return QStringLiteral("Installed \u00B7 %1 \u00B7 its own shader cache").arg(shows);
-    case S::UpdateAvailable: return QStringLiteral("Installed, update available \u00B7 %1").arg(shows);
-    case S::Installing: return QStringLiteral("Installing now \u00B7 %1").arg(shows);
-    case S::Uninstalling: return QStringLiteral("Uninstalling now");
-    case S::Moving: return QStringLiteral("Moving to a new folder \u00B7 %1").arg(shows);
+    case S::BuiltIn: line = QStringLiteral("Built in \u00B7 %1").arg(shows); break;
+    case S::Installed: line = QStringLiteral("Installed \u00B7 %1 \u00B7 its own shader cache").arg(shows); break;
+    case S::UpdateAvailable: line = QStringLiteral("Installed, update available \u00B7 %1").arg(shows); break;
+    case S::Installing: line = QStringLiteral("Installing now \u00B7 %1").arg(shows); break;
+    case S::Uninstalling: line = QStringLiteral("Uninstalling now"); break;
+    case S::Moving: line = QStringLiteral("Moving to a new folder \u00B7 %1").arg(shows); break;
     case S::NotInstalled:
-        return spec.install == RunnerSpec::Install::BuildFromSource ? QStringLiteral("Not installed \u00B7 builds from source on this PC")
+        line = spec.install == RunnerSpec::Install::BuildFromSource ? QStringLiteral("Not installed \u00B7 builds from source on this PC")
                                                                     : QStringLiteral("Not installed \u00B7 downloads the pinned release");
-    case S::Failed: return QStringLiteral("The last install failed");
-    case S::Unavailable: return spec.windowsOnly ? QStringLiteral("Runs on Windows only") : QStringLiteral("Not available on this PC");
+        break;
+    case S::Failed: line = QStringLiteral("The last install failed"); break;
+    case S::Missing: line = QStringLiteral("Not found \u00B7 its folder is gone"); break;
+    case S::Unavailable: line = spec.windowsOnly ? QStringLiteral("Runs on Windows only") : QStringLiteral("Not available on this PC"); break;
     }
-    return {};
+    if (spec.pinsConsole())
+        line += QStringLiteral(" \u00B7 %1 only").arg(LaunchConfig::consoleLabel(spec.consoleOnly));
+    return line;
 }
 
 QWidget* runnerIcon(const RunnerSpec& spec, int size)
@@ -262,6 +268,13 @@ QString RunsWithSelector::trailing() const
     return runnerId() == m_s.settings.defaultRunner() ? QStringLiteral("Default") : QString();
 }
 
+QSize RunsWithSelector::minimumSizeHint() const
+{
+    // narrow enough for the smallest window: "Runs with", the icon, an elided name and the chevron
+    const int label = QFontMetrics(Theme::font(13)).horizontalAdvance(QStringLiteral("Runs with"));
+    return {label + 8 + 8 + 16 + 6 + 60 + 8 + 22 + 2, 28};
+}
+
 QSize RunsWithSelector::sizeHint() const
 {
     const RunnerSpec* spec = m_s.runners.spec(runnerId());
@@ -269,7 +282,8 @@ QSize RunsWithSelector::sizeHint() const
     const int name = QFontMetrics(Theme::font(14, 600)).horizontalAdvance(spec ? spec->name : QString());
     const QString tail = trailing();
     const int tailW = tail.isEmpty() ? 0 : 6 + QFontMetrics(Theme::font(12)).horizontalAdvance(tail);
-    return {label + 8 + 8 + 16 + 6 + name + tailW + 8 + 12 + 10, 28};
+    // the name and the "Default" tail end 8 px before the chevron, so neither runs under it
+    return {label + 8 + 8 + 16 + 6 + name + tailW + 8 + 22 + 2, 28};
 }
 
 // The runner's glyph colour: the GPU vendor it is built for, else the quiet text colour.
@@ -313,16 +327,23 @@ void RunsWithSelector::paintEvent(QPaintEvent*)
     x += 22;
     p.setFont(Theme::font(14, 600));
     p.setPen(Theme::instance().isDark() ? QColor(Qt::white) : c.text);
-    const int name = p.fontMetrics().horizontalAdvance(spec->name);
-    p.drawText(QRect(x, 0, name + 1, height()), Qt::AlignVCenter | Qt::AlignLeft, spec->name);
-    x += name;
+    const int chevronLeft = int(box.right()) - 22;
     const QString tail = trailing();
-    if (!tail.isEmpty()) {
-        x += 6;
-        p.setFont(Theme::font(12));
-        p.setPen(c.text3);
-        const int w = p.fontMetrics().horizontalAdvance(tail);
-        p.drawText(QRect(x, 0, w + 1, height()), Qt::AlignVCenter | Qt::AlignLeft, tail);
+    const int tailW = tail.isEmpty() ? 0 : 6 + QFontMetrics(Theme::font(12)).horizontalAdvance(tail);
+    const int room = chevronLeft - 8 - x; // the name and the tail end 8 px before the chevron
+    const int name = p.fontMetrics().horizontalAdvance(spec->name);
+    if (name + tailW > room) {
+        p.drawText(QRect(x, 0, qMax(0, room), height()), Qt::AlignVCenter | Qt::AlignLeft,
+                   p.fontMetrics().elidedText(spec->name, Qt::ElideRight, qMax(0, room)));
+    } else {
+        p.drawText(QRect(x, 0, name + 1, height()), Qt::AlignVCenter | Qt::AlignLeft, spec->name);
+        if (!tail.isEmpty()) {
+            x += name + 6;
+            p.setFont(Theme::font(12));
+            p.setPen(c.text3);
+            const int w = p.fontMetrics().horizontalAdvance(tail);
+            p.drawText(QRect(x, 0, w + 1, height()), Qt::AlignVCenter | Qt::AlignLeft, tail);
+        }
     }
     Icon::paint(p, QRectF(box.right() - 22, (height() - 12) / 2.0, 12, 12), QStringLiteral("chevron-down"), c.text2, 12);
 }

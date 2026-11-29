@@ -4,6 +4,7 @@
 #include "CustomRunner.h"
 #include "Paths.h"
 #include "RunnerInstall.h"
+#include "RunnerUpdate.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -58,7 +59,9 @@ Tree measure(const QString& dir)
 
 RunnerManager::RunnerManager(QObject* parent)
     : QObject(parent)
+    , m_updates(new RunnerUpdate(this))
 {
+    connect(m_updates, &RunnerUpdate::changed, this, &RunnerManager::updatesChanged);
 }
 
 RunnerManager::~RunnerManager()
@@ -80,10 +83,25 @@ RunnerManager::~RunnerManager()
 void RunnerManager::setSettings(AppSettings* settings)
 {
     m_settings = settings;
+    // the custom entries' installs are read where this settings say runners live, before
+    // applyLocations() hands the same folders to Paths
+    Paths::setRunnersFolder(settings->runnersFolder());
+    Paths::setRunnerLocations(settings->runnerLocations());
     const QVariantMap custom = settings->customRunners();
     for (auto it = custom.cbegin(); it != custom.cend(); ++it) {
-        if (auto runner = CustomRunner::victory(it.key(), QJsonObject::fromVariantMap(it.value().toMap())))
-            m_custom.insert_or_assign(runner->id, *runner);
+        const QVariantMap source = it.value().toMap();
+        auto runner = CustomRunner::victory(it.key(), QJsonObject::fromVariantMap(source));
+        if (!runner)
+            continue;
+        m_custom.insert_or_assign(runner->id, *runner);
+        if (source.value(QStringLiteral("installed")).toBool())
+            m_installedCustom.insert(runner->id);
+        else if (!installRecord(runner->id).isEmpty()) {
+            // installed by a launcher that did not record it yet: its folder going later means "Not
+            // found", not "never installed"
+            m_installedCustom.insert(runner->id);
+            settings->markCustomRunnerInstalled(it.key());
+        }
     }
     applyLocations();
     connect(settings, &AppSettings::changed, this, [this](const QString& key) {
@@ -193,9 +211,18 @@ bool RunnerManager::relocate(const QString& id, const QString& folder, Relocatio
 
     const QJsonObject rec = installRecord(id);
     if (how == Relocation::Rebuild && !rec.isEmpty()) {
-        m_rebuild = Rebuild{id, m_settings->runnerLocations().value(id), from};
+        const QString installed = rec.value(QLatin1String("version")).toString();
+        RunnerSpec same;
+        if (!installed.isEmpty() && !specForVersion(*spec, installed, &same)) {
+            // a custom runner is never checked for updates, so that advice would lead nowhere
+            return refuse(spec->custom
+                              ? QStringLiteral("%1 is installed at %2, which is not the commit you imported. Move it instead of rebuilding; a rebuild installs %3.")
+                                    .arg(spec->name, installed, spec->pinnedVersion().left(7))
+                              : QStringLiteral("%1 is installed at %2, which this launcher can no longer install. Check for updates, or move it instead of rebuilding.").arg(spec->name, installed));
+        }
+        m_rebuild = Rebuild{id, m_settings->runnerLocations().value(id), from, installed};
         setLocation(id, target);
-        if (!install(id, error)) {
+        if (!installVersion(id, installed, error)) {
             m_settings->setRunnerLocation(id, m_rebuild->previous);
             m_rebuild.reset();
             return false;
@@ -382,18 +409,146 @@ RunnerManager::Status RunnerManager::status(const QString& id) const
     s.error = m_errors.value(id);
     if (s.error.isEmpty())
         s.error = readJson(RunnerInstall::failurePath(id)).value(QLatin1String("error")).toString();
+    s.updateCheckedAt = m_updates->checkedAt();
+    s.updateCheckFailed = m_updates->failed();
+    if (!rec.isEmpty()) {
+        // also for a copy whose program is missing: the dialog that repairs it shows what install()
+        // will take, and installConfirmed() can then compare against exactly that
+        const Target want = target(*spec, s.installedVersion);
+        s.updateVersion = want.version;
+        s.updateFromUpstream = want.upstream;
+        s.updateVerified = want.verified;
+        const RunnerUpdate::Entry entry = m_updates->entry(spec->id);
+        if (want.version.isEmpty() && !s.installedVersion.isEmpty()
+            && s.installedVersion.compare(spec->pinnedVersion(), Qt::CaseInsensitive) != 0 && isKnownVersion(*spec, s.installedVersion)) {
+            s.repairVersion = s.installedVersion;
+            s.repairVerified = entry.version().compare(s.installedVersion, Qt::CaseInsensitive) == 0 ? entry.verified() : true;
+        }
+    }
     if (!rec.isEmpty() && !QFileInfo::exists(s.executable)) {
         s.state = State::Failed;
         s.error = m_errors.value(id, QStringLiteral("Some files of %1 were left in %2. Install it again over them, or uninstall to delete them.")
                                          .arg(spec->name, QDir::toNativeSeparators(Paths::runnerDir(id))));
-    } else if (!rec.isEmpty())
-        s.state = spec->isPinned() && s.installedVersion != s.pinnedVersion ? State::UpdateAvailable : State::Installed;
-    else if (!s.error.isEmpty())
+    } else if (!rec.isEmpty()) {
+        s.state = s.updateVersion.isEmpty() ? State::Installed : State::UpdateAvailable;
+    } else if (!s.error.isEmpty())
         s.state = State::Failed;
+    else if (spec->custom && m_installedCustom.contains(id))
+        s.state = State::Missing; // it was installed once and its folder is not there any more
     else
         s.state = spec->isPinned() ? State::NotInstalled : State::Unavailable;
     return s;
 }
+
+RunnerManager::Target RunnerManager::target(const RunnerSpec& spec, const QString& installed) const
+{
+    Target want;
+    if (spec.isBuiltIn() || !spec.isPinned())
+        return want; // nothing on this PC to install: no update can be offered either
+    const QString pin = spec.pinnedVersion();
+    if (installed.isEmpty()) {
+        // a record without a version (an old or hand-edited install): the pin is the only version known
+        want.version = pin;
+        return want;
+    }
+    if (spec.custom) {
+        // a runner the user added only ever installs the commit it was imported at: a copy that says
+        // anything else is offered that commit, never an upstream one
+        if (installed.compare(pin, Qt::CaseInsensitive) != 0)
+            want.version = pin;
+        return want;
+    }
+    const RunnerUpdate::Entry entry = m_updates->entry(spec.id);
+    if (spec.install == RunnerSpec::Install::BuildFromSource) {
+        if (entry.kind == RunnerUpdate::Kind::Commit && !entry.commit.isEmpty()) {
+            const bool current = entry.commit.startsWith(installed, Qt::CaseInsensitive) || installed.startsWith(entry.commit, Qt::CaseInsensitive);
+            if (current)
+                return want; // the installed commit is what upstream has, even if the pin is an older one
+            want.upstream = true;
+            want.version = entry.version();
+            return want;
+        }
+        const bool current = !pin.isEmpty() && (pin.startsWith(installed, Qt::CaseInsensitive) || installed.startsWith(pin, Qt::CaseInsensitive));
+        if (!current)
+            want.version = pin;
+        return want;
+    }
+    const QString upstream = entry.version();
+    const bool upstreamNewer = !upstream.isEmpty() && RunnerUpdate::isNewerTag(upstream, installed);
+    const bool pinNewer = RunnerUpdate::isNewerTag(pin, installed);
+    if (upstreamNewer && (!pinNewer || RunnerUpdate::isNewerTag(upstream, pin))) {
+        want.upstream = true;
+        want.version = upstream;
+        want.verified = entry.verified();
+    } else if (pinNewer) {
+        want.version = pin;
+    }
+    return want;
+}
+
+RunnerSpec RunnerManager::updateSpec(const RunnerSpec& spec) const
+{
+    const RunnerUpdate::Entry entry = m_updates->entry(spec.id);
+    RunnerSpec update = spec;
+    if (entry.kind == RunnerUpdate::Kind::Commit) {
+        update.commit = entry.commit;
+        // the tree of a commit upstream has moved to is not pinned here; the commit id itself is checked
+        update.tree.clear();
+        return update;
+    }
+    update.releaseTag = entry.tag;
+    update.assetName = entry.assetName;
+    update.assetUrl = entry.assetUrl;
+    // empty when the release published no digest: the card says Unverified and the install unpacks
+    // and checks the program before it replaces anything
+    update.assetSha256 = entry.sha256;
+    // the pinned release's per-file hashes belong to that release, not to another one
+    update.fileSha256.clear();
+    return update;
+}
+
+bool RunnerManager::hasInstall(const QString& id) const { return !installRecord(id).isEmpty(); }
+
+bool RunnerManager::isKnownVersion(const RunnerSpec& spec, const QString& version) const
+{
+    if (version.isEmpty())
+        return false;
+    if (spec.pinnedVersion().compare(version, Qt::CaseInsensitive) == 0)
+        return true;
+    // A custom runner only ever installs the commit it was imported at: an answer an earlier launcher
+    // cached for it must not make a repair or a rebuild pick that commit with the tree pin cleared.
+    if (spec.custom)
+        return false;
+    const RunnerUpdate::Entry entry = m_updates->entry(spec.id);
+    if (spec.install == RunnerSpec::Install::BuildFromSource)
+        return entry.kind == RunnerUpdate::Kind::Commit && !entry.commit.isEmpty()
+               && (entry.commit.startsWith(version, Qt::CaseInsensitive) || version.startsWith(entry.commit, Qt::CaseInsensitive));
+    return !entry.version().isEmpty() && entry.version().compare(version, Qt::CaseInsensitive) == 0;
+}
+
+bool RunnerManager::specForVersion(const RunnerSpec& spec, const QString& version, RunnerSpec* out) const
+{
+    if (!isKnownVersion(spec, version))
+        return false;
+    *out = spec.pinnedVersion().compare(version, Qt::CaseInsensitive) == 0 ? spec : updateSpec(spec);
+    return true;
+}
+
+bool RunnerManager::checkForUpdates()
+{
+    QList<const RunnerSpec*> installed;
+    for (const RunnerSpec* runner : specs()) {
+        // A runner the user added is the exact commit they imported: its build scripts, pre-cache
+        // commands and CLI contract were read from that commit, so a newer upstream commit is never
+        // offered for it (target() refuses one too, for a cache written before this rule).
+        if (runner->isBuiltIn() || runner->custom || runner->repo.isEmpty() || !hasInstall(runner->id))
+            continue;
+        installed << runner;
+    }
+    return m_updates->check(installed);
+}
+
+RunnerUpdate& RunnerManager::updates() const { return *m_updates; }
 
 bool RunnerManager::isRunnable(const QString& id) const
 {
@@ -414,7 +569,25 @@ QString RunnerManager::busyId() const
     return m_task ? m_taskId : QString();
 }
 
-bool RunnerManager::install(const QString& id, QString* error)
+bool RunnerManager::install(const QString& id, QString* error, std::function<void()> starting)
+{
+    return installVersion(id, installRecord(id).value(QLatin1String("version")).toString(), error, std::move(starting));
+}
+
+bool RunnerManager::installConfirmed(const QString& id, const Status& confirmed, QString* error, std::function<void()> starting)
+{
+    const Status now = status(id);
+    if (now.updateVersion != confirmed.updateVersion || now.updateFromUpstream != confirmed.updateFromUpstream
+        || now.updateVerified != confirmed.updateVerified || now.repairVersion != confirmed.repairVersion
+        || now.repairVerified != confirmed.repairVerified) {
+        if (error)
+            *error = QStringLiteral("The update changed since this window opened. Close it and choose Update again to see what will be installed.");
+        return false;
+    }
+    return install(id, error, std::move(starting));
+}
+
+bool RunnerManager::installVersion(const QString& id, const QString& installedVersion, QString* error, std::function<void()> starting)
 {
     auto refuse = [error](const QString& why) {
         if (error)
@@ -424,7 +597,8 @@ bool RunnerManager::install(const QString& id, QString* error)
     const RunnerSpec* spec = this->spec(id);
     if (!spec || spec->isBuiltIn())
         return refuse(QStringLiteral("XSEmu Core comes with the launcher and has nothing to install."));
-    if (!spec->isPinned())
+    const Target want = target(*spec, installedVersion);
+    if (!spec->isPinned() && !want.upstream)
         return refuse(QStringLiteral("%1 is not available yet: no release is pinned for this launcher version.").arg(spec->name));
     if (spec->custom && m_inUse) {
         if (const QString busy = m_inUse(id); !busy.isEmpty())
@@ -437,8 +611,17 @@ bool RunnerManager::install(const QString& id, QString* error)
     if (m_move || m_removing.contains(id))
         return refuse(busyReason(id));
     m_errors.remove(id);
+    RunnerSpec chosen;
+    if (want.upstream) {
+        chosen = updateSpec(*spec);
+    } else if (!installedVersion.isEmpty() && specForVersion(*spec, installedVersion, &chosen)) {
+        // a repair or a rebuild keeps the version the copy has when this launcher can make it again,
+        // so a copy newer than the pin is not silently replaced by it
+    } else {
+        chosen = *spec;
+    }
     m_taskId = id;
-    m_task = new RunnerInstall(*spec, this);
+    m_task = new RunnerInstall(chosen, this);
     connect(m_task, &RunnerInstall::progressChanged, this, [this, id] { emit changed(id); });
     connect(m_task, &RunnerInstall::finished, this, [this, id](bool ok, const QString& why) {
         // stopping it ourselves is not a failure: nothing to remember, and the status that follows is
@@ -450,6 +633,14 @@ bool RunnerManager::install(const QString& id, QString* error)
         m_task.clear();
         m_taskId.clear();
         m_sizes.remove(id);
+        if (ok) {
+            const RunnerSpec* installed = this->spec(id);
+            if (installed && installed->custom) {
+                m_installedCustom.insert(id);
+                if (m_settings)
+                    m_settings->markCustomRunnerInstalled(installed->repo);
+            }
+        }
         if (m_rebuild && m_rebuild->id == id) {
             const Rebuild rebuild = *m_rebuild;
             m_rebuild.reset();
@@ -467,6 +658,8 @@ bool RunnerManager::install(const QString& id, QString* error)
         emit stateChanged(id);
         emit installFinished(id, ok, why);
     });
+    if (starting)
+        starting();
     m_task->start();
     emit changed(id);
     emit stateChanged(id);
@@ -521,6 +714,101 @@ bool RunnerManager::uninstall(const QString& id, QString* error)
             emit self->uninstalled(id, ok, why);
         });
     });
+    return true;
+}
+
+bool RunnerManager::removeCustomRunner(QString id, const QString& fallbackRunner, QString* error)
+{
+    // id is owned, not a caller's reference: every card and every signal carries `spec->id`, which the
+    // erase below frees
+    auto refuse = [this, id, error](const QString& why) {
+        if (error)
+            *error = why;
+        emit customRunnerRemoved(id, false, why);
+        return false;
+    };
+    const RunnerSpec* spec = this->spec(id);
+    if (!spec)
+        return refuse(QStringLiteral("That runner is not in the list any more."));
+    if (!spec->custom)
+        return refuse(QStringLiteral("%1 comes with XSEmu Launcher's list; only a runner you added yourself can be removed.").arg(spec->name));
+    if (!m_settings)
+        return refuse(QStringLiteral("Removing a runner needs the launcher settings."));
+    if (const QString busy = busyReason(id); !busy.isEmpty())
+        return refuse(busy);
+    const QString fallback = fallbackRunner.isEmpty() || fallbackRunner == id || !this->spec(fallbackRunner)
+                                 ? QString::fromLatin1(Runners::XSEmu)
+                                 : fallbackRunner;
+    // the settings go first: each write reaches the pages through applyLocations() while the runner is
+    // still known, and the catalogue signal that follows a moment later takes the card away
+    m_settings->removeCustomRunner(spec->repo, id, fallback);
+    m_custom.erase(id);
+    m_installedCustom.remove(id);
+    m_errors.remove(id);
+    m_sizes.remove(id);
+    emit catalogChanged(id);
+    emit changed(id);
+    emit stateChanged(id);
+    emit customRunnerRemoved(id, true, {});
+    return true;
+}
+
+bool RunnerManager::locate(const QString& id, const QString& folder, QString* error)
+{
+    auto refuse = [this, id, error](const QString& why) {
+        if (error)
+            *error = why;
+        // what the card shows beside Locate: the picker has no dialog of its own to put it in
+        emit relocated(id, false, why);
+        return false;
+    };
+    const RunnerSpec* spec = this->spec(id);
+    if (!spec)
+        return refuse(QStringLiteral("That runner is not in the list any more."));
+    if (!spec->custom)
+        return refuse(QStringLiteral("%1 is not a runner you added; use Change location to move it.").arg(spec->name));
+    if (!m_settings)
+        return refuse(QStringLiteral("Finding a runner needs the launcher settings."));
+    if (const QString busy = busyReason(id); !busy.isEmpty())
+        return refuse(busy);
+    const QString picked = clean(folder);
+    if (picked.isEmpty() || !QDir::isAbsolutePath(picked))
+        return refuse(QStringLiteral("Pick the folder %1 is in now.").arg(spec->name));
+    if (!QFileInfo(picked).isDir())
+        return refuse(QStringLiteral("%1 is not a folder any more.").arg(QDir::toNativeSeparators(picked)));
+    const QString record = QStringLiteral("runner.json");
+    QString dir = picked;
+    if (!QFileInfo::exists(QDir(picked).filePath(record))) {
+        // the folder that holds the runner, not the runner's own folder
+        const QString nested = QDir(picked).filePath(id);
+        if (QFileInfo::exists(QDir(nested).filePath(record)))
+            dir = nested;
+        else
+            return refuse(QStringLiteral("%1 does not hold %2's files (no %3). Pick the folder you moved them to.").arg(QDir::toNativeSeparators(picked), spec->name, record));
+    }
+    if (QFileInfo(dir).fileName().compare(id, kPathCase) != 0)
+        return refuse(QStringLiteral("%1 holds %2's files but is not named %3. Rename it to %3, then locate it again.")
+                          .arg(QDir::toNativeSeparators(dir), spec->name, id));
+    const QJsonObject recordJson = readJson(QDir(dir).filePath(QStringLiteral("runner.json")));
+    const QString executable = recordJson.value(QStringLiteral("executable")).toString();
+    if (executable.isEmpty())
+        return refuse(QStringLiteral("%1's install record in %2 does not name its program. Pick the folder that holds the whole install.")
+                          .arg(spec->name, QDir::toNativeSeparators(dir)));
+    // point the entry there, then let status() say whether the copy is whole; a moved folder that lost
+    // files is no better than the missing one, and leaving it would take Locate away
+    const QString previous = m_settings->runnerLocations().value(id);
+    setLocation(id, QFileInfo(dir).absolutePath());
+    if (!QFileInfo(status(id).executable).isFile()) {
+        setLocation(id, previous);
+        return refuse(QStringLiteral("%1's copy in %2 is incomplete: %3 is missing. Pick the folder that holds the whole install.")
+                          .arg(spec->name, QDir::toNativeSeparators(dir), executable));
+    }
+    m_installedCustom.insert(id);
+    m_settings->markCustomRunnerInstalled(spec->repo);
+    m_sizes.remove(id);
+    emit changed(id);
+    emit stateChanged(id);
+    emit relocated(id, true, {});
     return true;
 }
 

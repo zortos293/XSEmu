@@ -29,7 +29,8 @@ bool parse(const QStringList& args, Options* out, QString* error);
 
 // Before Services exist: copy the fixtures to a temporary folder and point the launcher data, the
 // emulator data root and the shader cache at it, so nothing on this machine is read or written.
-bool prepare(QString* error);
+// The state decides which extra fixtures are seeded (the custom runner states).
+bool prepare(const Options& options, QString* error);
 
 // After the window exists: apply the state, show the window and, with --grab, save and quit.
 void apply(const Options& options, Services& services, MainWindow& window);

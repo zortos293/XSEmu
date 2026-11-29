@@ -19,8 +19,10 @@ Keep the game and runner closed during a transfer, import or restore. When a slo
 | Runner | Save location used by launcher installs | On-disk format |
 | --- | --- | --- |
 | XSEmu Core | `%LOCALAPPDATA%/XCL/<package>/gamesave/<SCID>` by default. Honors `XCL_DATA_ROOT`, including the game's launch profile. | The container's `b/~xclsave.current` names its committed snapshot. It contains the game's display name and named blobs. |
-| Kelvaroq, VIctory (DexNom), VIctory 7900 XTX, VIctory-NVIDIA, PercyScarlett, cool_fox | `<runner folder>/data/7952987A/saves/<XUID>/<SCID>` | The container has numbered generations. Each has a manifest naming the blobs and a numbered file for each blob. Transfers preserve the names and bytes, not the source runner's file names. |
+| Kelvaroq, VIctory (DexNom), VIctory 7900 XTX, VIctory-NVIDIA, PercyScarlett, cool_fox, and custom VIctory-fork runners | `<runner folder>/data/7952987A/saves/<XUID>/<SCID>` | The container has numbered generations. Each has a manifest naming the blobs and a numbered file for each blob. Transfers preserve the names and bytes, not the source runner's file names. |
 | XValkyrie | Its generic save API uses a profile under `%APPDATA%/xvalkyrie/profiles/`. | GTA VI save discovery and transfer are unverified. The launcher doesn't expose import for it. |
 | OpenScarlett | Its generic save API uses the title's virtual `S:` mount. | GTA VI save discovery and transfer are unverified. The launcher doesn't expose import for it. |
+
+A custom runner is a VIctory-compatible source build, so its profile is a save location like the curated ones: it appears in Saves as a transfer source and destination, and the format conversion is the same. A runner whose environment names no profile folder (XValkyrie, OpenScarlett) still has no verified layout and is not offered.
 
 The Core adapter follows [the Core save implementation](../crates/xcl/src/hle/xgameruntime/gamesave.rs). The six VIctory runners use the same manifest and blob layout at the pins in [the runner catalog](../launcher/src/core/Runner.cpp). The earlier VIctory-to-Core conversion was proven in a game run. The automatic importer and WGS conversion are verified with synthetic payloads, not with an in-game WGS sample.

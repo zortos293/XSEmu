@@ -19,6 +19,7 @@ public:
     int currentIndex() const { return m_current; }
     void setCurrentIndex(int index);
     void setItemEnabled(int index, bool enabled);
+    bool isItemEnabled(int index) const { return m_enabled.value(index, true); }
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }

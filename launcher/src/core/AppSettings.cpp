@@ -1,6 +1,7 @@
 #include "AppSettings.h"
 
 #include "Paths.h"
+#include "Runner.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -201,6 +202,68 @@ void AppSettings::setCustomRunner(const QString& repo, const QVariantMap& source
     QVariantMap runners = customRunners();
     runners.insert(repo, source);
     write(Key::CustomRunners, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(runners)).toJson(QJsonDocument::Compact)));
+}
+
+void AppSettings::markCustomRunnerInstalled(const QString& repo)
+{
+    QVariantMap runners = customRunners();
+    bool changed = false;
+    for (auto it = runners.begin(); it != runners.end(); ++it) {
+        QVariantMap entry = it.value().toMap();
+        if (it.key().compare(repo, Qt::CaseInsensitive) != 0 || entry.value(QStringLiteral("installed")).toBool())
+            continue;
+        entry.insert(QStringLiteral("installed"), true);
+        it.value() = entry;
+        changed = true;
+    }
+    if (changed)
+        write(Key::CustomRunners, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(runners)).toJson(QJsonDocument::Compact)));
+}
+
+void AppSettings::removeCustomRunner(const QString& repo, const QString& runnerId, const QString& fallbackRunner)
+{
+    QVariantMap runners = customRunners();
+    const qsizetype before = runners.size();
+    for (auto it = runners.begin(); it != runners.end();) {
+        if (it.key().compare(repo, Qt::CaseInsensitive) == 0)
+            it = runners.erase(it);
+        else
+            ++it;
+    }
+    if (runners.size() != before)
+        write(Key::CustomRunners, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(runners)).toJson(QJsonDocument::Compact)));
+
+    if (runnerLocations().contains(runnerId))
+        setRunnerLocation(runnerId, {});
+
+    QVariantMap options = readMap(Key::RunnerOptions);
+    if (options.contains(runnerId)) {
+        options.remove(runnerId);
+        write(Key::RunnerOptions, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(options)).toJson(QJsonDocument::Compact)));
+    }
+
+    if (defaultRunner() == runnerId)
+        setDefaultRunner(fallbackRunner.isEmpty() || fallbackRunner == runnerId ? QString::fromLatin1(Runners::XSEmu) : fallbackRunner);
+
+    QVariantMap games = readMap(Key::GameOverrides);
+    bool touched = false;
+    for (auto it = games.begin(); it != games.end();) {
+        QVariantMap one = it.value().toMap();
+        if (one.value(QStringLiteral("runner")).toString() != runnerId) {
+            ++it;
+            continue;
+        }
+        one.remove(QStringLiteral("runner"));
+        touched = true;
+        if (one.isEmpty())
+            it = games.erase(it);
+        else {
+            it.value() = one;
+            ++it;
+        }
+    }
+    if (touched)
+        write(Key::GameOverrides, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(games)).toJson(QJsonDocument::Compact)));
 }
 
 QHash<QString, QString> AppSettings::runnerLocations() const

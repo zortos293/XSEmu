@@ -2,6 +2,7 @@
 
 #include "AppSettings.h"
 #include "Paths.h"
+#include "Runner.h"
 #include "TitleConfig.h"
 
 #include <QCryptographicHash>
@@ -77,12 +78,15 @@ const GraphicsPreset::Preset* qualityPreset(const AppSettings& settings, const Q
 QVariantMap titleValues(const AppSettings& settings, const QString& titleId)
 {
     const QVariantMap overrides = settings.gameOverrides(titleId);
+    const QString pinnedConsole = pinnedDeviceType(settings, titleId);
     QVariantMap out;
     for (const XclKey& k : xclKeys()) {
         const QString key = QLatin1String(k.key);
         QVariant v = overrides.value(key);
         if (!v.isValid())
             v = key == QLatin1String("device_type") ? QVariant(settings.defaultDeviceType()) : settings.xclDefault(key);
+        if (key == QLatin1String("device_type") && !pinnedConsole.isEmpty())
+            v = pinnedConsole;
         if (v.isValid())
             out.insert(key, typed(key, v));
     }
@@ -103,6 +107,23 @@ QVariantMap titleValues(const AppSettings& settings, const QString& titleId)
 QString deviceType(const AppSettings& settings, const QString& titleId)
 {
     return titleValues(settings, titleId).value(QStringLiteral("device_type")).toString();
+}
+
+QString chosenDeviceType(const AppSettings& settings, const QString& titleId)
+{
+    const QVariant own = settings.gameOverrides(titleId).value(QStringLiteral("device_type"));
+    return own.isValid() ? typed(QStringLiteral("device_type"), own).toString() : settings.defaultDeviceType();
+}
+
+QString pinnedDeviceType(const AppSettings& settings, const QString& titleId)
+{
+    const RunnerSpec* spec = Runners::find(settings.runnerFor(titleId));
+    return spec ? spec->consoleOnly : QString();
+}
+
+QString consoleLabel(const QString& deviceType)
+{
+    return deviceType == QLatin1String("anaconda") ? QStringLiteral("Series X") : QStringLiteral("Series S");
 }
 
 bool prepareTitle(const AppSettings& settings, const QString& titleId)

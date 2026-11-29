@@ -1,6 +1,7 @@
 #include "app/Services.h"
 #include "core/CustomRunner.h"
 #include "core/DevFixtures.h"
+#include "core/Paths.h"
 #include "pages/FirstLaunchPage.h"
 #include "widgets/Badge.h"
 #include "widgets/Button.h"
@@ -52,6 +53,7 @@ class TestQuickStart : public QObject {
 private slots:
     void initTestCase();
     void installOnlyAfterConfirmationAndSaveOnlyToChosenGame();
+    void aFailureInsideTheStartDoesNotStrandTheRunnerStep();
     void canFinishWithoutAGame();
     void keepsSetupRowsWhenCustomRunnerIsAddedAfterSetup();
 
@@ -87,6 +89,11 @@ void TestQuickStart::initTestCase()
         {QStringLiteral("victory-nvidia"), pin(QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex()))},
         {QStringLiteral("percyscarlett"), pin(QString(64, QLatin1Char('0')))},
         {QStringLiteral("xvalkyrie"), pin({})},
+        {QStringLiteral("kelvaroq"), QJsonObject{{QStringLiteral("tag"), QStringLiteral("v-fixture")},
+                                                {QStringLiteral("asset"), QStringLiteral("fixture.zip")},
+                                                {QStringLiteral("sha256"), QString(64, QLatin1Char('0'))},
+                                                {QStringLiteral("url"), QUrl::fromLocalFile(asset.fileName()).toString()},
+                                                {QStringLiteral("executable"), QStringLiteral("fixture.exe")}}},
         {QStringLiteral("victory-dexnom"), QJsonObject{{QStringLiteral("keep"), true}}}
     }).toJson());
     feed.close();
@@ -157,6 +164,32 @@ void TestQuickStart::installOnlyAfterConfirmationAndSaveOnlyToChosenGame()
     QCOMPARE(s.settings.runnerFor(untouched), other);
     QCOMPARE(s.settings.defaultRunner(), global);
     QCOMPARE(launches.count(), 0);
+}
+
+void TestQuickStart::aFailureInsideTheStartDoesNotStrandTheRunnerStep()
+{
+    const QString id = QStringLiteral("kelvaroq");
+    // a folder where the download's .part file goes makes the first step fail inside install(), before
+    // it returns: the wizard must already know the install exists, or it stays "Installing" for good
+    const QString part = QDir(Paths::runnerDir(id)).filePath(QStringLiteral("download/fixture.zip.part"));
+    QVERIFY(QDir().mkpath(part));
+
+    Services s;
+    s.settings.setGameFolders({m_dir.filePath(QStringLiteral("games"))});
+    s.settings.setFirstLaunchDone(false);
+    s.library.rescanNow();
+    FirstLaunchPage page(s);
+    page.resize(960, 720);
+    page.setStep(FirstLaunchPage::RunnerStep);
+    page.show();
+    QTRY_VERIFY(!s.library.games().isEmpty());
+    runner(page, id)->click();
+    QVERIFY(click(page, QStringLiteral("Install runner…")));
+    QVERIFY(click(page, QStringLiteral("Download and install")));
+    QCOMPARE(s.runners.status(id).state, RunnerManager::State::Failed);
+    QVERIFY2(action(page, QStringLiteral("Try install again…")), "the wizard is still pending after the failure");
+    QVERIFY(action(page, QStringLiteral("Skip for now")));
+    QVERIFY(!s.settings.firstLaunchDone());
 }
 
 void TestQuickStart::canFinishWithoutAGame()

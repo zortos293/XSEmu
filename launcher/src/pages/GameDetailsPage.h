@@ -10,6 +10,7 @@ class Badge;
 class Button;
 class DetailsHero;
 class InfoCard;
+class QGridLayout;
 class Label;
 class ElidedLabel;
 class QScrollArea;
@@ -18,12 +19,14 @@ class RunsWithSelector;
 class SegmentedControl;
 class Services;
 class Toggle;
+class TwoColumns;
 
 // Game details (Game details page): the hero band with cover, title (or the game's logo) and play
 // record; the action bar (Play / Warm up, shader state, Open folder, more); and six cards: the game's
 // facts, the shader cache as far as the launcher can tell, the last run, its artwork (ArtworkCard),
-// per-game overrides that write the title's own xcl.toml (or the launcher's per-game settings), and
-// the game's own run profile when it has one.
+// per-game overrides that write the title's own xcl.toml (or the launcher's per-game settings), the
+// choices the game's third-party runner takes for this game only (RunnerSpec::settings), and the
+// game's own run profile when it has one.
 // Reached from a cover tile; Back returns.
 class GameDetailsPage : public QWidget {
     Q_OBJECT
@@ -39,9 +42,13 @@ signals:
     void warmupRequested(const Game& game);
     void manageRunners();
 
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override;
+
 private:
     void refresh();
     void refreshOverrides();
+    void refreshRunnerSettings(const RunnerSpec& runner);
     void refreshRunProfile();
     void requestPlay();
     void onStats();
@@ -50,6 +57,7 @@ private:
     Services& m_s;
     Game m_game;
     QScrollArea* m_scroll = nullptr;
+    TwoColumns* m_columns = nullptr;      // the card columns, side by side or stacked
     DetailsHero* m_hero;
     Button* m_primary;
     Button* m_secondary;
@@ -63,12 +71,17 @@ private:
     ArtworkCard* m_artCard;
     InfoCard* m_overrides;
     Label* m_overridesNote;
+    InfoCard* m_runnerCard;                  // the runner's own choices for this game; hidden when it has none
+    QList<SegmentedControl*> m_runnerSegs;   // one per row, rebuilt when the game's runner changes
+    QString m_runnerCardId;                  // the runner the rows were built for
     InfoCard* m_profileCard;
     Toggle* m_ownProfile;
     RunProfileEditor* m_profileEditor;
     Label* m_profileNote;
     QList<SegmentedControl*> m_overrideSegs; // one per override row, built on the first refresh
     Label* m_presetNote = nullptr;           // what the active quality preset sets
+    Label* m_consoleNote = nullptr;          // why the console row is pinned, when the runner has one preset
+    bool m_compactBar = false;
     Label* m_overrideCount = nullptr;
     Button* m_overrideReset = nullptr;
     QString m_runLog; // the log the Last run card links to; empty when none

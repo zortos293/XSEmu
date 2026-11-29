@@ -26,6 +26,7 @@ private slots:
     void runProfileSettingsOwnedKeysWin();
     void runProfileValidation();
     void titleConfigAtLaunch();
+    void consolePinForDexNom();
     void qualityPresets();
     void warmupClassification();
     void warmupResume();
@@ -354,6 +355,42 @@ void TestSettings::titleConfigAtLaunch()
     TitleConfig(Paths::xclToml(other)).set(QStringLiteral("device_type"), QStringLiteral("anaconda"));
     s.clearGameOverride(other, QStringLiteral("device_type"));
     QCOMPARE(LaunchConfig::deviceType(s, other), QStringLiteral("lockhart"));
+}
+
+void TestSettings::consolePinForDexNom()
+{
+    QTemporaryDir dir;
+    qputenv("XCL_DATA_ROOT", dir.filePath(QStringLiteral("xcl")).toUtf8());
+    AppSettings s(dir.filePath(QStringLiteral("s.ini")));
+    const QString id = QStringLiteral("Northwind.Title");
+
+    // nothing is pinned until a game runs with the runner that has one console
+    QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QString());
+    QCOMPARE(LaunchConfig::chosenDeviceType(s, id), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("lockhart"));
+
+    // a saved Series S stays the user's choice, but the game runs (and xcl.toml says) Series X
+    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("victory-dexnom"));
+    s.setGameOverride(id, QStringLiteral("device_type"), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QStringLiteral("anaconda"));
+    QCOMPARE(LaunchConfig::chosenDeviceType(s, id), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("anaconda"));
+    QCOMPARE(LaunchConfig::titleValues(s, id).value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
+    QCOMPARE(LaunchConfig::consoleLabel(QStringLiteral("anaconda")), QStringLiteral("Series X"));
+    QCOMPARE(LaunchConfig::consoleLabel(QStringLiteral("lockhart")), QStringLiteral("Series S"));
+    QVERIFY(LaunchConfig::prepareTitle(s, id));
+    QCOMPARE(TitleConfig(Paths::xclToml(id)).value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
+
+    // another runner keeps the saved Series S, and the launcher default is untouched
+    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("kelvaroq"));
+    QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QString());
+    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("lockhart"));
+    QCOMPARE(s.defaultDeviceType(), QStringLiteral("lockhart"));
+
+    // the same pin applies when DexNom is the launcher default
+    s.setDefaultRunner(QStringLiteral("victory-dexnom"));
+    s.clearGameOverride(id, QStringLiteral("runner"));
+    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("anaconda"));
 }
 
 void TestSettings::qualityPresets()

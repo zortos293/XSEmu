@@ -34,12 +34,6 @@
 
 namespace {
 
-QString runnerName(const QString& id)
-{
-    const RunnerSpec* spec = Runners::find(id);
-    return spec ? spec->name : id;
-}
-
 QString when(const QDateTime& time)
 {
     return time.isValid() ? QLocale().toString(time.toLocalTime(), QLocale::ShortFormat) : QStringLiteral("Time unknown");
@@ -196,6 +190,12 @@ SavesPage::SavesPage(Services& services, QWidget* parent)
     });
 }
 
+QString SavesPage::runnerName(const QString& id) const
+{
+    const RunnerSpec* spec = m_s.runners.spec(id);
+    return spec ? spec->name : id;
+}
+
 void SavesPage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -212,7 +212,7 @@ void SavesPage::refresh()
     m_rescan->setEnabled(false);
     const QPointer<SavesPage> self = this;
     const QString appData = Paths::launcherDataDir();
-    const auto targets = SaveTransfer::targets(m_s.settings);
+    const auto targets = SaveTransfer::targets(m_s.settings, m_s.runners.specs());
     QThreadPool::globalInstance()->start([self, appData, targets] {
         QList<Inventory> inventory;
         for (const auto& target : targets) {
@@ -282,9 +282,9 @@ void SavesPage::render(const QList<Inventory>& inventory)
             connect(exportButton, &Button::clicked, this, [this, target, entry] { exportZip(target, entry); });
             connect(transfer, &Button::clicked, this, [this, target, entry] {
                 chooseTarget(QStringLiteral("Transfer save"), QStringLiteral("Copy slot %1 from %2. The source stays as it is.")
-                             .arg(entry.name, runnerName(target.runner)), target.runner, [this, target, entry](SaveTransfer::Target dest) {
+                             .arg(entry.name, this->runnerName(target.runner)), target.runner, [this, target, entry](SaveTransfer::Target dest) {
                     const QString appData = Paths::launcherDataDir();
-                    runJob(QStringLiteral("Transferring save"), QStringLiteral("Transferred to %1.").arg(runnerName(dest.runner)),
+                    runJob(QStringLiteral("Transferring save"), QStringLiteral("Transferred to %1.").arg(this->runnerName(dest.runner)),
                            {target.runner, dest.runner}, [target, entry, dest, appData](const Saves::Progress& progress) {
                         QString error;
                         const auto snapshot = SaveStore::read(target.root, *target.format, entry.name, &error);
@@ -304,7 +304,7 @@ void SavesPage::render(const QList<Inventory>& inventory)
             add(row);
             connect(restore, &Button::clicked, this, [this, target, backup] {
                 const QString appData = Paths::launcherDataDir();
-                runJob(QStringLiteral("Restoring backup"), QStringLiteral("Restored backup to %1.").arg(runnerName(target.runner)),
+                runJob(QStringLiteral("Restoring backup"), QStringLiteral("Restored backup to %1.").arg(this->runnerName(target.runner)),
                        {target.runner}, [target, backup, appData](const Saves::Progress& progress) {
                     QString error;
                     SaveTransfer::restore(target, backup, appData, progress, &error);
@@ -367,7 +367,7 @@ void SavesPage::importSaves(bool folder)
     chooseTarget(QStringLiteral("Import saves"), QStringLiteral("Choose which runner gets the save slots found in this source."), {},
                  [this, path](SaveTransfer::Target target) {
         const QString appData = Paths::launcherDataDir();
-        runJob(QStringLiteral("Reading saves"), QStringLiteral("Imported to %1.").arg(runnerName(target.runner)),
+        runJob(QStringLiteral("Reading saves"), QStringLiteral("Imported to %1.").arg(this->runnerName(target.runner)),
                {target.runner}, [target, path, appData](const Saves::Progress& progress) {
             QString error;
             const auto saves = SaveImport::read(path, progress, &error);
@@ -392,10 +392,10 @@ void SavesPage::chooseTarget(const QString& title, const QString& description, c
     dialog->body()->addWidget(wrapped(description));
     QList<SaveTransfer::Target> destinations;
     QList<QPair<QString, QVariant>> names;
-    for (const auto& target : SaveTransfer::targets(m_s.settings)) {
+    for (const auto& target : SaveTransfer::targets(m_s.settings, m_s.runners.specs())) {
         if (target.format && target.runner != excludedRunner) {
             destinations.append(target);
-            names.append({runnerName(target.runner), target.runner});
+            names.append({this->runnerName(target.runner), target.runner});
         }
     }
     auto* combo = SettingsKit::dropdown(names, names.value(0).second, 240);
