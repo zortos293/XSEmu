@@ -460,9 +460,9 @@ QList<RunnerSpec> build()
     xv.licence = QStringLiteral("GPL-3.0");
     xv.windowsOnly = true;
     xv.install = RunnerSpec::Install::ReleaseAsset;
-    xv.releaseTag = QStringLiteral("0.0.8");
+    xv.releaseTag = QStringLiteral("0.1.0");
     xv.assetName = QStringLiteral("XValkyrie-Win-x86_64-Portable.zip");
-    xv.assetSha256 = QStringLiteral("0b2d50694c0300965847c2fff73ffea69c3f31cd8f0a7c155eb0888799949ecf");
+    xv.assetSha256 = QStringLiteral("ca819a7ae293a23e95059b5323a4cf3c88c2fde2b2c951a192eaf9b9f89864c6");
     xv.executable = QStringLiteral("xvboot.exe");
     // `xvboot exec TITLE [--allow-missing] [--trace] [--mute] [--backend d3d11|vulkan]`: the backend
     // is the one switch a player picks; without it its window's Options > Graphics choice applies.
