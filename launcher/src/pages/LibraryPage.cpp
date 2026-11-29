@@ -8,6 +8,9 @@
 #include "widgets/Badge.h"
 #include "widgets/Button.h"
 #include "widgets/Card.h"
+#include "widgets/GameHero.h"
+#include "widgets/Motion.h"
+#include "widgets/Shell.h"
 #include "widgets/CoverThumb.h"
 #include "widgets/CoverTile.h"
 #include "widgets/Icon.h"
@@ -53,16 +56,6 @@ TileStatus shaderStatus(TitleShaderState state)
     return {};
 }
 
-QWidget* inset(QWidget* w)
-{
-    auto* box = new QWidget;
-    auto* h = new QHBoxLayout(box);
-    h->setContentsMargins(kInset, 0, kInset, 0);
-    h->setSpacing(0);
-    h->addWidget(w);
-    return box;
-}
-
 // A word-wrapped label of a fixed width, centred (heightForWidth needs it outside an aligned item).
 QHBoxLayout* centred(QWidget* w)
 {
@@ -93,108 +86,46 @@ QStringList droppedFolders(const QMimeData* mime)
 
 }
 
-// "Jump back in" (Library: returning user): 208 px, hero art cropped from the top third under a dark
-// left-to-right scrim, or the no-art fallback (sunken card, initials as a watermark).
-class JumpBackHero : public QWidget {
+// "Jump back in": the game played last as a shell, its shader state as the strip's chip.
+class JumpBackHero : public Shell {
 public:
     JumpBackHero()
-        : m_play(new Button(QStringLiteral("Play"), Button::Variant::Primary, Button::Size::Large, QStringLiteral("play"), this))
-        , m_details(new Button(QStringLiteral("Details"), Button::Variant::OnArt, Button::Size::Large, {}, this))
+        : Shell(QStringLiteral("Jump back in"), QStringLiteral("clock-bold"))
+        , m_hero(new GameHero(QSize(56, 70)))
+        , m_status(new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip))
+        , m_play(new Button(QStringLiteral("Play"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("play-bold")))
+        , m_details(new Button(QStringLiteral("Details"), Button::Variant::Secondary, Button::Size::Small))
     {
-        setFixedHeight(208);
-        connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+        setObjectName(QStringLiteral("jumpBackIn"));
+        addHeaderWidget(m_status);
+        body()->addWidget(m_hero);
+        m_hero->addAction(m_details);
+        m_hero->addAction(m_play);
     }
     Button* play() const { return m_play; }
     Button* details() const { return m_details; }
 
-    void set(const QString& title, const QString& meta, const QPixmap& art, const QPixmap& logo)
+    void set(const QString& title, const QString& meta, const QPixmap& cover, const QPixmap& art, const QString& status, Theme::Tone tone)
     {
-        m_title = title;
-        m_meta = meta;
-        m_art = art;
-        m_logo = logo;
-        m_details->setVariant(art.isNull() ? Button::Variant::Secondary : Button::Variant::OnArt);
-        update();
-    }
-
-protected:
-    void resizeEvent(QResizeEvent*) override
-    {
-        const int y = height() - 24 - 36;
-        m_play->setGeometry(28, y, m_play->sizeHint().width(), 36);
-        m_details->setGeometry(28 + m_play->sizeHint().width() + 8, y, m_details->sizeHint().width(), 36);
-    }
-
-    void paintEvent(QPaintEvent*) override
-    {
-        const Palette& c = Theme::instance().palette();
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        const QRectF r = rect();
-        QPainterPath clip;
-        clip.addRoundedRect(r, 14, 14);
-        const bool art = !m_art.isNull();
-        p.save();
-        p.setClipPath(clip);
-        if (art) {
-            p.fillRect(r, QColor(0x1A, 0x1A, 0x1A));
-            const QSizeF scaled = QSizeF(m_art.size()).scaled(QSizeF(r.width(), r.width() * 0.323), Qt::KeepAspectRatioByExpanding);
-            const qreal y = -(scaled.height() - r.height()) * 0.3;
-            p.drawPixmap(QRectF(r.center().x() - scaled.width() / 2, y, scaled.width(), scaled.height()), m_art, QRectF(m_art.rect()));
-            QLinearGradient g(r.topLeft(), r.topRight());
-            g.setColorAt(0, QColor(0x0C, 0x0A, 0x14, 0xDB));
-            g.setColorAt(0.38, QColor(0x0C, 0x0A, 0x14, 0x8C));
-            g.setColorAt(0.70, QColor(0x0C, 0x0A, 0x14, 0x00));
-            p.fillRect(r, g);
-        } else {
-            p.fillRect(r, c.sunken);
-            p.setFont(Theme::font(200, 800, -0.04));
-            p.setPen(Theme::withAlpha(c.text3, 0.16));
-            p.drawText(r.adjusted(0, 0, -40, 40), Qt::AlignRight | Qt::AlignVCenter, CoverThumb::initials(m_title));
-        }
-        p.restore();
-        if (!art) {
-            p.setPen(QPen(c.border, 1));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 13.5, 13.5);
-        }
-
-        const QColor caps = art ? QColor(255, 255, 255, 0xB8) : c.text3;
-        const QColor title = art ? QColor(Qt::white) : c.text;
-        const QColor meta = art ? QColor(255, 255, 255, 0xC7) : c.text2;
-        const qreal textW = qMin<qreal>(width() * 0.55, 560);
-        p.setFont(Theme::font(12, 600, 0.06));
-        p.setPen(caps);
-        p.drawText(QRectF(28, 24, textW, 16), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("JUMP BACK IN"));
-        if (art && !m_logo.isNull()) {
-            const QRectF box(28, 46, qMin<qreal>(textW, 320), 54);
-            const QSizeF fit = QSizeF(m_logo.size()).scaled(box.size(), Qt::KeepAspectRatio);
-            p.drawPixmap(QRectF(box.left(), box.bottom() - fit.height(), fit.width(), fit.height()), m_logo, QRectF(m_logo.rect()));
-        } else {
-            const QFont tf = Theme::font(30, 700, -0.025);
-            p.setFont(tf);
-            p.setPen(title);
-            p.drawText(QRectF(28, 66, textW, 34), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(tf).elidedText(m_title, Qt::ElideRight, int(textW)));
-        }
-        p.setFont(Theme::font(13));
-        p.setPen(meta);
-        p.drawText(QRectF(28, 106, textW, 16), Qt::AlignLeft | Qt::AlignVCenter, m_meta);
+        m_hero->setGame(title, cover, art);
+        m_hero->setLine(meta);
+        m_status->setText(status);
+        m_status->setTone(tone);
+        m_status->setVisible(!status.isEmpty());
     }
 
 private:
+    GameHero* m_hero;
+    Badge* m_status;
     Button* m_play;
     Button* m_details;
-    QString m_title;
-    QString m_meta;
-    QPixmap m_art;
-    QPixmap m_logo;
 };
 
 // "Recently played ⌄": the sort menu on the right of ALL GAMES.
 class SortButton : public QAbstractButton {
 public:
     SortButton()
+        : m_hover(new Tween(this))
     {
         setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::TabFocus);
@@ -202,7 +133,7 @@ public:
     }
     QSize sizeHint() const override
     {
-        return {QFontMetrics(Theme::font(13)).horizontalAdvance(text()) + 6 + 14 + 2, 22};
+        return {8 + QFontMetrics(Theme::font(12)).horizontalAdvance(text()) + 6 + 12 + 8, 24};
     }
 
 protected:
@@ -211,23 +142,31 @@ protected:
         const Palette& c = Theme::instance().palette();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const QFont f = Theme::font(13);
+        const qreal h = m_hover->value();
+        p.setPen(Qt::NoPen);
+        p.setBrush(Motion::mix(c.sunken, c.raised, h));
+        p.drawRoundedRect(QRectF(rect()), 7, 7);
+        const QFont f = Theme::font(12);
         p.setFont(f);
-        p.setPen(underMouse() ? c.text : c.text2);
+        const QColor fg = Motion::mix(c.text2, c.text, h);
+        p.setPen(fg);
         const int w = QFontMetrics(f).horizontalAdvance(text());
-        p.drawText(QRectF(0, 0, w, height()), Qt::AlignLeft | Qt::AlignVCenter, text());
-        Icon::paint(p, QRectF(w + 6, (height() - 14) / 2.0, 14, 14), QStringLiteral("chevron-down"), underMouse() ? c.text : c.text2, 14);
+        p.drawText(QRectF(8, 0, w, height()), Qt::AlignLeft | Qt::AlignVCenter, text());
+        Icon::paint(p, QRectF(8 + w + 6, (height() - 12) / 2.0, 12, 12), QStringLiteral("chevron-down"), fg, 12);
     }
     void enterEvent(QEnterEvent* e) override
     {
-        update();
+        m_hover->to(1);
         QAbstractButton::enterEvent(e);
     }
     void leaveEvent(QEvent* e) override
     {
-        update();
+        m_hover->to(0);
         QAbstractButton::leaveEvent(e);
     }
+
+private:
+    Tween* m_hover;
 };
 
 namespace {
@@ -314,15 +253,14 @@ LibraryPage::LibraryPage(Services& services, QWidget* parent)
     , m_search(new SearchBox)
     , m_addGames(new Button(QStringLiteral("Add games"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("plus")))
     , m_hero(new JumpBackHero)
-    , m_banner(new Card(Card::Kind::Surface))
-    , m_bannerCover(new CoverThumb(QSize(36, 54)))
-    , m_bannerTitle(new Label({}, Label::Style::Title))
-    , m_bannerText(new Label({}, Label::Style::Small, Theme::Role::Text2))
-    , m_bannerHeld(new Badge({}, Theme::Tone::Warning))
+    , m_banner(new Shell(QStringLiteral("Now playing"), QStringLiteral("gamepad")))
+    , m_bannerHero(new GameHero(QSize(56, 70)))
+    , m_bannerState(new Badge({}, Theme::Tone::Success, Badge::Kind::Chip))
+    , m_bannerHeld(new Badge({}, Theme::Tone::Warning, Badge::Kind::Chip))
     , m_resume(new Button(QStringLiteral("Resume"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("play")))
     , m_stop(new Button(QStringLiteral("Stop game"), Button::Variant::DangerSecondary, Button::Size::Small, QStringLiteral("stop")))
-    , m_sectionLabel(new Label({}, Label::Style::CapsMedium, Theme::Role::Text3))
-    , m_sectionHint(new Label(QStringLiteral("Title, publisher and folder name"), Label::Style::Small, Theme::Role::Text3))
+    , m_games(new Shell(QStringLiteral("All games"), QStringLiteral("library")))
+    , m_sectionHint(new Label(QStringLiteral("Title, publisher and folder name"), Label::Style::Caption, Theme::Role::Text3))
     , m_sort(new SortButton)
     , m_gridHost(new QWidget)
     , m_grid(new QGridLayout(m_gridHost))
@@ -332,56 +270,42 @@ LibraryPage::LibraryPage(Services& services, QWidget* parent)
     , m_noResultsTitle(new Label({}, Label::Style::SectionTitle))
 {
     setAcceptDrops(true);
-    const PageScaffold page = makePageScaffold(this, QStringLiteral("Library"));
+    const PageScaffold page = makePageScaffold(this, QStringLiteral("Library"), Metrics::PageColumnWide);
     m_header = page.header;
     m_header->addAction(m_search);
     m_header->addAction(m_addGames);
-    page.content->setContentsMargins(Metrics::PagePadding - kInset, Metrics::S6, Metrics::PagePadding - kInset, Metrics::PagePadding);
-    page.content->setSpacing(0);
 
     // the paused / running banner
-    auto* bh = new QHBoxLayout(m_banner);
-    bh->setContentsMargins(18, 16, 18, 16);
-    bh->setSpacing(16);
-    bh->addWidget(m_bannerCover, 0, Qt::AlignVCenter);
-    auto* bannerText = new QVBoxLayout;
-    bannerText->setSpacing(4);
-    auto* titleRow = new QHBoxLayout;
-    titleRow->setSpacing(10);
-    titleRow->addWidget(m_bannerTitle);
-    titleRow->addWidget(m_bannerHeld);
-    titleRow->addStretch(1);
-    bannerText->addLayout(titleRow);
-    m_bannerText->setWordWrap(true);
-    bannerText->addWidget(m_bannerText);
-    bh->addLayout(bannerText, 1);
-    bh->addSpacing(24);
-    bh->addWidget(m_resume, 0, Qt::AlignVCenter);
-    bh->addWidget(m_stop, 0, Qt::AlignVCenter);
+    m_banner->setObjectName(QStringLiteral("nowPlaying"));
+    m_banner->addHeaderWidget(m_bannerHeld);
+    m_banner->addHeaderWidget(m_bannerState);
+    m_banner->body()->addWidget(m_bannerHero);
+    m_bannerHero->addAction(m_stop);
+    m_bannerHero->addAction(m_resume);
+    m_resume->setVariant(Button::Variant::Primary);
+    m_stop->setButtonSize(Button::Size::Small);
 
-    page.content->addWidget(inset(m_hero));
-    page.content->addWidget(inset(m_banner));
+    page.content->addWidget(m_hero);
+    page.content->addWidget(m_banner);
 
-    // ALL GAMES / RESULTS FOR "..." and the sort menu
-    m_sectionRow = new QWidget;
-    auto* sr = new QHBoxLayout(m_sectionRow);
-    sr->setContentsMargins(kInset, 24, kInset, 10);
-    sr->setSpacing(10);
-    sr->addWidget(m_sectionLabel);
-    sr->addWidget(m_sectionHint);
-    sr->addStretch(1);
-    sr->addWidget(m_sort);
-    page.content->addWidget(m_sectionRow);
-
+    // All games / Results for "...": the grid in a shell, the sort menu in its strip
+    m_games->addHeaderWidget(m_sectionHint);
+    m_games->addHeaderWidget(m_sort);
     m_grid->setContentsMargins(0, 0, 0, 0);
     m_grid->setHorizontalSpacing(kTileGap);
-    m_grid->setVerticalSpacing(24 - 2 * CoverTile::Ring);
+    m_grid->setVerticalSpacing(28 - 2 * CoverTile::Ring);
     m_grid->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    page.content->addWidget(m_gridHost);
+    auto* gridPad = new QWidget;
+    auto* gp = new QVBoxLayout(gridPad);
+    gp->setContentsMargins(20 - kInset, 20 - kInset, 20 - kInset, 20 - kInset);
+    gp->addWidget(m_gridHost);
+    m_gridHost->installEventFilter(this);
+    m_games->body()->addWidget(gridPad);
+    page.content->addWidget(m_games);
 
     // Library · empty
     auto* ev = new QVBoxLayout(m_empty);
-    ev->setContentsMargins(0, 104, 0, 0);
+    ev->setContentsMargins(0, 56, 0, 0);
     ev->setSpacing(0);
     ev->addWidget(new EmptyArt, 0, Qt::AlignHCenter);
     ev->addSpacing(28);
@@ -402,7 +326,7 @@ LibraryPage::LibraryPage(Services& services, QWidget* parent)
 
     // Library · search, no results
     auto* nv = new QVBoxLayout(m_noResults);
-    nv->setContentsMargins(0, 190, 0, 0);
+    nv->setContentsMargins(0, 96, 0, 0);
     nv->setSpacing(0);
     auto* searchTile = new Card(Card::Kind::Sunken, 12);
     searchTile->setFixedSize(48, 48);
@@ -551,9 +475,8 @@ void LibraryPage::rebuild()
     m_empty->setVisible(noGames);
     m_noResults->setVisible(noMatches);
     m_noResultsTitle->setText(QStringLiteral("No games match \u201C%1\u201D").arg(needle));
-    m_sectionRow->setVisible(!noGames && !noMatches);
-    m_gridHost->setVisible(!noGames && !noMatches);
-    m_sectionLabel->setText(searching ? QStringLiteral("Results for \u201C%1\u201D").arg(needle) : QStringLiteral("All games"));
+    m_games->setVisible(!noGames && !noMatches);
+    m_games->setTitle(searching ? QStringLiteral("Results for \u201C%1\u201D").arg(needle) : QStringLiteral("All games"));
     m_sectionHint->setVisible(searching);
     m_sort->setVisible(!searching);
     const QString sort = m_s.settings.librarySort();
@@ -612,53 +535,53 @@ void LibraryPage::refreshState()
 
     const bool active = st != EmulatorController::State::Idle;
     const bool searching = !m_search->text().trimmed().isEmpty();
-    m_banner->parentWidget()->setVisible(active && !searching);
-    m_hero->parentWidget()->setVisible(!active && !searching && m_heroGame.isValid());
-    const bool topCard = !searching && (active || m_heroGame.isValid());
-    m_sectionRow->layout()->setContentsMargins(kInset, topCard ? 24 : 0, kInset, 10);
+    Motion::reveal(m_banner, active && !searching);
+    Motion::reveal(m_hero, !active && !searching && m_heroGame.isValid());
     if (m_heroGame.isValid()) {
         QStringList meta;
+        if (!m_heroGame.publisher.isEmpty())
+            meta << m_heroGame.publisher;
         const qint64 played = m_s.settings.playSeconds(m_heroGame.titleId());
         if (played > 0)
             meta << QStringLiteral("%1 played").arg(Format::playTime(played));
         meta << QStringLiteral("last played %1").arg(sentenceCase(Format::ago(m_s.settings.lastPlayed(m_heroGame.titleId()))));
-        const QString shaders = shaderStatus(shownShaderState(m_s.settings, m_heroGame.titleId(), recent, cache)).text;
-        if (!shaders.isEmpty())
-            meta << sentenceCase(shaders);
-        m_hero->set(m_heroGame.title(), meta.join(QStringLiteral(" \u00B7 ")), m_s.art(m_heroGame.titleId(), CoverCache::Kind::Hero),
-                    m_s.art(m_heroGame.titleId(), CoverCache::Kind::Logo));
+        const TileStatus shaders = shaderStatus(shownShaderState(m_s.settings, m_heroGame.titleId(), recent, cache));
+        m_hero->set(m_heroGame.title(), meta.join(QStringLiteral(" \u00B7 ")), m_s.art(m_heroGame.titleId(), CoverCache::Kind::Grid),
+                    m_s.art(m_heroGame.titleId(), CoverCache::Kind::Hero), shaders.text, shaders.tone);
     }
     if (active) {
         const Game g = m_s.emulator.game();
-        m_bannerCover->setCover(m_s.art(g.titleId(), CoverCache::Kind::Grid), g.title());
         const bool paused = st == EmulatorController::State::Paused;
-        m_bannerTitle->setText(paused ? QStringLiteral("%1 is paused").arg(g.title())
-                                      : st == EmulatorController::State::Booting ? QStringLiteral("%1 is starting").arg(g.title())
-                                      : st == EmulatorController::State::Stopping ? QStringLiteral("%1 is stopping").arg(g.title())
-                                                                                   : QStringLiteral("%1 is running").arg(g.title()));
+        m_bannerHero->setGame(g.title(), m_s.art(g.titleId(), CoverCache::Kind::Grid), m_s.art(g.titleId(), CoverCache::Kind::Hero));
+        const QString word = paused ? QStringLiteral("Paused")
+                           : st == EmulatorController::State::Booting  ? QStringLiteral("Starting")
+                           : st == EmulatorController::State::Stopping ? QStringLiteral("Stopping")
+                                                                       : QStringLiteral("Running");
+        m_bannerState->setText(word);
+        m_bannerState->setTone(paused ? Theme::Tone::Warning : st == EmulatorController::State::Stopping ? Theme::Tone::Neutral : Theme::Tone::Success);
+        m_bannerState->setPulse(st == EmulatorController::State::Running || st == EmulatorController::State::Booting);
         const qint64 held = m_s.emulator.stats().heldBytes;
         m_bannerHeld->setVisible(held > 0);
         m_bannerHeld->setText(QStringLiteral("%1 held").arg(Format::gigabytes(held)));
-        m_bannerText->setText(paused ? QStringLiteral("A paused game keeps its memory. Warm-ups and other games wait until you stop it, because only one XSEmu Core process runs at a time.")
+        m_bannerHeld->setTone(Theme::Tone::Warning);
+        m_bannerHero->setLine(paused ? QStringLiteral("A paused game keeps its memory. Warm-ups and other games wait until you stop it, because only one XSEmu Core process runs at a time.")
                                      : QStringLiteral("Warm-ups and other games wait until you stop it, because only one XSEmu Core process runs at a time."));
         m_resume->setText(paused ? QStringLiteral("Resume") : QStringLiteral("Back to game"));
-        m_resume->setIconName(paused ? QStringLiteral("play") : QString());
+        m_resume->setIconName(paused ? QStringLiteral("play-bold") : QString());
         m_resume->setVisible(st != EmulatorController::State::Stopping);
         m_stop->setEnabled(st != EmulatorController::State::Stopping);
         const RunnerSpec& runner = m_s.emulator.runner();
         if (!runner.isBuiltIn()) {
             if (st == EmulatorController::State::Running)
-                m_bannerTitle->setText(QStringLiteral("%1 is running in its own window").arg(g.title()));
+                m_bannerState->setText(QStringLiteral("Own window"));
             m_bannerHeld->setTone(Theme::Tone::Accent);
             m_bannerHeld->setText(runner.name);
             m_bannerHeld->setVisible(true);
-            m_bannerText->setText(QStringLiteral("%1 can't embed in XSEmu Core, so the game has a separate window. Pause and the overlay aren't available here; "
+            m_bannerHero->setLine(QStringLiteral("%1 can't embed in XSEmu Core, so the game has a separate window. Pause and the overlay aren't available here; "
                                                  "Stop game ends it. Other games and warm-ups wait until it stops.").arg(runner.name));
             m_resume->setText(QStringLiteral("Show window"));
-            m_resume->setIconName(QStringLiteral("play"));
+            m_resume->setIconName(QStringLiteral("play-bold"));
             m_resume->setVisible(st == EmulatorController::State::Running);
-        } else {
-            m_bannerHeld->setTone(Theme::Tone::Warning);
         }
     }
 }
@@ -666,14 +589,21 @@ void LibraryPage::refreshState()
 void LibraryPage::resizeEvent(QResizeEvent* e)
 {
     QWidget::resizeEvent(e);
-    m_dropOverlay->setGeometry(rect().adjusted(0, Metrics::PageHeader, 0, 0));
+    m_dropOverlay->setGeometry(rect());
     layoutGrid();
+}
+
+bool LibraryPage::eventFilter(QObject* o, QEvent* e)
+{
+    if (o == m_gridHost && e->type() == QEvent::Resize)
+        layoutGrid();
+    return QWidget::eventFilter(o, e);
 }
 
 void LibraryPage::layoutGrid()
 {
     const int tileW = CoverTile::ArtWidth + 2 * CoverTile::Ring;
-    const int avail = width() - 2 * (Metrics::PagePadding - kInset);
+    const int avail = m_gridHost->width() > 0 ? m_gridHost->width() : width() - 2 * Metrics::PagePadding - 40;
     const int columns = qMax(1, (avail + kTileGap) / (tileW + kTileGap));
     if (columns == m_columns)
         return;

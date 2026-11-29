@@ -7,9 +7,11 @@ class Card;
 class QHBoxLayout;
 class QScrollArea;
 class QVBoxLayout;
+class Tween;
 
 // A modal card over a scrim that covers the whole window (Error states: "Minecraft can't start").
-// The dialog deletes itself when it closes.
+// The dialog deletes itself when it closes. It opens with the scrim fading in and the card rising
+// into place; it closes at once and a snapshot of it fades out above the window.
 //   auto* d = new Dialog(window());
 //   d->setIcon(QStringLiteral("folder"), Theme::Tone::Danger);
 //   d->body()->addWidget(...);
@@ -50,4 +52,5 @@ private:
     QWidget* m_iconTile = nullptr;
     QWidget* m_titleLabel = nullptr;
     int m_leftButtons = 0;
+    Tween* m_enter;
 };

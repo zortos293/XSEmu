@@ -14,12 +14,14 @@ public:
     explicit InfoNote(const QString& text = {}, Theme::Tone tone = Theme::Tone::Neutral, const QString& icon = QStringLiteral("info"), QWidget* parent = nullptr);
     void setText(const QString& text);
     void setTone(Theme::Tone tone);
+    void setPlain(bool plain); // no fill: a shell's footer
 
 protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
     Theme::Tone m_tone;
+    bool m_plain = false;
     QString m_icon;
     Label* m_label;
 };

@@ -6,7 +6,8 @@
 
 class Badge;
 class Button;
-class Card;
+class GameHero;
+class Shell;
 class CoverThumb;
 class CoverTile;
 class JumpBackHero;
@@ -40,6 +41,7 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent*) override;
+    bool eventFilter(QObject* o, QEvent* e) override;
     void dragEnterEvent(QDragEnterEvent*) override;
     void dragLeaveEvent(QDragLeaveEvent*) override;
     void dropEvent(QDropEvent*) override;
@@ -55,15 +57,13 @@ private:
     SearchBox* m_search;
     Button* m_addGames;
     JumpBackHero* m_hero;
-    Card* m_banner;
-    CoverThumb* m_bannerCover;
-    Label* m_bannerTitle;
-    Label* m_bannerText;
+    Shell* m_banner;
+    GameHero* m_bannerHero;
+    Badge* m_bannerState;
     Badge* m_bannerHeld;
     Button* m_resume;
     Button* m_stop;
-    QWidget* m_sectionRow;
-    Label* m_sectionLabel;
+    Shell* m_games;
     Label* m_sectionHint;
     SortButton* m_sort;
     QWidget* m_gridHost;

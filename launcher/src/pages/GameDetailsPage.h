@@ -11,6 +11,8 @@ class Button;
 class DetailsHero;
 class InfoCard;
 class Label;
+class ElidedLabel;
+class QScrollArea;
 class RunProfileEditor;
 class RunsWithSelector;
 class SegmentedControl;
@@ -47,6 +49,7 @@ private:
 
     Services& m_s;
     Game m_game;
+    QScrollArea* m_scroll = nullptr;
     DetailsHero* m_hero;
     Button* m_primary;
     Button* m_secondary;
@@ -69,7 +72,7 @@ private:
     Label* m_overrideCount = nullptr;
     Button* m_overrideReset = nullptr;
     QString m_runLog; // the log the Last run card links to; empty when none
-    Label* m_folderPath = nullptr; // the Game card's folder row
+    ElidedLabel* m_folderPath = nullptr; // the Game card's folder row
 
     // the run in flight, for the last-run record
     QString m_runId;

@@ -3,10 +3,12 @@
 #include "Button.h"
 #include "Card.h"
 #include "Icon.h"
+#include "Motion.h"
 #include "Text.h"
 #include "theme/Theme.h"
 
 #include <QEvent>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QPainter>
@@ -40,6 +42,49 @@ private:
     Theme::Tone m_tone;
 };
 
+// What a closed dialog leaves behind for a moment: its scrim and a snapshot of its card, fading out
+// and sinking a little. It lets clicks through and deletes itself.
+class DialogGhost : public QWidget {
+public:
+    DialogGhost(QWidget* window, const QPixmap& card, QPoint at)
+        : QWidget(window)
+        , m_card(card)
+        , m_at(at)
+        , m_fade(new Tween(this, Motion::Base, Motion::out(), 1))
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_DeleteOnClose);
+        setGeometry(window->rect());
+        connect(m_fade, &Tween::stepped, this, [this](qreal v) {
+            if (v <= 0)
+                close();
+        });
+        show();
+        raise();
+        m_fade->to(0);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const qreal t = m_fade->value();
+        QPainter p(this);
+        p.setOpacity(t);
+        p.fillRect(rect(), Theme::color(Theme::Role::Scrim));
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QSizeF size = QSizeF(m_card.deviceIndependentSize());
+        const qreal scale = 0.97 + 0.03 * t;
+        const QPointF centre = QPointF(m_at) + QPointF(size.width() / 2, size.height() / 2 + (1 - t) * 6);
+        p.drawPixmap(QRectF(centre.x() - size.width() * scale / 2, centre.y() - size.height() * scale / 2, size.width() * scale, size.height() * scale), m_card,
+                     QRectF(m_card.rect()));
+    }
+
+private:
+    QPixmap m_card;
+    QPoint m_at;
+    Tween* m_fade;
+};
+
 }
 
 Dialog::Dialog(QWidget* window, int width)
@@ -50,6 +95,7 @@ Dialog::Dialog(QWidget* window, int width)
     , m_scroll(new QScrollArea)
     , m_body(new QVBoxLayout(new QWidget))
     , m_buttons(new QHBoxLayout(new QWidget))
+    , m_enter(new Tween(this, Motion::Slow, Motion::out(), 1))
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setFocusPolicy(Qt::StrongFocus);
@@ -79,6 +125,13 @@ Dialog::Dialog(QWidget* window, int width)
     m_card->installEventFilter(this);
     m_scroll->widget()->installEventFilter(this);
     connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    connect(m_enter, &Tween::stepped, this, [this](qreal t) {
+        place();
+        if (auto* effect = qobject_cast<QGraphicsOpacityEffect*>(m_card->graphicsEffect()))
+            effect->setOpacity(qMin<qreal>(1, t * 1.4));
+        if (t >= 1)
+            m_card->setGraphicsEffect(nullptr);
+    });
 }
 
 void Dialog::setIcon(const QString& icon, int tone)
@@ -119,10 +172,19 @@ void Dialog::addButton(Button* button, bool left)
 
 void Dialog::open()
 {
+    const bool animate = !Motion::reduced() && parentWidget()->isVisible();
+    if (animate) {
+        auto* effect = new QGraphicsOpacityEffect(m_card);
+        effect->setOpacity(0);
+        m_card->setGraphicsEffect(effect);
+        m_enter->set(0);
+    }
     place();
     raise();
     show();
     setFocus();
+    if (animate)
+        m_enter->to(1);
 }
 
 void Dialog::place()
@@ -140,11 +202,16 @@ void Dialog::place()
                        + (m_header->parentWidget()->isHidden() ? 0 : preferredHeight(m_header))
                        + (m_buttons->parentWidget()->isHidden() ? 0 : preferredHeight(m_buttons));
     const int cardHeight = qMin(wanted, room.height());
-    m_card->setGeometry((width() - cardWidth) / 2, (height() - cardHeight) / 2, cardWidth, cardHeight);
+    const int rise = qRound((1 - m_enter->value()) * 12);
+    m_card->setGeometry((width() - cardWidth) / 2, (height() - cardHeight) / 2 + rise, cardWidth, cardHeight);
 }
 
 void Dialog::dismiss()
 {
+    if (isVisible() && !Motion::reduced()) {
+        m_card->setGraphicsEffect(nullptr);
+        new DialogGhost(parentWidget(), m_card->grab(), m_card->pos());
+    }
     emit closed();
     close();
 }
@@ -173,5 +240,6 @@ void Dialog::mousePressEvent(QMouseEvent*)
 void Dialog::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
+    p.setOpacity(qMin<qreal>(1, m_enter->value() * 1.6));
     p.fillRect(rect(), Theme::color(Theme::Role::Scrim));
 }

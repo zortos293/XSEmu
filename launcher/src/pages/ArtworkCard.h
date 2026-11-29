@@ -1,20 +1,20 @@
 #pragma once
 
 #include "core/Game.h"
-#include "widgets/Card.h"
+#include "widgets/Shell.h"
 
 #include <array>
 
 class Button;
 class Label;
-class QLabel;
+class ArtThumb;
 class Services;
 
 // The Artwork card on Game details: the SteamGridDB game the art comes from (with Change... to pick
 // another, or go back to the automatic match), then one row per kind (cover, banner, logo, icon) with
 // a preview, where it came from and its artist, and Choose image... / Reset for the user's own file.
 // Refresh artwork in the header fetches the art again.
-class ArtworkCard : public Card {
+class ArtworkCard : public Shell {
     Q_OBJECT
 public:
     explicit ArtworkCard(Services& services, QWidget* parent = nullptr);
@@ -23,7 +23,7 @@ public:
 
 private:
     struct Slot {
-        QLabel* preview = nullptr;
+        ArtThumb* preview = nullptr;
         Label* source = nullptr;
         Button* reset = nullptr;
     };

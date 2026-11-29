@@ -21,9 +21,12 @@ constexpr int PageAction = 36;  // page-level buttons
 constexpr int Row = 32;         // buttons in rows and bars, search box
 constexpr int GameBar = 40;     // in-game bar
 constexpr int TitleBar = 32;
-constexpr int NavItem = 34;
-constexpr int Sidebar = 224;    // --container-sidebar
-constexpr int PageHeader = 64;
+constexpr int NavItem = 32;
+constexpr int Sidebar = 248;    // --container-sidebar
+constexpr int PageColumn = 840; // the centred page column
+constexpr int PageColumnWide = 1120; // the library grid
+constexpr int ShellRadius = 14; // a shell's frame; its panel sits 1 px in (13)
+constexpr int ShellStrip = 40;  // a shell's title strip and footer
 constexpr int BadgeHeight = 22;
 // radii (--radius-*)
 constexpr int RadiusSm = 4;
@@ -37,7 +40,9 @@ constexpr int S3 = 12;
 constexpr int S4 = 16;
 constexpr int S6 = 24;
 constexpr int S8 = 32;
-constexpr int PagePadding = 28; // page header and content inset
+constexpr int PagePadding = 32; // page column inset
+constexpr int S5 = 20;
+constexpr int S12 = 48;
 // type scale (--text-*), px
 constexpr int TextXs = 12;
 constexpr int TextSm = 13;
@@ -52,6 +57,9 @@ constexpr int WindowWidth = 1280;        // --breakpoint-window
 
 struct Palette {
     QColor bg, surface, sunken, hover;
+    QColor raised;  // the selected sidebar row, chips on the shell frame
+    QColor well;    // a shell's inner panel
+    QColor divider; // hairlines between rows inside a panel
     QColor text, text2, text3;
     QColor border, borderStrong;
     QColor accent, accentSoft, accentText, onAccent;
@@ -70,7 +78,7 @@ class Theme : public QObject {
 public:
     enum class Mode { System, Light, Dark };
     enum class Role {
-        Bg, Surface, Sunken, Hover, Text, Text2, Text3, Border, BorderStrong,
+        Bg, Surface, Sunken, Hover, Raised, Well, Divider, Text, Text2, Text3, Border, BorderStrong,
         Accent, AccentSoft, AccentText, OnAccent, Success, SuccessSoft, Warning, WarningSoft,
         Danger, DangerSoft, Scrim, Panel, Hud, HudText, HudText2,
     };

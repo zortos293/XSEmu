@@ -1,6 +1,7 @@
 #include "CoverTile.h"
 
 #include "Icon.h"
+#include "Motion.h"
 
 #include <QEnterEvent>
 #include <QKeyEvent>
@@ -12,6 +13,9 @@
 CoverTile::CoverTile(Kind kind, QWidget* parent)
     : QWidget(parent)
     , m_kind(kind)
+    , m_hoverT(new Tween(this, Motion::Base))
+    , m_playT(new Tween(this, Motion::Fast))
+    , m_selT(new Tween(this, Motion::Base))
 {
     setMouseTracking(true);
     setCursor(Qt::PointingHandCursor);
@@ -73,7 +77,7 @@ void CoverTile::setSelected(bool selected)
     if (selected == m_selected)
         return;
     m_selected = selected;
-    update();
+    m_selT->to(selected ? 1 : 0);
 }
 
 QRectF CoverTile::artRect() const
@@ -90,7 +94,7 @@ QRectF CoverTile::playRect() const
 void CoverTile::enterEvent(QEnterEvent* e)
 {
     m_hover = true;
-    update();
+    m_hoverT->to(1);
     QWidget::enterEvent(e);
 }
 
@@ -98,7 +102,8 @@ void CoverTile::leaveEvent(QEvent* e)
 {
     m_hover = false;
     m_hoverPlay = false;
-    update();
+    m_hoverT->to(0);
+    m_playT->to(0);
     QWidget::leaveEvent(e);
 }
 
@@ -107,7 +112,7 @@ void CoverTile::mouseMoveEvent(QMouseEvent* e)
     const bool over = playRect().contains(e->position());
     if (over != m_hoverPlay) {
         m_hoverPlay = over;
-        update();
+        m_playT->to(over ? 1 : 0);
     }
 }
 
@@ -149,14 +154,16 @@ void CoverTile::paintEvent(QPaintEvent*)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    const QRectF a = artRect();
+    const qreal hover = m_hoverT->value();
+    // the art lifts 3 px towards the pointer; the caption stays put
+    const QRectF a = artRect().translated(0, m_kind == Kind::AddGames ? 0 : -3 * hover);
     const qreal radius = 10;
 
     if (m_kind == Kind::AddGames) {
-        QPen pen(m_hover ? c.text3 : c.borderStrong, 1.5, Qt::DashLine);
+        QPen pen(Motion::mix(c.borderStrong, c.text3, hover), 1.5, Qt::DashLine);
         pen.setDashPattern({3, 3});
         p.setPen(pen);
-        p.setBrush(m_hover ? c.hover : Qt::transparent);
+        p.setBrush(Theme::withAlpha(c.hover, hover));
         p.drawRoundedRect(a.adjusted(0.75, 0.75, -0.75, -0.75), radius, radius);
         const qreal cy = a.center().y();
         Icon::paint(p, QRectF(a.left(), cy - 34, a.width(), 20), QStringLiteral("plus"), c.text3, 20);
@@ -174,12 +181,21 @@ void CoverTile::paintEvent(QPaintEvent*)
         return;
     }
 
-    if (m_selected || hasFocus()) {
+    const qreal sel = m_selT->value();
+    if (sel > 0.001 || hasFocus()) {
         QPainterPath outer;
         outer.addRoundedRect(a.adjusted(-4, -4, 4, 4), radius + 4, radius + 4);
         QPainterPath gap;
         gap.addRoundedRect(a.adjusted(-2, -2, 2, 2), radius + 2, radius + 2);
-        p.fillPath(outer.subtracted(gap), m_selected ? c.accent : c.accentSoft);
+        p.fillPath(outer.subtracted(gap), sel > 0.001 ? Theme::withAlpha(c.accent, sel) : c.accentSoft);
+    }
+    if (hover > 0.001 && m_kind == Kind::Art) {
+        // a soft shadow under the lifted art
+        for (int i = 1; i <= 4; ++i) {
+            QPainterPath s;
+            s.addRoundedRect(a.adjusted(-i + 2, i * 2.0, i - 2, i * 1.5), radius + i, radius + i);
+            p.fillPath(s, QColor(0, 0, 0, int(14 * hover)));
+        }
     }
 
     QPainterPath clip;
@@ -193,9 +209,14 @@ void CoverTile::paintEvent(QPaintEvent*)
         const QRectF target(a.center().x() - scaled.width() / 2, a.center().y() - scaled.height() / 2, scaled.width(), scaled.height());
         p.drawPixmap(target, m_art, QRectF(m_art.rect()));
         p.restore();
-        p.setPen(QPen(QColor(0, 0, 0, 0x0F), 1));
+        // a dim veil lifts as the tile is hovered, so the hovered cover reads brightest
+        p.save();
+        p.setClipPath(clip);
+        p.fillRect(a, QColor(0, 0, 0, int(28 * (1 - hover))));
+        p.restore();
+        p.setPen(QPen(QColor(255, 255, 255, 0x14), 1));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(a.adjusted(-0.5, -0.5, 0.5, 0.5), radius, radius);
+        p.drawRoundedRect(a.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5);
     } else {
         p.fillPath(clip, c.sunken);
         p.setPen(QPen(c.border, 1));
@@ -239,19 +260,25 @@ void CoverTile::paintEvent(QPaintEvent*)
         p.setBrush(QColor(0x0A, 0x0A, 0x0E, 0xB3));
         p.drawEllipse(chip);
         Icon::paint(p, chip, QStringLiteral("lock"), Qt::white, 13);
-    } else if (m_hover) {
-        const QRectF pr = playRect();
+    } else if (hover > 0.001) {
+        // the play button grows in from 85% and fades with the hover; over it, it brightens
+        const qreal s = 0.85 + 0.15 * hover + 0.06 * m_playT->value();
+        const QPointF centre = a.center();
+        const QRectF pr(centre.x() - 24 * s, centre.y() - 24 * s, 48 * s, 48 * s);
+        p.save();
+        p.setOpacity(hover);
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0, 0, 0, 40));
-        p.drawEllipse(pr.translated(0, 2));
-        p.setBrush(m_hoverPlay ? c.accent.lighter(110) : c.accent);
+        p.setBrush(QColor(0, 0, 0, 70));
+        p.drawEllipse(pr.translated(0, 3));
+        p.setBrush(Motion::mix(QColor(0xED, 0xED, 0xED), QColor(Qt::white), m_playT->value()));
         p.drawEllipse(pr);
-        Icon::paint(p, pr.translated(1.5, 0), QStringLiteral("play"), c.onAccent, 20);
+        Icon::paint(p, pr.translated(1.5, 0), QStringLiteral("play-bold"), QColor(0x0C, 0x0C, 0x0C), 20);
+        p.restore();
     }
 
     // caption
-    const qreal top = a.bottom() + Ring + 10 - Ring;
-    p.setFont(Theme::font(13, 600));
+    const qreal top = artRect().bottom() + 10;
+    p.setFont(Theme::font(13, 500));
     p.setPen(c.text);
     const QFontMetrics fm(p.font());
     p.drawText(QRectF(a.left() + 2, top, a.width() - 4, 16), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(m_title, Qt::ElideRight, int(a.width() - 4)));

@@ -16,7 +16,9 @@
 #include "shell/LaunchErrors.h"
 #include "widgets/Badge.h"
 #include "widgets/Button.h"
-#include "widgets/Card.h"
+#include "widgets/Motion.h"
+#include "widgets/PixelBar.h"
+#include "widgets/Shell.h"
 #include "widgets/CoverThumb.h"
 #include "widgets/Icon.h"
 #include "widgets/SegmentedControl.h"
@@ -35,6 +37,7 @@
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QUrl>
@@ -71,61 +74,72 @@ QString minutes(qint64 s)
 
 }
 
-// The action bar: surface with a hairline below.
-class ActionBar : public QWidget {
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        p.fillRect(rect(), Theme::color(Theme::Role::Surface));
-        p.fillRect(QRect(0, height() - 1, width(), 1), Theme::color(Theme::Role::Border));
-    }
-};
-
-// The 232 px band on top: hero art under a dark scrim, or the no-art fallback; the back link, the
-// cover and the title with the play record.
+// The hero card at the top of the column: the game's banner under a scrim, or with no banner a
+// dither of its cover on the surface; the back link, then the game's logo over its banner, or its
+// cover and title, and the play record. Switching games cross-fades from the last game's card.
 class DetailsHero : public QWidget {
 public:
     explicit DetailsHero(QWidget* parent = nullptr)
         : QWidget(parent)
         , m_cover(new CoverThumb(QSize(96, 144), this))
-        , m_findArt(new Button(QStringLiteral("Find art"), Button::Variant::Link, Button::Size::Tiny, {}, this))
+        , m_findArt(new Button(QStringLiteral("Find art"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("search"), this))
+        , m_fade(new Tween(this, Motion::Slow, Motion::out()))
+        , m_back(new Tween(this, Motion::Fast))
     {
-        setFixedHeight(232);
+        setFixedHeight(300);
         setMouseTracking(true);
-        connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            m_backdrop = {};
+            update();
+        });
     }
     Button* findArt() const { return m_findArt; }
     std::function<void()> onBack;
 
     void set(const QString& title, const QString& meta, const QPixmap& cover, const QPixmap& hero, const QPixmap& logo, bool canFindArt)
     {
+        const bool switching = !m_title.isEmpty() && title != m_title && isVisible() && !Motion::reduced();
+        if (switching) {
+            m_previous = m_backdrop;
+            m_fade->set(1);
+        }
+        if (hero.cacheKey() != m_hero.cacheKey() || cover.cacheKey() != m_coverKey)
+            m_backdrop = {};
+        if (cover.cacheKey() != m_coverKey && hero.isNull())
+            m_coverKey = hero.isNull() ? cover.cacheKey() : 0;
         m_title = title;
         m_meta = meta;
         m_hero = hero;
         m_logo = logo;
+        m_coverImage = cover.toImage();
         m_cover->setCover(cover, title);
+        m_cover->setVisible(hero.isNull() || logo.isNull());
         m_findArt->setVisible(hero.isNull() && canFindArt);
         layoutChildren();
+        if (switching)
+            m_fade->to(0);
         update();
     }
 
 protected:
-    void resizeEvent(QResizeEvent*) override { layoutChildren(); }
+    void resizeEvent(QResizeEvent*) override
+    {
+        m_backdrop = {};
+        layoutChildren();
+    }
 
     void mouseMoveEvent(QMouseEvent* e) override
     {
         const bool over = backRect().contains(e->position());
-        if (over != m_backHover) {
-            m_backHover = over;
+        if (over != (m_back->target() > 0.5)) {
             setCursor(over ? Qt::PointingHandCursor : Qt::ArrowCursor);
-            update();
+            m_back->to(over ? 1 : 0);
         }
     }
     void leaveEvent(QEvent*) override
     {
-        m_backHover = false;
-        update();
+        unsetCursor();
+        m_back->to(0);
     }
     void mouseReleaseEvent(QMouseEvent* e) override
     {
@@ -139,91 +153,142 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
-        const QRectF r = rect();
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath card;
+        card.addRoundedRect(r, Metrics::ShellRadius, Metrics::ShellRadius);
         const bool art = !m_hero.isNull();
-        if (art) {
-            p.fillRect(r, QColor(0x1A, 0x1A, 0x1A));
-            const QSizeF scaled = QSizeF(m_hero.size()).scaled(QSizeF(r.width(), r.width() * 340.0 / 1056.0), Qt::KeepAspectRatioByExpanding);
-            p.drawPixmap(QRectF(r.center().x() - scaled.width() / 2, 0, scaled.width(), scaled.height()), m_hero, QRectF(m_hero.rect()));
-            QLinearGradient g(r.topLeft(), r.topRight());
-            g.setColorAt(0, QColor(0x08, 0x08, 0x0C, 0xD1));
-            g.setColorAt(0.55, QColor(0x08, 0x08, 0x0C, 0x59));
-            g.setColorAt(1, QColor(0x08, 0x08, 0x0C, 0x00));
-            p.fillRect(r, g);
-        } else {
-            p.fillRect(r, c.sunken);
-            p.fillRect(QRectF(0, r.height() - 1, r.width(), 1), c.border);
-            p.setFont(Theme::font(12));
-            p.setPen(c.text3);
-            const qreal right = m_findArt->isVisible() ? m_findArt->x() - 8 : r.width() - 32;
-            p.drawText(QRectF(0, 24, right, 16), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("No hero art"));
+        if (m_backdrop.isNull())
+            m_backdrop = backdrop(c);
+        p.drawPixmap(0, 0, m_backdrop);
+        if (m_fade->value() > 0 && !m_previous.isNull() && m_previous.size() == m_backdrop.size()) {
+            p.setOpacity(m_fade->value());
+            p.drawPixmap(0, 0, m_previous);
+            p.setOpacity(1);
+        } else if (!m_fade->running()) {
+            m_previous = {};
         }
-        const QColor back = art ? (m_backHover ? QColor(Qt::white) : QColor(255, 255, 255, 0xE6)) : (m_backHover ? c.text : c.text2);
-        Icon::paint(p, QRectF(32, 24, 14, 16), QStringLiteral("back"), back, 14);
+        p.setPen(QPen(art ? QColor(255, 255, 255, 0x14) : c.border, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(card);
+
+        const qreal hover = m_back->value();
+        const QColor back = art ? QColor(255, 255, 255, int(0xB8 + (0xFF - 0xB8) * hover)) : Motion::mix(c.text2, c.text, hover);
+        if (hover > 0) {
+            p.setPen(Qt::NoPen);
+            QColor pill = art ? QColor(255, 255, 255, 0x1F) : c.hover;
+            pill.setAlphaF(pill.alphaF() * hover);
+            p.setBrush(pill);
+            p.drawRoundedRect(backRect(), 7, 7);
+        }
+        Icon::paint(p, QRectF(28 - 3 * hover, 20, 14, 24), QStringLiteral("back"), back, 14);
         p.setFont(Theme::font(13, 500));
         p.setPen(back);
-        p.drawText(QRectF(52, 24, 80, 16), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Library"));
+        p.drawText(QRectF(48, 20, 80, 24), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Library"));
 
-        const qreal x = 32 + 96 + 20;
-        const qreal textW = r.width() - x - 32;
-        const QRectF titleRect(x, r.height() - 24 - 4 - 16 - 6 - 34, textW, 34);
-        if (art && !m_logo.isNull()) {
-            const QRectF box(x, titleRect.bottom() - 72, qMin<qreal>(textW, 360), 72);
+        const bool logoLeads = art && !m_logo.isNull();
+        const qreal x = logoLeads ? 28 : 24 + 96 + 20;
+        const qreal textW = r.width() - x - 24;
+        const QRectF titleRect(x, height() - 24 - 4 - 16 - 6 - 34, textW, 34);
+        if (logoLeads) {
+            const QRectF box(x, titleRect.bottom() - 116, qMin<qreal>(textW, 420), 116);
             const QSizeF fit = QSizeF(m_logo.size()).scaled(box.size(), Qt::KeepAspectRatio);
             p.drawPixmap(QRectF(box.left(), box.bottom() - fit.height(), fit.width(), fit.height()), m_logo, QRectF(m_logo.rect()));
         } else {
-            const QFont tf = Theme::font(28, 600, -0.02);
+            const QFont tf = Theme::font(26, 600, -0.02);
             p.setFont(tf);
             p.setPen(art ? QColor(Qt::white) : c.text);
             p.drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(tf).elidedText(m_title, Qt::ElideRight, int(textW)));
         }
         p.setFont(Theme::font(13));
         p.setPen(art ? QColor(255, 255, 255, 0xBF) : c.text2);
-        p.drawText(QRectF(x, r.height() - 24 - 4 - 16, textW, 16), Qt::AlignLeft | Qt::AlignVCenter, m_meta);
+        p.drawText(QRectF(x, height() - 24 - 4 - 16, textW, 16), Qt::AlignLeft | Qt::AlignVCenter, m_meta);
     }
 
 private:
-    QRectF backRect() const { return QRectF(28, 20, 92, 24); }
+    // The card's background at its size: the banner under its scrims, or the cover's dither on the
+    // surface. Built once per game, size and theme.
+    QPixmap backdrop(const Palette& c) const
+    {
+        const qreal dpr = devicePixelRatioF();
+        QPixmap out(size() * dpr);
+        out.setDevicePixelRatio(dpr);
+        out.fill(Qt::transparent);
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath card;
+        card.addRoundedRect(r, Metrics::ShellRadius, Metrics::ShellRadius);
+        p.setClipPath(card);
+        if (!m_hero.isNull()) {
+            p.fillRect(r, QColor(0x14, 0x14, 0x14));
+            const QSizeF scaled = QSizeF(m_hero.size()).scaled(r.size(), Qt::KeepAspectRatioByExpanding);
+            p.drawPixmap(QRectF(r.center().x() - scaled.width() / 2, r.center().y() - scaled.height() * 0.42, scaled.width(), scaled.height()), m_hero, QRectF(m_hero.rect()));
+            QLinearGradient across(r.topLeft(), r.topRight());
+            across.setColorAt(0, QColor(0, 0, 0, 0xA0));
+            across.setColorAt(0.45, QColor(0, 0, 0, 0x28));
+            across.setColorAt(1, QColor(0, 0, 0, 0));
+            p.fillRect(r, across);
+            QLinearGradient up(r.bottomLeft(), r.topLeft());
+            up.setColorAt(0, QColor(0, 0, 0, 0xC0));
+            up.setColorAt(0.5, QColor(0, 0, 0, 0x18));
+            up.setColorAt(1, QColor(0, 0, 0, 0x30));
+            p.fillRect(r, up);
+        } else {
+            p.fillRect(r, c.surface);
+            if (!m_coverImage.isNull()) {
+                const qreal w = qMin<qreal>(r.width() * 0.5, 460);
+                Dither::paint(p, QRectF(r.right() - w, r.top(), w, r.height()), m_coverImage, 0.6);
+            }
+        }
+        return out;
+    }
+
+    QRectF backRect() const { return QRectF(18, 16, 96, 32); }
     void layoutChildren()
     {
-        m_cover->move(32, height() - 24 - 144);
+        m_cover->move(24, height() - 24 - 144);
+        m_cover->raise();
         const QSize s = m_findArt->sizeHint();
-        m_findArt->setGeometry(width() - 32 - s.width() + 8, 19, s.width(), s.height());
+        m_findArt->setGeometry(width() - 16 - s.width(), 19, s.width(), s.height());
     }
 
     CoverThumb* m_cover;
     Button* m_findArt;
+    Tween* m_fade;
+    Tween* m_back;
     QString m_title;
     QString m_meta;
     QPixmap m_hero;
     QPixmap m_logo;
-    bool m_backHover = false;
+    QImage m_coverImage;
+    qint64 m_coverKey = 0;
+    QPixmap m_backdrop;
+    QPixmap m_previous;
 };
 
-// A details card: caps title with an optional widget on the right, then 36 px label/value rows with
-// a hairline above each. The rows sit in one grid, so showing the page lays out one layout per card
-// rather than several per row.
-class InfoCard : public Card {
+// A details shell: the title in the strip with optional trailing widgets, then 40 px label/value
+// rows split by hairlines. The rows sit in one grid, so showing the page lays out one layout per
+// card rather than several per row.
+class InfoCard : public Shell {
 public:
-    explicit InfoCard(const QString& title)
-        : Card(Card::Kind::Surface, 12)
+    InfoCard(const QString& title, const QString& icon)
+        : Shell(title, icon)
         , m_grid(new QGridLayout)
         , m_trailing(new QHBoxLayout)
     {
-        auto* v = new QVBoxLayout(this);
-        v->setContentsMargins(18, 16, 18, 6);
-        v->setSpacing(0);
-        auto* head = new QHBoxLayout;
-        head->setContentsMargins(0, 0, 0, 10);
-        head->addWidget(new Label(title, Label::Style::CapsMedium, Theme::Role::Text3));
-        head->addStretch(1);
+        auto* trailing = new QWidget;
+        m_trailing->setContentsMargins(0, 0, 0, 0);
         m_trailing->setSpacing(10);
-        head->addLayout(m_trailing);
-        v->addLayout(head);
+        trailing->setLayout(m_trailing);
+        addHeaderWidget(trailing);
+        auto* rows = new QWidget;
+        rows->setLayout(m_grid);
+        m_grid->setContentsMargins(18, 0, 18, 0);
         m_grid->setHorizontalSpacing(12);
         m_grid->setVerticalSpacing(0);
         m_grid->setColumnStretch(1, 1);
-        v->addLayout(m_grid);
+        body()->addWidget(rows);
     }
 
     void setTrailing(const QList<QWidget*>& widgets)
@@ -286,14 +351,14 @@ private:
         void paintEvent(QPaintEvent*) override
         {
             QPainter p(this);
-            p.fillRect(rect(), Theme::color(Theme::Role::Border));
+            p.fillRect(rect(), Theme::color(Theme::Role::Divider));
         }
     };
 
     struct Entry {
         QString label;
         QString key;
-        QWidget* line;    // the hairline above the row
+        QWidget* line;    // the hairline above the row; null on the first row
         QWidget* caption; // the label column
         QWidget* value;
         QWidget* below;   // a note under the value, in a grid row of its own; may be null
@@ -306,15 +371,18 @@ private:
     {
         e.gridRow = m_entries.isEmpty() ? 0 : m_entries.last().gridRow + (m_entries.last().below ? 2 : 1);
         auto* caption = new Label(e.label, Label::Style::Small, Theme::Role::Text2);
-        caption->setFixedWidth(132);
+        caption->setFixedWidth(112);
+        caption->setWordWrap(true);
         e.caption = caption;
-        e.line = new Hairline;
-        m_grid->setRowMinimumHeight(e.gridRow, 36);
-        m_grid->addWidget(e.line, e.gridRow, 0, 1, 2, Qt::AlignTop);
+        m_grid->setRowMinimumHeight(e.gridRow, 42);
+        if (!m_entries.isEmpty()) {
+            e.line = new Hairline;
+            m_grid->addWidget(e.line, e.gridRow, 0, 1, 2, Qt::AlignTop);
+        }
         m_grid->addWidget(caption, e.gridRow, 0, Qt::AlignVCenter);
         m_grid->addWidget(e.value, e.gridRow, 1, align | Qt::AlignVCenter);
         if (e.below) {
-            e.below->setContentsMargins(0, 0, 0, 8);
+            e.below->setContentsMargins(0, 0, 0, 10);
             m_grid->setRowMinimumHeight(e.gridRow + 1, 0);
             m_grid->addWidget(e.below, e.gridRow + 1, 1);
         }
@@ -341,6 +409,39 @@ private:
     QHBoxLayout* m_trailing;
     QList<Entry> m_entries;
     qsizetype m_next = 0;
+};
+
+// The two card columns side by side, or stacked when the page is too narrow for both.
+class TwoColumns : public QWidget {
+public:
+    TwoColumns()
+        : m_box(new QBoxLayout(QBoxLayout::LeftToRight, this))
+        , m_left(new QVBoxLayout)
+        , m_right(new QVBoxLayout)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        m_box->setContentsMargins(0, 0, 0, 0);
+        m_box->setSpacing(16);
+        m_left->setSpacing(16);
+        m_right->setSpacing(16);
+        m_box->addLayout(m_left, 1);
+        m_box->addLayout(m_right, 1);
+    }
+    QVBoxLayout* left() const { return m_left; }
+    QVBoxLayout* right() const { return m_right; }
+
+protected:
+    void resizeEvent(QResizeEvent* e) override
+    {
+        const int both = m_left->minimumSize().width() + m_box->spacing() + m_right->minimumSize().width();
+        m_box->setDirection(e->size().width() >= both ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        QWidget::resizeEvent(e);
+    }
+
+private:
+    QBoxLayout* m_box;
+    QVBoxLayout* m_left;
+    QVBoxLayout* m_right;
 };
 
 namespace {
@@ -407,13 +508,13 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
     , m_runsWith(new RunsWithSelector(services))
     , m_openFolder(new Button(QStringLiteral("Open folder"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("folder")))
     , m_more(new Button({}, Button::Variant::Ghost, Button::Size::Small, QStringLiteral("more")))
-    , m_gameCard(new InfoCard(QStringLiteral("Game")))
-    , m_cacheCard(new InfoCard(QStringLiteral("Shader cache")))
-    , m_runCard(new InfoCard(QStringLiteral("Last run")))
+    , m_gameCard(new InfoCard(QStringLiteral("Game"), QStringLiteral("gamepad")))
+    , m_cacheCard(new InfoCard(QStringLiteral("Shader cache"), QStringLiteral("bolt")))
+    , m_runCard(new InfoCard(QStringLiteral("Last run"), QStringLiteral("clock")))
     , m_artCard(new ArtworkCard(services))
-    , m_overrides(new InfoCard(QStringLiteral("Per-game overrides")))
+    , m_overrides(new InfoCard(QStringLiteral("Per-game overrides"), QStringLiteral("gear")))
     , m_overridesNote(new Label({}, Label::Style::Caption, Theme::Role::Text3))
-    , m_profileCard(new InfoCard(QStringLiteral("Run profile")))
+    , m_profileCard(new InfoCard(QStringLiteral("Run profile"), QStringLiteral("runner")))
     , m_ownProfile(new Toggle)
     , m_profileEditor(new RunProfileEditor(12))
     , m_profileNote(new Label({}, Label::Style::Caption, Theme::Role::Text3))
@@ -421,12 +522,30 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
     auto* v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
-    v->addWidget(m_hero);
+    auto* scroll = m_scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    v->addWidget(scroll, 1);
+    auto* inner = new QWidget;
+    inner->setObjectName(QStringLiteral("scrollContents"));
+    auto* centre = new QHBoxLayout(inner);
+    centre->setContentsMargins(Metrics::PagePadding, 24, Metrics::PagePadding, 64);
+    centre->setSpacing(0);
+    auto* column = new QWidget;
+    column->setMaximumWidth(Metrics::PageColumnWide);
+    centre->addStretch(1);
+    centre->addWidget(column, 1000);
+    centre->addStretch(1);
+    auto* col = new QVBoxLayout(column);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(0);
+    col->addWidget(m_hero);
 
-    auto* bar = new ActionBar;
-    bar->setFixedHeight(68);
+    auto* bar = new QWidget;
+    bar->setFixedHeight(76);
     auto* bh = new QHBoxLayout(bar);
-    bh->setContentsMargins(32, 0, 32, 1);
+    bh->setContentsMargins(0, 0, 0, 0);
     bh->setSpacing(8);
     bh->addWidget(m_primary);
     bh->addWidget(m_secondary);
@@ -435,34 +554,27 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
     bh->addWidget(m_state);
     bh->addStretch(1);
     bh->addWidget(m_runsWith);
-    bh->addSpacing(8);
+    bh->addSpacing(4);
     bh->addWidget(m_openFolder);
     connect(m_runsWith, &RunsWithSelector::manageRunners, this, &GameDetailsPage::manageRunners);
     m_more->setToolTip(QStringLiteral("More"));
     bh->addWidget(m_more);
-    v->addWidget(bar);
+    col->addWidget(bar);
 
-    auto* scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto* inner = new QWidget;
-    inner->setObjectName(QStringLiteral("scrollContents"));
-    auto* cols = new QHBoxLayout(inner);
-    cols->setContentsMargins(32, 20, 32, 24);
-    cols->setSpacing(16);
-    auto* left = new QVBoxLayout;
-    left->setSpacing(16);
+    auto* cols = new TwoColumns;
+    col->addWidget(cols);
+    col->addStretch(1);
+    QVBoxLayout* left = cols->left();
     left->addWidget(m_gameCard);
     left->addWidget(m_runCard);
     left->addWidget(m_artCard);
     left->addStretch(1);
-    auto* right = new QVBoxLayout;
-    right->setSpacing(16);
+    QVBoxLayout* right = cols->right();
     right->addWidget(m_cacheCard);
     m_cacheCard->setTrailing({new Label(QStringLiteral("Shared by all games"), Label::Style::Caption, Theme::Role::Text3)});
     right->addWidget(m_overrides);
     m_overridesNote->setWordWrap(true);
+    m_overridesNote->setContentsMargins(4, 0, 4, 0);
     right->addWidget(m_overridesNote);
     auto* own = new QWidget;
     auto* oh = new QHBoxLayout(own);
@@ -482,10 +594,7 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
     m_profileCard->addRow(QStringLiteral("Custom profile"), own, profileBody);
     right->addWidget(m_profileCard);
     right->addStretch(1);
-    cols->addLayout(left, 1);
-    cols->addLayout(right, 1);
     scroll->setWidget(inner);
-    v->addWidget(scroll, 1);
 
     m_hero->onBack = [this] { emit back(); };
     connect(m_hero->findArt(), &Button::clicked, this, [this] { m_s.covers.refresh(m_game); });
@@ -567,6 +676,8 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
 
 void GameDetailsPage::setGame(const Game& game)
 {
+    if (game.titleId() != m_game.titleId())
+        m_scroll->verticalScrollBar()->setValue(0);
     m_game = game;
     m_runsWith->setGame(game);
     refresh();
@@ -793,19 +904,15 @@ void GameDetailsPage::refresh()
         auto* h = new QHBoxLayout(box);
         h->setContentsMargins(0, 0, 0, 0);
         h->setSpacing(8);
-        m_folderPath = new Label({}, Label::Style::Mono, Theme::Role::Text);
+        m_folderPath = new ElidedLabel({}, Label::Style::Mono, Theme::Role::Text);
         m_folderPath->setFont(Theme::mono(12));
-        m_folderPath->setMinimumWidth(40);
-        m_folderPath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         h->addWidget(m_folderPath, 1);
         auto* show = new Button(QStringLiteral("Show"), Button::Variant::Ghost, Button::Size::Tiny);
         connect(show, &Button::clicked, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(m_game.folder)); });
         h->addWidget(show);
         m_gameCard->addRow(QStringLiteral("Folder"), box);
     }
-    const QString native = QDir::toNativeSeparators(g.folder);
-    m_folderPath->setToolTip(native);
-    m_folderPath->setText(QFontMetrics(m_folderPath->font()).elidedText(native, Qt::ElideMiddle, 230));
+    m_folderPath->setFullText(QDir::toNativeSeparators(g.folder));
     m_gameCard->end();
 
     // SHADER CACHE (machine-wide; per title only what this launcher's warm-ups recorded)

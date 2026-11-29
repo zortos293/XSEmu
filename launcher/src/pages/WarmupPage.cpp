@@ -14,11 +14,17 @@
 #include "widgets/CoverThumb.h"
 #include "widgets/Icon.h"
 #include "widgets/PageHeader.h"
+#include "widgets/Motion.h"
 #include "widgets/ProgressBlock.h"
+#include "widgets/Shell.h"
+#include "widgets/StatusLine.h"
 #include "widgets/Text.h"
 
 #include <QDesktopServices>
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QMouseEvent>
+#include <QTimer>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QPainter>
@@ -28,17 +34,176 @@
 
 namespace {
 
-class Rule : public QWidget {
+}
+
+// Recent runs as a table (Shader warm-up: Recent runs): the game with its cover, the runner, the
+// pipeline count and the time it took, the result with its glyph and when. Hovering a row lights it
+// and the light glides between rows; a running row's glyph turns.
+class RunsTable : public QWidget {
 public:
-    Rule() { setFixedHeight(1); }
+    struct Row {
+        QString name;
+        QPixmap cover;
+        QString runner;
+        QString pipelines;
+        QString took;
+        QString result;
+        Theme::Tone tone = Theme::Tone::Neutral;
+        QString when;
+    };
+
+    RunsTable()
+        : m_glide(new Tween(this, Motion::Base))
+        , m_light(new Tween(this, Motion::Fast))
+    {
+        setMouseTracking(true);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        m_frame.setInterval(16);
+        connect(&m_frame, &QTimer::timeout, this, qOverload<>(&QWidget::update));
+        m_clock.start();
+        connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    }
+
+    void setRows(const QList<Row>& rows)
+    {
+        m_rows = rows;
+        setFixedHeight(kHead + int(rows.size()) * kRow);
+        bool running = false;
+        for (const Row& r : rows)
+            running = running || r.tone == Theme::Tone::Accent;
+        if (running && !Motion::reduced())
+            m_frame.start();
+        else
+            m_frame.stop();
+        update();
+    }
 
 protected:
+    static constexpr int kHead = 40;
+    static constexpr int kRow = 48;
+
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        const int i = (int(e->position().y()) - kHead) / kRow;
+        const int row = e->position().y() >= kHead && i < m_rows.size() ? i : -1;
+        if (row == m_hovered)
+            return;
+        if (row >= 0 && m_hovered < 0 && m_light->value() < 0.05)
+            m_glide->set(row);
+        else if (row >= 0)
+            m_glide->to(row);
+        m_hovered = row;
+        m_light->to(row >= 0 ? 1 : 0);
+    }
+    void leaveEvent(QEvent*) override
+    {
+        m_hovered = -1;
+        m_light->to(0);
+    }
+    void hideEvent(QHideEvent*) override { m_frame.stop(); }
+    void showEvent(QShowEvent*) override { setRows(m_rows); }
+
     void paintEvent(QPaintEvent*) override
     {
+        const Palette& c = Theme::instance().palette();
         QPainter p(this);
-        p.fillRect(rect(), Theme::color(Theme::Role::Border));
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+
+        // columns, right to left; the runner and result give way first on a narrow window
+        const int pad = 20;
+        const int whenW = 96, tookW = 72, pipesW = 132;
+        int runnerW = 150, resultW = 210;
+        // the game keeps 170 px; the runner gives way first, then the result
+        const int room = width() - (2 * pad + whenW + tookW + pipesW) - 170;
+        if (room < runnerW + resultW) {
+            resultW = qBound(150, room - 110, 210);
+            runnerW = qMax(0, room - resultW);
+            if (runnerW < 90)
+                runnerW = 0;
+        }
+        const int whenX = width() - pad - whenW;
+        const int resultX = whenX - resultW;
+        const int tookX = resultX - tookW;
+        const int pipesX = tookX - pipesW;
+        const int runnerX = pipesX - runnerW;
+        const int gameW = runnerX - pad - 16;
+
+        if (m_light->value() > 0.001 && !m_rows.isEmpty()) {
+            const qreal y = kHead + m_glide->value() * kRow;
+            p.fillRect(QRectF(1, y + 1, width() - 2, kRow - 1), Theme::withAlpha(c.hover, m_light->value()));
+        }
+
+        QFont head = Theme::font(13);
+        p.setFont(head);
+        p.setPen(c.text3);
+        p.drawText(QRect(pad, 0, gameW, kHead), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Game"));
+        if (runnerW > 40)
+            p.drawText(QRect(runnerX, 0, runnerW, kHead), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Runner"));
+        p.drawText(QRect(pipesX, 0, pipesW, kHead), Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("Pipelines"));
+        p.drawText(QRect(tookX, 0, tookW, kHead), Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("Took"));
+        p.drawText(QRect(resultX + 32, 0, resultW - 32, kHead), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Result"));
+        p.drawText(QRect(whenX, 0, whenW, kHead), Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("When"));
+
+        QFont body = Theme::font(14);
+        QFont number = Theme::font(14);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+        number.setFeature("tnum", 1);
+#endif
+        const QFont name = Theme::font(14, 500);
+        for (int i = 0; i < m_rows.size(); ++i) {
+            const Row& r = m_rows[i];
+            const int y = kHead + i * kRow;
+            p.fillRect(QRect(0, y, width(), 1), c.divider);
+            const QRect cell(0, y + 1, 0, kRow - 1);
+            CoverThumb::paint(p, QRectF(pad, y + (kRow - 25) / 2.0 + 0.5, 20, 25), r.cover, r.name, 4);
+            p.setFont(name);
+            p.setPen(c.text);
+            p.drawText(QRect(pad + 32, cell.y(), gameW - 32, cell.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                       p.fontMetrics().elidedText(r.name, Qt::ElideRight, gameW - 32));
+            p.setFont(body);
+            if (runnerW > 40) {
+                p.setPen(r.runner.isEmpty() ? c.text3 : c.text);
+                p.drawText(QRect(runnerX, cell.y(), runnerW - 8, cell.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                           p.fontMetrics().elidedText(r.runner.isEmpty() ? QStringLiteral("\u2014") : r.runner, Qt::ElideRight, runnerW - 8));
+            }
+            p.setFont(number);
+            p.setPen(c.text2);
+            p.drawText(QRect(pipesX, cell.y(), pipesW, cell.height()), Qt::AlignVCenter | Qt::AlignRight, r.pipelines);
+            p.drawText(QRect(tookX, cell.y(), tookW, cell.height()), Qt::AlignVCenter | Qt::AlignRight, r.took);
+
+            const QColor tone = r.tone == Theme::Tone::Neutral ? c.text2 : Theme::toneColor(r.tone);
+            const QRectF glyph(resultX + 32, y + (kRow - 14) / 2.0, 14, 14);
+            if (r.tone == Theme::Tone::Accent && m_frame.isActive()) {
+                p.save();
+                p.translate(glyph.center());
+                p.rotate(double(m_clock.elapsed() % 1400) / 1400.0 * 360.0);
+                p.translate(-glyph.center());
+                Icon::paint(p, glyph, StatusLine::glyph(r.tone), tone, 14);
+                p.restore();
+            } else {
+                Icon::paint(p, glyph, StatusLine::glyph(r.tone), tone, 14);
+            }
+            p.setFont(body);
+            p.setPen(tone);
+            const int textX = resultX + 32 + 22;
+            p.drawText(QRect(textX, cell.y(), resultX + resultW - textX - 8, cell.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                       p.fontMetrics().elidedText(r.result, Qt::ElideRight, resultX + resultW - textX - 8));
+            p.setPen(c.text3);
+            p.drawText(QRect(whenX, cell.y(), whenW, cell.height()), Qt::AlignVCenter | Qt::AlignRight, r.when);
+        }
     }
+
+private:
+    QList<Row> m_rows;
+    Tween* m_glide;
+    Tween* m_light;
+    int m_hovered = -1;
+    QTimer m_frame;
+    QElapsedTimer m_clock;
 };
+
+namespace {
 
 // The amber banner while a game holds the one XSEmu slot (Warm-up: blocked).
 class Banner : public QWidget {
@@ -51,8 +216,11 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         QPainterPath path;
-        path.addRoundedRect(QRectF(rect()), 12, 12);
+        path.addRoundedRect(QRectF(rect()), Metrics::ShellRadius, Metrics::ShellRadius);
         p.fillPath(path, Theme::toneSoft(Theme::Tone::Warning));
+        p.setPen(QPen(Theme::withAlpha(Theme::color(Theme::Role::Warning), 0.18), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Metrics::ShellRadius - 0.5, Metrics::ShellRadius - 0.5);
         const QRectF disc(20, (height() - 22) / 2.0, 22, 22);
         p.setPen(Qt::NoPen);
         p.setBrush(Theme::withAlpha(Theme::color(Theme::Role::Warning), 0.14));
@@ -102,27 +270,8 @@ struct RunResult {
     Theme::Tone tone;
 };
 
-Theme::Role toneText(Theme::Tone tone)
-{
-    switch (tone) {
-    case Theme::Tone::Neutral: return Theme::Role::Text2;
-    case Theme::Tone::Accent: return Theme::Role::AccentText;
-    case Theme::Tone::Success: return Theme::Role::Success;
-    case Theme::Tone::Warning: return Theme::Role::Warning;
-    case Theme::Tone::Danger: return Theme::Role::Danger;
-    }
-    return Theme::Role::Text2;
-}
-
 RunResult runResult(const WarmupRun& run)
 {
-    if (const RunnerSpec* spec = run.runnerId.isEmpty() ? nullptr : Runners::find(run.runnerId)) {
-        WarmupRun plain = run;
-        plain.runnerId.clear();
-        RunResult r = runResult(plain);
-        r.text += QStringLiteral(" \u00B7 ") + spec->name;
-        return r;
-    }
     switch (run.result) {
     case WarmupRun::Result::Finished: return {QStringLiteral("Finished"), Theme::Tone::Success};
     case WarmupRun::Result::Cancelled: return {QStringLiteral("Cancelled"), Theme::Tone::Neutral};
@@ -175,16 +324,19 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
     , m_log(new Button(QStringLiteral("Open log"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("file")))
     , m_showLog(new Button(QStringLiteral("Show log"), Button::Variant::Link, Button::Size::Tiny))
     , m_dismiss(new Button(QStringLiteral("Dismiss"), Button::Variant::Ghost, Button::Size::Small))
-    , m_cancel(new Button(QStringLiteral("Cancel"), Button::Variant::Ghost, Button::Size::Small))
-    , m_runs(nullptr)
+    , m_cancel(new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small))
+    , m_runsShell(new Shell(QStringLiteral("Recent runs"), QStringLiteral("clock-bold")))
+    , m_runs(new RunsTable)
+    , m_noRuns(new Label(QStringLiteral("No warm-ups yet. A run shows up here with what it built and how it ended."), Label::Style::Small, Theme::Role::Text3))
 {
     const PageScaffold page = makePageScaffold(this, QStringLiteral("Shader warm-up"));
-    page.header->setSubtitle(QStringLiteral("Pre-builds every pipeline with the game's runner so the first run doesn't stall"));
-    m_game->setFixedHeight(Metrics::PageAction);
+    page.header->setSubtitle(QStringLiteral("Pre-builds every pipeline with the game's runner so the first run doesn't stall."));
+    m_game->setFixedHeight(Metrics::Row);
     page.header->addAction(m_game);
     page.header->addAction(m_start);
+    m_start->setButtonSize(Button::Size::Small);
     m_runner->setObjectName(QStringLiteral("warmupRunner"));
-    page.content->addWidget(m_runner, 0, Qt::AlignLeft);
+    m_block->setHeroWidget(m_runner);
     m_runner->hide();
 
     auto* bh = new QHBoxLayout(m_banner);
@@ -205,15 +357,14 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
     m_block->addNoteWidget(m_showLog);
     page.content->addWidget(m_block);
 
-    auto* runsHead = makeSectionLabel(QStringLiteral("Recent runs"), new Label(QStringLiteral("The last 20, kept by the launcher"), Label::Style::Caption, Theme::Role::Text3));
-    page.content->addSpacing(4);
-    page.content->addWidget(runsHead);
-    auto* runsHost = new QWidget;
-    m_runs = new QGridLayout(runsHost);
-    m_runs->setContentsMargins(0, 0, 0, 0);
-    m_runs->setHorizontalSpacing(24);
-    m_runs->setVerticalSpacing(0);
-    page.content->addWidget(runsHost);
+    auto* kept = new Badge(QStringLiteral("Last 20 kept"), Theme::Tone::Neutral, Badge::Kind::Chip);
+    kept->setDotVisible(false);
+    m_runsShell->addHeaderWidget(kept);
+    m_runsShell->body()->addWidget(m_runs);
+    m_noRuns->setContentsMargins(20, 18, 20, 18);
+    m_noRuns->setWordWrap(true);
+    m_runsShell->body()->addWidget(m_noRuns);
+    page.content->addWidget(m_runsShell);
     page.content->addStretch(1);
 
     connect(m_start, &Button::clicked, this, [this] { start(false); });
@@ -240,6 +391,7 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
         const Game game = m_s.library.game(m_game->currentData().toString());
         m_runner->setGame(game);
         m_runner->setVisible(game.isValid());
+        refresh();
     });
     connect(m_runner, &RunsWithSelector::manageRunners, this, [this] {
         if (auto* w = qobject_cast<MainWindow*>(window()))
@@ -381,6 +533,11 @@ void WarmupPage::refresh()
     for (Button* b : {m_warm, m_play, m_resume, m_log, m_showLog, m_dismiss, m_cancel})
         b->hide();
     m_block->setNote({});
+    m_block->setCount({});
+    m_block->setProgressLabel(QStringLiteral("Progress"));
+    // the hero is the game the block is about: the one warming up, the one whose result shows, else the pick
+    const Game shown = active || showResult ? m_s.warmup.game() : picked;
+    m_block->setGame(shown.title(), m_s.art(shown.titleId(), CoverCache::Kind::Grid), m_s.art(shown.titleId(), CoverCache::Kind::Hero));
     const bool blockShown = !gameHolds && (active || showResult || picked.isValid() || m_game->count() == 0);
     m_block->setVisible(blockShown);
     if (!blockShown)
@@ -391,9 +548,7 @@ void WarmupPage::refresh()
     }
 
     const QString game = m_s.warmup.game().title();
-    const auto withGame = [&game](const QString& s) { return game.isEmpty() ? s : game + QStringLiteral(" · ") + s; };
     QList<ProgressBlock::Column> progressColumns{
-        {QStringLiteral("Done"), QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total))},
         {QStringLiteral("Speed"), QStringLiteral("%1 keys/s").arg(Format::count(qRound64(pr.keysPerS)))},
     };
     if (st == State::PausedForRam)
@@ -406,7 +561,9 @@ void WarmupPage::refresh()
     if (st == State::Running) {
         m_block->setState(ProgressBlock::State::Running);
         m_block->setTitle(QStringLiteral("Warming up shaders"));
-        m_block->setSubtitle(withGame(phaseText(pr)));
+        m_block->setSubtitle(phaseText(pr));
+        m_block->setProgressLabel(WarmupController::phaseLabel(pr.phase));
+        m_block->setCount(QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total)));
         m_block->setFraction(pr.phaseFraction());
         m_block->setColumns(progressColumns);
         m_cancel->setText(m_s.warmup.cancelRequested() ? QStringLiteral("Cancelling...") : QStringLiteral("Cancel"));
@@ -419,7 +576,9 @@ void WarmupPage::refresh()
     if (st == State::PausedForRam) {
         m_block->setState(ProgressBlock::State::Paused);
         m_block->setTitle(QStringLiteral("Paused at the RAM floor"));
-        m_block->setSubtitle(withGame(phaseText(pr)));
+        m_block->setSubtitle(phaseText(pr));
+        m_block->setProgressLabel(WarmupController::phaseLabel(pr.phase));
+        m_block->setCount(QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total)));
         m_block->setFraction(pr.phaseFraction());
         m_block->setColumns(progressColumns);
         m_block->setColumnTone(int(progressColumns.size()) - 2, Theme::Role::Warning);
@@ -497,10 +656,10 @@ void WarmupPage::refresh()
             m_block->setSubtitle(QStringLiteral("%1 pipelines in %2").arg(Format::count(run.done), Format::duration(qint64(run.tookS + 0.5))));
             m_block->setFraction(1.0);
             const double avg = run.tookS > 0 ? run.done / run.tookS : 0;
+            m_block->setCount(builtOf(run.done, run.total));
             m_block->setColumns({
-                {QStringLiteral("Done"), builtOf(run.done, run.total)},
                 {QStringLiteral("Speed"), QStringLiteral("%1 keys/s avg").arg(Format::count(qRound64(avg)))},
-                {QStringLiteral("Time left"), QStringLiteral("Done")},
+                {QStringLiteral("Took"), Format::duration(qint64(run.tookS + 0.5))},
                 {QStringLiteral("Free RAM"), pr.ramFreeMb ? Format::gigabytesFromMb(*pr.ramFreeMb) : QStringLiteral("Unknown")},
             });
             if (run.failed > 0)
@@ -665,12 +824,13 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
         m_block->setState(ProgressBlock::State::Running);
         m_block->setTitle(QStringLiteral("Pre-caching shaders with %1").arg(spec.name));
         const QString step = pr.stepCount > 1 ? QStringLiteral("%1, step %2 of %3").arg(pr.phase).arg(pr.step).arg(pr.stepCount) : pr.phase;
-        m_block->setSubtitle(joined({m_s.warmup.game().title(), version, step}));
+        m_block->setSubtitle(joined({version, step}));
         m_block->setFraction(pr.total > 0 ? fractionOf(pr.done, pr.total) : -1);
+        m_block->setProgressLabel(pr.phase.isEmpty() ? QStringLiteral("Building pipelines") : pr.phase);
+        m_block->setCount(pr.total > 0      ? QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total))
+                          : pr.estimate > 0 ? QStringLiteral("%1 / about %2").arg(Format::count(pr.done), Format::count(pr.estimate))
+                                            : Format::count(pr.done));
         m_block->setColumns({
-            {QStringLiteral("Done"), pr.total > 0      ? QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total))
-                                     : pr.estimate > 0 ? QStringLiteral("%1 / about %2").arg(Format::count(pr.done), Format::count(pr.estimate))
-                                                       : Format::count(pr.done)},
             {QStringLiteral("Speed"), pr.keysPerS > 0 ? QStringLiteral("%1/s").arg(Format::count(qRound64(pr.keysPerS))) : QStringLiteral("Measuring")},
             {QStringLiteral("Time left"), pr.etaS ? Format::duration(*pr.etaS) : QStringLiteral("Unknown")},
             {QStringLiteral("Free RAM"), freeRam},
@@ -696,7 +856,7 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
             if (run.result == WarmupRun::Result::NothingToBuild) {
                 m_block->setState(ProgressBlock::State::Warning);
                 m_block->setTitle(QStringLiteral("Nothing to build yet"));
-                m_block->setSubtitle(joined({m_s.warmup.game().title(), version}));
+                m_block->setSubtitle(version);
                 m_block->setFraction(-1);
                 m_block->setNote(run.message);
                 m_continueFull = false;
@@ -710,15 +870,15 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
             m_block->setState(ProgressBlock::State::Finished);
             if (run.total <= 0) {
                 m_block->setTitle(QStringLiteral("Nothing to pre-cache yet"));
-                m_block->setSubtitle(joined({m_s.warmup.game().title(), version}));
+                m_block->setSubtitle(version);
                 m_block->setFraction(1.0);
                 m_block->setNote(spec.precacheNote);
             } else {
                 m_block->setTitle(QStringLiteral("Pre-cache finished"));
                 m_block->setSubtitle(QStringLiteral("%1 pipelines in %2 with %3").arg(Format::count(run.done), Format::duration(qint64(run.tookS + 0.5)), version));
                 m_block->setFraction(1.0);
-                m_block->setColumns({{QStringLiteral("Done"), builtOf(run.done, run.total)},
-                                     {QStringLiteral("Speed"), run.tookS > 0 ? QStringLiteral("%1/s avg").arg(Format::count(qRound64(run.done / run.tookS))) : QStringLiteral("Unknown")},
+                m_block->setCount(builtOf(run.done, run.total));
+                m_block->setColumns({{QStringLiteral("Speed"), run.tookS > 0 ? QStringLiteral("%1/s avg").arg(Format::count(qRound64(run.done / run.tookS))) : QStringLiteral("Unknown")},
                                      {QStringLiteral("Free RAM"), freeRam}});
                 if (run.failed > 0)
                     m_block->setNote(QStringLiteral("%1 pipelines failed to build; %2 builds them when the game needs them. The log names them.").arg(Format::count(run.failed), spec.name));
@@ -735,7 +895,7 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
         case State::Failed:
             m_block->setState(ProgressBlock::State::Failed);
             m_block->setTitle(QStringLiteral("Pre-cache failed"));
-            m_block->setSubtitle(joined({comparable ? at : m_s.warmup.game().title(), version}));
+            m_block->setSubtitle(joined({comparable ? at : QString(), version}));
             m_block->setFraction(comparable ? fractionOf(run.done, run.total) : -1);
             m_block->setNote(QStringLiteral("%1 exited with code %2.").arg(spec.name, Format::exitCode(run.exitCode))
                              + (run.message.isEmpty() ? QString() : QStringLiteral(" ") + sentence(run.message)));
@@ -748,7 +908,7 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
         default:
             m_block->setState(ProgressBlock::State::Cancelled);
             m_block->setTitle(QStringLiteral("Pre-cache cancelled"));
-            m_block->setSubtitle(joined({comparable ? at : m_s.warmup.game().title(), version}));
+            m_block->setSubtitle(joined({comparable ? at : QString(), version}));
             m_block->setFraction(comparable ? fractionOf(run.done, run.total) : -1);
             m_block->setNote(QStringLiteral("What %1 built is kept in its own cache.").arg(spec.name));
             m_continueFull = false;
@@ -792,65 +952,28 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
 
 void WarmupPage::refreshRuns()
 {
-    while (QLayoutItem* item = m_runs->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-    QList<WarmupRun> runs = m_s.settings.recentWarmups();
+    const QList<WarmupRun> runs = m_s.settings.recentWarmups();
     const bool active = m_s.warmup.isActive();
-    if (runs.isEmpty() && !active) {
-        m_runs->addWidget(new Label(QStringLiteral("No warm-ups yet."), Label::Style::Small, Theme::Role::Text3), 0, 0);
-        return;
-    }
-    const QStringList heads = {QStringLiteral("Game"), QStringLiteral("Pipelines"), QStringLiteral("Took"), QStringLiteral("Result"), QStringLiteral("When")};
-    for (int c = 0; c < heads.size(); ++c) {
-        auto* h = new Label(heads[c], Label::Style::Caption, Theme::Role::Text2);
-        h->setFixedHeight(32);
-        if (c == 1 || c == 2 || c == 4)
-            h->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_runs->addWidget(h, 0, c);
-    }
-    m_runs->addWidget(new Rule, 1, 0, 1, heads.size());
-    int row = 2;
-    const auto addRow = [&](const QString& titleId, const QString& titleName, const QString& count, const QString& took, const RunResult& rr, const QString& when) {
-        auto* nameCell = new QWidget;
-        nameCell->setFixedHeight(47);
-        auto* nh = new QHBoxLayout(nameCell);
-        nh->setContentsMargins(0, 0, 0, 0);
-        nh->setSpacing(10);
-        auto* thumb = new CoverThumb(QSize(22, 30));
-        thumb->setCover(titleId.isEmpty() ? QPixmap() : m_s.art(titleId, CoverCache::Kind::Grid), titleName);
-        nh->addWidget(thumb);
-        nh->addWidget(new Label(titleName.isEmpty() ? QStringLiteral("All games") : titleName, Label::Style::BodyMedium), 1);
-        m_runs->addWidget(nameCell, row, 0);
-        auto* countLabel = new Label(count, Label::Style::Number, Theme::Role::Text2);
-        countLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_runs->addWidget(countLabel, row, 1);
-        auto* tookLabel = new Label(took, Label::Style::Number, Theme::Role::Text2);
-        tookLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_runs->addWidget(tookLabel, row, 2);
-        auto* resultCell = new QWidget;
-        auto* rh = new QHBoxLayout(resultCell);
-        rh->setContentsMargins(0, 0, 0, 0);
-        rh->setSpacing(0);
-        rh->addWidget(new Badge({}, rr.tone, Badge::Kind::Plain));
-        rh->addWidget(new Label(rr.text, Label::Style::Small, toneText(rr.tone)));
-        m_runs->addWidget(resultCell, row, 3, Qt::AlignLeft | Qt::AlignVCenter);
-        auto* whenLabel = new Label(when, Label::Style::Small, Theme::Role::Text3);
-        whenLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_runs->addWidget(whenLabel, row, 4);
-        m_runs->addWidget(new Rule, row + 1, 0, 1, heads.size());
-        row += 2;
+    m_runs->setVisible(!runs.isEmpty() || active);
+    m_noRuns->setVisible(runs.isEmpty() && !active);
+    const auto runnerName = [this](const QString& id) {
+        const RunnerSpec* spec = m_s.runners.spec(id.isEmpty() ? QString::fromLatin1(Runners::XSEmu) : id);
+        return spec ? spec->name : QString();
     };
+    QList<RunsTable::Row> rows;
     if (active) {
         const WarmupController::Progress pr = m_s.warmup.progress();
         const Game g = m_s.warmup.game();
-        addRow(g.titleId(), g.title(), QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total)), Format::shortDuration(pr.elapsedS),
-               {m_s.warmup.state() == WarmupController::State::PausedForRam ? QStringLiteral("Paused · RAM floor") : QStringLiteral("Running"),
-                m_s.warmup.state() == WarmupController::State::PausedForRam ? Theme::Tone::Warning : Theme::Tone::Accent},
-               QStringLiteral("Now"));
+        const bool paused = m_s.warmup.state() == WarmupController::State::PausedForRam;
+        rows << RunsTable::Row{g.title(), m_s.art(g.titleId(), CoverCache::Kind::Grid), runnerName(pr.runnerId), Format::count(pr.done),
+                               Format::shortDuration(pr.elapsedS), paused ? QStringLiteral("Paused \u00B7 RAM floor") : QStringLiteral("Running"),
+                               paused ? Theme::Tone::Warning : Theme::Tone::Accent, QStringLiteral("Now")};
     }
-    for (const WarmupRun& run : runs)
-        addRow(run.titleId, run.titleName, builtOf(run.done, run.total), Format::shortDuration(run.tookS), runResult(run), Format::ago(run.finishedAt));
-    m_runs->setColumnStretch(0, 1);
+    for (const WarmupRun& run : runs) {
+        const RunResult rr = runResult(run);
+        rows << RunsTable::Row{run.titleName.isEmpty() ? QStringLiteral("All games") : run.titleName,
+                               run.titleId.isEmpty() ? QPixmap() : m_s.art(run.titleId, CoverCache::Kind::Grid), runnerName(run.runnerId),
+                               builtOf(run.done, run.total), Format::shortDuration(run.tookS), rr.text, rr.tone, Format::ago(run.finishedAt)};
+    }
+    m_runs->setRows(rows);
 }

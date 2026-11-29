@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPainterPath>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
@@ -23,9 +24,56 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
-        p.fillRect(rect(), Theme::color(Theme::Role::Border));
+        p.fillRect(rect(), Theme::color(Theme::Role::Divider));
     }
 };
+
+}
+
+// A rounded preview of one kind of art: the image fitted on the sunken colour, or an empty slot.
+class ArtThumb : public QWidget {
+public:
+    explicit ArtThumb(QSize size)
+    {
+        setFixedSize(size);
+        connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    }
+    void setPixmap(const QPixmap& art)
+    {
+        const qreal dpr = devicePixelRatioF();
+        m_art = art.isNull() ? art : art.scaled((QSizeF(size()) * dpr).toSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        m_art.setDevicePixelRatio(dpr);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const Palette& c = Theme::instance().palette();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath clip;
+        clip.addRoundedRect(r, 6, 6);
+        p.fillPath(clip, c.sunken);
+        if (!m_art.isNull()) {
+            p.save();
+            p.setClipPath(clip);
+            const QSizeF fit = m_art.deviceIndependentSize();
+            p.drawPixmap(QRectF(r.center().x() - fit.width() / 2, r.center().y() - fit.height() / 2, fit.width(), fit.height()), m_art, QRectF(m_art.rect()));
+            p.restore();
+        }
+        p.setPen(QPen(c.border, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(clip);
+    }
+
+private:
+    QPixmap m_art;
+};
+
+namespace {
 
 QString kindLabel(CoverCache::Kind kind)
 {
@@ -41,33 +89,28 @@ QString kindLabel(CoverCache::Kind kind)
 }
 
 ArtworkCard::ArtworkCard(Services& services, QWidget* parent)
-    : Card(Card::Kind::Surface, 12, parent)
+    : Shell(QStringLiteral("Artwork"), QStringLiteral("monitor"), parent)
     , m_s(services)
     , m_match(new Label({}, Label::Style::SmallMedium))
     , m_change(new Button(QStringLiteral("Change..."), Button::Variant::Ghost, Button::Size::Tiny))
     , m_refresh(new Button(QStringLiteral("Refresh artwork"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("refresh")))
 {
-    auto* v = new QVBoxLayout(this);
-    v->setContentsMargins(18, 16, 18, 6);
-    v->setSpacing(0);
-    auto* head = new QHBoxLayout;
-    head->setContentsMargins(0, 0, 0, 10);
-    head->addWidget(new Label(QStringLiteral("Artwork"), Label::Style::CapsMedium, Theme::Role::Text3));
-    head->addStretch(1);
-    head->addWidget(m_refresh);
-    v->addLayout(head);
-
-    auto* grid = new QGridLayout;
+    addHeaderWidget(m_refresh);
+    auto* rows = new QWidget;
+    auto* grid = new QGridLayout(rows);
+    grid->setContentsMargins(18, 0, 18, 0);
     grid->setHorizontalSpacing(12);
     grid->setVerticalSpacing(0);
     grid->setColumnStretch(1, 1);
-    v->addLayout(grid);
+    body()->addWidget(rows);
     int row = 0;
     const auto addRow = [&](const QString& label, QWidget* value, int height) {
         grid->setRowMinimumHeight(row, height);
-        grid->addWidget(new Hairline, row, 0, 1, 2, Qt::AlignTop);
+        if (row > 0)
+            grid->addWidget(new Hairline, row, 0, 1, 2, Qt::AlignTop);
         auto* caption = new Label(label, Label::Style::Small, Theme::Role::Text2);
-        caption->setFixedWidth(132);
+        caption->setFixedWidth(112);
+        caption->setWordWrap(true);
         grid->addWidget(caption, row, 0, Qt::AlignVCenter);
         grid->addWidget(value, row, 1, Qt::AlignVCenter);
         ++row;
@@ -80,19 +123,15 @@ ArtworkCard::ArtworkCard(Services& services, QWidget* parent)
     m_match->setWordWrap(true);
     mh->addWidget(m_match, 1);
     mh->addWidget(m_change);
-    addRow(QStringLiteral("SteamGridDB game"), matchBox, 36);
+    addRow(QStringLiteral("SteamGridDB game"), matchBox, 44);
 
     for (CoverCache::Kind kind : CoverCache::kKinds) {
         Slot& slot = m_slots[size_t(kind)];
         auto* box = new QWidget;
         auto* h = new QHBoxLayout(box);
-        h->setContentsMargins(0, 6, 0, 6);
+        h->setContentsMargins(0, 8, 0, 8);
         h->setSpacing(10);
-        slot.preview = new QLabel;
-        slot.preview->setFixedSize(kind == CoverCache::Kind::Hero || kind == CoverCache::Kind::Logo ? QSize(96, 40) : QSize(40, 40));
-        slot.preview->setAlignment(Qt::AlignCenter);
-        if (kind == CoverCache::Kind::Logo)
-            slot.preview->setStyleSheet(QStringLiteral("background: #1A1A1A; border-radius: 6px;"));
+        slot.preview = new ArtThumb(kind == CoverCache::Kind::Hero || kind == CoverCache::Kind::Logo ? QSize(84, 40) : QSize(40, 40));
         h->addWidget(slot.preview);
         slot.source = new Label({}, Label::Style::Small, Theme::Role::Text2);
         slot.source->setWordWrap(true);
@@ -101,7 +140,7 @@ ArtworkCard::ArtworkCard(Services& services, QWidget* parent)
         slot.reset = new Button(QStringLiteral("Reset"), Button::Variant::Ghost, Button::Size::Tiny);
         h->addWidget(choose);
         h->addWidget(slot.reset);
-        addRow(kindLabel(kind), box, 52);
+        addRow(kindLabel(kind), box, 56);
         connect(choose, &Button::clicked, this, [this, kind] {
             const QString file = QFileDialog::getOpenFileName(window(), QStringLiteral("Choose the %1 image").arg(kindLabel(kind).toLower()), {},
                                                               QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"));
@@ -166,17 +205,10 @@ void ArtworkCard::refresh()
     m_change->setEnabled(can);
     m_refresh->setEnabled(can && !m_s.covers.isPending(id));
 
-    const qreal dpr = devicePixelRatioF();
     for (CoverCache::Kind kind : CoverCache::kKinds) {
         Slot& slot = m_slots[size_t(kind)];
         const QPixmap art = m_s.art(id, kind);
-        if (art.isNull()) {
-            slot.preview->setPixmap({});
-        } else {
-            QPixmap scaled = art.scaled((QSizeF(slot.preview->size()) * dpr).toSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            scaled.setDevicePixelRatio(dpr);
-            slot.preview->setPixmap(scaled);
-        }
+        slot.preview->setPixmap(art);
         const bool custom = m_s.covers.cache().isCustom(id, kind);
         const QString author = e.authors[size_t(kind)];
         if (custom)

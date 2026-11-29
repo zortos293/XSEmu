@@ -4,6 +4,8 @@
 
 #include <QAbstractButton>
 
+class Tween;
+
 // The design's buttons (Components: Buttons). 36 px for page actions, 32 px in rows and bars,
 // 26 px for inline ghost links. A checkable Ghost button shows the sunken fill while checked (the
 // overlay toggle in the game bar).
@@ -45,7 +47,7 @@ protected:
 
 private:
     QFont textFont() const;
-    int iconSize() const { return 14; }
+    int iconSize() const { return m_size == Size::Large ? 16 : 15; }
     int padLeft() const;
     int padRight() const;
 
@@ -53,5 +55,7 @@ private:
     Size m_size;
     QString m_icon;
     bool m_hover = false;
+    Tween* m_hoverT;
+    Tween* m_pressT;
     bool m_focusRing = false; // keyboard focus only; a click or the window's first focus shows no ring
 };

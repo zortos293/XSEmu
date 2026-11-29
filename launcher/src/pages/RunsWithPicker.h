@@ -4,6 +4,7 @@
 
 #include <QWidget>
 
+class Tween;
 class Services;
 
 // "Runs with" on Game details: the runner this game uses as a compact selector. A click opens the
@@ -39,4 +40,5 @@ private:
     Services& m_s;
     Game m_game;
     bool m_hover = false;
+    Tween* m_hoverT;
 };

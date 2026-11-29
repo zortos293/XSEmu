@@ -2,6 +2,24 @@
 <RCC version="1.0">
   <qresource prefix="/">
     <file>icons/back.svg</file>
+    <file>icons/warning-bold.svg</file>
+    <file>icons/timer.svg</file>
+    <file>icons/tick-circle.svg</file>
+    <file>icons/tick-circle-bold.svg</file>
+    <file>icons/stop-bold.svg</file>
+    <file>icons/sidebar.svg</file>
+    <file>icons/save.svg</file>
+    <file>icons/save-bold.svg</file>
+    <file>icons/runner-bold.svg</file>
+    <file>icons/play-bold.svg</file>
+    <file>icons/pause-bold.svg</file>
+    <file>icons/library-bold.svg</file>
+    <file>icons/info-bold.svg</file>
+    <file>icons/gear-bold.svg</file>
+    <file>icons/close-circle.svg</file>
+    <file>icons/close-circle-bold.svg</file>
+    <file>icons/clock-bold.svg</file>
+    <file>icons/bolt-bold.svg</file>
     <file>icons/bolt.svg</file>
     <file>icons/check.svg</file>
     <file>icons/chevron-down.svg</file>

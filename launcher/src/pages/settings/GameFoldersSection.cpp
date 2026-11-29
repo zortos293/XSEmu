@@ -79,7 +79,6 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
     const SettingsKit::Section sec = SettingsKit::makeSection(
         QStringLiteral("Game folders"), QStringLiteral("XSEmu Launcher scans these folders for extracted titles: one game per subfolder, each with a MicrosoftGame.config."));
     sec.caps(QStringLiteral("Folders"));
-    sec.body->addSpacing(8);
     auto* list = new FolderList;
     sec.add(list);
     auto* add = new Button(QStringLiteral("Add folder..."), Button::Variant::Secondary, Button::Size::Small);

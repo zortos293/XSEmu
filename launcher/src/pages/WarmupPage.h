@@ -6,7 +6,8 @@ class Button;
 class Label;
 class ProgressBlock;
 class QComboBox;
-class QGridLayout;
+class RunsTable;
+class Shell;
 class RunsWithSelector;
 class Services;
 struct Game;
@@ -45,7 +46,9 @@ private:
     Button* m_showLog; // running: in the note line
     Button* m_dismiss;
     Button* m_cancel;
-    QGridLayout* m_runs;
+    Shell* m_runsShell;
+    RunsTable* m_runs;
+    Label* m_noRuns;
     bool m_dismissed = false;
     bool m_fullPass = false;     // the warm-up button starts a full pass (a result block), not the picked game's
     bool m_continueFull = false; // Continue runs the pass that stopped, which may have been a full one

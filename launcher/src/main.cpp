@@ -2,6 +2,7 @@
 #include "app/Services.h"
 #include "shell/MainWindow.h"
 #include "theme/Theme.h"
+#include "widgets/SmoothScroll.h"
 #include "widgets/Icon.h"
 
 #include <QApplication>
@@ -37,6 +38,7 @@ int main(int argc, char** argv)
 #endif
 
     Theme::instance().install(app);
+    SmoothScroll::install(app);
     QApplication::setWindowIcon(Icon::appIcon());
     Services services;
     MainWindow window(services);

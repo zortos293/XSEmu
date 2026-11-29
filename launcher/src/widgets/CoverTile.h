@@ -3,6 +3,8 @@
 #include "theme/Theme.h"
 
 #include <QPixmap>
+
+class Tween;
 #include <QWidget>
 
 // A game in the cover grid (Components: Cover tiles): 168×252 art, title and a status line below.
@@ -61,4 +63,7 @@ private:
     bool m_selected = false;
     bool m_hover = false;
     bool m_hoverPlay = false;
+    Tween* m_hoverT;
+    Tween* m_playT;
+    Tween* m_selT;
 };

@@ -8,7 +8,7 @@ class QVBoxLayout;
 class RunnerCard;
 class Services;
 
-// Runners page: every curated runner as a card with its badges, pin and licence, install state and
+// Runners page: the runners on this PC, then the ones that can be installed, every curated runner as a card with its badges, pin and licence, install state and
 // the action that fits it (Install, Update to the curated pin, Uninstall, Cancel); an install shows
 // its steps inside its card. The header names the detected GPU the recommendation is based on.
 class RunnersPage : public QWidget {
@@ -23,5 +23,9 @@ private:
     Services& m_s;
     QVBoxLayout* m_list;
     QHash<QString, RunnerCard*> m_cards;
+    QWidget* m_installedHead;
+    QWidget* m_availableHead;
+    Label* m_installedCount;
+    Label* m_availableCount;
     QString m_busy;
 };

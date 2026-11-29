@@ -2,8 +2,10 @@
 
 #include "app/Services.h"
 #include "settings/Sections.h"
+#include "settings/SettingsKit.h"
 #include "widgets/Icon.h"
-#include "widgets/PageHeader.h"
+#include "widgets/Motion.h"
+#include "widgets/NavItem.h"
 #include "widgets/Text.h"
 
 #include <QAbstractButton>
@@ -21,7 +23,7 @@ class SubNav : public QWidget {
 public:
     SubNav()
     {
-        setFixedWidth(208);
+        setFixedWidth(220);
         connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
     }
 
@@ -29,87 +31,52 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
-        p.fillRect(QRect(width() - 1, 0, 1, height()), Theme::color(Theme::Role::Border));
+        p.fillRect(QRect(width() - 1, 0, 1, height()), Theme::color(Theme::Role::Divider));
     }
-};
-
-// A 34 px sub-navigation row: 16 px icon and 13 px label, semibold on the sunken fill when checked.
-class SubNavItem : public QAbstractButton {
-public:
-    SubNavItem(const QString& text, QString icon)
-        : m_icon(std::move(icon))
-    {
-        setText(text);
-        setCheckable(true);
-        setFixedHeight(34);
-        setCursor(Qt::PointingHandCursor);
-        connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        if (isChecked() || underMouse()) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(Theme::color(isChecked() ? Theme::Role::Sunken : Theme::Role::Hover));
-            p.drawRoundedRect(QRectF(rect()), 7, 7);
-        }
-        const Theme::Role role = isChecked() ? Theme::Role::Text : Theme::Role::Text2;
-        Icon::paint(p, QRectF(10, (height() - 16) / 2.0, 16, 16), m_icon, Theme::color(role), 16);
-        p.setFont(Theme::font(13, isChecked() ? 600 : 500));
-        p.setPen(Theme::color(role));
-        p.drawText(rect().adjusted(36, 0, -8, 0), Qt::AlignVCenter | Qt::AlignLeft, text());
-    }
-    void enterEvent(QEnterEvent*) override { update(); }
-    void leaveEvent(QEvent*) override { update(); }
-
-private:
-    QString m_icon;
 };
 
 }
 
 SettingsPage::SettingsPage(Services& services, QWidget* parent)
     : QWidget(parent)
-    , m_header(new PageHeader(QStringLiteral("Settings")))
     , m_stack(new QStackedWidget)
 {
-    auto* v = new QVBoxLayout(this);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(0);
-    v->addWidget(m_header);
-
-    auto* row = new QHBoxLayout;
+    auto* row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(0);
     auto* nav = new SubNav;
     auto* nv = new QVBoxLayout(nav);
-    nv->setContentsMargins(12, 16, 13, 16);
+    nv->setContentsMargins(12, Metrics::S12 - 4, 13, 16);
     nv->setSpacing(2);
+    auto* navTitle = new Label(QStringLiteral("Settings"), Label::Style::Title);
+    navTitle->setContentsMargins(8, 0, 0, 10);
+    nv->addWidget(navTitle);
     auto* group = new QButtonGroup(this);
-    const QList<QPair<QString, QString>> items = {
-        {QStringLiteral("Console"), QStringLiteral("gamepad")},
-        {QStringLiteral("Network"), QStringLiteral("network-off")},
-        {QStringLiteral("Shaders"), QStringLiteral("bolt")},
-        {QStringLiteral("Run profile"), QStringLiteral("chip")},
-        {QStringLiteral("Overlay"), QStringLiteral("overlay")},
-        {QStringLiteral("Game folders"), QStringLiteral("folder")},
-        {QStringLiteral("Input"), QStringLiteral("keyboard")},
-        {QStringLiteral("Graphics"), QStringLiteral("monitor")},
-        {QStringLiteral("Logs & crash reports"), QStringLiteral("file")},
-        {QStringLiteral("Updates"), QStringLiteral("refresh")},
-        {QStringLiteral("About"), QStringLiteral("info")},
-    };
-    for (int i = 0; i < items.size(); ++i) {
-        auto* item = new SubNavItem(items[i].first, items[i].second);
+    // the sections in Section order, then how the column groups them
+    const QStringList names = {QStringLiteral("Console"), QStringLiteral("Network"), QStringLiteral("Shaders"), QStringLiteral("Run profile"),
+                               QStringLiteral("Overlay"), QStringLiteral("Game folders"), QStringLiteral("Input"), QStringLiteral("Graphics"),
+                               QStringLiteral("Logs & crash reports"), QStringLiteral("Updates"), QStringLiteral("About")};
+    for (int i = 0; i < names.size(); ++i) {
+        auto* item = new NavItem(names[i], SettingsKit::sectionIcon(names[i]));
+        item->setTextSize(13);
         group->addButton(item, i);
-        nv->addWidget(item);
         m_nav << item;
-        m_names << items[i].first;
+        m_names << names[i];
         connect(item, &QAbstractButton::clicked, this, [this, i] { showSection(Section(i)); });
     }
+    const QList<QPair<QString, QList<Section>>> groups = {
+        {QStringLiteral("Play"), {Section::Console, Section::Graphics, Section::Input, Section::Overlay}},
+        {QStringLiteral("Emulation"), {Section::Shaders, Section::RunProfile, Section::Network}},
+        {QStringLiteral("Launcher"), {Section::GameFolders, Section::Logs, Section::Updates, Section::About}},
+    };
+    for (const auto& [caption, sections] : groups) {
+        auto* label = new Label(caption, Label::Style::Caption, Theme::Role::Text3);
+        label->setContentsMargins(8, nv->count() > 1 ? 14 : 0, 0, 4);
+        nv->addWidget(label);
+        for (Section sec : sections)
+            nv->addWidget(m_nav[int(sec)]);
+    }
+    new NavHighlight(group, nav);
     nv->addStretch(1);
     auto* footer = new Label(QStringLiteral("Changes save as you make them. Console and graphics changes apply on the next launch."),
                              Label::Style::Caption, Theme::Role::Text3);
@@ -134,15 +101,13 @@ SettingsPage::SettingsPage(Services& services, QWidget* parent)
         m_stack->addWidget(scroll);
     }
     row->addWidget(m_stack, 1);
-    v->addLayout(row, 1);
     showSection(Section::Console);
 }
 
 void SettingsPage::showSection(Section section)
 {
     m_nav[int(section)]->setChecked(true);
-    m_stack->setCurrentIndex(int(section));
-    m_header->setSubtitle(m_names[int(section)]);
+    Motion::switchTo(m_stack, m_stack->widget(int(section)));
 }
 
 QWidget* SettingsPage::sectionPage(Section section) const

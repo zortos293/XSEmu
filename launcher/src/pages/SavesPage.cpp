@@ -9,7 +9,9 @@
 #include "pages/settings/SettingsKit.h"
 #include "widgets/Badge.h"
 #include "widgets/Button.h"
-#include "widgets/Card.h"
+#include "widgets/Icon.h"
+#include "widgets/Motion.h"
+#include "widgets/Shell.h"
 #include "widgets/Dialog.h"
 #include "widgets/InfoNote.h"
 #include "widgets/PageHeader.h"
@@ -22,6 +24,8 @@
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLocale>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPointer>
 #include <QThreadPool>
 #include <QVBoxLayout>
@@ -47,6 +51,81 @@ Label* wrapped(const QString& text, Label::Style style = Label::Style::Small, Th
     label->setWordWrap(true);
     return label;
 }
+
+// The name of the game saves are handled for, as the library knows it.
+QString savesGameName(const Library& library)
+{
+    for (const Game& game : library.games()) {
+        if (game.titleId() == SaveTransfer::titleId())
+            return game.title();
+    }
+    return {};
+}
+
+// One row of a runner's panel: a glyph tile, a title over a muted line, and trailing buttons. The
+// row warms on hover.
+class SaveRow : public QWidget {
+public:
+    SaveRow(const QString& icon, const QString& title, const QString& line)
+        : m_hover(new Tween(this))
+        , m_row(new QHBoxLayout(this))
+    {
+        setAttribute(Qt::WA_Hover);
+        m_row->setContentsMargins(16, 12, 16, 12);
+        m_row->setSpacing(12);
+        auto* tile = new IconView(icon, Theme::Role::Text2, 16);
+        tile->setFixedSize(16, 16);
+        auto* box = new QWidget;
+        box->setFixedSize(34, 34);
+        auto* bl = new QHBoxLayout(box);
+        bl->setContentsMargins(9, 9, 9, 9);
+        bl->addWidget(tile);
+        box->setObjectName(QStringLiteral("tile"));
+        m_tile = box;
+        m_row->addWidget(box);
+        auto* text = new QVBoxLayout;
+        text->setSpacing(2);
+        text->addWidget(wrapped(title, Label::Style::SmallStrong, Theme::Role::Text));
+        if (!line.isEmpty())
+            text->addWidget(wrapped(line, Label::Style::Caption, Theme::Role::Text3));
+        m_row->addLayout(text, 1);
+        connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    }
+    void addButton(QWidget* w) { m_row->addWidget(w, 0, Qt::AlignVCenter); }
+
+protected:
+    void enterEvent(QEnterEvent*) override { m_hover->to(1); }
+    void leaveEvent(QEvent*) override { m_hover->to(0); }
+    void paintEvent(QPaintEvent*) override
+    {
+        const Palette& c = Theme::instance().palette();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (m_hover->value() > 0) {
+            QColor fill = c.hover;
+            fill.setAlphaF(fill.alphaF() * m_hover->value());
+            QPainterPath area;
+            area.addRect(rect());
+            for (QWidget* w = parentWidget(); w; w = w->parentWidget()) {
+                if (auto* panel = qobject_cast<Panel*>(w)) {
+                    QPainterPath corners;
+                    corners.addRoundedRect(QRectF(QRect(mapFrom(panel, QPoint(0, 0)), panel->size())).adjusted(1, 1, -1, -1), panel->radius() - 1, panel->radius() - 1);
+                    area = area.intersected(corners);
+                    break;
+                }
+            }
+            p.fillPath(area, fill);
+        }
+        p.setPen(QPen(c.border, 1));
+        p.setBrush(Motion::mix(c.surface, c.raised, m_hover->value()));
+        p.drawRoundedRect(QRectF(m_tile->geometry()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
+    }
+
+private:
+    Tween* m_hover;
+    QHBoxLayout* m_row;
+    QWidget* m_tile = nullptr;
+};
 
 QString installedGameVersion(const Library& library)
 {
@@ -78,7 +157,12 @@ SavesPage::SavesPage(Services& services, QWidget* parent)
     m_progress->setObjectName(QStringLiteral("saveOperation"));
     m_progress->setActionText({});
     auto page = makePageScaffold(this, QStringLiteral("Saves"));
-    page.header->setSubtitle(QStringLiteral("Grand Theft Auto VI"));
+    const auto name = [this, header = page.header] {
+        const QString game = savesGameName(m_s.library);
+        header->setSubtitle(game.isEmpty() ? QStringLiteral("Saves for each runner, with backups and transfers") : game);
+    };
+    name();
+    connect(&m_s.library, &Library::gamesChanged, this, name);
     page.header->addAction(m_rescan);
     page.header->addAction(m_import);
     page.content->addWidget(new InfoNote(QStringLiteral("Saves are grouped by runner. Export a slot to share a ZIP or transfer it to another runner. "
@@ -89,7 +173,7 @@ SavesPage::SavesPage(Services& services, QWidget* parent)
     m_progress->hide();
     m_inventory->setLayout(m_rows);
     m_rows->setContentsMargins(0, 0, 0, 0);
-    m_rows->setSpacing(12);
+    m_rows->setSpacing(16);
     page.content->addWidget(m_inventory);
     page.content->addStretch();
 
@@ -160,40 +244,41 @@ void SavesPage::render(const QList<Inventory>& inventory)
     }
     for (const Inventory& runner : inventory) {
         const auto& target = runner.target;
-        auto* card = new Card(Card::Kind::Surface, Metrics::RadiusXl);
-        card->setObjectName(QStringLiteral("saveRunner-") + target.runner);
-        auto* layout = new QVBoxLayout(card);
-        layout->setContentsMargins(18, 12, 18, 12);
-        layout->setSpacing(8);
-        auto* header = new QHBoxLayout;
-        header->addWidget(wrapped(runnerName(target.runner), Label::Style::Title, Theme::Role::Text), 1);
         const qsizetype count = runner.entries.size();
-        header->addWidget(new Badge(!target.format ? QStringLiteral("Unverified") : count == 1 ? QStringLiteral("1 save")
-                                    : QStringLiteral("%1 saves").arg(count),
-                                    count > 0 ? Theme::Tone::Success : Theme::Tone::Neutral));
-        layout->addLayout(header);
+        auto* card = new Shell(runnerName(target.runner), count > 0 ? QStringLiteral("runner-bold") : QStringLiteral("runner"));
+        card->setObjectName(QStringLiteral("saveRunner-") + target.runner);
+        card->addHeaderWidget(new Badge(!target.format ? QStringLiteral("Unverified") : count == 1 ? QStringLiteral("1 save")
+                                        : QStringLiteral("%1 saves").arg(count),
+                                        !target.format ? Theme::Tone::Warning : count > 0 ? Theme::Tone::Success : Theme::Tone::Neutral, Badge::Kind::Chip));
+        QVBoxLayout* layout = card->body();
+        const QString game = savesGameName(m_s.library);
+        bool first = true;
+        const auto add = [&](QWidget* w) {
+            if (!std::exchange(first, false))
+                layout->addWidget(Panel::rule());
+            layout->addWidget(w);
+        };
+        const auto note = [&](const QString& text, Theme::Role role) {
+            auto* label = wrapped(text, Label::Style::Small, role);
+            label->setContentsMargins(16, 14, 16, 14);
+            add(label);
+        };
         if (!target.format)
-            layout->addWidget(wrapped(QStringLiteral("GTA VI saves and transfer aren’t verified for this runner.")));
+            note(QStringLiteral("Saves and transfers for %1 aren’t verified for this runner yet.").arg(game.isEmpty() ? QStringLiteral("this game") : game), Theme::Role::Text2);
         else if (count == 0 && runner.warning.isEmpty())
-            layout->addWidget(wrapped(QStringLiteral("No GTA VI saves found in this launcher runner’s save folder.")));
+            note(QStringLiteral("No saves in this runner’s save folder yet. They show up here after you play with it."), Theme::Role::Text3);
         if (!runner.warning.isEmpty())
-            layout->addWidget(wrapped(runner.warning));
+            note(runner.warning, Theme::Role::Warning);
         for (const SaveStore::Entry& entry : runner.entries) {
-            auto* row = new QHBoxLayout;
-            auto* details = new QVBoxLayout;
-            details->setSpacing(3);
-            const QString title = entry.display.isEmpty() ? entry.name : entry.display;
-            details->addWidget(wrapped(title, Label::Style::SmallStrong, Theme::Role::Text));
-            details->addWidget(wrapped(QStringLiteral("Slot %1  ·  %2  ·  %3").arg(entry.name, when(entry.modified), Format::bytes(entry.bytes)),
-                                       Label::Style::Caption, Theme::Role::Text3));
-            row->addLayout(details, 1);
-            auto* transfer = new Button(QStringLiteral("Transfer…"), Button::Variant::Secondary, Button::Size::Tiny);
-            auto* exportButton = new Button(QStringLiteral("Share ZIP…"), Button::Variant::Secondary, Button::Size::Tiny);
+            auto* row = new SaveRow(QStringLiteral("save"), entry.display.isEmpty() ? entry.name : entry.display,
+                                    QStringLiteral("Slot %1  ·  %2  ·  %3").arg(entry.name, when(entry.modified), Format::bytes(entry.bytes)));
+            auto* transfer = new Button(QStringLiteral("Transfer…"), Button::Variant::Secondary, Button::Size::Tiny, QStringLiteral("refresh"));
+            auto* exportButton = new Button(QStringLiteral("Share ZIP…"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("external"));
             transfer->setObjectName(QStringLiteral("transferSave-") + target.runner + QLatin1Char('-') + entry.name);
             exportButton->setObjectName(QStringLiteral("exportSave-") + target.runner + QLatin1Char('-') + entry.name);
-            row->addWidget(transfer);
-            row->addWidget(exportButton);
-            layout->addLayout(row);
+            row->addButton(transfer);
+            row->addButton(exportButton);
+            add(row);
             connect(exportButton, &Button::clicked, this, [this, target, entry] { exportZip(target, entry); });
             connect(transfer, &Button::clicked, this, [this, target, entry] {
                 chooseTarget(QStringLiteral("Transfer save"), QStringLiteral("Copy slot %1 from %2. The source stays as it is.")
@@ -210,16 +295,13 @@ void SavesPage::render(const QList<Inventory>& inventory)
                 });
             });
         }
-        if (!runner.backups.isEmpty())
-            layout->addWidget(wrapped(QStringLiteral("Backups"), Label::Style::Caps, Theme::Role::Text3));
         for (const auto& backup : runner.backups) {
-            auto* row = new QHBoxLayout;
-            row->addWidget(wrapped(backup.slot.isEmpty() ? QStringLiteral("Backup from %1").arg(when(backup.modified))
-                                                        : QStringLiteral("Slot %1  ·  Backup from %2").arg(backup.slot, when(backup.modified))), 1);
+            auto* row = new SaveRow(QStringLiteral("clock"), backup.slot.isEmpty() ? QStringLiteral("Backup") : QStringLiteral("Backup of slot %1").arg(backup.slot),
+                                    QStringLiteral("Made %1, before a save replaced it").arg(when(backup.modified)));
             auto* restore = new Button(QStringLiteral("Restore"), Button::Variant::Secondary, Button::Size::Tiny);
             restore->setObjectName(QStringLiteral("restoreSave-") + target.runner);
-            row->addWidget(restore);
-            layout->addLayout(row);
+            row->addButton(restore);
+            add(row);
             connect(restore, &Button::clicked, this, [this, target, backup] {
                 const QString appData = Paths::launcherDataDir();
                 runJob(QStringLiteral("Restoring backup"), QStringLiteral("Restored backup to %1.").arg(runnerName(target.runner)),

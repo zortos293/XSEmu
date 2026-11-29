@@ -3,7 +3,6 @@
 #include <QWidget>
 
 class QAbstractButton;
-class PageHeader;
 class QStackedWidget;
 class Services;
 
@@ -23,6 +22,5 @@ signals:
 private:
     QList<QAbstractButton*> m_nav;
     QStringList m_names;
-    PageHeader* m_header;
     QStackedWidget* m_stack;
 };

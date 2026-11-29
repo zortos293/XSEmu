@@ -40,15 +40,24 @@ private:
     bool m_border = true;
 };
 
+// A Settings section: a column of shells, one per group. caps() starts a group (a shell titled with
+// it); row() and add() go into the open group's panel, rows over hairlines and anything else padded;
+// an InfoNote added to a group becomes the shell's footer. Widgets added to body directly sit
+// between the shells.
 struct Section {
     QWidget* page;
     QVBoxLayout* body;
+    QVBoxLayout** group; // the open group's panel, or null before the first caps()
 
-    void caps(const QString& text) const;   // "CONNECTION"
+    void caps(const QString& text) const;   // "Connection"
     Row* row(const QString& label, const QString& help = {}, QWidget* control = nullptr) const;
     void add(QWidget* w, int spacingBefore = 0) const;
-    void finish() const; // the last row loses its hairline; stretch below
+    void finish() const; // stretch below
+    QVBoxLayout* panel() const; // the open group's panel (opens an untitled one when none is)
 };
+
+// The glyph of a section, shared by the sub-navigation and the section's heading ("Console" -> gamepad).
+QString sectionIcon(const QString& title);
 
 // An empty title leaves the heading out (About draws its own).
 Section makeSection(const QString& title, const QString& description);
@@ -62,6 +71,7 @@ public:
 
 protected:
     void paintEvent(QPaintEvent*) override;
+    bool event(QEvent* e) override;
 };
 
 // 180×32 drop-down with (label, value) items.

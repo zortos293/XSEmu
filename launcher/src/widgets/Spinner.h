@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QWidget>
 
@@ -18,7 +19,7 @@ protected:
 
 private:
     int m_size;
-    int m_angle = 0;
+    QElapsedTimer m_clock;
     bool m_running = true;
     QTimer m_timer;
 };

@@ -47,3 +47,22 @@ private:
     Theme::Role m_role;
     QString m_raw;
 };
+
+// A one-line label shown whole when it fits and elided to the width it gets otherwise (a path in
+// the middle, anything else at the end); the full text is its tooltip.
+class ElidedLabel : public Label {
+    Q_OBJECT
+public:
+    explicit ElidedLabel(const QString& text = {}, Style style = Style::Small, Theme::Role role = Theme::Role::Text2, Qt::TextElideMode mode = Qt::ElideMiddle, QWidget* parent = nullptr);
+    void setFullText(const QString& text);
+    QString fullText() const { return m_full; }
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;
+
+private:
+    void elide();
+
+    QString m_full;
+    Qt::TextElideMode m_mode;
+};

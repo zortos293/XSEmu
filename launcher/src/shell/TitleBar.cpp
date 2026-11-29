@@ -45,14 +45,17 @@ void TitleBar::setCaption(const QString& caption)
 {
     m_caption->setText(caption);
     m_caption->setVisible(!caption.isEmpty());
+    update();
     m_mark->setVisible(!caption.isEmpty());
 }
 
 void TitleBar::paintEvent(QPaintEvent*)
 {
+    // one canvas with the window below it: in the shell the sidebar's hairline runs up through the bar
     QPainter p(this);
-    p.fillRect(rect(), Theme::color(Theme::Role::Surface));
-    p.fillRect(QRect(0, height() - 1, width(), 1), Theme::color(Theme::Role::Border));
+    p.fillRect(rect(), Theme::color(Theme::Role::Bg));
+    if (m_caption->isHidden())
+        p.fillRect(QRect(Metrics::Sidebar - 1, 0, 1, height()), Theme::color(Theme::Role::Divider));
 }
 
 void TitleBar::mousePressEvent(QMouseEvent* e) { WindowDrag::press(this, e); }

@@ -4,14 +4,17 @@
 
 #include <QWidget>
 
-class Badge;
 class Label;
 class NavItem;
 class NowPlayingCard;
+class QVariantAnimation;
 class Services;
+class TaskCard;
 
-// The 224 px sidebar (Library page: sidebar): mark and name, the three destinations, NOW PLAYING
-// while a game is booting, running or paused, and the console/network chips at the bottom.
+// The 248 px sidebar: the mark and name with a search shortcut, the destinations in their groups
+// (Library and Saves; Build: Warm-up and Runners; App: Settings) over a selection that glides between
+// them, and at the bottom the background task (a warm-up or a runner install) with its progress,
+// NOW PLAYING while a game runs, and the console line.
 class Sidebar : public QWidget {
     Q_OBJECT
 public:
@@ -21,6 +24,7 @@ public:
 signals:
     void navigate(Page page);
     void nowPlayingClicked();
+    void searchRequested();
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -34,8 +38,8 @@ private:
     NavItem* m_runners;
     NavItem* m_saves;
     NavItem* m_settings;
-    Label* m_nowLabel;
+    TaskCard* m_task;
     NowPlayingCard* m_now;
-    Badge* m_console;
-    Badge* m_network;
+    Label* m_console;
+    Label* m_network;
 };

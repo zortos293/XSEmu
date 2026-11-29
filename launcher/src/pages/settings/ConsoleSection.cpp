@@ -16,7 +16,6 @@ QWidget* SettingsSections::console(Services& s)
         QStringLiteral("Console"),
         QStringLiteral("The Xbox Series model XSEmu Core reports to the game. It sets the title memory budget and the resolution targets the game picks."));
     sec.caps(QStringLiteral("Device type"));
-    sec.body->addSpacing(12);
     auto* cards = new QWidget;
     auto* h = new QHBoxLayout(cards);
     h->setContentsMargins(0, 0, 0, 0);

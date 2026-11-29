@@ -23,22 +23,16 @@ void Card::paintEvent(QPaintEvent*)
     const Palette& c = Theme::instance().palette();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -2);
-    if (m_shadow) {
-        QPainterPath s;
-        s.addRoundedRect(r.translated(0, 1), m_radius, m_radius);
-        p.fillPath(s, QColor(0, 0, 0, 0x0A));
-    }
-    QPainterPath path;
-    path.addRoundedRect(r, m_radius, m_radius);
-    const QColor fill = m_kind == Kind::Surface ? c.surface : m_kind == Kind::Panel ? c.panel : c.sunken;
-    p.fillPath(path, fill);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const QColor fill = m_kind == Kind::Surface ? c.surface : m_kind == Kind::Panel ? c.well : c.hover;
+    QColor ring = m_kind == Kind::Sunken ? Qt::transparent : c.border;
     if (m_selected) {
-        p.setPen(QPen(c.accentSoft, 3));
-        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), m_radius, m_radius);
-        p.setPen(QPen(c.accent, 1.5));
-    } else {
-        p.setPen(QPen(m_kind == Kind::Sunken ? Qt::transparent : c.border, 1));
+        QPainterPath halo;
+        halo.addRoundedRect(r.adjusted(-0.5, -0.5, 0.5, 0.5), m_radius, m_radius);
+        p.fillPath(halo, c.accentSoft);
+        ring = c.accent;
     }
-    p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), m_radius - 0.5, m_radius - 0.5);
+    p.setPen(ring.alpha() > 0 ? QPen(ring, m_selected ? 1.25 : 1) : Qt::NoPen);
+    p.setBrush(fill);
+    p.drawRoundedRect(m_selected ? r.adjusted(1.5, 1.5, -1.5, -1.5) : r, m_radius - 0.5, m_radius - 0.5);
 }

@@ -7,10 +7,14 @@
 #include "core/Format.h"
 #include "core/HardwareInfo.h"
 #include "widgets/Badge.h"
+#include "widgets/FlowLayout.h"
 #include "widgets/Button.h"
 #include "widgets/Card.h"
 #include "widgets/Icon.h"
+#include "widgets/InfoNote.h"
 #include "widgets/PageHeader.h"
+#include "widgets/PixelBar.h"
+#include "widgets/Shell.h"
 #include "widgets/Spinner.h"
 #include "widgets/Text.h"
 #include "widgets/Toggle.h"
@@ -20,57 +24,12 @@
 #include <QFileInfo>
 #include <QUrl>
 #include <algorithm>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QPainter>
 #include <QVBoxLayout>
 
 namespace {
-
-// A thin progress bar; a negative fraction draws a moving segment (no total known).
-class Bar : public QWidget {
-public:
-    Bar() { setFixedHeight(6); }
-    void setFraction(double f)
-    {
-        m_fraction = f;
-        if (f < 0 && !m_timer)
-            m_timer = startTimer(40);
-        else if (f >= 0 && m_timer) {
-            killTimer(m_timer);
-            m_timer = 0;
-        }
-        update();
-    }
-
-protected:
-    void timerEvent(QTimerEvent*) override
-    {
-        m_phase = (m_phase + 2) % 200;
-        update();
-    }
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);
-        p.setBrush(Theme::color(Theme::Role::Hover));
-        p.drawRoundedRect(QRectF(rect()), 3, 3);
-        p.setBrush(Theme::color(Theme::Role::Accent));
-        if (m_fraction >= 0) {
-            p.drawRoundedRect(QRectF(0, 0, width() * qBound(0.0, m_fraction, 1.0), height()), 3, 3);
-        } else {
-            const double w = width() * 0.25;
-            const double x = (width() + w) * (m_phase / 200.0) - w;
-            p.setClipRect(rect());
-            p.drawRoundedRect(QRectF(x, 0, w, height()), 3, 3);
-        }
-    }
-
-private:
-    double m_fraction = 0;
-    int m_timer = 0;
-    int m_phase = 0;
-};
 
 // One step row of an install: a glyph (done, working, waiting), the step name and what it is doing.
 struct StepRow {
@@ -105,128 +64,48 @@ StepRow makeStep(const QString& name)
 
 }
 
-class RunnerCard : public Card {
+// A runner as a shell: its name, author and state chips in the strip; what it is, its options and
+// its actions in the panel; the install steps under a hairline while it installs.
+class RunnerCard : public Shell {
 public:
     RunnerCard(Services& s, const RunnerSpec& spec)
-        : Card(Card::Kind::Surface, Metrics::RadiusXl)
+        : Shell(spec.name)
         , m_s(s)
         , m_spec(spec)
     {
         setObjectName(QStringLiteral("runner-") + spec.id);
-        auto* v = new QVBoxLayout(this);
-        v->setContentsMargins(20, 18, 20, 18);
-        v->setSpacing(14);
-        auto* top = new QHBoxLayout;
-        top->setSpacing(16);
-        v->addLayout(top);
+        // the strip: the runner, who makes it and its state
+        addHeaderLeading(spec.isBuiltIn() ? static_cast<QWidget*>(new BrandMark(16)) : new IconView(QStringLiteral("runner-bold"), Theme::Role::Text2, 16));
+        addHeaderAfterTitle(new Label(RunnerUi::owner(spec), Label::Style::Small, Theme::Role::Text3));
+        m_recommended = new Badge(QStringLiteral("Recommended for your GPU"), Theme::Tone::Accent, Badge::Kind::Chip);
+        m_recommended->setIcon(QStringLiteral("tick-circle-bold"));
+        m_status = new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip);
+        m_default = new Badge(QStringLiteral("Default"), Theme::Tone::Neutral, Badge::Kind::Chip);
+        m_default->setDotVisible(false);
+        addHeaderWidget(m_recommended);
+        addHeaderWidget(m_default);
+        addHeaderWidget(m_status);
 
-        QWidget* icon;
-        if (spec.isBuiltIn()) {
-            icon = new BrandMark(40);
-        } else {
-            auto* tile = new Card(Card::Kind::Sunken, Metrics::RadiusLg);
-            tile->setFixedSize(40, 40);
-            auto* tl = new QVBoxLayout(tile);
-            tl->setContentsMargins(0, 0, 0, 0);
-            tl->addWidget(new IconView(QStringLiteral("runner"), Theme::Role::Text2, 18), 0, Qt::AlignCenter);
-            icon = tile;
-        }
-        top->addWidget(icon, 0, Qt::AlignTop);
-
-        auto* mid = new QVBoxLayout;
-        mid->setSpacing(6);
-        auto* title = new QHBoxLayout;
-        title->setSpacing(8);
-        auto* name = new Label(spec.name, Label::Style::Title);
-        name->setFont(Theme::font(16, 600, -0.01));
-        title->addWidget(name);
-        title->addWidget(new Label(RunnerUi::owner(spec), Label::Style::Small, Theme::Role::Text3));
-        m_recommended = new Badge(QStringLiteral("Recommended for your GPU"), Theme::Tone::Accent);
-        m_recommended->setIcon(QStringLiteral("check"));
-        title->addWidget(m_recommended);
-        title->addStretch(1);
-        mid->addLayout(title);
-        auto* capabilities = new QHBoxLayout;
-        capabilities->setSpacing(8);
+        // what it is and what it can do, with its actions on the right
+        auto* top = new QWidget;
+        auto* th = new QHBoxLayout(top);
+        th->setContentsMargins(20, 18, 20, 18);
+        th->setSpacing(24);
+        auto* about = new QVBoxLayout;
+        about->setSpacing(12);
+        auto* summary = new Label(spec.summary, Label::Style::Body, Theme::Role::Text);
+        summary->setWordWrap(true);
+        about->addWidget(summary);
+        auto* capabilities = new FlowLayout(8, 6);
         if (Badge* b = RunnerUi::vendorBadge(spec))
             capabilities->addWidget(b);
         m_precache = new Badge;
         m_precache->setObjectName(QStringLiteral("runnerPrecache"));
         capabilities->addWidget(m_precache);
-        capabilities->addStretch(1);
-        mid->addLayout(capabilities);
-        auto* summary = new Label(spec.summary, Label::Style::Small, Theme::Role::Text2);
-        summary->setWordWrap(true);
-        mid->addWidget(summary);
-        auto* repo = new QHBoxLayout;
-        repo->setSpacing(6);
-        repo->addWidget(new IconView(QStringLiteral("external"), Theme::Role::Text3, 12));
-        repo->addWidget(new Label(RunnerUi::repoLine(spec), Label::Style::Mono, Theme::Role::Text2));
-        repo->addStretch(1);
-        mid->addLayout(repo);
-        if (!spec.isBuiltIn()) {
-            auto* prov = new QHBoxLayout;
-            prov->setSpacing(6);
-            prov->addWidget(new IconView(QStringLiteral("info"), Theme::Role::Text3, 12));
-            prov->addWidget(new Label(RunnerUi::provenance(spec), Label::Style::Caption, Theme::Role::Text3));
-            prov->addStretch(1);
-            mid->addLayout(prov);
-        }
-        if (!spec.note.isEmpty()) {
-            auto* note = new Label(spec.note, Label::Style::Caption, Theme::Role::Warning);
-            note->setWordWrap(true);
-            mid->addWidget(note);
-        }
-        const QHash<QString, bool> choices = m_s.settings.runnerOptions(spec.id);
-        for (const RunnerSpec::Option& option : spec.options) {
-            auto* row = new QHBoxLayout;
-            row->setSpacing(8);
-            auto* toggle = new Toggle;
-            toggle->setObjectName(QStringLiteral("option-%1-%2").arg(spec.id, option.key));
-            toggle->setChecked(RunnerSpec::optionOn(option, choices));
-            toggle->setToolTip(option.description);
-            connect(toggle, &Toggle::toggled, this, [this, key = option.key](bool on) { m_s.settings.setRunnerOption(m_spec.id, key, on); });
-            row->addWidget(toggle, 0, Qt::AlignTop);
-            auto* text = new QVBoxLayout;
-            text->setSpacing(2);
-            text->addWidget(new Label(option.label, Label::Style::Small, Theme::Role::Text));
-            auto* what = new Label(option.description, Label::Style::Caption, Theme::Role::Text3);
-            what->setWordWrap(true);
-            text->addWidget(what);
-            row->addLayout(text, 1);
-            mid->addLayout(row);
-        }
-        top->addLayout(mid, 1);
-
+        about->addLayout(capabilities);
+        th->addLayout(about, 1);
         auto* right = new QVBoxLayout;
         right->setSpacing(8);
-        auto* badges = new QHBoxLayout;
-        badges->setSpacing(6);
-        badges->addStretch(1);
-        m_status = new Badge;
-        badges->addWidget(m_status);
-        m_default = new Badge(QStringLiteral("Default"), Theme::Tone::Neutral);
-        m_default->setDotVisible(false);
-        badges->addWidget(m_default);
-        right->addLayout(badges);
-        m_detail = new Label({}, Label::Style::Caption, Theme::Role::Text3);
-        m_detail->setAlignment(Qt::AlignRight);
-        m_detail->setWordWrap(true);
-        m_detail->setFixedWidth(240);
-        right->addWidget(m_detail, 0, Qt::AlignRight);
-        m_location = new Button(QStringLiteral("Change location..."), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("folder"));
-        m_location->setObjectName(QStringLiteral("location-") + spec.id);
-        right->addWidget(m_location, 0, Qt::AlignRight);
-        m_executable = new Button(QStringLiteral("Open executable folder"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("folder"));
-        right->addWidget(m_executable, 0, Qt::AlignRight);
-        m_note = new Label({}, Label::Style::Caption, Theme::Role::Danger);
-        m_note->setObjectName(QStringLiteral("runnerNote-") + spec.id);
-        m_note->setAlignment(Qt::AlignRight);
-        m_note->setWordWrap(true);
-        m_note->setFixedWidth(240);
-        m_note->hide();
-        right->addWidget(m_note, 0, Qt::AlignRight);
-        right->addStretch(1);
         auto* actions = new QHBoxLayout;
         actions->setSpacing(8);
         actions->addStretch(1);
@@ -237,23 +116,116 @@ public:
         m_uninstall->setObjectName(QStringLiteral("uninstall-") + spec.id);
         m_cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
         m_install = new Button(QStringLiteral("Install"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("download"));
+        m_install->setObjectName(QStringLiteral("install-") + spec.id);
         for (Button* b : {m_makeDefault, m_uninstall, m_cancel, m_install})
             actions->addWidget(b);
-        m_install->setObjectName(QStringLiteral("install-") + spec.id);
         right->addLayout(actions);
-        top->addLayout(right);
+        m_detail = new Label({}, Label::Style::Caption, Theme::Role::Text3);
+        m_detail->setAlignment(Qt::AlignRight);
+        m_detail->setWordWrap(true);
+        m_detail->setMaximumWidth(260);
+        right->addWidget(m_detail, 0, Qt::AlignRight);
+        m_note = new Label({}, Label::Style::Caption, Theme::Role::Danger);
+        m_note->setObjectName(QStringLiteral("runnerNote-") + spec.id);
+        m_note->setAlignment(Qt::AlignRight);
+        m_note->setWordWrap(true);
+        m_note->setMaximumWidth(260);
+        m_note->hide();
+        right->addWidget(m_note, 0, Qt::AlignRight);
+        right->addStretch(1);
+        th->addLayout(right);
+        body()->addWidget(top);
+
+        // where it comes from, how it is made and where it is kept, one labelled line each
+        body()->addWidget(Panel::rule());
+        auto* facts = new QWidget;
+        auto* fg = new QGridLayout(facts);
+        fg->setContentsMargins(20, 14, 20, 14);
+        fg->setHorizontalSpacing(16);
+        fg->setVerticalSpacing(10);
+        fg->setColumnStretch(1, 1);
+        const auto fact = [fg](const QString& name, QWidget* value) {
+            const int r = fg->rowCount();
+            auto* caption = new Label(name, Label::Style::Small, Theme::Role::Text3);
+            caption->setFixedWidth(72);
+            fg->addWidget(caption, r, 0, Qt::AlignTop);
+            fg->addWidget(value, r, 1);
+        };
+        auto* repo = new Label(RunnerUi::repoLine(spec), Label::Style::Mono, Theme::Role::Text2);
+        repo->setWordWrap(true);
+        fact(QStringLiteral("Source"), repo);
+        if (!spec.isBuiltIn()) {
+            auto* made = new Label(RunnerUi::provenance(spec), Label::Style::Small, Theme::Role::Text2);
+            made->setWordWrap(true);
+            fact(QStringLiteral("Build"), made);
+            auto* where = new QWidget;
+            auto* wh = new QHBoxLayout(where);
+            wh->setContentsMargins(0, 0, 0, 0);
+            wh->setSpacing(12);
+            m_path = new ElidedLabel(QDir::toNativeSeparators(spec.dataDir()), Label::Style::Mono, Theme::Role::Text2);
+            wh->addWidget(m_path, 1);
+            m_location = new Button(QStringLiteral("Change..."), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("folder"));
+            m_location->setObjectName(QStringLiteral("location-") + spec.id);
+            wh->addWidget(m_location);
+            m_executable = new Button(QStringLiteral("Open program folder"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("external"));
+            wh->addWidget(m_executable);
+            fact(QStringLiteral("Kept in"), where);
+        } else {
+            m_location = new Button({}, Button::Variant::Link, Button::Size::Tiny);
+            m_executable = new Button({}, Button::Variant::Link, Button::Size::Tiny);
+            m_location->hide();
+            m_executable->hide();
+            m_location->setParent(facts);
+            m_executable->setParent(facts);
+        }
+        body()->addWidget(facts);
+
+        // what its author says to know before using it
+        if (!spec.note.isEmpty()) {
+            auto* holder = new QWidget;
+            auto* hv = new QVBoxLayout(holder);
+            hv->setContentsMargins(16, 0, 16, 16);
+            hv->addWidget(new InfoNote(spec.note, Theme::Tone::Warning, QStringLiteral("warning")));
+            body()->addWidget(holder);
+        }
+
+        // its own switches, one row each
+        const QHash<QString, bool> choices = m_s.settings.runnerOptions(spec.id);
+        for (const RunnerSpec::Option& option : spec.options) {
+            body()->addWidget(Panel::rule());
+            auto* row = new QWidget;
+            auto* rh = new QHBoxLayout(row);
+            rh->setContentsMargins(20, 14, 20, 14);
+            rh->setSpacing(24);
+            auto* text = new QVBoxLayout;
+            text->setSpacing(3);
+            text->addWidget(new Label(option.label, Label::Style::BodyMedium, Theme::Role::Text));
+            auto* what = new Label(option.description, Label::Style::Small, Theme::Role::Text3);
+            what->setWordWrap(true);
+            text->addWidget(what);
+            rh->addLayout(text, 1);
+            auto* toggle = new Toggle;
+            toggle->setObjectName(QStringLiteral("option-%1-%2").arg(spec.id, option.key));
+            toggle->setChecked(RunnerSpec::optionOn(option, choices));
+            toggle->setToolTip(option.description);
+            connect(toggle, &Toggle::toggled, this, [this, key = option.key](bool on) { m_s.settings.setRunnerOption(m_spec.id, key, on); });
+            rh->addWidget(toggle, 0, Qt::AlignVCenter);
+            body()->addWidget(row);
+        }
 
         // the install steps, shown while installing and after a failure
-        m_steps = new Card(Card::Kind::Sunken, Metrics::RadiusLg);
+        m_stepsRule = Panel::rule();
+        body()->addWidget(m_stepsRule);
+        m_steps = new QWidget;
         auto* sv = new QVBoxLayout(m_steps);
-        sv->setContentsMargins(18, 16, 18, 14);
+        sv->setContentsMargins(20, 16, 20, 16);
         sv->setSpacing(10);
         const bool build = spec.install == RunnerSpec::Install::BuildFromSource;
         for (const QString& n : {build ? QStringLiteral("Download pinned source") : QStringLiteral("Download release"),
                                  build ? QStringLiteral("Build from source") : QStringLiteral("Unpack and check"), QStringLiteral("Install")}) {
             m_rows << makeStep(n);
             sv->addWidget(m_rows.last().row);
-            m_bars << new Bar;
+            m_bars << new PixelBar(PixelBar::Size::Medium);
             m_bars.last()->setContentsMargins(24, 0, 0, 0);
             auto* barRow = new QHBoxLayout;
             barRow->setContentsMargins(24, 0, 0, 0);
@@ -279,7 +251,7 @@ public:
         logRow->addWidget(m_log);
         logRow->addStretch(1);
         sv->addLayout(logRow);
-        v->addWidget(m_steps);
+        body()->addWidget(m_steps);
 
         connect(m_install, &Button::clicked, this, [this] { RunnerUi::confirmInstall(window(), m_s, m_spec.id); });
         connect(m_cancel, &Button::clicked, this, [this] { m_s.runners.cancel(); });
@@ -315,6 +287,7 @@ public:
         m_default->setVisible(m_s.settings.defaultRunner() == m_spec.id);
         m_recommended->setVisible(!m_spec.isBuiltIn() && RunnerUi::recommendation(m_s).runnerId == m_spec.id);
         m_detail->setText(RunnerUi::statusDetail(m_s, m_spec, st));
+        m_detail->setMinimumWidth(qMin(260, QFontMetrics(m_detail->font()).horizontalAdvance(m_detail->text()) + 2));
         m_detail->setVisible(st.state != S::Failed);
         const bool leftOver = st.state == S::Failed && !st.installedVersion.isEmpty();
         m_uninstall->setVisible(st.state == S::Installed || st.state == S::UpdateAvailable || leftOver);
@@ -325,6 +298,8 @@ public:
         m_cancel->setVisible(st.state == S::Installing);
         m_location->setVisible(!m_spec.isBuiltIn()
                                && (st.state == S::NotInstalled || st.state == S::Failed || st.state == S::Installed || st.state == S::UpdateAvailable));
+        if (m_path)
+            m_path->setFullText(QDir::toNativeSeparators(m_spec.dataDir()));
         m_location->setToolTip(QStringLiteral("In %1. Keep its source, build, program and cache in another folder or drive.").arg(QDir::toNativeSeparators(m_spec.dataDir())));
         m_executable->setVisible(m_spec.custom && (st.state == S::Installed || st.state == S::UpdateAvailable));
         m_install->setVisible(st.state == S::NotInstalled || st.state == S::UpdateAvailable || st.state == S::Failed);
@@ -337,6 +312,7 @@ public:
 
         const bool failed = st.state != S::Installing && !st.error.isEmpty();
         m_steps->setVisible(st.state == S::Installing || failed);
+        m_stepsRule->setVisible(m_steps->isVisibleTo(this));
         m_error->setVisible(failed);
         m_error->setText(st.state == S::Failed ? st.error : QStringLiteral("The last update failed: %1").arg(st.error));
         m_log->setVisible((st.state == S::Installing || failed) && QFileInfo::exists(m_s.runners.installLogPath(m_spec.id)));
@@ -398,10 +374,12 @@ private:
     Button* m_install;
     Button* m_location;
     Button* m_executable;
+    ElidedLabel* m_path = nullptr;
     Label* m_note;
-    Card* m_steps;
+    QWidget* m_steps;
+    QWidget* m_stepsRule;
     QList<StepRow> m_rows;
-    QList<Bar*> m_bars;
+    QList<PixelBar*> m_bars;
     QWidget* m_foot;
     Label* m_error;
     Button* m_log;
@@ -429,8 +407,21 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     gl->addWidget(gpuName);
     page.header->addAction(gpu);
 
+    const auto head = [](const QString& title, Label** count) {
+        auto* w = new QWidget;
+        auto* h = new QHBoxLayout(w);
+        h->setContentsMargins(2, 12, 2, 2);
+        h->setSpacing(8);
+        h->addWidget(new Label(title, Label::Style::Title));
+        *count = new Label({}, Label::Style::Number, Theme::Role::Text3);
+        h->addWidget(*count);
+        h->addStretch(1);
+        return w;
+    };
+    m_installedHead = head(QStringLiteral("On this PC"), &m_installedCount);
+    m_availableHead = head(QStringLiteral("Available to install"), &m_availableCount);
     m_list = new QVBoxLayout;
-    m_list->setSpacing(12);
+    m_list->setSpacing(16);
     page.content->addLayout(m_list);
     for (const RunnerSpec* runner : m_s.runners.specs()) {
         auto* card = new RunnerCard(m_s, *runner);
@@ -492,9 +483,26 @@ QString RunnersPage::installingId() const
 
 void RunnersPage::reorder()
 {
+    using S = RunnerManager::State;
     m_busy = installingId();
     for (RunnerCard* c : std::as_const(m_cards))
         m_list->removeWidget(c);
-    for (const RunnerSpec* r : RunnerUi::displayOrder(m_s, m_busy))
-        m_list->addWidget(m_cards.value(r->id));
+    m_list->removeWidget(m_installedHead);
+    m_list->removeWidget(m_availableHead);
+    QList<RunnerCard*> here;
+    QList<RunnerCard*> available;
+    for (const RunnerSpec* r : RunnerUi::displayOrder(m_s, m_busy)) {
+        const S state = m_s.runners.status(r->id).state;
+        const bool onPc = r->isBuiltIn() || state == S::Installed || state == S::UpdateAvailable || state == S::Installing;
+        (onPc ? here : available) << m_cards.value(r->id);
+    }
+    m_installedCount->setText(QString::number(here.size()));
+    m_availableCount->setText(QString::number(available.size()));
+    m_list->addWidget(m_installedHead);
+    for (RunnerCard* c : std::as_const(here))
+        m_list->addWidget(c);
+    m_availableHead->setVisible(!available.isEmpty());
+    m_list->addWidget(m_availableHead);
+    for (RunnerCard* c : std::as_const(available))
+        m_list->addWidget(c);
 }

@@ -13,7 +13,7 @@ InfoNote::InfoNote(const QString& text, Theme::Tone tone, const QString& icon, Q
     , m_label(new Label(text, Label::Style::Small, Theme::Role::Text2))
 {
     auto* h = new QHBoxLayout(this);
-    h->setContentsMargins(44, 11, 16, 11);
+    h->setContentsMargins(42, 11, 16, 11);
     h->addWidget(m_label);
     m_label->setWordWrap(true);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -28,13 +28,23 @@ void InfoNote::setTone(Theme::Tone tone)
     update();
 }
 
+void InfoNote::setPlain(bool plain)
+{
+    m_plain = plain;
+    layout()->setContentsMargins(plain ? 38 : 42, plain ? 10 : 11, 16, plain ? 12 : 11);
+    update();
+}
+
 void InfoNote::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    p.setBrush(m_tone == Theme::Tone::Neutral ? Theme::color(Theme::Role::Sunken) : Theme::toneSoft(m_tone));
-    p.drawRoundedRect(QRectF(rect()), Metrics::RadiusLg, Metrics::RadiusLg);
-    const QColor ic = m_tone == Theme::Tone::Neutral ? Theme::color(Theme::Role::Text2) : Theme::toneColor(m_tone);
-    Icon::paint(p, QRectF(16, 12, 16, 18), m_icon, ic, 15);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    if (!m_plain) {
+        p.setPen(QPen(m_tone == Theme::Tone::Neutral ? Theme::color(Theme::Role::Border) : Theme::withAlpha(Theme::toneColor(m_tone), 0.18), 1));
+        p.setBrush(m_tone == Theme::Tone::Neutral ? Theme::color(Theme::Role::Surface) : Theme::toneSoft(m_tone));
+        p.drawRoundedRect(r, 10, 10);
+    }
+    const QColor ic = m_tone == Theme::Tone::Neutral ? Theme::color(Theme::Role::Text3) : Theme::toneColor(m_tone);
+    Icon::paint(p, QRectF(m_plain ? 15 : 16, m_plain ? 10 : 11, 15, 18), m_icon, ic, 15);
 }

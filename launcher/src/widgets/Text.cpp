@@ -15,8 +15,8 @@ QFont Label::fontFor(Style style)
 {
     switch (style) {
     case Style::Display: return Theme::font(28, 600, -0.02);
-    case Style::PageTitle: return Theme::font(18, 600, -0.01);
-    case Style::SectionTitle: return Theme::font(20, 600, -0.01);
+    case Style::PageTitle: return Theme::font(20, 600, -0.015);
+    case Style::SectionTitle: return Theme::font(18, 600, -0.012);
     case Style::HeroTitle: return Theme::font(28, 600, -0.02);
     case Style::Title: return Theme::font(14, 600);
     case Style::Body: return Theme::font(14, 400);
@@ -68,4 +68,31 @@ void Label::applyTheme()
     // polish, which would bring back the old theme's text colour.
     const QColor c = Theme::color(m_role);
     setStyleSheet(QStringLiteral("QLabel { color: rgba(%1, %2, %3, %4); }").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha()));
+}
+
+ElidedLabel::ElidedLabel(const QString& text, Style style, Theme::Role role, Qt::TextElideMode mode, QWidget* parent)
+    : Label({}, style, role, parent)
+    , m_mode(mode)
+{
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    setMinimumWidth(40);
+    setFullText(text);
+}
+
+void ElidedLabel::setFullText(const QString& text)
+{
+    m_full = text;
+    setToolTip(text);
+    elide();
+}
+
+void ElidedLabel::resizeEvent(QResizeEvent* e)
+{
+    Label::resizeEvent(e);
+    elide();
+}
+
+void ElidedLabel::elide()
+{
+    Label::setText(QFontMetrics(font()).elidedText(m_full, m_mode, width()));
 }

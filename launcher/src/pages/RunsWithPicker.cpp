@@ -7,6 +7,7 @@
 #include "widgets/Button.h"
 #include "widgets/Card.h"
 #include "widgets/Icon.h"
+#include "widgets/Motion.h"
 #include "widgets/Text.h"
 
 #include <QEvent>
@@ -233,6 +234,7 @@ private:
 RunsWithSelector::RunsWithSelector(Services& services, QWidget* parent)
     : QWidget(parent)
     , m_s(services)
+    , m_hoverT(new Tween(this))
 {
     setObjectName(QStringLiteral("runsWith"));
     setCursor(Qt::PointingHandCursor);
@@ -264,10 +266,21 @@ QSize RunsWithSelector::sizeHint() const
 {
     const RunnerSpec* spec = m_s.runners.spec(runnerId());
     const int label = QFontMetrics(Theme::font(13)).horizontalAdvance(QStringLiteral("Runs with"));
-    const int name = QFontMetrics(Theme::font(13, 600)).horizontalAdvance(spec ? spec->name : QString());
+    const int name = QFontMetrics(Theme::font(14, 600)).horizontalAdvance(spec ? spec->name : QString());
     const QString tail = trailing();
     const int tailW = tail.isEmpty() ? 0 : 6 + QFontMetrics(Theme::font(12)).horizontalAdvance(tail);
-    return {label + 10 + 8 + 20 + 8 + name + tailW + 8 + 12 + 10, 36};
+    return {label + 8 + 8 + 16 + 6 + name + tailW + 8 + 12 + 10, 28};
+}
+
+// The runner's glyph colour: the GPU vendor it is built for, else the quiet text colour.
+static QColor vendorColor(const RunnerSpec& spec)
+{
+    switch (spec.recommendFor) {
+    case RunnerSpec::Vendor::Nvidia: return QColor(0x76, 0xB9, 0x00);
+    case RunnerSpec::Vendor::Amd: return QColor(0xED, 0x4B, 0x4B);
+    case RunnerSpec::Vendor::Any: break;
+    }
+    return Theme::color(Theme::Role::Text2);
 }
 
 void RunsWithSelector::paintEvent(QPaintEvent*)
@@ -275,31 +288,31 @@ void RunsWithSelector::paintEvent(QPaintEvent*)
     const RunnerSpec* spec = m_s.runners.spec(runnerId());
     if (!spec)
         return;
+    const Palette& c = Theme::instance().palette();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    if (!isEnabled())
+        p.setOpacity(Metrics::DisabledOpacity);
     p.setFont(Theme::font(13));
-    p.setPen(Theme::color(Theme::Role::Text3));
+    p.setPen(c.text3);
     const int label = p.fontMetrics().horizontalAdvance(QStringLiteral("Runs with"));
     p.drawText(QRect(0, 0, label, height()), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Runs with"));
 
-    const QRectF box(label + 10.5, 0.5, width() - label - 11, height() - 1);
-    p.setPen(QPen(Theme::color(m_hover ? Theme::Role::BorderStrong : Theme::Role::Border), 1));
-    p.setBrush(Theme::color(Theme::Role::Surface));
+    const qreal h = isEnabled() ? m_hoverT->value() : 0;
+    const QRectF box(label + 8.5, 0.5, width() - label - 9, height() - 1);
+    p.setPen(QPen(Motion::mix(c.borderStrong, Motion::mix(c.borderStrong, c.text3, 0.3), h), 1));
+    p.setBrush(Motion::mix(c.hover, c.raised, h));
     p.drawRoundedRect(box, Metrics::RadiusLg, Metrics::RadiusLg);
 
     int x = int(box.left()) + 8;
-    const QRect icon(x, (height() - 20) / 2, 20, 20);
-    if (spec->isBuiltIn()) {
-        p.drawPixmap(icon, Icon::appMark(20, devicePixelRatioF()));
-    } else {
-        p.setPen(Qt::NoPen);
-        p.setBrush(Theme::color(Theme::Role::Sunken));
-        p.drawRoundedRect(QRectF(icon), 5, 5);
-        Icon::paint(p, QRectF(icon), QStringLiteral("runner"), Theme::color(Theme::Role::Text2), 12);
-    }
-    x += 28;
-    p.setFont(Theme::font(13, 600));
-    p.setPen(Theme::color(Theme::Role::Text));
+    const QRect icon(x, (height() - 16) / 2, 16, 16);
+    if (spec->isBuiltIn())
+        p.drawPixmap(icon, Icon::appMark(16, devicePixelRatioF()));
+    else
+        Icon::paint(p, QRectF(icon), QStringLiteral("runner-bold"), vendorColor(*spec), 15);
+    x += 22;
+    p.setFont(Theme::font(14, 600));
+    p.setPen(Theme::instance().isDark() ? QColor(Qt::white) : c.text);
     const int name = p.fontMetrics().horizontalAdvance(spec->name);
     p.drawText(QRect(x, 0, name + 1, height()), Qt::AlignVCenter | Qt::AlignLeft, spec->name);
     x += name;
@@ -307,11 +320,11 @@ void RunsWithSelector::paintEvent(QPaintEvent*)
     if (!tail.isEmpty()) {
         x += 6;
         p.setFont(Theme::font(12));
-        p.setPen(Theme::color(Theme::Role::Text3));
+        p.setPen(c.text3);
         const int w = p.fontMetrics().horizontalAdvance(tail);
         p.drawText(QRect(x, 0, w + 1, height()), Qt::AlignVCenter | Qt::AlignLeft, tail);
     }
-    Icon::paint(p, QRectF(box.right() - 22, (height() - 12) / 2.0, 12, 12), QStringLiteral("chevron-down"), Theme::color(Theme::Role::Text3), 12);
+    Icon::paint(p, QRectF(box.right() - 22, (height() - 12) / 2.0, 12, 12), QStringLiteral("chevron-down"), c.text2, 12);
 }
 
 void RunsWithSelector::mouseReleaseEvent(QMouseEvent* e)
@@ -323,13 +336,13 @@ void RunsWithSelector::mouseReleaseEvent(QMouseEvent* e)
 void RunsWithSelector::enterEvent(QEnterEvent*)
 {
     m_hover = true;
-    update();
+    m_hoverT->to(1);
 }
 
 void RunsWithSelector::leaveEvent(QEvent*)
 {
     m_hover = false;
-    update();
+    m_hoverT->to(0);
 }
 
 void RunsWithSelector::openPicker()

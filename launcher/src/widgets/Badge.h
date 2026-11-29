@@ -2,6 +2,7 @@
 
 #include "theme/Theme.h"
 
+#include <QVariantAnimation>
 #include <QWidget>
 
 // Dot + text. Pill: the soft tone background (Components: Badges and game state). Plain: no
@@ -20,6 +21,7 @@ public:
     void setTone(Theme::Tone tone);
     void setDotVisible(bool on);
     void setIcon(const QString& name); // drawn instead of the dot
+    void setPulse(bool on);            // the dot breathes (something is live)
     QString text() const { return m_text; }
     Theme::Tone tone() const { return m_tone; }
 
@@ -37,4 +39,6 @@ private:
     Kind m_kind;
     bool m_dot = true;
     QString m_icon;
+    QVariantAnimation* m_pulse = nullptr;
+    qreal m_dotAlpha = 1;
 };

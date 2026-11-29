@@ -37,6 +37,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -57,6 +59,27 @@ namespace {
 std::unique_ptr<QTemporaryDir> g_root;
 
 QString root(const QString& sub) { return QDir(g_root->path()).filePath(sub); }
+
+// XSEMU_DEMO_GAMES names a folder outside the repository with real games for recordings: games/
+// laid out like the fixtures, art/<title>/{grid,hero,logo}.{png,jpg} and order.txt naming the game
+// played last, the one with a part-way warm-up and a third. Without it the invented fixtures are used.
+QString demoDir() { return qEnvironmentVariable("XSEMU_DEMO_GAMES"); }
+
+// The three games the states feature, in the roles above.
+QStringList g_featured{QStringLiteral("Coastline Drive"), QStringLiteral("The Long Quiet Between Lighthouses"), QStringLiteral("Signal Garden")};
+
+// The demo folder's file for one kind of a title's art; empty without one.
+QString demoArt(const QString& title, const QString& kind)
+{
+    if (demoDir().isEmpty())
+        return {};
+    for (const QString& ext : {QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("webp")}) {
+        const QString file = QDir(demoDir()).filePath(QStringLiteral("art/%1/%2.%3").arg(title, kind, ext));
+        if (QFileInfo::exists(file))
+            return file;
+    }
+    return {};
+}
 
 Game findGame(const Services& s, const QString& title)
 {
@@ -82,14 +105,14 @@ void seedWarmups(Services& s)
         r.finishedAt = now.addSecs(-agoS);
         return r;
     };
-    WarmupRun stopped = run(QStringLiteral("Signal Garden"), 9874, 39552, 125, WarmupRun::Result::StoppedPartWay, 3 * 86400);
+    WarmupRun stopped = run(g_featured[2], 9874, 39552, 125, WarmupRun::Result::StoppedPartWay, 3 * 86400);
     stopped.stoppedForRam = true;
-    WarmupRun failed = run(QStringLiteral("Signal Garden"), 31044, 41906, 160, WarmupRun::Result::Failed, 2 * 86400);
+    WarmupRun failed = run(g_featured[2], 31044, 41906, 160, WarmupRun::Result::Failed, 2 * 86400);
     failed.exitCode = 3;
     s.settings.addRecentWarmup(stopped);
     s.settings.addRecentWarmup(failed);
-    s.settings.addRecentWarmup(run(QStringLiteral("Coastline Drive"), 1240, 3120, 22, WarmupRun::Result::Cancelled, 30 * 3600));
-    s.settings.addRecentWarmup(run(QStringLiteral("Signal Garden"), 41906, 41906, 192, WarmupRun::Result::Finished, 2 * 3600));
+    s.settings.addRecentWarmup(run(g_featured[0], 1240, 3120, 22, WarmupRun::Result::Cancelled, 30 * 3600));
+    s.settings.addRecentWarmup(run(g_featured[2], 41906, 41906, 192, WarmupRun::Result::Finished, 2 * 3600));
 }
 
 WarmupController::Progress runningProgress()
@@ -164,6 +187,23 @@ void seedCrashDump(const Game& game)
     QFile dump(QDir(dir).filePath(QStringLiteral("xcl-small-4242.dmp")));
     if (dump.open(QIODevice::WriteOnly))
         dump.write(QByteArray(3 * 1024 * 1024 + 123456, '\0'));
+}
+
+// The log a run of the game left: xcl.log with the boot lines and a few hundred KB of frames.
+void seedLog(const Game& game, qint64 agoS)
+{
+    const QString file = QDir(root(QStringLiteral("xcl"))).filePath(game.titleId() + QStringLiteral("/logs/xcl.log"));
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    QFile log(file);
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Text))
+        return;
+    QByteArray text = QStringLiteral("[boot] %1 on XSEmu Core, lockhart, 8 GB title memory\n").arg(game.title()).toUtf8();
+    for (int i = 0; text.size() < 420 * 1024; ++i)
+        text += QByteArrayLiteral("[gpu] frame ") + QByteArray::number(i) + QByteArrayLiteral(" presented, 16.6 ms, 0 compiles waiting\n");
+    log.write(text);
+    log.close();
+    log.open(QIODevice::ReadWrite);
+    log.setFileTime(QDateTime::currentDateTime().addSecs(-agoS), QFileDevice::FileModificationTime);
 }
 
 EmulatorController::Stats pausedStats()
@@ -379,6 +419,21 @@ void seedArt(Services& s, const Game& g, const QString& kind, bool hero)
     e.name = g.title();
     e.fetchedAt = QDateTime::currentDateTime();
     e.gameId = kind == QLatin1String("coast") ? 1001 : 1002;
+    if (!demoArt(g.title(), QStringLiteral("grid")).isEmpty()) {
+        for (const auto& [k, name] : {std::pair{CoverCache::Kind::Grid, QStringLiteral("grid")}, std::pair{CoverCache::Kind::Hero, QStringLiteral("hero")},
+                                      std::pair{CoverCache::Kind::Logo, QStringLiteral("logo")}}) {
+            const QString file = demoArt(g.title(), name);
+            if (file.isEmpty())
+                continue;
+            QString& stored = e.file(k);
+            stored = CoverCache::fileName(g.titleId(), k, QFileInfo(file).suffix());
+            QFile::remove(QDir(dir).filePath(stored));
+            QFile::copy(file, QDir(dir).filePath(stored));
+        }
+        s.covers.cache().put(g.titleId(), e);
+        emit s.covers.artChanged(g.titleId());
+        return;
+    }
     QString& grid = e.file(CoverCache::Kind::Grid);
     grid = CoverCache::fileName(g.titleId(), CoverCache::Kind::Grid, QStringLiteral("png"));
     paintArt(kind, QSize(600, 900)).save(QDir(dir).filePath(grid));
@@ -399,14 +454,19 @@ void seedArt(Services& s, const Game& g, const QString& kind, bool hero)
 void seedLibrary(Services& s)
 {
     const QDateTime now = QDateTime::currentDateTime();
-    const Game coast = findGame(s, QStringLiteral("Coastline Drive"));
-    const Game quiet = findGame(s, QStringLiteral("The Long Quiet Between Lighthouses"));
+    const Game coast = findGame(s, g_featured[0]);
+    const Game quiet = findGame(s, g_featured[1]);
+    const Game third = findGame(s, g_featured[2]);
     seedArt(s, coast, QStringLiteral("coast"), true);
     seedArt(s, quiet, QStringLiteral("quiet"), false);
-    CoverCache::Entry notFound;
-    notFound.notFound = true;
-    notFound.fetchedAt = QDateTime::currentDateTimeUtc();
-    s.covers.cache().put(findGame(s, QStringLiteral("Signal Garden")).titleId(), notFound);
+    if (!demoArt(third.title(), QStringLiteral("grid")).isEmpty()) {
+        seedArt(s, third, QStringLiteral("quiet"), false);
+    } else {
+        CoverCache::Entry notFound;
+        notFound.notFound = true;
+        notFound.fetchedAt = QDateTime::currentDateTimeUtc();
+        s.covers.cache().put(third.titleId(), notFound);
+    }
     s.settings.addPlayTime(coast.titleId(), 41 * 3600 + 20 * 60, now.addSecs(-3 * 3600));
     s.settings.addPlayTime(quiet.titleId(), 6 * 3600, now.addDays(-2));
     WarmupRun cancelled;
@@ -525,7 +585,16 @@ bool DevLever::prepare(QString* error)
         return false;
     }
     const QString fixtures = QStringLiteral(XSEMU_FIXTURES_DIR);
-    if (!DevFixtures::materialize(QDir(fixtures).filePath(QStringLiteral("games")), root(QStringLiteral("games")))
+    if (!demoDir().isEmpty()) {
+        QFile order(QDir(demoDir()).filePath(QStringLiteral("order.txt")));
+        if (order.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QStringList titles = QString::fromUtf8(order.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (int i = 0; i < qMin(titles.size(), int(g_featured.size())); ++i)
+                g_featured[i] = titles[i].trimmed();
+        }
+    }
+    const QString games = demoDir().isEmpty() ? QDir(fixtures).filePath(QStringLiteral("games")) : QDir(demoDir()).filePath(QStringLiteral("games"));
+    if (!DevFixtures::materialize(games, root(QStringLiteral("games")))
         || !DevFixtures::materialize(QDir(fixtures).filePath(QStringLiteral("xcl-data")), root(QStringLiteral("xcl")))) {
         *error = QStringLiteral("cannot copy the fixtures from %1").arg(fixtures);
         return false;
@@ -561,8 +630,9 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
     const bool libraryState = isLibraryState(o.state) && o.state != QLatin1String("library-empty");
     const QString games = root(QStringLiteral("games"));
     if (libraryState) {
-        s.settings.setGameFolders({QDir(games).filePath(QStringLiteral("Coastline Drive")), QDir(games).filePath(QStringLiteral("Archive")),
-                                   QDir(games).filePath(QStringLiteral("SignalGarden"))});
+        s.settings.setGameFolders(!demoDir().isEmpty() ? QStringList{games}
+                                                       : QStringList{QDir(games).filePath(QStringLiteral("Coastline Drive")), QDir(games).filePath(QStringLiteral("Archive")),
+                                                                     QDir(games).filePath(QStringLiteral("SignalGarden"))});
         s.library.rescanNow();
         seedLibrary(s);
     } else {
@@ -573,19 +643,25 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
         s.library.rescanNow();
     }
     if (o.state == QLatin1String("first-launch-folders-found")) {
-        seedArt(s, findGame(s, QStringLiteral("Coastline Drive")), QStringLiteral("coast"), true);
-        seedArt(s, findGame(s, QStringLiteral("The Long Quiet Between Lighthouses")), QStringLiteral("quiet"), false);
+        seedArt(s, findGame(s, g_featured[0]), QStringLiteral("coast"), true);
+        seedArt(s, findGame(s, g_featured[1]), QStringLiteral("quiet"), false);
+    }
+    seedLog(findGame(s, g_featured[0]), 3 * 3600);
+    seedLog(findGame(s, g_featured[1]), 2 * 86400);
+    if (!demoDir().isEmpty() && !libraryState) {
+        for (const Game& g : s.library.games())
+            seedArt(s, g, QStringLiteral("quiet"), false);
     }
     s.settings.setArtLookups(true);
     s.settings.setFirstLaunchDone(!firstLaunch);
     if (!firstLaunch && !isLibraryState(o.state))
         seedWarmups(s);
 
-    const Game signal = findGame(s, QStringLiteral("Signal Garden"));
-    const Game coast = findGame(s, QStringLiteral("Coastline Drive"));
+    const Game signal = findGame(s, g_featured[2]);
+    const Game coast = findGame(s, g_featured[0]);
     const QString& st = o.state;
 
-    const Game quiet = findGame(s, QStringLiteral("The Long Quiet Between Lighthouses"));
+    const Game quiet = findGame(s, g_featured[1]);
     if (st == QLatin1String("library-search"))
         w.libraryPage()->searchBox()->setText(QStringLiteral("coast"));
     else if (st == QLatin1String("library-search-none"))
@@ -889,7 +965,7 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
         const QByteArray shared = QJsonDocument(QJsonObject{
             {QStringLiteral("schema"), QStringLiteral("xsemu-settings")},
             {QStringLiteral("version"), 1},
-            {QStringLiteral("name"), QStringLiteral("Coastline Drive · 1440p 120 Hz")},
+            {QStringLiteral("name"), g_featured[0] + QStringLiteral(" · 1440p 120 Hz")},
             {QStringLiteral("note"), QStringLiteral("Smooth in the city at 120 Hz. Series X needs 32 GB of RAM.")},
             {QStringLiteral("madeWith"), QJsonObject{{QStringLiteral("launcher"), QStringLiteral("0.1.0")}, {QStringLiteral("gpuVendor"), QStringLiteral("AMD")},
                                                      {QStringLiteral("gpu"), QStringLiteral("AMD Radeon RX 7900 XTX")}}},
