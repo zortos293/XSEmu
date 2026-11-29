@@ -81,6 +81,39 @@ QString demoArt(const QString& title, const QString& kind)
     return {};
 }
 
+bool hasDemoArt(const QString& title)
+{
+    return !demoArt(title, QStringLiteral("grid")).isEmpty() || !demoArt(title, QStringLiteral("hero")).isEmpty() || !demoArt(title, QStringLiteral("logo")).isEmpty();
+}
+
+// The demo folder's games in the three roles: order.txt's titles that the scan found, then the
+// other games it found. A title the scan did not find is skipped with a warning.
+void resolveFeatured(const Services& s)
+{
+    if (demoDir().isEmpty() || s.library.games().isEmpty())
+        return;
+    QStringList found;
+    for (const Game& g : s.library.games())
+        found << g.title();
+    QStringList featured;
+    QFile order(QDir(demoDir()).filePath(QStringLiteral("order.txt")));
+    if (order.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        for (const QString& line : QString::fromUtf8(order.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QString title = line.trimmed();
+            if (found.contains(title) && !featured.contains(title))
+                featured << title;
+            else if (!title.isEmpty() && !found.contains(title))
+                qWarning("XSEMU_DEMO_GAMES: order.txt names %s, which is not in games/", qPrintable(title));
+        }
+    }
+    for (const QString& title : found) {
+        if (!featured.contains(title))
+            featured << title;
+    }
+    for (int i = 0; i < qMin(featured.size(), int(g_featured.size())); ++i)
+        g_featured[i] = featured[i];
+}
+
 Game findGame(const Services& s, const QString& title)
 {
     for (const Game& g : s.library.games()) {
@@ -419,7 +452,7 @@ void seedArt(Services& s, const Game& g, const QString& kind, bool hero)
     e.name = g.title();
     e.fetchedAt = QDateTime::currentDateTime();
     e.gameId = kind == QLatin1String("coast") ? 1001 : 1002;
-    if (!demoArt(g.title(), QStringLiteral("grid")).isEmpty()) {
+    if (hasDemoArt(g.title())) {
         for (const auto& [k, name] : {std::pair{CoverCache::Kind::Grid, QStringLiteral("grid")}, std::pair{CoverCache::Kind::Hero, QStringLiteral("hero")},
                                       std::pair{CoverCache::Kind::Logo, QStringLiteral("logo")}}) {
             const QString file = demoArt(g.title(), name);
@@ -459,7 +492,7 @@ void seedLibrary(Services& s)
     const Game third = findGame(s, g_featured[2]);
     seedArt(s, coast, QStringLiteral("coast"), true);
     seedArt(s, quiet, QStringLiteral("quiet"), false);
-    if (!demoArt(third.title(), QStringLiteral("grid")).isEmpty()) {
+    if (hasDemoArt(third.title())) {
         seedArt(s, third, QStringLiteral("quiet"), false);
     } else {
         CoverCache::Entry notFound;
@@ -585,14 +618,6 @@ bool DevLever::prepare(QString* error)
         return false;
     }
     const QString fixtures = QStringLiteral(XSEMU_FIXTURES_DIR);
-    if (!demoDir().isEmpty()) {
-        QFile order(QDir(demoDir()).filePath(QStringLiteral("order.txt")));
-        if (order.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            const QStringList titles = QString::fromUtf8(order.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-            for (int i = 0; i < qMin(titles.size(), int(g_featured.size())); ++i)
-                g_featured[i] = titles[i].trimmed();
-        }
-    }
     const QString games = demoDir().isEmpty() ? QDir(fixtures).filePath(QStringLiteral("games")) : QDir(demoDir()).filePath(QStringLiteral("games"));
     if (!DevFixtures::materialize(games, root(QStringLiteral("games")))
         || !DevFixtures::materialize(QDir(fixtures).filePath(QStringLiteral("xcl-data")), root(QStringLiteral("xcl")))) {
@@ -634,6 +659,7 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
                                                        : QStringList{QDir(games).filePath(QStringLiteral("Coastline Drive")), QDir(games).filePath(QStringLiteral("Archive")),
                                                                      QDir(games).filePath(QStringLiteral("SignalGarden"))});
         s.library.rescanNow();
+        resolveFeatured(s);
         seedLibrary(s);
     } else {
         s.settings.setGameFolders(o.state == QLatin1String("library-empty") || o.state == QLatin1String("first-launch")
@@ -641,6 +667,7 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
                                       ? QStringList()
                                       : QStringList{games});
         s.library.rescanNow();
+        resolveFeatured(s);
     }
     if (o.state == QLatin1String("first-launch-folders-found")) {
         seedArt(s, findGame(s, g_featured[0]), QStringLiteral("coast"), true);
@@ -663,7 +690,7 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
 
     const Game quiet = findGame(s, g_featured[1]);
     if (st == QLatin1String("library-search"))
-        w.libraryPage()->searchBox()->setText(QStringLiteral("coast"));
+        w.libraryPage()->searchBox()->setText(coast.title());
     else if (st == QLatin1String("library-search-none"))
         w.libraryPage()->searchBox()->setText(QStringLiteral("racing"));
     else if (st == QLatin1String("library-runner-own-window") || st == QLatin1String("library-runner-floating-bar")) {

@@ -41,6 +41,7 @@ void PixelBar::setFraction(double fraction)
     if (wasUnknown && !m_live)
         m_frame.stop();
     m_shown->to(m_fraction);
+    update();
 }
 
 void PixelBar::setColor(const QColor& color)

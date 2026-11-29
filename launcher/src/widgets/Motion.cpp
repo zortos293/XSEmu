@@ -46,8 +46,9 @@ void reveal(QWidget* w, bool show)
 {
     auto* anim = w->findChild<QPropertyAnimation*>(QStringLiteral("motionReveal"), Qt::FindDirectChildrenOnly);
     const bool animating = anim && anim->state() == QAbstractAnimation::Running;
-    const bool heading = animating ? anim->endValue().toInt() > 0 : w->isVisible();
-    if (show == heading && (animating || w->isVisible() == show))
+    // isHidden, not isVisible: a widget under a hidden page still takes the request
+    const bool heading = animating ? anim->endValue().toInt() > 0 : !w->isHidden();
+    if (show == heading && (animating || !w->isHidden() == show))
         return;
     if (Motion::reduced() || !w->window()->isVisible() || (w->parentWidget() && !w->parentWidget()->isVisible())) {
         if (anim)

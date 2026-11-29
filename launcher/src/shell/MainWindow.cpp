@@ -25,6 +25,7 @@
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 #include <QWindow>
@@ -85,11 +86,13 @@ MainWindow::MainWindow(Services& services, QWidget* parent)
 
     connect(m_sidebar, &Sidebar::navigate, this, &MainWindow::showPage);
     connect(m_sidebar, &Sidebar::nowPlayingClicked, this, &MainWindow::enterInGame);
-    connect(m_sidebar, &Sidebar::searchRequested, this, [this] {
+    const auto search = [this] {
         showPage(Page::Library);
         m_library->searchBox()->lineEdit()->setFocus(Qt::ShortcutFocusReason);
         m_library->searchBox()->lineEdit()->selectAll();
-    });
+    };
+    connect(m_sidebar, &Sidebar::searchRequested, this, search);
+    connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_K), m_shell), &QShortcut::activated, this, search);
     connect(m_library, &LibraryPage::playRequested, this, &MainWindow::play);
     connect(m_library, &LibraryPage::detailsRequested, this, &MainWindow::showGameDetails);
     connect(m_library, &LibraryPage::addGamesRequested, this, &MainWindow::addGameFolder);

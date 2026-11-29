@@ -4,7 +4,7 @@
 #include <QWidget>
 
 // 260×32 search field: magnifier, placeholder, "Ctrl K" hint while empty, clear button while not
-// (Components: Controls). installShortcut(window) makes Ctrl+K focus it.
+// (Components: Controls). The main window's Ctrl+K focuses it.
 class SearchBox : public QWidget {
     Q_OBJECT
 public:
@@ -13,7 +13,6 @@ public:
     QString text() const { return m_edit->text(); }
     void setText(const QString& t) { m_edit->setText(t); }
     QLineEdit* lineEdit() const { return m_edit; }
-    void installShortcut(QWidget* window);
 
     QSize sizeHint() const override { return {260, 32}; }
 

@@ -298,6 +298,9 @@ LibraryPage::LibraryPage(Services& services, QWidget* parent)
     auto* gridPad = new QWidget;
     auto* gp = new QVBoxLayout(gridPad);
     gp->setContentsMargins(20 - kInset, 20 - kInset, 20 - kInset, 20 - kInset);
+    // the host's width follows the page, never the tiles laid out at the last width, so a narrower
+    // window takes columns away
+    m_gridHost->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     gp->addWidget(m_gridHost);
     m_gridHost->installEventFilter(this);
     m_games->body()->addWidget(gridPad);
@@ -358,7 +361,6 @@ LibraryPage::LibraryPage(Services& services, QWidget* parent)
 
     m_dropOverlay = new DropOverlay(this);
 
-    m_search->installShortcut(this);
     connect(m_search, &SearchBox::textChanged, this, &LibraryPage::rebuild);
     connect(m_addGames, &Button::clicked, this, &LibraryPage::addGamesRequested);
     connect(m_addTile, &CoverTile::clicked, this, &LibraryPage::addGamesRequested);

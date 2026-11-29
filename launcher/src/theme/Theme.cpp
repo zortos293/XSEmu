@@ -305,8 +305,7 @@ QString Theme::styleSheet() const
                         "QMenu::item { padding: 7px 28px 7px 10px; border-radius: 6px; }\n"
                         "QMenu::item:selected { background: %4; }\n"
                         "QMenu::item:disabled { color: %5; }\n"
-                        "QMenu::separator { height: 1px; background: %3; margin: 4px 6px; }\n"
-                        "QMenu::indicator { width: 0; height: 0; }\n")
+                        "QMenu::separator { height: 1px; background: %3; margin: 4px 6px; }\n")
              .arg(css(p.surface), css(p.text), css(p.borderStrong), css(p.raised), css(p.text3));
     s += QStringLiteral("QComboBox { background: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 0 10px; min-height: 30px; }\n"
                         "QComboBox QAbstractItemView { background: %4; color: %2; border: 1px solid %3; border-radius: 10px; padding: 4px; selection-background-color: %5; selection-color: %2; outline: none; }\n"

@@ -97,7 +97,7 @@ QWidget* listRow(QWidget* leading, const QString& title, const QString& line, Th
     h->addWidget(leading, 0, Qt::AlignVCenter);
     auto* text = new QVBoxLayout;
     text->setSpacing(2);
-    text->addWidget(new Label(title, Label::Style::SmallStrong, Theme::Role::Text));
+    text->addWidget(new ElidedLabel(title, Label::Style::SmallStrong, Theme::Role::Text, Qt::ElideRight));
     auto* sub = new ElidedLabel(line, Label::Style::Caption, lineRole, Qt::ElideRight);
     text->addWidget(sub);
     h->addLayout(text, 1);
@@ -224,9 +224,14 @@ QWidget* SettingsSections::logs(Services& s)
         refreshCrashes();
     };
     refresh();
-    QObject::connect(&s.emulator, &EmulatorController::exited, games, refresh);
-    QObject::connect(&s.library, &Library::gamesChanged, games, refresh);
-    QObject::connect(&s.covers, &CoverArtService::artChanged, games, refreshGames);
+    // while the section is hidden its lists wait for the next show
+    const auto refreshShown = [games, refresh] {
+        if (games->isVisible())
+            refresh();
+    };
+    QObject::connect(&s.emulator, &EmulatorController::exited, games, refreshShown);
+    QObject::connect(&s.library, &Library::gamesChanged, games, refreshShown);
+    QObject::connect(&s.covers, &CoverArtService::artChanged, games, refreshShown);
     SettingsKit::onShow(sec.page, refresh);
     QObject::connect(&s.settings, &AppSettings::changed, sec.page, [&s, dumpsOn](const QString& key) {
         if (key == QLatin1String(AppSettings::Key::CrashDumps))

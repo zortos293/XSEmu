@@ -160,12 +160,13 @@ void ProgressBlock::setCount(const QString& text)
 {
     m_count->setText(text);
     m_count->setVisible(!text.isEmpty());
+    syncSections();
 }
 
 void ProgressBlock::setFraction(double fraction)
 {
     m_fraction = fraction;
-    m_bar->setFraction(qMax(0.0, fraction));
+    m_bar->setFraction(fraction);
     m_percent->setVisible(fraction >= 0);
     m_percent->setText(QStringLiteral("%1%").arg(qRound(qBound(0.0, fraction, 1.0) * 100)));
     syncSections();
@@ -229,7 +230,8 @@ void ProgressBlock::addHeaderWidget(QWidget* w)
 
 void ProgressBlock::syncSections()
 {
-    const bool bar = m_fraction >= 0 && m_state != State::Idle;
+    // with no total known the row stays for its count, over a travelling band
+    const bool bar = m_state != State::Idle && (m_fraction >= 0 || !m_count->text().isEmpty());
     const bool stats = !m_columnValues.isEmpty();
     // the rules sit before the progress and the stats rows
     QLayout* body = m_shell->body();

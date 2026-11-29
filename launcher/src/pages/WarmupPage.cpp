@@ -391,7 +391,6 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
         const Game game = m_s.library.game(m_game->currentData().toString());
         m_runner->setGame(game);
         m_runner->setVisible(game.isValid());
-        refresh();
     });
     connect(m_runner, &RunsWithSelector::manageRunners, this, [this] {
         if (auto* w = qobject_cast<MainWindow*>(window()))
@@ -498,6 +497,7 @@ void WarmupPage::refresh()
         m_block->setState(ProgressBlock::State::Idle);
         m_block->setFraction(-1);
         m_block->setColumns({});
+        m_block->setGame({});
         m_block->setTitle(cannot);
         m_block->setSubtitle({});
         m_block->setNote({});

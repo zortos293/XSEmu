@@ -103,10 +103,9 @@ public:
             m_previous = m_backdrop;
             m_fade->set(1);
         }
-        if (hero.cacheKey() != m_hero.cacheKey() || cover.cacheKey() != m_coverKey)
+        if (hero.cacheKey() != m_hero.cacheKey() || (hero.isNull() && cover.cacheKey() != m_coverKey))
             m_backdrop = {};
-        if (cover.cacheKey() != m_coverKey && hero.isNull())
-            m_coverKey = hero.isNull() ? cover.cacheKey() : 0;
+        m_coverKey = cover.cacheKey();
         m_title = title;
         m_meta = meta;
         m_hero = hero;
@@ -223,7 +222,7 @@ private:
         if (!m_hero.isNull()) {
             p.fillRect(r, QColor(0x14, 0x14, 0x14));
             const QSizeF scaled = QSizeF(m_hero.size()).scaled(r.size(), Qt::KeepAspectRatioByExpanding);
-            p.drawPixmap(QRectF(r.center().x() - scaled.width() / 2, r.center().y() - scaled.height() * 0.42, scaled.width(), scaled.height()), m_hero, QRectF(m_hero.rect()));
+            p.drawPixmap(QRectF(r.center().x() - scaled.width() / 2, r.top() + (r.height() - scaled.height()) * 0.42, scaled.width(), scaled.height()), m_hero, QRectF(m_hero.rect()));
             QLinearGradient across(r.topLeft(), r.topRight());
             across.setColorAt(0, QColor(0, 0, 0, 0xA0));
             across.setColorAt(0.45, QColor(0, 0, 0, 0x28));

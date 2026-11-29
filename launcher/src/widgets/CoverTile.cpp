@@ -85,10 +85,13 @@ QRectF CoverTile::artRect() const
     return QRectF(Ring, Ring, ArtWidth, ArtHeight);
 }
 
+// The play button as painted: on the lifted art, grown in with the hover and over it a little more.
 QRectF CoverTile::playRect() const
 {
-    const QRectF a = artRect();
-    return QRectF(a.center().x() - 24, a.center().y() - 24, 48, 48);
+    const qreal hover = m_hoverT->value();
+    const QPointF centre = artRect().translated(0, m_kind == Kind::AddGames ? 0 : -3 * hover).center();
+    const qreal s = 0.85 + 0.15 * hover + 0.06 * m_playT->value();
+    return QRectF(centre.x() - 24 * s, centre.y() - 24 * s, 48 * s, 48 * s);
 }
 
 void CoverTile::enterEvent(QEnterEvent* e)
@@ -262,9 +265,7 @@ void CoverTile::paintEvent(QPaintEvent*)
         Icon::paint(p, chip, QStringLiteral("lock"), Qt::white, 13);
     } else if (hover > 0.001) {
         // the play button grows in from 85% and fades with the hover; over it, it brightens
-        const qreal s = 0.85 + 0.15 * hover + 0.06 * m_playT->value();
-        const QPointF centre = a.center();
-        const QRectF pr(centre.x() - 24 * s, centre.y() - 24 * s, 48 * s, 48 * s);
+        const QRectF pr = playRect();
         p.save();
         p.setOpacity(hover);
         p.setPen(Qt::NoPen);

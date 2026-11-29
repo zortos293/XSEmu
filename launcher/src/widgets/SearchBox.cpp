@@ -7,7 +7,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QShortcut>
 
 SearchBox::SearchBox(const QString& placeholder, QWidget* parent)
     : QWidget(parent)
@@ -45,15 +44,6 @@ void SearchBox::applyTheme()
         m_edit->setPalette(pal);
     }, Qt::QueuedConnection);
     update();
-}
-
-void SearchBox::installShortcut(QWidget* window)
-{
-    auto* sc = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_K), window);
-    connect(sc, &QShortcut::activated, this, [this] {
-        m_edit->setFocus(Qt::ShortcutFocusReason);
-        m_edit->selectAll();
-    });
 }
 
 QRect SearchBox::clearRect() const

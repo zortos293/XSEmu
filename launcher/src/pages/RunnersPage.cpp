@@ -447,7 +447,7 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
         reorder();
     });
     connect(&m_s.runners, &RunnerManager::changed, this, [this](const QString& id) {
-        if (installingId() != m_busy)
+        if (installingId() != m_busy || onPc() != m_onPc)
             reorder();
         for (RunnerCard* c : std::as_const(m_cards))
             c->refresh();
@@ -481,10 +481,22 @@ QString RunnersPage::installingId() const
     return {};
 }
 
-void RunnersPage::reorder()
+QSet<QString> RunnersPage::onPc() const
 {
     using S = RunnerManager::State;
+    QSet<QString> out;
+    for (const RunnerSpec* r : m_s.runners.specs()) {
+        const S state = m_s.runners.status(r->id).state;
+        if (r->isBuiltIn() || state == S::Installed || state == S::UpdateAvailable || state == S::Installing)
+            out.insert(r->id);
+    }
+    return out;
+}
+
+void RunnersPage::reorder()
+{
     m_busy = installingId();
+    m_onPc = onPc();
     for (RunnerCard* c : std::as_const(m_cards))
         m_list->removeWidget(c);
     m_list->removeWidget(m_installedHead);
@@ -492,9 +504,7 @@ void RunnersPage::reorder()
     QList<RunnerCard*> here;
     QList<RunnerCard*> available;
     for (const RunnerSpec* r : RunnerUi::displayOrder(m_s, m_busy)) {
-        const S state = m_s.runners.status(r->id).state;
-        const bool onPc = r->isBuiltIn() || state == S::Installed || state == S::UpdateAvailable || state == S::Installing;
-        (onPc ? here : available) << m_cards.value(r->id);
+        (m_onPc.contains(r->id) ? here : available) << m_cards.value(r->id);
     }
     m_installedCount->setText(QString::number(here.size()));
     m_availableCount->setText(QString::number(available.size()));

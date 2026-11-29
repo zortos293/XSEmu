@@ -200,12 +200,30 @@ protected:
         p.setPen(Qt::NoPen);
         p.setBrush(Theme::withAlpha(c.raised, m_hover->value()));
         p.drawRoundedRect(QRectF(rect()), 7, 7);
+        if (hasFocus() && m_keyFocus) {
+            p.setPen(QPen(c.accent, 1.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), 7, 7);
+        }
         Icon::paint(p, QRectF(rect()), m_icon, Motion::mix(c.text2, c.text, m_hover->value()), 17);
+    }
+    // the ring is for keyboard focus only: the window handing the button its first focus shows none
+    void focusInEvent(QFocusEvent* e) override
+    {
+        m_keyFocus = e->reason() == Qt::TabFocusReason || e->reason() == Qt::BacktabFocusReason;
+        QAbstractButton::focusInEvent(e);
+        update();
+    }
+    void focusOutEvent(QFocusEvent* e) override
+    {
+        QAbstractButton::focusOutEvent(e);
+        update();
     }
 
 private:
     QString m_icon;
     Tween* m_hover;
+    bool m_keyFocus = false;
 };
 
 }
