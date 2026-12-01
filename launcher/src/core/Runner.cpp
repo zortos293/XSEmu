@@ -528,9 +528,9 @@ QList<RunnerSpec> build()
                              "The runner can fetch optional graphics components itself, including the Direct3D 12 runtime on Windows 10.");
     nv.windowsOnly = true;
     nv.install = RunnerSpec::Install::ReleaseAsset;
-    nv.releaseTag = QStringLiteral("v2026.11.29.05");
+    nv.releaseTag = QStringLiteral("v2026.11.30.03");
     nv.assetName = QStringLiteral("victory.exe");
-    nv.assetSha256 = QStringLiteral("80612b22a3cb76503a361caf241afd54d110c64ffc2a6e0efd9b7edb30415a3f");
+    nv.assetSha256 = QStringLiteral("d178c927334740e0b49fdd81f0c12a332c29fe41c938ac5f6dd8412fcfea3711");
     nv.executable = nv.assetName;
     nv.launchArgs = {QStringLiteral("play"), QStringLiteral("{gameExe}"), QStringLiteral("--series-s")};
     nv.environment = {{QStringLiteral("VICTORY_HOME"), QStringLiteral("{runnerDir}")},
