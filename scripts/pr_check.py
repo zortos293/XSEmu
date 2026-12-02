@@ -111,7 +111,7 @@ def check(body, head, files, is_main_ancestor, *, test_only=False):
         elif binary and not in_test_data:
             problems.append(f"`{path}` is a binary file outside tests/data/ or over 1 MB")
 
-    if not test_only and any(runtime(p) for p, *_ in files):
+    if not test_only and any(runtime(p) for p, status, *_ in files if status != "removed"):
         blocks = smoke_blocks(body)
         mine = [b for b in blocks if len(b.get("commit", "")) >= 7 and head.startswith(b["commit"].split()[0])]
         clean = [b for b in mine if "uncommitted" not in b.get("commit", "")]

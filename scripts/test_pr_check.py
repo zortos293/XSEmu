@@ -24,6 +24,12 @@ class TestOnlyApprovalTests(unittest.TestCase):
         self.assertTrue(all("Regression run" in problem for problem in problems))
         self.assertEqual([], check(BODY, HEAD, files, lambda _: False, test_only=True))
 
+    def test_removed_runtime_files_need_no_smoke(self):
+        files = [("crates/xcl/src/hle/d3d12x/vram.rs", "removed", True, lambda: 0, lambda: None)]
+        self.assertEqual([], check(BODY, HEAD, files, lambda _: False))
+        files.append(changed("crates/xcl/src/hle/d3d12x/heap.rs"))
+        self.assertEqual(2, len(check(BODY, HEAD, files, lambda _: False)))
+
     def test_approval_keeps_description_and_asset_checks(self):
         files = [
             changed("crates/xcl/src/hle/d3d12x/vram.rs"),
