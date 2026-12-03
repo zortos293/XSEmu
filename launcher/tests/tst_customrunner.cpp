@@ -177,6 +177,7 @@ private slots:
     void detectsCompatibleLayoutAndOptionalTables();
     void readsTheForksPrecacheCommand();
     void localRunnerUsesTheBinaryItsCargoDeclares();
+    void localRunnerBuildsThePackageItsCargoDeclares();
     void pinSurvivesRestartWithoutChangingRecommendations();
     void remoteRunnerRecoversContractFromPinnedCheckout();
     void launchCommandUsesSelectedConsole();
@@ -307,6 +308,31 @@ void TestCustomRunner::localRunnerUsesTheBinaryItsCargoDeclares()
     QVERIFY(getter);
     QVERIFY(getter->runtimeFetchArgs.contains(QStringLiteral("get-d3d12")));
     QVERIFY(!getter->runtimeFetchFromNuget);
+}
+
+void TestCustomRunner::localRunnerBuildsThePackageItsCargoDeclares()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(writeVictoryFolder(dir.path()));
+    const QJsonObject data{{QStringLiteral("needsTables"), false}, {QStringLiteral("precache"), QStringLiteral("warm")}, {QStringLiteral("play"), true}};
+    const auto buildWith = [&](const QByteArray& toml) -> std::optional<QStringList> {
+        QFile manifest(QDir(dir.path()).filePath(QStringLiteral("apps/victory/Cargo.toml")));
+        if (!manifest.open(QIODevice::WriteOnly | QIODevice::Truncate) || manifest.write(toml) != toml.size())
+            return std::nullopt;
+        manifest.close();
+        const auto spec = CustomRunner::victoryLocal(QStringLiteral("Fork"), dir.path(), data);
+        if (!spec)
+            return std::nullopt;
+        const QStringList& step = spec->buildSteps.first();
+        return QStringList{step.value(step.indexOf(QStringLiteral("-p")) + 1), step.value(step.indexOf(QStringLiteral("--bin")) + 1), spec->executable};
+    };
+    // a renamed package with a binary of its own builds both under their declared names
+    QCOMPARE(buildWith("[package]\nname = \"fork-app\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"fork\"\npath = \"src/main.rs\"\n"),
+             (QStringList{QStringLiteral("fork-app"), QStringLiteral("fork"), QStringLiteral("fork.exe")}));
+    // with no [[bin]], Cargo names the binary after the package; other name keys are not the package's
+    QCOMPARE(buildWith("[package]\nname = \"fork-app\"\n\n[lib]\nname = \"fork_lib\"\n"),
+             (QStringList{QStringLiteral("fork-app"), QStringLiteral("fork-app"), QStringLiteral("fork-app.exe")}));
 }
 
 void TestCustomRunner::pinSurvivesRestartWithoutChangingRecommendations()

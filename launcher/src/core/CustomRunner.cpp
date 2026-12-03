@@ -332,6 +332,7 @@ LocalBuild readLocalBuild(const QString& dir)
     if (!manifest.open(QIODevice::ReadOnly))
         return build;
     QString section;
+    bool binaryNamed = false;
     for (const QByteArray& raw : manifest.readAll().split('\n')) {
         const QString line = QString::fromUtf8(raw).trimmed();
         if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
@@ -339,17 +340,22 @@ LocalBuild readLocalBuild(const QString& dir)
             continue;
         }
         const int eq = line.indexOf(QLatin1Char('='));
-        if (eq < 0 || !line.left(eq).trimmed().startsWith(QLatin1String("name")))
+        if (eq < 0 || line.left(eq).trimmed() != QLatin1String("name"))
             continue;
         const QString value = line.mid(eq + 1).trimmed();
         if (value.isEmpty())
             continue;
         const QString name = value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')) ? value.mid(1, value.size() - 2) : value;
-        if (section.isEmpty())
+        if (section.isEmpty() || section == QLatin1String("[package]")) {
             build.package = name;
-        else if (section == QLatin1String("[[bin]]"))
+        } else if (section == QLatin1String("[[bin]]")) {
             build.binary = name;
+            binaryNamed = true;
+        }
     }
+    // with no [[bin]] of its own, Cargo names the package's binary after the package
+    if (!binaryNamed)
+        build.binary = build.package;
     return build;
 }
 
