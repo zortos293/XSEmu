@@ -182,6 +182,7 @@ private slots:
     void launchCommandUsesSelectedConsole();
     void rejectsNonWindowsBuildOutput();
     void buildsPinnedSourceAndPublishesTheExe();
+    void fetchPublishesItsDataAndKeepsAFileAlreadyThere();
     void opensImportAndChecksInputWithoutStartingBuild();
     void addingRunnerUpdatesAllSurfacesAndSurvivesRestart();
     void removingAnInstalledCustomRunnerKeepsItsFiles();
@@ -501,6 +502,69 @@ void TestCustomRunner::buildsPinnedSourceAndPublishesTheExe()
     manager.setSettings(&settings);
     QVERIFY(manager.isRunnable(spec->id));
     QCOMPARE(manager.status(spec->id).installedVersion, spec->commit);
+}
+
+void TestCustomRunner::fetchPublishesItsDataAndKeepsAFileAlreadyThere()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray oldPath = qgetenv("PATH");
+    const QByteArray oldRunners = qgetenv("XSEMU_RUNNERS_DIR");
+    const auto restore = qScopeGuard([&] {
+        qputenv("PATH", oldPath);
+        if (oldRunners.isNull())
+            qunsetenv("XSEMU_RUNNERS_DIR");
+        else
+            qputenv("XSEMU_RUNNERS_DIR", oldRunners);
+    });
+    qputenv("PATH", (QDir::toNativeSeparators(dir.path()) + QDir::listSeparator()).toUtf8() + oldPath);
+    qputenv("XSEMU_RUNNERS_DIR", dir.filePath(QStringLiteral("runners")).toUtf8());
+    const QString extension = QFileInfo(QStringLiteral(XSEMU_FAKE_CUSTOM_TOOLS)).suffix();
+    for (const QString& tool : {QStringLiteral("git"), QStringLiteral("cargo")}) {
+        const QString path = dir.filePath(extension.isEmpty() ? tool : tool + QLatin1Char('.') + extension);
+        QVERIFY(QFile::copy(QStringLiteral(XSEMU_FAKE_CUSTOM_TOOLS), path));
+        QVERIFY(QFile::setPermissions(path, QFile::permissions(path) | QFile::ExeOwner));
+    }
+    const QByteArray tables("downloaded tables");
+    const QString served = dir.filePath(QStringLiteral("bcpack-tables.bin"));
+    {
+        QFile f(served);
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write(tables) == tables.size());
+    }
+    QJsonObject data = source();
+    data.insert(QStringLiteral("needsTables"), false);
+    auto spec = CustomRunner::victory(QStringLiteral("fixture/victory"), data);
+    QVERIFY(spec);
+    spec->toolchains = {QStringLiteral("git")};
+    const QString to = QStringLiteral("crates/victory-formats/src/bcpack-tables.bin");
+    spec->fetches = {{QUrl::fromLocalFile(served).toString(), QString::fromLatin1(QCryptographicHash::hash(tables, QCryptographicHash::Sha256).toHex()), to}};
+    const QString placed = QDir(spec->checkoutDir()).filePath(to);
+    const auto install = [&] {
+        RunnerInstall installer(*spec);
+        QSignalSpy result(&installer, &RunnerInstall::finished);
+        installer.start();
+        return result.wait(15000) && result.first().at(0).toBool();
+    };
+    const auto contents = [&] {
+        QFile f(placed);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+
+    // nothing there: the download itself is published, not a link to a part file that is then deleted
+    QVERIFY(install());
+    QVERIFY(!QFileInfo(placed).isSymLink());
+    QCOMPARE(contents(), tables);
+    QVERIFY(!QFileInfo::exists(placed + QStringLiteral(".part")));
+
+    // a file already in place when the download finishes is kept, and the download is dropped
+    const QByteArray mine("the user's own tables");
+    {
+        QFile f(placed);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(mine) == mine.size());
+    }
+    QVERIFY(install());
+    QCOMPARE(contents(), mine);
+    QVERIFY(!QFileInfo::exists(placed + QStringLiteral(".part")));
 }
 
 void TestCustomRunner::addingRunnerUpdatesAllSurfacesAndSurvivesRestart()

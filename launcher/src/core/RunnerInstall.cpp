@@ -6,6 +6,12 @@
 #include "ProcessTree.h"
 #include "ProgressParsers.h"
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -33,6 +39,22 @@ QString exe(const QString& name)
     return name + QStringLiteral(".exe");
 #else
     return name;
+#endif
+}
+
+// Moves a file into place only while nothing is there, in one step the file system checks: a file that
+// appears at the destination first is never replaced. Both paths are on the same volume.
+bool moveWithoutReplacing(const QString& from, const QString& to)
+{
+#ifdef Q_OS_WIN
+    return MoveFileExW(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(from).utf16()),
+                       reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(to).utf16()), 0);
+#else
+    const QByteArray source = QFile::encodeName(from);
+    if (::link(source.constData(), QFile::encodeName(to).constData()) != 0)
+        return false;
+    ::unlink(source.constData());
+    return true;
 #endif
 }
 
@@ -383,11 +405,9 @@ void RunnerInstall::download(const QString& url, const QString& to, const QStrin
             return;
         }
         if (keepExisting) {
-            // Publish without replacing: a hard link fails when the destination exists, so a
-            // file that appeared at any point during the download is preserved instead of
+            // A file that appeared at any point during the download is preserved instead of
             // removed. The part file lives next to the destination, hence on the same volume.
-            if (QFile::link(m_file.fileName(), to)) {
-                QFile::remove(m_file.fileName());
+            if (moveWithoutReplacing(m_file.fileName(), to)) {
                 succeeded();
                 return;
             }
