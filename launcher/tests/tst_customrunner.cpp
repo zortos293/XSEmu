@@ -1201,6 +1201,16 @@ void TestCustomRunner::rebuildInstalledCustomRunnerInPlace()
     QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 20000);
     QVERIFY2(finished.at(1).at(1).toBool(), qPrintable(finished.at(1).at(2).toString()));
     QVERIFY(s.runners.isRunnable(id));
+
+    // a checkout whose Cargo binary changed since the last build rebuilds under the new name
+    QVERIFY(writeFile(QStringLiteral("apps/victory/Cargo.toml"), "[package]\nname = \"victory\"\n\n[[bin]]\nname = \"renamed\"\n"));
+    rebuild = runners.findChild<Button*>(QStringLiteral("rebuild-") + id);
+    QVERIFY(rebuild && rebuild->isVisibleTo(&runners) && rebuild->isEnabled());
+    rebuild->click();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 20000);
+    QVERIFY2(finished.at(2).at(1).toBool(), qPrintable(finished.at(2).at(2).toString()));
+    QCOMPARE(s.runners.spec(id)->executable, QStringLiteral("renamed.exe"));
+    QVERIFY(s.runners.isRunnable(id));
 }
 
 void TestCustomRunner::rebuildWarmStepUsesFullArguments()

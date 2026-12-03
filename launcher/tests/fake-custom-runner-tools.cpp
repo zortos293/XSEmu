@@ -54,7 +54,8 @@ int main(int argc, char** argv)
     const QString dir = QDir(args.value(target + 1)).filePath(QStringLiteral("x86_64-pc-windows-msvc/release"));
     if (!QDir().mkpath(dir))
         return 1;
-    const QString exe = QDir(dir).filePath(QStringLiteral("victory.exe"));
+    const int bin = args.indexOf(QStringLiteral("--bin"));
+    const QString exe = QDir(dir).filePath((bin < 0 ? QStringLiteral("victory") : args.value(bin + 1)) + QStringLiteral(".exe"));
 #ifdef Q_OS_WIN
     return QFile::copy(app.applicationFilePath(), exe) ? 0 : 1;
 #else

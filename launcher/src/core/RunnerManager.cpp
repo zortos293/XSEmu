@@ -251,7 +251,12 @@ std::optional<RunnerManager::StagedCustom> RunnerManager::refreshLocalContract(c
         && resolved.value(QStringLiteral("precache")).toVariant() == entry.value(QStringLiteral("precache"))
         && resolved.value(QStringLiteral("needsTables")).toVariant() == entry.value(QStringLiteral("needsTables"));
     const bool specMatches = refreshed->launchArgs == spec->launchArgs
-        && refreshed->precacheMethod == spec->precacheMethod;
+        && refreshed->precacheMethod == spec->precacheMethod
+        && refreshed->buildSteps == spec->buildSteps
+        && refreshed->artifacts == spec->artifacts
+        && refreshed->executable == spec->executable
+        && refreshed->runtimeFetchArgs == spec->runtimeFetchArgs
+        && refreshed->runtimeFetchFromNuget == spec->runtimeFetchFromNuget;
     if (entryMatches && specMatches)
         return std::nullopt;
     const StagedCustom staged = stageCustomReplacement(id, storedKey);
