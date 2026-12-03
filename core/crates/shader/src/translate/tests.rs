@@ -436,7 +436,7 @@ fn ps(code: Vec<u32>, wave: Wave, input_addr: u32) -> NativeProgram {
         lds_bytes: 0,
         layout: Vec::new(),
         used: Vec::new(),
-        io: StageIo::Ps { inputs: Vec::new(), input_addr, db_shader_control: 0, patches: Vec::new() },
+        io: StageIo::Ps { inputs: Vec::new(), input_addr, db_shader_control: 0, patches: Vec::new(), exports: Default::default() },
         code,
     }
 }
@@ -498,7 +498,10 @@ fn what_a_pixel_program_needs_and_isnt_in_is_refused_by_name() {
         Op::Exp,
         Fields::Exp(crate::isa::Exp { enable: 3, target: 0, compr: true, done: true, valid_mask: true, src: [0; 4] }),
     ));
-    assert_eq!(translate(&ps(assemble(vec![compr, end()]), Wave::W32, 0)).unwrap_err(), Refusal::Form(Op::Exp, "16-bit exports"));
+    assert_eq!(
+        translate(&ps(assemble(vec![compr, end()]), Wave::W32, 0)).unwrap_err(),
+        Refusal::Form(Op::Exp, "a 16-bit export to a target without a 16-bit export format")
+    );
 }
 
 /// `v_interp_p1`/`p2` and `v_interp_mov` of two attributes, one flat, into a colour export.
@@ -634,6 +637,92 @@ fn samples_translate_to_valid_dxil() {
     }
 }
 
+/// Gathers of one channel at level 0, plain and compared, of a 2D image and a 2D array, with D16 results and A16
+/// addresses, with a static S# and one from a sampler heap; a compared gather whose S# compares with NEVER gives 0.
+#[test]
+fn gathers_translate_to_valid_dxil() {
+    use crate::container::native::{RootParam, RootType};
+    let param = |root, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data, slot };
+    for wave in [Wave::W32, Wave::W64] {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        for (k, x) in [2 | 2 << 3 | 1 << 12, 0xFFF << 12, 0, 0].into_iter().enumerate() {
+            a.sop1("s_mov_b32", Operand::Sgpr(40 + k as u8), Operand::Literal(x));
+        }
+        a.sop1("s_mov_b32", Operand::Sgpr(3), Operand::Int(0));
+        a.smem("s_load_dwordx4", 48, 2, 0, Some(Operand::Sgpr(10)));
+        a.image("image_gather4_lz", 4, 0, 8, 40, 0x1, 1);
+        a.image("image_gather4_lz", 8, 0, 24, 48, 0x8, 5);
+        a.image("image_gather4_c_lz", 12, 0, 8, 40, 0x1, 1);
+        a.image("image_gather4_c_lz", 16, 0, 16, 48, 0x2, 5);
+        for (k, x) in [2 | 2 << 3, 0xFFF << 12, 0, 0].into_iter().enumerate() {
+            a.sop1("s_mov_b32", Operand::Sgpr(52 + k as u8), Operand::Literal(x));
+        }
+        a.image("image_gather4_c_lz", 24, 0, 8, 52, 0x1, 1);
+        let mut b = a.clone();
+        let m = crate::isa::Mimg {
+            dmask: 0x4,
+            dim: 1,
+            unorm: false,
+            glc: false,
+            dlc: false,
+            slc: false,
+            r128: false,
+            tfe: false,
+            lwe: false,
+            a16: true,
+            d16: true,
+            vaddr: vec![0],
+            nsa: false,
+            vdata: 20,
+            srsrc: 8,
+            ssamp: 40,
+        };
+        b.inst(crate::isa::Op::ImageGather4Lz, crate::isa::Fields::Mimg(m));
+        for (name, a) in [("gathers", a), ("gathers-d16-a16", b)] {
+            let mut p = cs(a.finish(), 8);
+            p.wave = wave;
+            p.layout = vec![
+                param(RootType::Table, 0, 0),
+                param(RootType::SamplerHeap, 2, 3),
+                param(RootType::Table, 4, 1),
+                param(RootType::ResourceHeap, 6, 2),
+            ];
+            let t = translate(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((t.samplers.len(), t.samples), (2, 0), "{name}");
+            assert!(!t.uav_loads, "{name}");
+            check(&format!("{name}-{wave:?}"), &t);
+        }
+    }
+}
+
+/// Samples whose T# a store may reach through another descriptor, filtered through the write view where it does: each
+/// address mode, point, bilinear and the two apart (magnifying and minifying), a constant border colour, of each dimension.
+#[test]
+fn samples_beside_stores_filter_the_write_view_in_valid_dxil() {
+    for dim in [0, 1, 2, 4, 5] {
+        for (filtering, filter) in [("point", 0), ("bilinear", 1 << 20 | 1 << 22), ("point-bilinear", 1 << 22)] {
+            let mut a = crate::testing::Asm::new();
+            image_descriptors(&mut a);
+            for mode in 0..8u32 {
+                let words = [mode | mode << 3 | mode << 6, 0xFFF << 12, filter, (mode % 3) << 30];
+                for (k, &x) in words.iter().enumerate() {
+                    a.sop1("s_mov_b32", Operand::Sgpr(48 + 4 * mode as u8 + k as u8), Operand::Literal(x));
+                }
+            }
+            a.image("image_store", 4, 0, 8, 0, 0x1, dim);
+            for mode in 0..8u8 {
+                a.image("image_sample_lz", 8 + 4 * mode, 0, 16, 48 + 4 * mode, 0xF, dim);
+            }
+            let name = format!("samples-beside-stores-{dim}-{filtering}");
+            let t = translate(&with_images(a.finish())).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((t.samplers.len(), t.samples), (8, 8), "{name}");
+            assert!(t.uav_loads, "{name}");
+            check(&name, &t);
+        }
+    }
+}
+
 #[test]
 fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
     let refusal = |f: &dyn Fn(&mut crate::testing::Asm)| {
@@ -663,16 +752,45 @@ fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
         }),
         "image_load_mip with a mip load from an image a store may reach through another descriptor"
     );
-    assert_eq!(
-        refusal(&|a| {
-            for (k, x) in [0, 0xFFF << 12, 0, 0].into_iter().enumerate() {
+    let beside = "from an image a store may reach through another descriptor";
+    for (name, words, why) in [
+        ("image_sample_l", [0, 0xFFF << 12, 0, 0], "a sample at an explicit LOD"),
+        ("image_sample_lz", [1 << 9, 0xFFF << 12, 0, 0], "an anisotropic sample"),
+        ("image_sample_lz", [0, 0xFFF << 12, 2 << 20, 0], "an anisotropic sample"),
+        ("image_sample_lz", [0, 0xFFF << 12, 2 << 22, 0], "an anisotropic sample"),
+        ("image_sample_lz", [1 << 29, 0xFFF << 12, 0, 0], "a min or max filtered sample"),
+        ("image_sample_lz", [0, 0xFFF << 12 | 0x100, 0, 0], "a sample past level 0"),
+        ("image_sample_lz", [0, 0xFFF << 12, 0x80, 0], "a sample past level 0"),
+        ("image_sample_lz", [0, 0xFFF << 12, 0, 3 << 30], "a sample with a border colour from the table"),
+    ] {
+        let refused = refusal(&|a| {
+            for (k, &x) in words.iter().enumerate() {
                 a.sop1("s_mov_b32", Operand::Sgpr(48 + k as u8), Operand::Literal(x));
             }
             a.image("image_store", 4, 0, 8, 0, 0x1, 1);
-            a.image("image_sample_lz", 8, 0, 16, 48, 0xF, 1);
+            a.image(name, 8, 0, 16, 48, 0xF, 1);
+        });
+        assert_eq!(refused, format!("{name} with {why} {beside}"));
+    }
+    let gather = |a: &mut crate::testing::Asm, name: &str, srsrc: u8, dmask: u8, dim: u8| {
+        for (k, x) in [0, 0xFFF << 12, 0, 0].into_iter().enumerate() {
+            a.sop1("s_mov_b32", Operand::Sgpr(48 + k as u8), Operand::Literal(x));
+        }
+        a.image(name, 8, 0, srsrc, 48, dmask, dim);
+    };
+    assert_eq!(
+        refusal(&|a| {
+            a.image("image_store", 4, 0, 8, 0, 0x1, 1);
+            gather(a, "image_gather4_lz", 16, 0x1, 1);
         }),
-        "image_sample_lz with a sample from an image a store may reach through another descriptor"
+        "image_gather4_lz with a gather from an image the program may store to"
     );
+    assert_eq!(refusal(&|a| gather(a, "image_gather4_lz", 8, 0x3, 1)), "image_gather4_lz with a gather of other than one channel");
+    assert_eq!(
+        refusal(&|a| gather(a, "image_gather4_c_lz", 8, 0x1, 2)),
+        "image_gather4_c_lz with a gather of other than a 2D image or 2D array"
+    );
+    assert_eq!(refusal(&|a| gather(a, "image_gather4_l", 8, 0x1, 1)), "image_gather4_l isn't translated yet");
     assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 32, 0, 0xF, 1)), "image_load with a T# not read from a table or a resource heap");
     assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 8, 0, 0xF, 3)), "image_load with a cube or multisampled image");
     assert_eq!(refusal(&|a| a.image("image_store", 4, 0, 8, 0, 0x7, 1)), "translated", "a store of fewer than four channels");
@@ -769,6 +887,86 @@ fn vertex_programs_translate_to_valid_dxil() {
     a.inst(Op::Exp, Fields::Exp(crate::isa::Exp { enable: 0x1, target: 33, compr: false, done: true, valid_mask: false, src: [1; 4] }));
     let two = vs(a.finish(), Wave::W32, &[(0, 0), (1, 0)], 0);
     assert_eq!(refused(&two), "exp with two parameters linked to one pixel input");
+}
+
+/// A vertex program the console's driver finalized: it fetches its own vertices through the vertex-buffer table in
+/// `s[0:1]` (slot 0's V#, copied and its high half masked as the driver does), adds the base vertex in `s2` and the start
+/// instance in `s3`, and reads a constant in `s4`. Each load from the table reads `b1`'s V#s, and the base vertex is 0.
+#[test]
+fn a_vertex_program_with_the_drivers_own_user_sgprs_translates_to_valid_dxil() {
+    use crate::container::native::{RootParam, RootType};
+    use Operand::*;
+    let mut a = crate::testing::Asm::new();
+    a.sop1("s_mov_b64", Sgpr(8), Sgpr(0));
+    a.sop2("s_bfe_u32", Sgpr(9), Sgpr(9), Literal(0x80000));
+    a.smem("s_load_dwordx4", 8, 8, 0, None);
+    a.smem("s_load_dwordx4", 12, 8, 16, None);
+    a.v("v_add_nc_u32", 0, &[Sgpr(2), Vgpr(0)]);
+    a.v("v_add_nc_u32", 3, &[Sgpr(3), Vgpr(3)]);
+    a.buffer("buffer_load_dwordx3", 4, 0, 8, Int(0), 0, true, false);
+    a.buffer("buffer_load_dwordx2", 7, 3, 12, Int(0), 16, true, false);
+    a.v("v_mov_b32", 9, &[Sgpr(4)]);
+    a.inst(
+        Op::Exp,
+        Fields::Exp(crate::isa::Exp { enable: 0xF, target: 12, compr: false, done: true, valid_mask: false, src: [4, 5, 6, 9] }),
+    );
+    a.inst(
+        Op::Exp,
+        Fields::Exp(crate::isa::Exp { enable: 0x3, target: 32, compr: false, done: false, valid_mask: false, src: [7, 8, 0, 0] }),
+    );
+    let param = |root, user_data, sgprs| RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot: 0 };
+    for wave in [Wave::W32, Wave::W64] {
+        let mut native = vs(a.clone().finish(), wave, &[(0, 0)], 0);
+        native.layout = vec![
+            param(RootType::VertexBuffers, 0, 2),
+            param(RootType::BaseVertex, 2, 1),
+            param(RootType::StartInstance, 3, 1),
+            param(RootType::Constants, 4, 1),
+        ];
+        let t = translate(&native).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(t.user_sgprs, 5);
+        check(&format!("vertex-driver-sgprs-{wave:?}"), &t);
+    }
+}
+
+/// A vertex program that reads only the start instance among the driver's SGPRs, with no memory operations, still
+/// declares the `b1` it reads it from.
+#[test]
+fn a_vertex_program_reading_only_the_start_instance_declares_b1() {
+    use crate::container::native::{RootParam, RootType};
+    use Operand::*;
+    let mut a = crate::testing::Asm::new();
+    a.v("v_add_nc_u32", 3, &[Sgpr(0), Vgpr(3)]);
+    a.v("v_cvt_f32_u32", 4, &[Vgpr(3)]);
+    a.inst(
+        Op::Exp,
+        Fields::Exp(crate::isa::Exp { enable: 0xF, target: 12, compr: false, done: true, valid_mask: false, src: [4, 4, 4, 4] }),
+    );
+    let mut native = vs(a.finish(), Wave::W32, &[], 0);
+    native.layout =
+        vec![RootParam { root: RootType::StartInstance, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data: 0, slot: 0 }];
+    let t = translate(&native).unwrap_or_else(|e| panic!("{e}"));
+    check("vertex-start-instance", &t);
+    let psv = crate::container::Dxbc::parse(&t.container).unwrap().part(crate::container::FourCC(*b"PSV0")).unwrap().to_vec();
+    let word = |at: usize| u32::from_le_bytes(psv[at..at + 4].try_into().unwrap());
+    let at = 4 + word(0) as usize;
+    let binds: Vec<[u32; 3]> = (0..word(at) as usize).map(|k| at + 8 + 24 * k).map(|b| [word(b), word(b + 4), word(b + 8)]).collect();
+    assert!(binds.contains(&[2, crate::binding::SPACE, crate::binding::BINDINGS]), "b1 among {binds:?}");
+}
+
+/// Compressed exports to UINT16 and SINT16 targets are integer outputs, stored as integers.
+#[test]
+fn compressed_integer_exports_translate_to_valid_dxil() {
+    use crate::container::native::ExportFormat;
+    let compr = |target, src: [u8; 4], last| {
+        Item::I(inst(Op::Exp, Fields::Exp(crate::isa::Exp { enable: 0xF, target, compr: true, done: last, valid_mask: last, src })))
+    };
+    let mut p =
+        ps(assemble(vec![compr(0, [0, 1, 0, 0], false), compr(1, [1, 0, 0, 0], true), Item::I(sopp(Op::SEndpgm, 0))]), Wave::W32, 1 << 15);
+    let StageIo::Ps { exports, .. } = &mut p.io else { unreachable!() };
+    exports[..2].copy_from_slice(&[ExportFormat::Uint16, ExportFormat::Sint16]);
+    let t = translate(&p).unwrap_or_else(|e| panic!("{e}"));
+    check("compressed-integer-exports", &t);
 }
 
 /// A pixel input links to the vertex output of its semantic and index, wherever each signature puts it, and through

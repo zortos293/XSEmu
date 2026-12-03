@@ -6,10 +6,12 @@
 
 use super::half_float as hf;
 use crate::container::Wave;
+use crate::container::native::ExportFormat;
 use crate::isa::{Buf, Dpp, Ds, Exp, Fields, Flat, Mimg, Op, Operand, Sdwa, Smem, Valu, ValuEnc, decode};
 
 /// What a dispatch runs: groups along x of `threads` console threads each, `user_data` in the user SGPRs, the group's x
-/// id in the SGPR after them and the thread's index in `v0`.
+/// id in the SGPR after them, a compute program's thread-group info (TG_SIZE: the group's wave count in bits 0-5, the
+/// wave's index in bits 6-11 and 20-24) in the next, and the thread's index in `v0`.
 pub struct Dispatch<'a> {
     pub code: &'a [u32],
     pub wave: Wave,
@@ -45,8 +47,10 @@ pub fn run(d: &Dispatch<'_>) -> Result<Ran, String> {
             if let Some(px) = d.pixel {
                 st.attributes = px.attributes.clone();
                 st.pixel = true;
+                st.export_formats = px.exports;
             }
-            for (i, &u) in d.user_data.iter().chain([g].iter()).enumerate() {
+            let info = (d.pixel.is_none()).then_some(waves | w << 6 | w << 20);
+            for (i, &u) in d.user_data.iter().chain([g].iter()).chain(info.iter()).enumerate() {
                 st.swrite(Operand::Sgpr(i as u8), u)?;
             }
             let mut exec = 0u64;
@@ -291,8 +295,9 @@ struct State {
     vdef: Vec<[bool; 256]>,
     /// A pixel program's attributes, at each vertex.
     attributes: Vec<[[f32; 4]; 3]>,
-    /// Whether this is a pixel program's wave, and its one lane's exports.
+    /// Whether this is a pixel program's wave, its colour targets' export formats, and its one lane's exports.
     pixel: bool,
+    export_formats: [ExportFormat; 8],
     exported: Exported,
     /// Source 0 of the current instruction as its DPP read it in each lane: `None` where the lane isn't written.
     dpp: Option<Vec<Option<u32>>>,
@@ -433,6 +438,7 @@ impl State {
             vdef: vec![[false; 256]; lanes],
             attributes: Vec::new(),
             pixel: false,
+            export_formats: [ExportFormat::Abgr32; 8],
             exported: Exported::default(),
             dpp: None,
             sdwa: None,
@@ -834,14 +840,26 @@ impl State {
         if !self.pixel {
             return err("exp outside a pixel program");
         }
-        if e.compr || e.target > 9 {
+        if e.target > 9 || (e.compr && e.target > 7) {
             return err(format!("exp to target {}{}", e.target, if e.compr { ", compressed" } else { "" }));
         }
         let active = self.exec() & 1 != 0;
         if active && e.target < 9 {
             for c in (0..4).filter(|c| e.enable & (1 << c) != 0) {
-                let v = usize::from(e.src[c]);
-                self.exported.values[usize::from(e.target)][c] = Some(self.v[0][v]);
+                let value = if e.compr {
+                    let half = (self.v[0][usize::from(e.src[c / 2])] >> (16 * (c % 2))) as u16;
+                    match self.export_formats[usize::from(e.target)] {
+                        ExportFormat::Fp16 => hf::widen(half).to_bits(),
+                        ExportFormat::Unorm16 => (f32::from(half) / 65535.0).to_bits(),
+                        ExportFormat::Snorm16 => (f32::from(half as i16) / 32767.0).max(-1.0).to_bits(),
+                        ExportFormat::Uint16 => half.into(),
+                        ExportFormat::Sint16 => i32::from(half as i16) as u32,
+                        f => return err(format!("a compressed export to a target exported as {f:?}")),
+                    }
+                } else {
+                    self.v[0][usize::from(e.src[c])]
+                };
+                self.exported.values[usize::from(e.target)][c] = Some(value);
             }
         }
         if e.valid_mask {
@@ -927,7 +945,12 @@ impl State {
     /// floats.
     fn image(&mut self, op: Op, m: &Mimg, memory: &mut [(u64, Vec<u8>)]) -> Result<(), String> {
         let name = op.name();
-        let sampling = matches!(name, "image_sample_lz" | "image_sample_l");
+        let gather = match name {
+            "image_gather4_lz" => Some(false),
+            "image_gather4_c_lz" => Some(true),
+            _ => None,
+        };
+        let sampling = matches!(name, "image_sample_lz" | "image_sample_l") || gather.is_some();
         let atomic = name.strip_prefix("image_atomic_");
         if !(sampling || atomic.is_some() || matches!(name, "image_load" | "image_load_mip" | "image_store")) || m.nsa || m.tfe || m.lwe {
             return err(format!("{name} in this form isn't in the reference"));
@@ -979,8 +1002,10 @@ impl State {
                 _ => return err("a border colour from the table"),
             };
             let filters = [s[2] >> 20 & 3, s[2] >> 22 & 3];
+            let compare = s[0] >> 12 & 7;
             if m.unorm
-                || s[0] >> 12 & 0xF != 0
+                || (s[0] >> 12 & 0xF != 0 && gather != Some(true))
+                || (gather.is_some() && (m.a16 || m.d16 || m.dmask.count_ones() != 1 || !matches!(m.dim, 1 | 5)))
                 || s[0] >> 29 & 3 != 0
                 || clamp.iter().any(|c| !matches!(c, 0 | 1 | 2 | 6))
                 || filters.iter().any(|&f| f > 1)
@@ -1001,6 +1026,68 @@ impl State {
                     true => hf::widen((self.v[l][usize::from(m.vaddr[0]) + k / 2] >> (16 * (k % 2))) as u16),
                     false => f32::from_bits(self.v[l][usize::from(m.vaddr[0]) + k]),
                 };
+                if let Some(compared) = gather {
+                    let at = |k: usize| f(k + usize::from(compared));
+                    let layer_at = layer.map(|k| (at(k).round_ties_even().max(0.0) as u32).min(depth - 1));
+                    let corner: Vec<[Option<u32>; 2]> = (0..2)
+                        .map(|d| {
+                            let n = i64::from(size[d]);
+                            let i = (at(d) * n as f32 - 0.5).floor() as i64;
+                            [i, i + 1].map(|i| match clamp[d] {
+                                0 => Some(i.rem_euclid(n) as u32),
+                                1 => {
+                                    let m = i.rem_euclid(2 * n);
+                                    Some(if m >= n { 2 * n - 1 - m } else { m } as u32)
+                                }
+                                2 => Some(i.clamp(0, n - 1) as u32),
+                                _ => (0..n).contains(&i).then_some(i as u32),
+                            })
+                        })
+                        .collect();
+                    let channel = m.dmask.trailing_zeros() as usize;
+                    let value = |x: Option<u32>, y: Option<u32>| -> u32 {
+                        let texel = match (x, y) {
+                            (Some(x), Some(y)) => texel(memory, x, y, layer_at.unwrap_or(0)),
+                            _ => border.map(f32::to_bits),
+                        };
+                        match dst_sel[channel] {
+                            0 => 0,
+                            1 => one,
+                            s => texel[s as usize - 4],
+                        }
+                    };
+                    let [x0, x1] = corner[0];
+                    let [y0, y1] = corner[1];
+                    let mut four = [value(x0, y1), value(x1, y1), value(x1, y0), value(x0, y0)];
+                    if compared {
+                        let reference = f(0);
+                        let float = !number.ends_with("int");
+                        four = four.map(|t| {
+                            let t = f32::from_bits(t);
+                            let pass = match compare {
+                                0 => false,
+                                1 => reference < t,
+                                2 => reference == t,
+                                3 => reference <= t,
+                                4 => reference > t,
+                                5 => reference != t,
+                                6 => reference >= t,
+                                _ => true,
+                            };
+                            if !float {
+                                0
+                            } else if pass {
+                                1.0f32.to_bits()
+                            } else {
+                                0
+                            }
+                        });
+                    }
+                    for (k, v) in four.into_iter().enumerate() {
+                        self.vload(l, m.vdata + k as u8, v);
+                    }
+                    continue;
+                }
                 let lod = if name == "image_sample_l" { f(coords) } else { 0.0 };
                 let linear = filters[usize::from(lod > 0.0)] == 1;
                 let layer_at = layer.map(|k| (f(k).round_ties_even().max(0.0) as u32).min(depth - 1));

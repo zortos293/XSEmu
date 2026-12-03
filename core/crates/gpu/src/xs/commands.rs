@@ -23,7 +23,7 @@ use super::states;
 use xsemu_telemetry::Owner;
 use xsemu_telemetry::alloc::owner_scope;
 
-fn rec<'a, T: List>(p: *mut Com<T>) -> &'a Recorder {
+pub(super) fn rec<'a, T: List>(p: *mut Com<T>) -> &'a Recorder {
     // SAFETY: the table only reaches these functions through our lists of class `T`.
     unsafe { (*p).inner.rec() }
 }
@@ -35,14 +35,14 @@ fn host<'a>(raw: *mut c_void) -> Option<&'a ID3D12Resource> {
 }
 
 /// The title's resource behind a pointer.
-fn resource<'a>(raw: *mut c_void) -> Option<&'a Resource> {
+pub(super) fn resource<'a>(raw: *mut c_void) -> Option<&'a Resource> {
     // SAFETY: the title's resource pointer.
     unsafe { downcast::<Resource>(raw) }.map(|r| &r.inner)
 }
 
 /// Every host resource behind a title's resource pointer: one, or one per run of a buffer on title
 /// memory mapped out of order.
-fn hosts<'a>(raw: *mut c_void) -> Vec<&'a ID3D12Resource> {
+pub(super) fn hosts<'a>(raw: *mut c_void) -> Vec<&'a ID3D12Resource> {
     resource(raw).map(Resource::hosts).unwrap_or_default()
 }
 
@@ -72,7 +72,7 @@ fn buffer_copies<'a>(
 }
 
 /// An interface pointer copied without a reference, for a struct the host only reads.
-fn borrow(r: &ID3D12Resource) -> ManuallyDrop<Option<ID3D12Resource>> {
+pub(super) fn borrow(r: &ID3D12Resource) -> ManuallyDrop<Option<ID3D12Resource>> {
     // SAFETY: a bitwise copy that is never dropped.
     ManuallyDrop::new(Some(unsafe { std::mem::transmute_copy(r) }))
 }
@@ -93,7 +93,6 @@ pub struct Barrier {
 const _: () = assert!(size_of::<Barrier>() == 32);
 
 impl Barrier {
-    #[cfg(test)]
     pub fn transition(resource: *mut c_void, subresource: u32, before: u32, after: u32) -> Barrier {
         Barrier { kind: 0, flags: 0, a: resource, b: u64::from(subresource) | u64::from(before) << 32, c: u64::from(after) }
     }
@@ -123,6 +122,9 @@ pub(super) fn barriers(count: u32, list: *const Barrier) -> Vec<D3D12_RESOURCE_B
         let flags = D3D12_RESOURCE_BARRIER_FLAGS(states::host_barrier_flags(b.flags) as i32);
         let anon = match D3D12_RESOURCE_BARRIER_TYPE(b.kind as i32) {
             D3D12_RESOURCE_BARRIER_TYPE_TRANSITION => {
+                if let Some(r) = resource(b.a) {
+                    r.states.set(b.subresource(), b.after());
+                }
                 let writable = resource(b.a).is_some_and(Resource::shader_writable);
                 let map = if writable { states::host_buffer_state } else { states::host_state };
                 let (before, after) = (map(b.before()), map(b.after()));
@@ -188,7 +190,7 @@ pub(super) fn barriers(count: u32, list: *const Barrier) -> Vec<D3D12_RESOURCE_B
 
 /// The transitions among `list` that end on a texture filled from title memory, for its
 /// [`Tracked`](super::fill::Tracked) state once the list is submitted.
-fn filled_transitions(count: u32, list: *const Barrier) -> Vec<Transition> {
+pub(super) fn filled_transitions(count: u32, list: *const Barrier) -> Vec<Transition> {
     if list.is_null() {
         return Vec::new();
     }
@@ -421,31 +423,35 @@ unsafe extern "system" fn sync_x(p: *mut Com<GraphicsList>, _sync: u32, _control
             unsafe { l7.Barrier(&[group]) };
             return;
         }
-        let uav = D3D12_RESOURCE_BARRIER {
-            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-            Anonymous: D3D12_RESOURCE_BARRIER_0 {
-                UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: ManuallyDrop::new(None) }),
-            },
-        };
-        let aliasing = D3D12_RESOURCE_BARRIER {
-            Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
-            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-            Anonymous: D3D12_RESOURCE_BARRIER_0 {
-                Aliasing: ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
-                    pResourceBefore: ManuallyDrop::new(None),
-                    pResourceAfter: ManuallyDrop::new(None),
-                }),
-            },
-        };
-        // SAFETY: barriers naming no resource.
-        unsafe { l.ResourceBarrier(&[uav, aliasing]) };
+        legacy_global(l);
     });
+}
+
+/// The widest legacy barrier pair: every UAV access, and an aliasing barrier over every placed
+/// resource.
+pub(super) fn legacy_global(l: &ID3D12GraphicsCommandList) {
+    let uav = D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 { UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: ManuallyDrop::new(None) }) },
+    };
+    let aliasing = D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            Aliasing: ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
+                pResourceBefore: ManuallyDrop::new(None),
+                pResourceAfter: ManuallyDrop::new(None),
+            }),
+        },
+    };
+    // SAFETY: barriers naming no resource.
+    unsafe { l.ResourceBarrier(&[uav, aliasing]) };
 }
 
 /// The list's enhanced-barrier interface, when the host's device supports enhanced barriers
 /// (asked once per process).
-fn enhanced(l: &ID3D12GraphicsCommandList) -> Option<ID3D12GraphicsCommandList7> {
+pub(super) fn enhanced(l: &ID3D12GraphicsCommandList) -> Option<ID3D12GraphicsCommandList7> {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     let supported = *SUPPORTED.get_or_init(|| {
         let mut o = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
@@ -702,6 +708,31 @@ unsafe extern "system" fn write32_shader(p: *mut Com<GraphicsList>, address: u64
     write_value(p, SITE, address, u64::from(value), false, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT);
 }
 
+/// `RSSetShadingRate(rate, combiners)`: the host's, where it shades at variable rates; elsewhere
+/// every pixel is shaded, which costs only time. The combiners may be null (both passthrough).
+unsafe extern "system" fn rs_set_shading_rate(p: *mut Com<GraphicsList>, rate: u32, combiners: *const u32) {
+    const RATES: [u32; 7] = [0x0, 0x1, 0x4, 0x5, 0x6, 0x9, 0xa];
+    let c = if combiners.is_null() {
+        [0, 0]
+    } else {
+        // SAFETY: the title's two combiners.
+        unsafe { [combiners.read_unaligned(), combiners.add(1).read_unaligned()] }
+    };
+    if !RATES.contains(&rate) || c.iter().any(|&c| c > 4) {
+        failures::failed(E_INVALIDARG, "ID3D12GraphicsCommandList::RSSetShadingRate", || format!("rate {rate:#x}, combiners {c:?}"));
+        return;
+    }
+    rec(p).set_shading_rate((D3D12_SHADING_RATE(rate as i32), c.map(|c| D3D12_SHADING_RATE_COMBINER(c as i32))));
+}
+
+/// `RSSetShadingRateX(settings)`: the console's own shading-rate controls. Every pixel is shaded,
+/// which costs only time.
+unsafe extern "system" fn rs_set_shading_rate_x(_: *mut Com<GraphicsList>, _settings: *const c_void) {}
+
+/// `SetShaderScratchSpaceX(flags, address, bytes, waves)`: memory for the console's shaders to
+/// spill into; the host's driver gives its own shaders theirs.
+unsafe extern "system" fn set_shader_scratch_space_x(_: *mut Com<GraphicsList>, _flags: u32, _address: u64, _bytes: u64, _waves: u32) {}
+
 /// Whether the CPU can read `len` bytes at `address`: memory a GPU-only resource has only reserved
 /// can't be polled.
 fn readable(address: u64, len: u64) -> bool {
@@ -897,6 +928,9 @@ pub fn graphics() -> Vec<(&'static str, usize)> {
         ("FillMemoryWith128BitValueX", fill128 as *const () as usize),
         ("ResolveSubresource", resolve_subresource as *const () as usize),
         ("DiscardResource", discard_resource as *const () as usize),
+        ("RSSetShadingRate", rs_set_shading_rate as *const () as usize),
+        ("RSSetShadingRateX", rs_set_shading_rate_x as *const () as usize),
+        ("SetShaderScratchSpaceX", set_shader_scratch_space_x as *const () as usize),
     ]
     .into_iter()
     .chain(queries::<GraphicsList>())

@@ -150,6 +150,18 @@ fn main_loop(
                     .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?
                     .with_file_name("run-sandbox"),
             };
+            if store.get(store.key::<bool>("gpu.capture_shaders").map_err(invalid)?) {
+                let folder = std::path::absolute(sandbox.join("xsemu-captured-shaders"));
+                if let Err(e) = folder.and_then(|f| xsemu_gpu::xs::capture::set_folder(Some(f))) {
+                    eprintln!("xsemu-core: gpu.capture_shaders: {e}");
+                }
+            }
+            if store.get(store.key::<bool>("gpu.shader_cache").map_err(invalid)?) {
+                let folder = std::path::absolute(sandbox.join("xsemu-shader-cache"));
+                if let Err(e) = folder.and_then(|f| xsemu_shader::cache::set_folder(Some(f))) {
+                    eprintln!("xsemu-core: gpu.shader_cache: {e}");
+                }
+            }
             let runtime: Key<u32> = store.key("kernel.gameruntime").map_err(invalid)?;
             xsemu_kernel::set_game_runtime(xsemu_kernel::GameRuntime::from_choice(store.get(runtime)));
             let input: Key<u32> = store.key("input.gameinput").map_err(invalid)?;
@@ -165,6 +177,7 @@ fn main_loop(
             let dstorage: Key<u32> = store.key("storage.dstorage").map_err(invalid)?;
             xsemu_storage::set_mode(xsemu_storage::Mode::from_choice(store.get(dstorage)));
             xsemu_storage::set_fence_signal(xsemu_gpu::xs::signal_fence);
+            xsemu_storage::stats::set_stage_times(store.get(store.key::<bool>("storage.stage_times").map_err(invalid)?));
             let output: Key<u32> = store.key("audio.output").map_err(invalid)?;
             xsemu_audio::output::set_mode(xsemu_audio::output::Mode::from_choice(store.get(output)));
             let bcpack: Key<u32> = store.key("storage.bcpack_tables").map_err(invalid)?;
@@ -436,10 +449,13 @@ fn pace(start: Instant, interval: Duration) {
     }
 }
 
-/// What the log says when the title stops, by a crash or by ending: DirectStorage's and audio's
-/// counters and the calls `kernel.traps = log` counted.
+/// What the log says when the title stops, by a crash or by ending: the memory books by owner as
+/// the overlay shows them, DirectStorage's, audio's and pipeline creation's counters and the calls
+/// `kernel.traps = log` counted.
 fn stop_notes() {
-    for line in xsemu_storage::status().into_iter().chain(xsemu_audio::status()) {
+    let memory = xsemu_telemetry::sampler::try_latest().map(|s| s.memory_lines()).unwrap_or_default();
+    let modules = xsemu_storage::status().into_iter().chain(xsemu_audio::status()).chain(xsemu_gpu::xs::pipeline_stats::status());
+    for line in memory.into_iter().chain(modules) {
         eprintln!("xsemu-core: {line}");
     }
     for (name, n) in xsemu_kernel::unimplemented::logged() {

@@ -1,6 +1,6 @@
-//! The Core's own reads: one issuing thread and a small pool of completion threads around one I/O
-//! completion port. The issuing thread takes requests by queue priority (realtime first) and
-//! starts each file read as an overlapped `ReadFile`, up to `MAX_IN_FLIGHT` at once; a plain read
+//! The Core's own reads: a few issuing threads and a pool of completion threads around one I/O
+//! completion port. The issuing threads take requests by queue priority (realtime first) and
+//! start each file read as an overlapped `ReadFile`, up to `MAX_IN_FLIGHT` at once; a plain read
 //! goes straight into the destination, a zlib one into a staging buffer charged to storage. The
 //! completion threads finish each read (inflating on the CPU where asked) and report it to its
 //! queue. Memory sources skip the read and go to the completion threads as posted packets. A
@@ -20,7 +20,8 @@ use windows::Win32::System::Memory::{
     MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS,
     PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY, VirtualQuery,
 };
-use windows::Win32::System::Threading::INFINITE;
+use windows::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE};
 use xsemu_telemetry::Owner;
 use xsemu_telemetry::alloc::owner_scope;
 use xsemu_telemetry::thread::{Role, spawn};
@@ -35,9 +36,17 @@ use crate::{bcpack, inflate};
 
 /// Reads started and not yet finished, at most.
 const MAX_IN_FLIGHT: usize = 64;
-/// Completion threads, which also inflate and unpack: half the PC's logical processors, 2 to 8.
+/// Issuing threads. Starting a read costs some microseconds of their time, which one thread spends
+/// one request after another, so a burst of thousands waits for it.
+const ISSUERS: usize = 4;
+/// Completion threads, which also inflate and unpack: every logical processor but two, at least two.
+/// A burst of small zlib requests is bound by their inflating, and they wait when there is none.
 fn workers() -> usize {
-    std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(2, 8))
+    workers_for(std::thread::available_parallelism().map_or(2, |n| n.get()))
+}
+
+fn workers_for(logical: usize) -> usize {
+    logical.saturating_sub(2).max(2)
 }
 /// The completion key of a file read; a memory source's packet carries `MEMORY`.
 const FILE: usize = 1;
@@ -51,6 +60,8 @@ pub struct Job {
     pub file: Option<Arc<FileState>>,
     pub request: Request,
     pub enqueued: Instant,
+    /// When it reached each stage of its latency.
+    pub times: stats::Times,
     /// Its destination held writable for write tracking from its start until it is finished
     /// (`xsemu_memory::watch`): the OS's kernel writes a file read there.
     pub writing: Option<xsemu_memory::watch::Writing>,
@@ -95,7 +106,9 @@ fn engine() -> Option<&'static Engine> {
             waiting: Mutex::new(Waiting { by_priority: Default::default(), in_flight: 0, unpacking: 0 }),
             wake: Condvar::new(),
         }));
-        spawn("storage.io.issue", Role::Io, move || issue(engine)).ok()?;
+        for i in 0..ISSUERS {
+            spawn(&format!("storage.io.issue.{i}"), Role::Io, move || issue(engine)).ok()?;
+        }
         for i in 0..workers() {
             spawn(&format!("storage.io.{i}"), Role::Io, move || complete(engine)).ok()?;
         }
@@ -143,6 +156,9 @@ fn finish(mut job: Job, hresult: i32, started: bool, read: u64, written: u64) {
     drop(job.writing.take());
     let p = job.queue.priority_index();
     let latency = job.enqueued.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+    if stats::stage_times() {
+        stats::COUNTERS.staged(&job.times, Instant::now());
+    }
     stats::COUNTERS.moved(p, read, written);
     stats::COUNTERS.finished(p, started, hresult < 0, latency);
     job.queue.complete(job.seq, hresult, Some(&job));
@@ -209,6 +225,7 @@ fn begin(engine: &Engine, mut job: Job) -> Result<(), i32> {
         finish(job, hr, true, 0, 0);
         Err(hr)
     };
+    job.times.issued = stats::stamp();
     if job.queue.is_closed() {
         return fail(job, S_OK);
     }
@@ -220,6 +237,7 @@ fn begin(engine: &Engine, mut job: Job) -> Result<(), i32> {
     }
     let port = HANDLE(engine.port as *mut c_void);
     let Source::File { offset } = plan.source else {
+        job.times.started = stats::stamp();
         let started = Box::new(Started { ov: OVERLAPPED::default(), job, staging: Vec::new() });
         let ov = Box::into_raw(started) as *const OVERLAPPED;
         // SAFETY: the engine's port; the packet carries the job back to a completion thread.
@@ -249,6 +267,8 @@ fn begin(engine: &Engine, mut job: Job) -> Result<(), i32> {
     // SAFETY: `into` holds `source_size` writable bytes (checked above, or the staging buffer),
     // kept alive by the job until the completion arrives; `raw`'s OVERLAPPED stays put until then.
     let buffer = unsafe { std::slice::from_raw_parts_mut(into, plan.source_size as usize) };
+    // SAFETY: the job is ours until the read starts.
+    unsafe { (*raw).job.times.started = stats::stamp() };
     // SAFETY: an open overlapped file associated with the port.
     match unsafe { ReadFile(handle, Some(buffer), None, Some(&raw mut (*raw).ov)) } {
         Ok(()) => Ok(()),
@@ -279,7 +299,8 @@ fn complete(engine: &'static Engine) {
             Err(_) => Some(unsafe { GetLastError() }),
         };
         let file = if key == FILE { started.job.file.clone() } else { None };
-        let Started { job, staging, .. } = *started;
+        let Started { mut job, staging, .. } = *started;
+        job.times.arrived = stats::stamp();
         if unpacks(&job.plan) {
             if let Some(f) = file {
                 f.read_done();
@@ -301,7 +322,7 @@ fn complete(engine: &'static Engine) {
 
 /// Finishes a read that came back (or a memory source's packet). BCPack's run once the Core has
 /// the tables or won't ([`bcpack::when_ready`]), counted as unpacking until then.
-fn done(job: Job, staging: Vec<u8>, key: usize, bytes: u32, failed: Option<windows::Win32::Foundation::WIN32_ERROR>) {
+fn done(mut job: Job, staging: Vec<u8>, key: usize, bytes: u32, failed: Option<windows::Win32::Foundation::WIN32_ERROR>) {
     let plan = job.plan;
     if job.queue.is_closed() {
         return finish(job, S_OK, true, 0, 0);
@@ -325,6 +346,7 @@ fn done(job: Job, staging: Vec<u8>, key: usize, bytes: u32, failed: Option<windo
         }
         _ => &staging,
     };
+    job.times.decoding = stats::stamp();
     // SAFETY: the destination's pages are committed and writable (checked before the read).
     let dst = unsafe { std::slice::from_raw_parts_mut(plan.destination as *mut u8, plan.destination_size as usize) };
     let result = match plan.transform {
@@ -382,8 +404,14 @@ fn unpack(mode: u8, src: &[u8], dst: &mut [u8]) -> Result<usize, i32> {
     result
 }
 
-/// Whether every page of `[address, address + len)` is committed and has these protections.
+/// Whether every page of `[address, address + len)` is committed and has these protections. The
+/// working set answers for resident pages one entry per page; `VirtualQuery` answers the rest, but
+/// it measures the whole run of like pages from the address on, which in a title's large mappings
+/// is hundreds of megabytes and milliseconds per call.
 fn pages(address: u64, len: usize, ok: impl Fn(u32) -> bool) -> bool {
+    if resident(address, len, &ok) {
+        return true;
+    }
     let end = address.saturating_add(len as u64);
     let mut at = address;
     while at < end {
@@ -402,6 +430,36 @@ fn pages(address: u64, len: usize, ok: impl Fn(u32) -> bool) -> bool {
     true
 }
 
+/// Whether every page of `[address, address + len)` is in the working set with these protections.
+fn resident(address: u64, len: usize, ok: &impl Fn(u32) -> bool) -> bool {
+    const PAGE: u64 = 0x1000;
+    const VALID: usize = 1;
+    let Some(end) = address.checked_add(len as u64) else { return false };
+    let mut at = address & !(PAGE - 1);
+    let mut batch = [PSAPI_WORKING_SET_EX_INFORMATION::default(); 64];
+    while at < end {
+        let n = (end.div_ceil(PAGE) - at / PAGE).min(batch.len() as u64) as usize;
+        for (i, e) in batch[..n].iter_mut().enumerate() {
+            e.VirtualAddress = (at + i as u64 * PAGE) as *mut c_void;
+        }
+        let size = (n * size_of::<PSAPI_WORKING_SET_EX_INFORMATION>()) as u32;
+        // SAFETY: `batch` holds `n` entries; the query reads our own process's page tables.
+        if !unsafe { K32QueryWorkingSetEx(GetCurrentProcess(), batch.as_mut_ptr().cast(), size) }.as_bool() {
+            return false;
+        }
+        for e in &batch[..n] {
+            // SAFETY: every bit pattern is a valid `usize`.
+            let flags = unsafe { e.VirtualAttributes.Flags };
+            let protect = ((flags >> 4) & 0x7FF) as u32;
+            if flags & VALID == 0 || protect & PAGE_GUARD.0 != 0 || !ok(protect & 0xFF) {
+                return false;
+            }
+        }
+        at += n as u64 * PAGE;
+    }
+    true
+}
+
 fn writable(address: u64, len: usize) -> bool {
     let w = [PAGE_READWRITE, PAGE_WRITECOPY, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY];
     pages(address, len, |p| w.iter().any(|x| x.0 == p))
@@ -410,4 +468,98 @@ fn writable(address: u64, len: usize) -> bool {
 fn readable(address: u64, len: usize) -> bool {
     let r = [PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY];
     pages(address, len, |p| p != PAGE_NOACCESS.0 && r.iter().any(|x| x.0 == p))
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_PROTECTION_FLAGS, VirtualAlloc, VirtualFree, VirtualProtect,
+    };
+
+    use super::*;
+
+    const PAGE: usize = 0x1000;
+
+    /// `pages` pages reserved, the first `committed` of them committed read-write and untouched.
+    struct Pages(u64);
+
+    impl Pages {
+        fn new(pages: usize, committed: usize) -> Pages {
+            // SAFETY: a fresh reservation of our own.
+            let base = unsafe { VirtualAlloc(None, pages * PAGE, MEM_RESERVE, PAGE_NOACCESS) } as u64;
+            assert_ne!(base, 0);
+            // SAFETY: inside the reservation above.
+            assert!(!unsafe { VirtualAlloc(Some(base as *const c_void), committed * PAGE, MEM_COMMIT, PAGE_READWRITE) }.is_null());
+            Pages(base)
+        }
+
+        fn at(&self, page: usize) -> u64 {
+            self.0 + (page * PAGE) as u64
+        }
+
+        fn touch(&self, pages: std::ops::Range<usize>) {
+            for p in pages {
+                // SAFETY: a committed read-write page of ours.
+                unsafe { std::ptr::write_volatile(self.at(p) as *mut u8, 1) };
+            }
+        }
+
+        fn protect(&self, page: usize, p: PAGE_PROTECTION_FLAGS) {
+            let mut old = PAGE_PROTECTION_FLAGS::default();
+            // SAFETY: a committed page of ours.
+            unsafe { VirtualProtect(self.at(page) as *const c_void, PAGE, p, &mut old) }.unwrap();
+        }
+    }
+
+    impl Drop for Pages {
+        fn drop(&mut self) {
+            // SAFETY: the reservation `new` made.
+            unsafe { VirtualFree(self.0 as *mut c_void, 0, MEM_RELEASE) }.unwrap();
+        }
+    }
+
+    #[test]
+    fn every_logical_processor_but_two_completes_reads_and_never_fewer_than_two() {
+        let counts: Vec<usize> = [0, 1, 2, 3, 4, 8, 24].into_iter().map(workers_for).collect();
+        assert_eq!(counts, [2, 2, 2, 2, 2, 6, 22]);
+    }
+
+    fn rw(p: u32) -> bool {
+        p == PAGE_READWRITE.0
+    }
+
+    #[test]
+    fn resident_pages_are_answered_from_the_working_set_across_its_batches() {
+        let m = Pages::new(140, 140);
+        m.touch(0..140);
+        let (start, len) = (m.at(0) + 0x123, 131 * PAGE);
+        assert!(resident(start, len, &rw), "an unaligned range over three batches of 64 pages");
+        assert!(writable(start, len));
+        assert!(readable(start, len));
+    }
+
+    #[test]
+    fn a_page_that_isnt_resident_falls_back_to_virtual_query() {
+        let m = Pages::new(4, 4);
+        m.touch(0..2);
+        assert!(resident(m.at(0), 2 * PAGE, &rw));
+        assert!(!resident(m.at(0), 4 * PAGE, &rw), "committed but never touched, so not in the working set");
+        assert!(writable(m.at(0), 4 * PAGE));
+    }
+
+    #[test]
+    fn read_only_guard_and_uncommitted_pages_fail_by_either_path() {
+        let m = Pages::new(8, 6);
+        m.touch(0..6);
+        m.protect(2, PAGE_READONLY);
+        assert!(!resident(m.at(0), 3 * PAGE, &rw));
+        assert!(!writable(m.at(0), 3 * PAGE), "a read-only page");
+        assert!(readable(m.at(0), 3 * PAGE));
+        m.protect(4, PAGE_READWRITE | PAGE_GUARD);
+        assert!(!writable(m.at(3), 2 * PAGE), "a guard page");
+        assert!(!readable(m.at(3), 2 * PAGE));
+        assert!(writable(m.at(5), PAGE));
+        assert!(!writable(m.at(5), 2 * PAGE), "a page reserved, not committed");
+        assert!(!readable(m.at(6), PAGE));
+    }
 }

@@ -19,12 +19,15 @@ use xsemu_telemetry::Owner;
 use xsemu_telemetry::alloc::owner_scope;
 
 use super::abi::{Guid, Iface};
+use super::capture;
 use super::com::{Class, Com, ComPtr, E_FAIL, E_INVALIDARG, E_NOTIMPL, Hresult, Unknown, hand_out};
 use super::compute::{self, ComputeStream, Program, dispatch_groups};
 use super::device::{Device, name_host};
-use super::failures::failed;
+use super::failures::{failed, failed_each};
 use super::graphics::{self, Graphics, Stage};
 use super::list::GraphicsList;
+use super::pipeline_stats::{self, STATS};
+use super::serialized;
 use super::signature::RootSignature;
 use windows::core::Interface;
 
@@ -250,7 +253,7 @@ fn bound(device: &Device, program: Program) -> Result<Bound, Refusal> {
 fn outcome(made: Result<Hresult, Refusal>, site: &'static str, inputs: impl FnOnce(&str) -> String) -> Hresult {
     match made {
         Ok(hr) => failed(hr, site, || inputs("")),
-        Err((hr, why)) => failed(hr, site, || inputs(&why)),
+        Err((hr, why)) => failed_each(hr, site, &why, || inputs(&why)),
     }
 }
 
@@ -268,15 +271,36 @@ unsafe fn create(
     out: *mut *mut c_void,
 ) -> Result<Hresult, Refusal> {
     let _scope = owner_scope(Owner::TitleGraphics);
-    // SAFETY: the caller's contract.
-    let root_signature = unsafe { title_root(root) }?;
+    let call = pipeline_stats::Call::start();
     if cs.is_null() || cs_bytes == 0 {
         return Err((E_INVALIDARG, "no compute shader".into()));
     }
     // SAFETY: the caller's contract.
     let container = unsafe { std::slice::from_raw_parts(cs.cast::<u8>(), cs_bytes) };
+    capture::capture(container);
+    // SAFETY: the caller's contract.
+    let root_signature = unsafe { title_root(root) }?;
     let device = device_of(p)?;
-    let (program, threads) = compute::prepare(container, &mut |w| device.inner.bindless.static_sampler(w)).map_err(refused)?;
+    let (program, threads) =
+        pipeline_stats::time(&STATS.translations, || compute::prepare(container, &mut |w| device.inner.bindless.static_sampler(w)))
+            .map_err(|r| (r.hr, format!("the compute shader (container {}): {}", container_id(container), r.why)))?;
+    // SAFETY: the caller's contract.
+    unsafe { make_compute(device, root_signature, program, threads, iid, out, call) }
+}
+
+/// Makes the host pipeline for a translated compute program and hands it out as `iid`.
+///
+/// # Safety
+/// `iid` and `out` are as for [`hand_out`].
+unsafe fn make_compute(
+    device: ComPtr<Device>,
+    root_signature: Option<ComPtr<RootSignature>>,
+    program: Program,
+    threads: [u32; 3],
+    iid: *const Guid,
+    out: *mut *mut c_void,
+    mut call: pipeline_stats::Call,
+) -> Result<Hresult, Refusal> {
     let root = host_root(&device.inner).map_err(|hr| (hr, "the host refused the binding contract's root signature".to_string()))?;
     let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
         // SAFETY: a bitwise copy of the interface pointer without AddRef, used while `root` is alive and never dropped.
@@ -285,12 +309,17 @@ unsafe fn create(
         ..Default::default()
     };
     // SAFETY: a valid description whose pointers outlive the call.
-    let host: ID3D12PipelineState = unsafe { device.inner.gpu.device.CreateComputePipelineState(&desc) }
-        .map_err(|e| (e.code().0, "the host refused the translated program".to_string()))?;
+    let host: ID3D12PipelineState =
+        pipeline_stats::time(&STATS.compiles, || unsafe { device.inner.gpu.device.CreateComputePipelineState(&desc) })
+            .map_err(|e| (e.code().0, "the host refused the translated program".to_string()))?;
     let programs = Programs::Compute { program: bound(&device.inner, program)?, threads };
     let pipeline = PipelineState { packet: [0; 8], host, programs, _root_signature: root_signature, device };
     // SAFETY: the caller's contract.
-    Ok(unsafe { hand_out(pipeline, iid, out) })
+    let hr = unsafe { hand_out(pipeline, iid, out) };
+    if hr >= 0 {
+        call.made();
+    }
+    Ok(hr)
 }
 
 /// The host pipeline for `g`, its stages' DXIL in `shaders`, against the graphics root signature.
@@ -318,23 +347,37 @@ unsafe fn create_graphics_from(
     out: *mut *mut c_void,
 ) -> Result<Hresult, Refusal> {
     let _scope = owner_scope(Owner::TitleGraphics);
+    let mut call = pipeline_stats::Call::start();
     let g = g.map_err(refused)?;
+    for code in [g.vs, g.ps, g.ds, g.hs, g.gs, g.amplification, g.mesh] {
+        if code.at != 0 && code.bytes != 0 {
+            // SAFETY: the caller's contract.
+            capture::capture(unsafe { std::slice::from_raw_parts(code.at as *const u8, code.bytes as usize) });
+        }
+    }
     // SAFETY: the caller's contract.
     let root_signature = unsafe { title_root(g.root_signature as *mut c_void) }?;
     if let Some(what) = g.unbuilt() {
         return Err((E_NOTIMPL, format!("the pipeline uses {what}, which the Core doesn't build yet")));
     }
     let device = device_of(p)?;
-    let named = |stage: Stage| move |r: compute::Refused| (r.hr, format!("the {} shader: {}", stage.name(), r.why));
-    let mut shaders = Vec::new();
+    let mut containers = Vec::new();
     for (stage, code) in g.stages() {
         if code.bytes == 0 {
             return Err((E_INVALIDARG, format!("the {} shader has no bytecode", stage.name())));
         }
         // SAFETY: the caller's contract.
-        let container = unsafe { std::slice::from_raw_parts(code.at as *const u8, code.bytes as usize) };
-        shaders.push((stage, compute::parse(container).map_err(named(stage))?));
+        containers.push((stage, unsafe { std::slice::from_raw_parts(code.at as *const u8, code.bytes as usize) }));
     }
+    let ids: Vec<(Stage, String)> = containers.iter().map(|&(stage, c)| (stage, container_id(c))).collect();
+    let named = |stage: Stage| {
+        let id = ids.iter().find(|(s, _)| *s == stage).map_or("", |(_, id)| id.as_str());
+        move |r: compute::Refused| (r.hr, format!("the {} shader (container {id}): {}", stage.name(), r.why))
+    };
+    let shaders = containers
+        .iter()
+        .map(|&(stage, container)| Ok((stage, compute::parse(container).map_err(named(stage))?)))
+        .collect::<Result<Vec<_>, Refusal>>()?;
     let natives = shaders
         .iter()
         .map(|(stage, shader)| Ok((*stage, shader, compute::program_of(shader, stage.hardware(), stage.name()).map_err(named(*stage))?)))
@@ -343,15 +386,22 @@ unsafe fn create_graphics_from(
     let mut programs = Vec::new();
     for &(stage, _, native) in &natives {
         let params = (stage == Stage::Vertex).then_some(&params[..]);
-        let translated = translate::translate_on_host(native, params, &mut |w| device.inner.bindless.static_sampler(w));
-        programs.push((stage, compute::finish(native, translated).map_err(named(stage))?));
+        let program = pipeline_stats::time(&STATS.translations, || {
+            let translated = xsemu_shader::cache::translate(native, params, &mut |w| device.inner.bindless.static_sampler(w));
+            compute::finish(native, translated)
+        });
+        programs.push((stage, program.map_err(named(stage))?));
     }
     let dxil: Vec<_> = programs.iter().map(|(s, p)| (*s, &p.dxil[..])).collect();
-    let host = host_graphics(&device.inner, &g, &dxil)?;
+    let host = pipeline_stats::time(&STATS.compiles, || host_graphics(&device.inner, &g, &dxil))?;
     let stages = programs.into_iter().map(|(s, p)| Ok((s, bound(&device.inner, p)?))).collect::<Result<_, Refusal>>()?;
     let pipeline = PipelineState { packet: [0; 8], host, programs: Programs::Graphics(stages), _root_signature: root_signature, device };
     // SAFETY: the caller's contract.
-    Ok(unsafe { hand_out(pipeline, iid, out) })
+    let hr = unsafe { hand_out(pipeline, iid, out) };
+    if hr >= 0 {
+        call.made();
+    }
+    Ok(hr)
 }
 
 /// Which pixel input row each of the vertex program's parameters feeds (`translate::link`): none without a pixel program.
@@ -363,8 +413,13 @@ fn linked_parameters(natives: &[(Stage, &Shader<'_>, &NativeProgram)]) -> Result
         .map_err(|why| (E_NOTIMPL, format!("the vertex and pixel shaders don't link: {why}")))
 }
 
+/// A container's own hash (the 16 bytes after `DXBC`), naming its program in a failure's description.
+fn container_id(container: &[u8]) -> String {
+    container.get(4..20).map_or_else(|| "without a hash".to_owned(), |h| h.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// The title's IID, for a failure's description.
-fn iid_of(iid: *const Guid) -> Option<Guid> {
+pub(super) fn iid_of(iid: *const Guid) -> Option<Guid> {
     // SAFETY: the title's IID, or null; read only to describe a failure.
     (!iid.is_null()).then(|| unsafe { iid.read_unaligned() })
 }
@@ -496,6 +551,96 @@ pub unsafe extern "system" fn create_from_stream(
     };
     outcome(made, "ID3D12Device::CreatePipelineState", |why| {
         format!("p = {:?}, desc = {:?}, iid = {:?}, out = {:?}: {why}", p, read(desc), iid_of(iid), out)
+    })
+}
+
+/// The first words of a title's deserialize description, for its failure line.
+fn desc_words(desc: *const c_void) -> Option<[u64; 4]> {
+    // SAFETY: the title's description, read only to describe a failure.
+    (!desc.is_null()).then(|| unsafe { desc.cast::<[u64; 4]>().read_unaligned() })
+}
+
+fn refuse_deserialize(site: &'static str, p: *mut Com<Device>, desc: *const c_void, iid: *const Guid, out: *mut *mut c_void) -> Hresult {
+    if !out.is_null() {
+        // SAFETY: the title's out pointer.
+        unsafe { *out = std::ptr::null_mut() };
+    }
+    failed(E_NOTIMPL, site, || format!("p = {:?}, desc = {:x?}, iid = {:?}, out = {:?}", p, desc_words(desc), iid_of(iid), out))
+}
+
+/// `DeserializeGraphicsPipelineStateX(desc, iid, out)`: a pipeline from the console driver's own serialized form
+/// (`serialized.rs`), which the Core doesn't read for graphics yet. A title has no other way to that pipeline.
+pub unsafe extern "system" fn deserialize_graphics_x(
+    p: *mut Com<Device>,
+    desc: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    refuse_deserialize("ID3D12Device::DeserializeGraphicsPipelineStateX", p, desc, iid, out)
+}
+
+/// Largest block of a serialized pipeline the Core reads.
+const SERIALIZED_BLOCK: u64 = 1 << 20;
+
+/// A block of a serialized pipeline's description, named `what` for a refusal.
+///
+/// # Safety
+/// A block the title names reads `bytes` bytes at `at`.
+unsafe fn serialized_block<'a>(b: serialized::Block, what: &str) -> Result<&'a [u8], Refusal> {
+    if b.at == 0 || b.bytes == 0 || b.bytes > SERIALIZED_BLOCK {
+        return Err((E_INVALIDARG, format!("the serialized pipeline's {what} are {:#x} bytes at {:#x}", b.bytes, b.at)));
+    }
+    // SAFETY: the caller's contract.
+    Ok(unsafe { std::slice::from_raw_parts(b.at as *const u8, b.bytes as usize) })
+}
+
+/// Makes a compute pipeline from a serialized one: its program translated as a container's would be.
+///
+/// # Safety
+/// `desc` is null or the title's description, whose blocks are readable; `iid` and `out` are as for [`hand_out`].
+unsafe fn deserialize_compute(
+    p: *mut Com<Device>,
+    desc: *const serialized::ComputeDesc,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Result<Hresult, Refusal> {
+    let _scope = owner_scope(Owner::TitleGraphics);
+    let call = pipeline_stats::Call::start();
+    let d = read(desc).ok_or((E_INVALIDARG, String::new()))?;
+    // SAFETY (each block): the caller's contract.
+    let (registers, metadata, code) = unsafe {
+        (serialized_block(d.registers, "registers")?, serialized_block(d.metadata, "metadata")?, serialized_block(d.code, "code")?)
+    };
+    let native = serialized::compute(registers, metadata, code).map_err(|why| (E_NOTIMPL, format!("the serialized pipeline: {why}")))?;
+    // SAFETY: the caller's contract.
+    let root_signature = unsafe { title_root(d.root_signature as *mut c_void) }?;
+    let device = device_of(p)?;
+    let StageIo::Cs(io) = native.io else { unreachable!("a serialized compute program has dispatch settings") };
+    let program = pipeline_stats::time(&STATS.translations, || {
+        compute::finish(&native, translate::translate_on_host(&native, None, &mut |w| device.inner.bindless.static_sampler(w)))
+    })
+    .map_err(|r| (r.hr, format!("the serialized compute program: {}", r.why)))?;
+    // SAFETY: the caller's contract.
+    unsafe { make_compute(device, root_signature, program, io.threads, iid, out, call) }
+}
+
+/// `DeserializeComputePipelineStateX(desc, iid, out)`: a compute pipeline from the console driver's serialized form
+/// (`serialized.rs`).
+pub unsafe extern "system" fn deserialize_compute_x(
+    p: *mut Com<Device>,
+    desc: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    let desc = desc.cast::<serialized::ComputeDesc>();
+    // SAFETY: the title's description and out pointer.
+    let made = unsafe { deserialize_compute(p, desc, iid, out) };
+    if made.is_err() && !out.is_null() {
+        // SAFETY: the title's out pointer.
+        unsafe { *out = std::ptr::null_mut() };
+    }
+    outcome(made, "ID3D12Device::DeserializeComputePipelineStateX", |why| {
+        format!("p = {:?}, desc = {:x?}, iid = {:?}, out = {:?}: {why}", p, read(desc), iid_of(iid), out)
     })
 }
 

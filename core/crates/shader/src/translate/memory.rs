@@ -257,7 +257,7 @@ impl Ctx<'_, '_> {
             let remap = self.b.extract_value(row, dword % 4);
             self.heap_view(remap, shape::STRUCTURED_BUFFER, false, 4, false)
         });
-        let samplers = self.program.blocks.iter().flat_map(|b| &b.insts).any(|i| i.op.name().starts_with("image_sample")).then(|| {
+        let samplers = self.program.blocks.iter().flat_map(|b| &b.insts).any(|i| super::images::reads_sampler(i.op)).then(|| {
             let remap = self.b.extract_value(row, 2);
             self.heap_view(remap, shape::STRUCTURED_BUFFER, false, 4, false)
         });
@@ -301,13 +301,13 @@ impl Ctx<'_, '_> {
         self.op_call("dx.op.waveReadLaneFirst.i32", 118, self.t.i32, &[self.t.i32], NU, &[entry])
     }
 
-    /// A handle to `SamplerDescriptorHeap[index]`.
-    pub(super) fn sampler_view(&mut self, index: Value) -> Value {
+    /// A handle to `SamplerDescriptorHeap[index]`, annotated as a comparison sampler when `compared`.
+    pub(super) fn sampler_view(&mut self, index: Value, compared: bool) -> Value {
         let (t, f) = (self.b.module.i1(true), self.b.module.i1(false));
         let h = self.op_call("dx.op.createHandleFromHeap", 218, self.t.handle, &[self.t.i32, self.t.i1, self.t.i1], RN, &[index, t, f]);
         let m = &mut *self.b.module;
         let props_ty = m.ty(Type::Struct(Some("dx.types.ResourceProperties".into()), vec![self.t.i32, self.t.i32]));
-        let w0 = m.constant(Const::Int(self.t.i32, shape::SAMPLER.into()));
+        let w0 = m.constant(Const::Int(self.t.i32, i64::from(shape::SAMPLER) | i64::from(compared) << 15));
         let w1 = m.constant(Const::Int(self.t.i32, 0));
         let props = Value::Const(m.constant(Const::Aggregate(props_ty, vec![w0, w1])));
         self.op_call("dx.op.annotateHandle", 216, self.t.handle, &[self.t.handle, props_ty], RN, &[h, props])
@@ -490,6 +490,15 @@ pub(super) fn smem(cx: &mut Ctx<'_, '_>, op: Op, s: &Smem) -> Result<()> {
         }
         None => cx.i32(0),
     };
+    let table = super::descriptors::entry(cx.program, cx.cur as u32, cx.index, s.sbase)
+        .is_some_and(|r| cx.driver_sgprs.contains(&(r, crate::container::native::RootType::VertexBuffers)));
+    if table && !op.name().starts_with("s_buffer_") {
+        let values = vertex_buffer_dwords(cx, s.offset, soffset, n);
+        for (i, v) in values.into_iter().enumerate() {
+            cx.set(Slot::from(s.sdata) + i as Slot, v);
+        }
+        return Ok(());
+    }
     let i64_ty = cx.i64_ty();
     let (w0, w1) = (cx.get(base), cx.get(base + 1));
     let k = cx.i32(0xFFFF);
@@ -530,6 +539,43 @@ pub(super) fn smem(cx: &mut Ctx<'_, '_>, op: Op, s: &Smem) -> Result<()> {
         cx.set(Slot::from(s.sdata) + i as Slot, v);
     }
     Ok(())
+}
+
+/// `n` dwords of the vertex-buffer table ([`crate::container::native::RootType::VertexBuffers`]) from byte `offset` plus
+/// `soffset`, read from `b1`'s V#s ([`Bindings::vertex_buffers`]); a dword past the table reads 0.
+fn vertex_buffer_dwords(cx: &mut Ctx<'_, '_>, offset: i32, soffset: Value, n: u32) -> Vec<Value> {
+    let b1 = cx.memory.as_ref().expect("a program with scalar loads binds b1").bindings;
+    let ret = cx.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![cx.t.i32; 4]));
+    let imm = cx.i32(offset.into());
+    let bytes = cx.b.bin(BinOp::Add, imm, soffset);
+    let two = cx.i32(2);
+    let first = cx.b.bin(BinOp::LShr, bytes, two);
+    let last = binding::VERTEX_BUFFER_SLOTS * 4 - 1;
+    (0..n)
+        .map(|i| {
+            let k = cx.i32(i.into());
+            let dword = cx.b.bin(BinOp::Add, first, k);
+            let end = cx.i32(last.into());
+            let inside = cx.b.cmp(Pred::IUle, dword, end);
+            let zero = cx.i32(0);
+            let at = cx.b.select(inside, dword, zero);
+            let two = cx.i32(2);
+            let row = cx.b.bin(BinOp::LShr, at, two);
+            let base = cx.i32((Bindings::VERTEX_BUFFERS_DWORD / 4).into());
+            let row = cx.b.bin(BinOp::Add, row, base);
+            let row = cx.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[cx.t.handle, cx.t.i32], RO, &[b1, row]);
+            let three = cx.i32(3);
+            let lane = cx.b.bin(BinOp::And, at, three);
+            let mut v = cx.b.extract_value(row, 0);
+            for c in 1..4u32 {
+                let k = cx.i32(c.into());
+                let is = cx.b.cmp(Pred::IEq, lane, k);
+                let x = cx.b.extract_value(row, c);
+                v = cx.b.select(is, x, v);
+            }
+            cx.b.select(inside, v, zero)
+        })
+        .collect()
 }
 
 /// A buffer address: the V#'s fields and the parts of the address its range checks look at.

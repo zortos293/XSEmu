@@ -11,7 +11,7 @@ const LIST: usize = 12;
 
 pub fn sections() -> Vec<Section> {
     let _scope = xsemu_telemetry::alloc::owner_scope(xsemu_telemetry::Owner::Overlay);
-    vec![traps(), gpu_failures(), storage(), audio(), write_tracking(), page_remaps(), sources()]
+    vec![traps(), gpu_failures(), pipelines(), storage(), audio(), write_tracking(), page_remaps(), sources()]
 }
 
 fn section(name: &str, summary: String, rows: Vec<Row>) -> Section {
@@ -80,6 +80,36 @@ fn gpu_failures() -> Section {
     section("GPU failures", summary, rows)
 }
 
+fn pipelines() -> Section {
+    let s = &xsemu_gpu::xs::pipeline_stats::STATS;
+    let (made, refused) = (get(&s.made), get(&s.refused));
+    let summary = format!("{} made, {refused} refused, {} in creation calls", made, ms(get(&s.calls.ns)));
+    let rows = vec![
+        Row::new("creation calls", s.calls.describe()),
+        Row::new("translations", s.translations.describe()),
+        Row::new("driver compiles", s.compiles.describe()),
+        translation_cache(),
+        flagged("refused", count(refused, "pipeline"), refused > 0),
+    ];
+    section("Pipelines", summary, rows)
+}
+
+fn translation_cache() -> Row {
+    let c = &xsemu_shader::cache::STATS;
+    if !xsemu_shader::cache::enabled() {
+        return Row::new("translation cache", "off (gpu.shader_cache)");
+    }
+    let unwritten = get(&c.unwritten);
+    let text = format!(
+        "{} read back, {} new, {} stale, {} kept, {unwritten} not written",
+        get(&c.hits),
+        get(&c.misses),
+        get(&c.stale),
+        get(&c.kept)
+    );
+    flagged("translation cache", text, unwritten > 0)
+}
+
 fn storage() -> Section {
     use xsemu_storage::bcpack;
     use xsemu_storage::stats::COUNTERS as c;
@@ -114,6 +144,14 @@ fn storage() -> Section {
             unpack_failures > 0,
         ),
     ];
+    let completed = get(&c.completed);
+    let latency = if completed == 0 { 0.0 } else { get(&c.latency_ns) as f64 / completed as f64 / 1e6 };
+    rows.push(Row::new("latency", format!("{latency:.2} ms avg, {:.2} ms max", get(&c.latency_max_ns) as f64 / 1e6)));
+    if xsemu_storage::stats::stage_times() {
+        rows.extend(c.stages().into_iter().map(|(label, avg, max)| Row::new(label, format!("{avg:.2} ms avg, {max:.2} ms max"))));
+    } else {
+        rows.push(Row::new("stages", "off: storage.stage_times"));
+    }
     rows.extend(c.refused.counts().into_iter().map(|(name, n)| Row::alert(format!("refused: {name}"), format!("x{n}"))));
     if get(&c.unwritable) > 0 {
         rows.push(Row::alert("refused: destination the CPU can't write", format!("x{}", get(&c.unwritable))));
@@ -268,7 +306,8 @@ mod tests {
         xsemu_gpu::xs::failures::failed(-5, "panel::Site", String::new);
         let all = sections();
         let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Traps", "GPU failures", "DirectStorage", "Audio", "Write tracking", "Page remaps", "Sources"]);
+        assert_eq!(names, ["Traps", "GPU failures", "Pipelines", "DirectStorage", "Audio", "Write tracking", "Page remaps", "Sources"]);
+        assert_eq!(find(&all, "Pipelines").summary, "0 made, 0 refused, 0.0 ms in creation calls");
         let traps = find(&all, "Traps");
         assert!(traps.rows.iter().any(|r| r.label == "panel-test.dll!Missing" && r.value == "x1" && r.alert), "{traps:?}");
         let gpu = find(&all, "GPU failures");

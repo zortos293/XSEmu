@@ -10,8 +10,11 @@ pub mod abi;
 mod allocator;
 #[cfg(windows)]
 mod arguments;
+#[cfg(windows)]
+mod barrier;
 pub mod binder;
 pub mod bindless;
+pub mod capture;
 #[cfg(windows)]
 mod code;
 pub mod com;
@@ -49,11 +52,13 @@ mod pageables;
 pub mod pages;
 #[cfg(windows)]
 mod pipeline;
+pub mod pipeline_stats;
 #[cfg(windows)]
 mod queue;
 #[cfg(windows)]
 mod resource;
 pub mod rootsig;
+pub mod serialized;
 #[cfg(windows)]
 mod signature;
 pub mod states;

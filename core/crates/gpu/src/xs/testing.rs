@@ -3302,6 +3302,51 @@ mod compute {
         assert!(out.is_null());
     }
 
+    /// A serialized compute pipeline (`DeserializeComputePipelineStateX`) is made from its registers, metadata and code,
+    /// and dispatches; one whose blocks are missing is refused with nothing handed out.
+    #[test]
+    fn a_serialized_compute_pipeline_is_made_and_dispatched() {
+        use crate::xs::serialized::{Block, ComputeDesc as Serialized};
+        let Some(d) = title_device() else { return };
+        let f: unsafe extern "system" fn(*mut c_void, *const Serialized, *const Guid, *mut *mut c_void) -> Hresult =
+            call(d.as_raw(), "DeserializeComputePipelineStateX");
+        let mut out = std::ptr::dangling_mut::<c_void>();
+        // SAFETY: the method's shape, with a description of zeros.
+        assert_eq!(unsafe { f(d.as_raw(), &Serialized::default(), &IID_PIPELINE_STATE, &mut out) }, E_INVALIDARG);
+        assert!(out.is_null());
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        let root = signature(&d);
+        let registers = [0u32, 0, 0, 64 | 1 << 16, 1, 0x402C_0041, 0];
+        let metadata = [0x403u32, 0, 0, 0, 0, 0x440, 0x43, 0, 0, 0, 0, 0, 0, 0];
+        let code = [0xBF81_0000u32];
+        let block = |words: &[u32]| Block { at: words.as_ptr() as u64, bytes: size_of_val(words) as u64 };
+        let desc = Serialized {
+            root_signature: root.as_raw() as u64,
+            registers: block(&registers),
+            pipeline: Block::default(),
+            code: block(&code),
+            metadata: block(&metadata),
+        };
+        // SAFETY: the method's shape, with the blocks alive for the call.
+        let pipeline = take(unsafe { f(d.as_raw(), &desc, &IID_PIPELINE_STATE, &mut out) }, out);
+        super::resources::run(&d, DIRECT, |l| {
+            let raw = l.as_raw();
+            let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+            let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+            let dispatch: unsafe extern "system" fn(*mut c_void, u32, u32, u32) = call(raw, "Dispatch");
+            // SAFETY: the methods' shapes, with the test's objects.
+            unsafe {
+                set_signature(raw, root.as_raw());
+                set_pipeline(raw, pipeline.as_raw());
+                dispatch(raw, 2, 1, 1);
+            }
+        });
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
     /// A title's compute container becomes a pipeline through each creation method; set on a list (at its creation,
     /// and with `SetPipelineState`) and dispatched (`Dispatch`, and `DispatchX` counting threads), it writes title
     /// memory through the binding contract, with its root constants from the list's root arguments.
@@ -4475,6 +4520,217 @@ mod page_pools {
         drop(placed);
         // SAFETY: as above.
         assert_eq!(unsafe { clear(q.as_raw(), region.base(), 2, 0) }, S_OK, "the buffer gone, the remap runs");
+    }
+}
+
+/// What a title's first frames reach: the pool's copy queue, `ResetX`, shading rates, scratch space,
+/// allocator callbacks and enhanced barriers.
+mod first_frames {
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    use super::resources::DMA;
+    use super::*;
+
+    #[test]
+    fn a_copy_queue_takes_dma_lists_and_reports_its_type() {
+        let Some(d) = title_device() else { return };
+        let create: unsafe extern "system" fn(*mut c_void, *const [u32; 4], *const Guid, *mut *mut c_void) -> Hresult =
+            call(d.as_raw(), "CreateCommandQueue");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreateCommandQueue's shape: type 3 (copy), priority 0, flags 0, node mask 1.
+        let q = take(unsafe { create(d.as_raw(), &[3, 0, 0, 1], &IID_COMMAND_QUEUE, &mut out) }, out);
+        let desc: unsafe extern "system" fn(*mut c_void, *mut [u32; 4]) = call(q.as_raw(), "GetDesc");
+        let mut got = [0u32; 4];
+        // SAFETY: GetDesc's shape.
+        unsafe { desc(q.as_raw(), &mut got) };
+        assert_eq!(got[0], 3);
+        let a = allocator(&d, DMA);
+        let l = list(&d, DMA, &a);
+        assert_eq!(close(&l), S_OK);
+        execute(&q, &[&l]);
+        let f = fence(&d);
+        signal(&q, &f, 1);
+        wait_cpu(&f, 1);
+    }
+
+    #[test]
+    fn serialized_graphics_pipelines_and_counter_sets_are_refused_with_no_object() {
+        use crate::xs::abi::{IID_PIPELINE_STATE, IID_XBOX_COUNTER_SET};
+        use crate::xs::com::E_NOTIMPL;
+        let Some(d) = title_device() else { return };
+        let desc = [0u64; 8];
+        for (method, iid) in [("DeserializeGraphicsPipelineStateX", &IID_PIPELINE_STATE), ("CreateCounterSetX", &IID_XBOX_COUNTER_SET)] {
+            let f: unsafe extern "system" fn(*mut c_void, *const c_void, *const Guid, *mut *mut c_void) -> Hresult =
+                call(d.as_raw(), method);
+            let mut out = std::ptr::dangling_mut::<c_void>();
+            // SAFETY: the method's shape, with a description of zeros.
+            assert_eq!(unsafe { f(d.as_raw(), desc.as_ptr().cast(), iid, &mut out) }, E_NOTIMPL, "{method}");
+            assert!(out.is_null(), "{method} leaves no object");
+        }
+    }
+
+    #[test]
+    fn reset_x_reopens_a_list() {
+        let Some(d) = title_device() else { return };
+        let a = allocator(&d, 0);
+        let l = list(&d, 0, &a);
+        assert_eq!(close(&l), S_OK);
+        let reset_x: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, u32) -> Hresult = call(l.as_raw(), "ResetX");
+        // SAFETY: ResetX's shape, with the console's don't-sync flags.
+        assert_eq!(unsafe { reset_x(l.as_raw(), a.as_raw(), std::ptr::null_mut(), 0x6) }, S_OK);
+        assert_eq!(close(&l), S_OK, "open again after ResetX");
+    }
+
+    #[test]
+    fn shading_rates_scratch_space_and_allocator_callbacks_are_taken() {
+        let Some(d) = title_device() else { return };
+        let a = allocator(&d, 0);
+        let callback: unsafe extern "system" fn(*mut c_void, *const c_void, u64) = call(a.as_raw(), "SetAllocatorCallbackX");
+        // SAFETY: SetAllocatorCallbackX's shape; the callback is never called.
+        unsafe { callback(a.as_raw(), std::ptr::null(), 7) };
+        let l = list(&d, 0, &a);
+        let rate: unsafe extern "system" fn(*mut c_void, u32, *const u32) = call(l.as_raw(), "RSSetShadingRate");
+        let rate_x: unsafe extern "system" fn(*mut c_void, *const c_void) = call(l.as_raw(), "RSSetShadingRateX");
+        let scratch: unsafe extern "system" fn(*mut c_void, u32, u64, u64, u32) = call(l.as_raw(), "SetShaderScratchSpaceX");
+        // SAFETY (all below): the methods' shapes.
+        unsafe {
+            rate(l.as_raw(), 0x5, [0u32, 1].as_ptr());
+            rate(l.as_raw(), 0x0, std::ptr::null());
+            rate(l.as_raw(), 0xa, [1u32, 2].as_ptr());
+            rate(l.as_raw(), 0x3, std::ptr::null());
+            rate_x(l.as_raw(), std::ptr::null());
+            scratch(l.as_raw(), 0, 0x1_0000, 0x1_0000, 4);
+        }
+        assert_eq!(close(&l), S_OK);
+        let q = queue(&d, 0);
+        execute(&q, &[&l]);
+        let f = fence(&d);
+        signal(&q, &f, 1);
+        wait_cpu(&f, 1);
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// Enhanced barriers of every type: a render target to a shader resource and back, a buffer, a
+    /// global one, a texture barrier with no resource (every texture), and one from `UNDEFINED`,
+    /// which starts from the state the last transition left.
+    #[test]
+    fn enhanced_barriers_of_every_type_are_recorded() {
+        use crate::xs::barrier::{Buffer, Global, Group, Texture};
+        let Some(d) = title_device() else { return };
+        let rt = super::resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &super::resources::target(64), 0x4);
+        let buf = super::resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &super::resources::buffer(256), 0);
+        let mipped = D3D12_RESOURCE_DESC { MipLevels: 2, ..super::resources::target(64) };
+        let mips = super::resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &mipped, 0x4);
+        let uav = super::resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &super::resources::buffer_uav(256), 0x400);
+        let shared = super::resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &super::resources::target(64), 0);
+        let sync = |sb: D3D12_BARRIER_SYNC, sa: D3D12_BARRIER_SYNC, ab: D3D12_BARRIER_ACCESS, aa: D3D12_BARRIER_ACCESS| Global {
+            sync_before: sb.0 as u32,
+            sync_after: sa.0 as u32,
+            access_before: ab.0 as u32,
+            access_after: aa.0 as u32,
+        };
+        let all = [u32::MAX, 0, 0, 0, 0, 0];
+        let to_read = Texture {
+            sync: sync(
+                D3D12_BARRIER_SYNC_RENDER_TARGET,
+                D3D12_BARRIER_SYNC_PIXEL_SHADING,
+                D3D12_BARRIER_ACCESS_RENDER_TARGET,
+                D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+            ),
+            layout_before: D3D12_BARRIER_LAYOUT_RENDER_TARGET.0 as u32,
+            layout_after: D3D12_BARRIER_LAYOUT_SHADER_RESOURCE.0 as u32,
+            resource: rt.as_raw(),
+            range: all,
+            flags: 0,
+        };
+        let back = Texture {
+            sync: sync(
+                D3D12_BARRIER_SYNC_PIXEL_SHADING,
+                D3D12_BARRIER_SYNC_RENDER_TARGET,
+                D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                D3D12_BARRIER_ACCESS_RENDER_TARGET,
+            ),
+            layout_before: D3D12_BARRIER_LAYOUT_SHADER_RESOURCE.0 as u32,
+            layout_after: D3D12_BARRIER_LAYOUT_RENDER_TARGET.0 as u32,
+            ..to_read
+        };
+        let every = Texture { resource: std::ptr::null_mut(), ..to_read };
+        let discard = Texture {
+            sync: sync(D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_ACCESS_COPY_DEST),
+            layout_before: u32::MAX,
+            layout_after: D3D12_BARRIER_LAYOUT_COPY_DEST.0 as u32,
+            ..to_read
+        };
+        let drawn = Texture {
+            sync: sync(
+                D3D12_BARRIER_SYNC_COPY,
+                D3D12_BARRIER_SYNC_RENDER_TARGET,
+                D3D12_BARRIER_ACCESS_COPY_DEST,
+                D3D12_BARRIER_ACCESS_RENDER_TARGET,
+            ),
+            layout_before: D3D12_BARRIER_LAYOUT_COPY_DEST.0 as u32,
+            layout_after: D3D12_BARRIER_LAYOUT_RENDER_TARGET.0 as u32,
+            ..to_read
+        };
+        let all_work = sync(D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_ACCESS_COMMON);
+        let buffer = Buffer { sync: all_work, resource: buf.as_raw(), offset: 0, size: u64::MAX };
+        let mip0_read = Texture { resource: mips.as_raw(), range: [0, 1, 0, 1, 0, 1], ..to_read };
+        let mip1_copy = Texture { resource: mips.as_raw(), range: [1, 1, 0, 1, 0, 1], ..discard };
+        let mips_drawn = Texture { resource: mips.as_raw(), ..discard };
+        let mips_drawn = Texture { layout_after: D3D12_BARRIER_LAYOUT_RENDER_TARGET.0 as u32, ..mips_drawn };
+        let compute = |ab, aa| sync(D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_SYNC_COMPUTE_SHADING, ab, aa);
+        let first_use = Buffer {
+            sync: compute(D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS),
+            resource: uav.as_raw(),
+            offset: 0,
+            size: u64::MAX,
+        };
+        let between = Buffer { sync: compute(D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_ACCESS_NO_ACCESS), ..first_use };
+        let generic = Texture {
+            layout_before: D3D12_BARRIER_LAYOUT_RENDER_TARGET.0 as u32,
+            layout_after: 32,
+            resource: mips.as_raw(),
+            range: all,
+            ..to_read
+        };
+        let generic_back = Texture { layout_before: 32, layout_after: D3D12_BARRIER_LAYOUT_RENDER_TARGET.0 as u32, ..generic };
+        super::resources::run(&d, 0, |l| {
+            let f: unsafe extern "system" fn(*mut c_void, u32, *const Group) = call(l.as_raw(), "Barrier");
+            let group = |kind: u32, count: u32, at: *const c_void| Group { kind, count, barriers: at };
+            // SAFETY (all below): Barrier's shape, with barriers alive for each call.
+            unsafe {
+                f(l.as_raw(), 1, &group(1, 1, (&raw const to_read).cast()));
+                let mixed = [
+                    group(0, 1, (&raw const all_work).cast()),
+                    group(2, 1, (&raw const buffer).cast()),
+                    group(1, 1, (&raw const every).cast()),
+                ];
+                f(l.as_raw(), 3, mixed.as_ptr());
+                f(l.as_raw(), 1, &group(1, 1, (&raw const back).cast()));
+                f(l.as_raw(), 1, &group(1, 1, (&raw const discard).cast()));
+                f(l.as_raw(), 1, &group(1, 1, (&raw const drawn).cast()));
+                f(l.as_raw(), 1, &group(1, 1, (&raw const mip0_read).cast()));
+                f(l.as_raw(), 1, &group(1, 1, (&raw const mip1_copy).cast()));
+                f(l.as_raw(), 1, &group(1, 1, (&raw const mips_drawn).cast()));
+                f(l.as_raw(), 1, &group(1, 1, (&raw const generic).cast()));
+                f(l.as_raw(), 1, &group(1, 1, (&raw const generic_back).cast()));
+                f(l.as_raw(), 1, &group(2, 1, (&raw const first_use).cast()));
+                f(l.as_raw(), 1, &group(2, 1, (&raw const between).cast()));
+                f(l.as_raw(), 0, std::ptr::null());
+            }
+        });
+        let common = D3D12_BARRIER_LAYOUT_COMMON.0 as u32;
+        let compute_read = Texture { layout_before: common, layout_after: 32, resource: shared.as_raw(), ..generic };
+        let compute_back = Texture { layout_before: 32, layout_after: common, ..compute_read };
+        super::resources::run(&d, 2, |l| {
+            let f: unsafe extern "system" fn(*mut c_void, u32, *const Group) = call(l.as_raw(), "Barrier");
+            // SAFETY: Barrier's shape, with the barriers alive for each call.
+            unsafe {
+                f(l.as_raw(), 1, &Group { kind: 1, count: 1, barriers: (&raw const compute_read).cast() });
+                f(l.as_raw(), 1, &Group { kind: 1, count: 1, barriers: (&raw const compute_back).cast() });
+            }
+        });
+        crate::xs::entry::tests::assert_no_debug_errors();
     }
 }
 
