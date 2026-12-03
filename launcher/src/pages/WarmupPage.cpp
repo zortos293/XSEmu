@@ -688,6 +688,11 @@ void WarmupPage::refresh()
                                  : !leftCount.isEmpty() ? QStringLiteral("Builds the %1 pipelines this pass left. Everything it built is kept.").arg(leftCount)
                                                         : QStringLiteral("Goes on from what this pass built. Everything it built is kept."));
             m_resume->show();
+            m_fullPass = !run.full && st == State::StoppedPartWay;
+            m_warm->setVisible(m_fullPass);
+            m_warm->setText(QStringLiteral("Full pass"));
+            m_warm->setToolTip(QStringLiteral("Every pipeline with no time limit, including the ones a budgeted pass leaves."));
+            m_warm->setEnabled(cannot.isEmpty());
             if (canPlay)
                 showPlayChoice(runGame, false, true);
             // the log as a note-row link, so the header keeps room for Continue and Play
