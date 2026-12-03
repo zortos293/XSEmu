@@ -1,0 +1,677 @@
+//! Command lists. The title records on its own threads, straight into host lists ([`Segment`]s),
+//! translating as it goes. One [`Recorder`] serves both console list classes: the graphics list
+//! (direct and compute) and the DMA list.
+//!
+//! A title may execute a list that is still open and keep recording (section 8 of the facts note):
+//! the queue then takes the list's segments as a stream, holding its later work until the list
+//! closes, and each kickoff sends the part recorded so far.
+
+use std::ffi::c_void;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_PREDICATION_OP, D3D12_PREDICATION_OP_EQUAL_ZERO, ID3D12Fence, ID3D12GraphicsCommandList, ID3D12QueryHeap, ID3D12Resource,
+};
+
+use super::abi::{Edition, Iface};
+use super::allocator::{Allocator, Kind, Segment};
+use super::binder::{self, Roots};
+use super::com::{Class, Com, ComPtr, E_FAIL, E_INVALIDARG, E_NOTIMPL, Hresult, S_OK, Unknown, downcast};
+use super::device::Device;
+use super::draw::DrawState;
+use super::fill::Transition;
+use super::graphics::Stage;
+use super::labels::Wait;
+use super::pipeline::{
+    BINDINGS_PARAM, GRAPHICS_BINDINGS_PARAM, PipelineState, Programs, USER_DATA_PARAM, graphics_root, host_root, user_data_param,
+};
+use super::resource::Chunk;
+use xsemu_shader::binding::{Bindings, CODE_ADDRESS_DWORD, MAX_USER_SGPRS, UNRESOLVED};
+use xsemu_shader::container::native::{HwStage, RootParam};
+use xsemu_telemetry::Owner;
+use xsemu_telemetry::alloc::owner_scope;
+
+/// What a queue runs for one list in `ExecuteCommandLists`.
+pub enum Batch {
+    /// A closed list: its segments, which it keeps, so it can run again.
+    Closed(Vec<Arc<Segment>>),
+    /// A list still open: its segments as the title closes them, ending when it closes.
+    Stream(Receiver<Arc<Segment>>),
+}
+
+#[derive(Default)]
+struct Recording {
+    allocator: Option<ComPtr<Allocator>>,
+    current: Option<Segment>,
+    closed: Vec<Arc<Segment>>,
+    stream: Option<Sender<Arc<Segment>>>,
+    roots: Roots,
+    /// The pipeline draws and dispatches run.
+    pipeline: Option<ComPtr<PipelineState>>,
+    draw: DrawState,
+    /// Transitions of textures filled from title memory, applied to their states at each submit.
+    transitions: Vec<Transition>,
+    /// The predicate set (`SetPredication`), carried to each segment after the first.
+    predication: Option<(ID3D12Resource, u64, D3D12_PREDICATION_OP)>,
+}
+
+pub struct Recorder {
+    pub kind: Kind,
+    device: ComPtr<Device>,
+    state: Mutex<Recording>,
+}
+
+impl Recorder {
+    pub fn new(device: ComPtr<Device>, kind: Kind) -> Recorder {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        Recorder { kind, device, state: Mutex::new(Recording::default()) }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Recording> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts recording on `allocator`, with `pipeline` set when there is one. A list still open is closed and its
+    /// work dropped first.
+    pub fn reset(&self, allocator: ComPtr<Allocator>, pipeline: Option<ComPtr<PipelineState>>) -> Hresult {
+        if allocator.inner.kind != self.kind || (pipeline.is_some() && self.kind == Kind::Dma) {
+            return E_INVALIDARG;
+        }
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut r = self.lock();
+        if r.current.is_some() || r.stream.is_some() {
+            eprintln!("xsemu-core: d3d12_xs: a {} list was reset while still open; its open work is dropped", self.kind.label());
+        }
+        *r = Recording::default();
+        match Segment::open(&self.device, self.kind, &allocator.inner.host) {
+            Ok(s) => {
+                r.current = Some(s);
+                r.allocator = Some(allocator);
+                r.pipeline = pipeline;
+                S_OK
+            }
+            Err(e) => e.code().0,
+        }
+    }
+
+    pub fn close(&self) -> Hresult {
+        let mut r = self.lock();
+        let Some(mut segment) = r.current.take() else { return E_FAIL };
+        if let Err(e) = segment.close() {
+            r.stream = None;
+            return e.code().0;
+        }
+        match r.stream.take() {
+            Some(tx) => {
+                self.device.inner.sync_descriptors();
+                let _ = tx.send(Arc::new(segment));
+            }
+            None => r.closed.push(Arc::new(segment)),
+        }
+        S_OK
+    }
+
+    /// Ends the segment being recorded and starts the next on the same allocator.
+    fn cut(r: &mut Recording, device: &ComPtr<Device>, kind: Kind) -> windows::core::Result<Option<Segment>> {
+        let (Some(mut segment), Some(allocator)) = (r.current.take(), r.allocator.as_ref()) else { return Ok(None) };
+        segment.close()?;
+        let next = Segment::open(device, kind, &allocator.inner.host)?;
+        if let Some((buffer, offset, op)) = &r.predication {
+            // SAFETY: a recording host list and a live buffer.
+            unsafe { next.list().SetPredication(buffer, *offset, *op) };
+        }
+        r.current = Some(next);
+        r.draw.applied = false;
+        Ok(Some(segment))
+    }
+
+    /// `Wait32BitValueX` and `Wait64BitValueX`: ends the segment being recorded, and the queue
+    /// runs the next only once `wait` holds.
+    pub fn wait(&self, wait: Wait) -> windows::core::Result<()> {
+        self.boundary(|next| next.wait = Some(wait))
+    }
+
+    /// A title's GPU write to a fence's word: ends the segment being recorded, and the queue
+    /// signals the fence after it.
+    pub fn signal(&self, fence: ID3D12Fence, value: u64) -> windows::core::Result<()> {
+        self.boundary(|next| next.signal = Some((fence, value)))
+    }
+
+    /// Ends the segment being recorded and marks the next with what the queue does between them.
+    fn boundary(&self, mark: impl FnOnce(&mut Segment)) -> windows::core::Result<()> {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut r = self.lock();
+        let Some(done) = Self::cut(&mut r, &self.device, self.kind)? else { return Ok(()) };
+        if let Some(next) = r.current.as_mut() {
+            mark(next);
+        }
+        match r.stream.as_ref() {
+            Some(tx) => {
+                self.device.inner.sync_descriptors();
+                let _ = tx.send(Arc::new(done));
+            }
+            None => r.closed.push(Arc::new(done)),
+        }
+        Ok(())
+    }
+
+    /// Records into the open host list, keeping `chunk` open until the list's allocator is reset.
+    pub fn record_holding<R>(
+        &self,
+        chunks: impl IntoIterator<Item = Arc<Chunk>>,
+        f: impl FnOnce(&ID3D12GraphicsCommandList) -> R,
+    ) -> Option<R> {
+        let r = self.lock();
+        let (Some(segment), Some(allocator)) = (r.current.as_ref(), r.allocator.as_ref()) else { return None };
+        for c in chunks {
+            allocator.inner.hold(c);
+        }
+        Some(f(segment.list()))
+    }
+
+    /// `data` in upload memory of the list's allocator, for a copy to read; `None` on a closed list.
+    pub fn staged(&self, data: &[u32]) -> Option<windows::core::Result<(ID3D12Resource, u64)>> {
+        let r = self.lock();
+        r.current.as_ref()?;
+        Some(r.allocator.as_ref()?.inner.staged(data))
+    }
+
+    /// A timestamp query of the list's allocator; `None` on a closed list.
+    pub fn stamp(&self) -> Option<windows::core::Result<(ID3D12QueryHeap, u32)>> {
+        let r = self.lock();
+        r.current.as_ref()?;
+        Some(r.allocator.as_ref()?.inner.stamp())
+    }
+
+    /// `SetPredication` on a list that's recording: on the segment being recorded and every one
+    /// after it.
+    pub fn set_predication(&self, predicate: Option<(ID3D12Resource, u64, D3D12_PREDICATION_OP)>) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut r = self.lock();
+        let Some(segment) = r.current.as_ref() else { return };
+        match &predicate {
+            // SAFETY: a recording host list and a live buffer.
+            Some((buffer, offset, op)) => unsafe { segment.list().SetPredication(buffer, *offset, *op) },
+            // SAFETY: a recording host list.
+            None => unsafe { segment.list().SetPredication(None, 0, D3D12_PREDICATION_OP_EQUAL_ZERO) },
+        }
+        r.predication = predicate;
+    }
+
+    /// What a queue's `ExecuteCommandLists` runs for this list.
+    pub fn submit(&self) -> windows::core::Result<Batch> {
+        let mut r = self.lock();
+        for t in &r.transitions {
+            t.apply();
+        }
+        if r.current.is_none() {
+            return Ok(Batch::Closed(r.closed.clone()));
+        }
+        if r.stream.is_some() {
+            return Err(windows::core::Error::new(windows::core::HRESULT(E_FAIL), "an open list was executed twice"));
+        }
+        let (tx, rx) = channel();
+        for s in r.closed.drain(..) {
+            let _ = tx.send(s);
+        }
+        if let Some(s) = Self::cut(&mut r, &self.device, self.kind)? {
+            let _ = tx.send(Arc::new(s));
+        }
+        r.stream = Some(tx);
+        Ok(Batch::Stream(rx))
+    }
+
+    /// `KickoffX`: on a list executed while open, sends the part recorded so far.
+    pub fn kickoff(&self) {
+        let mut r = self.lock();
+        if r.stream.is_none() {
+            return;
+        }
+        match Self::cut(&mut r, &self.device, self.kind) {
+            Ok(Some(s)) => {
+                self.device.inner.sync_descriptors();
+                let _ = r.stream.as_ref().expect("checked above").send(Arc::new(s));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                r.stream = None;
+                eprintln!("xsemu-core: d3d12_xs: kickoff of a {} list failed, its queue moves on without the rest: {e}", self.kind.label());
+            }
+        }
+    }
+
+    pub fn is_streaming(&self) -> bool {
+        self.lock().stream.is_some()
+    }
+
+    /// Ends this list's stream to a queue that is going away: the work recorded after it ends
+    /// stays with the list.
+    pub fn abandon_stream(&self) {
+        self.lock().stream = None;
+    }
+
+    /// Records into the open host list; `None` when the list is closed (the call is dropped, as a
+    /// command on a closed list is on the console).
+    pub fn record<R>(&self, f: impl FnOnce(&ID3D12GraphicsCommandList) -> R) -> Option<R> {
+        self.lock().current.as_ref().map(|s| f(s.list()))
+    }
+
+    /// Notes transitions of filled textures: at once on a list already executed while open,
+    /// otherwise when it's submitted.
+    pub fn transitions(&self, t: Vec<Transition>) {
+        if t.is_empty() {
+            return;
+        }
+        let mut r = self.lock();
+        if r.stream.is_some() {
+            t.iter().for_each(Transition::apply);
+        } else if r.current.is_some() {
+            r.transitions.extend(t);
+        }
+    }
+
+    pub fn device(&self) -> &ComPtr<Device> {
+        &self.device
+    }
+
+    /// Changes the draw state of a list that's recording; a closed list's stays as it was.
+    pub fn draw_state(&self, f: impl FnOnce(&mut DrawState)) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut r = self.lock();
+        if r.current.is_some() {
+            f(&mut r.draw);
+            r.draw.applied = false;
+        }
+    }
+
+    /// Changes the root state of a list that's recording; a closed list's stays as it was.
+    pub fn roots(&self, f: impl FnOnce(&mut Roots)) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut r = self.lock();
+        if r.current.is_some() {
+            f(&mut r.roots);
+        }
+    }
+
+    /// What one translated program of `stage` gets bound now, from the compute or the graphics
+    /// root arguments: `b0`'s user SGPRs and `b1`. `Err` with the user-data dword the program's
+    /// layout needs past the stage's registers (the console spills those; the Core doesn't yet).
+    pub fn bind(&self, compute: bool, layout: &[RootParam], stage: HwStage) -> Result<([u32; MAX_USER_SGPRS as usize], Bindings), u32> {
+        let r = self.lock();
+        let args = if compute { &r.roots.compute } else { &r.roots.graphics };
+        let user = binder::user_data(layout, stage, args, &r.roots)?;
+        let b = &self.device.inner.bindless;
+        Ok((user, binder::bindings(args, &r.roots, layout, &b.bindings(), |a| b.resolve(a), |a| b.resolve_sampler(a))))
+    }
+
+    /// `SetPipelineState` on a list that's recording.
+    pub fn set_pipeline(&self, pipeline: ComPtr<PipelineState>) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut r = self.lock();
+        if r.current.is_some() {
+            r.pipeline = Some(pipeline);
+        }
+    }
+
+    /// Records a dispatch of the pipeline set, which `issue` records on the host list given the program's thread-group
+    /// size, after the host pipeline and root signature, the bindless heaps, `b0` and `b1` from the compute root
+    /// arguments by the program's root layout. A closed list drops it, as the console does; `Err` says why an open
+    /// list couldn't record it.
+    pub fn dispatch(&self, issue: impl FnOnce(&ID3D12GraphicsCommandList, [u32; 3])) -> Result<(), (Hresult, String)> {
+        let pipeline = {
+            let r = self.lock();
+            if r.current.is_none() {
+                return Ok(());
+            }
+            r.pipeline.clone()
+        };
+        let Some(pipeline) = pipeline else { return Err((E_INVALIDARG, "no pipeline is set".into())) };
+        let pso = &pipeline.inner;
+        let Programs::Compute { program, threads } = &pso.programs else {
+            return Err((E_INVALIDARG, "the pipeline set is a graphics pipeline".into()));
+        };
+        let (user, bindings) = self.bind(true, &program.layout, HwStage::Cs).map_err(|dword| {
+            (E_NOTIMPL, format!("the program's root layout reaches user-data dword {dword}, past the compute stage's registers"))
+        })?;
+        if let Some(k) = binder::unresolved_image_slot(&bindings, &program.heap_slots) {
+            return Err((E_INVALIDARG, format!("the program reads images through root slot {k}, which names no shader-visible heap")));
+        }
+        let root = host_root(&self.device.inner).map_err(|hr| (hr, "the host has no binding contract root signature".to_string()))?;
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let r = self.lock();
+        let (Some(segment), Some(allocator)) = (r.current.as_ref(), r.allocator.as_ref()) else { return Ok(()) };
+        let b0 = user_data(&user, program.code.address());
+        let [b0, b1] = allocator
+            .inner
+            .constants([&b0, &bindings.dwords()])
+            .map_err(|e| (e.code().0, "no upload memory for the root constants".to_string()))?;
+        let bindless = &self.device.inner.bindless;
+        let l = segment.list();
+        // SAFETY: a recording host list; every object it is given lives until the GPU is done with it (the device's,
+        // the pipeline the title keeps, the constants until the allocator's reset).
+        unsafe {
+            l.SetDescriptorHeaps(&[Some(bindless.heap.clone()), Some(bindless.sampler_heap.clone())]);
+            l.SetComputeRootSignature(&root);
+            l.SetPipelineState(&pso.host);
+            l.SetComputeRootConstantBufferView(USER_DATA_PARAM, b0);
+            l.SetComputeRootConstantBufferView(BINDINGS_PARAM, b1);
+        }
+        issue(l, *threads);
+        Ok(())
+    }
+
+    /// A draw of the graphics pipeline set, which `issue` records on the host list after each stage's `b0` from its
+    /// program's layout and the graphics root arguments, `b1` with the draw's first instance `start_instance`, and
+    /// the draw state the segment doesn't have yet.
+    pub fn draw(&self, start_instance: u32, issue: impl FnOnce(&ID3D12GraphicsCommandList)) -> Result<(), (Hresult, String)> {
+        let pipeline = {
+            let r = self.lock();
+            if r.current.is_none() {
+                return Ok(());
+            }
+            r.pipeline.clone()
+        };
+        let Some(pipeline) = pipeline else { return Err((E_INVALIDARG, "no pipeline is set".into())) };
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let Programs::Graphics(stages) = &pipeline.inner.programs else {
+            return Err((E_INVALIDARG, "the pipeline set is a compute pipeline".into()));
+        };
+        let mut b0s = Vec::with_capacity(stages.len());
+        let mut shared: Option<Bindings> = None;
+        for (stage, program) in stages {
+            let (user, bindings) = self.bind(false, &program.layout, hardware(*stage)).map_err(|dword| {
+                let name = stage.name();
+                (E_NOTIMPL, format!("the {name} program's root layout reaches user-data dword {dword}, past its stage's registers"))
+            })?;
+            if let Some(k) = binder::unresolved_image_slot(&bindings, &program.heap_slots) {
+                let name = stage.name();
+                return Err((
+                    E_INVALIDARG,
+                    format!("the {name} program reads images through root slot {k}, which names no shader-visible heap"),
+                ));
+            }
+            b0s.push((*stage, user_data(&user, program.code.address())));
+            let merged = shared.get_or_insert(bindings);
+            for (m, t) in merged.tables.iter_mut().zip(bindings.tables) {
+                if *m == UNRESOLVED {
+                    *m = t;
+                }
+            }
+        }
+        let Some(mut bindings) = shared else { return Err((E_INVALIDARG, "the pipeline has no stages".into())) };
+        bindings.start_instance = start_instance;
+        let root =
+            graphics_root(&self.device.inner).map_err(|hr| (hr, "the host has no binding contract graphics root signature".to_string()))?;
+        let mut r = self.lock();
+        let Recording { current: Some(segment), allocator: Some(allocator), draw: state, .. } = &mut *r else { return Ok(()) };
+        bindings.vertex_buffers = state.vertex_buffers;
+        let mut at = Vec::with_capacity(b0s.len());
+        for (stage, b0) in &b0s {
+            let [a] = allocator.inner.constants([b0]).map_err(|e| (e.code().0, "no upload memory for the root constants".to_string()))?;
+            at.push((*stage, a));
+        }
+        let [b1] = allocator
+            .inner
+            .constants([&bindings.dwords()])
+            .map_err(|e| (e.code().0, "no upload memory for the root constants".to_string()))?;
+        let bindless = &self.device.inner.bindless;
+        let l = segment.list();
+        if !state.applied {
+            state.apply(l);
+            state.applied = true;
+        }
+        // SAFETY: a recording host list; every object it is given lives until the GPU is done with it (the device's,
+        // the pipeline the title keeps, the constants until the allocator's reset).
+        unsafe {
+            l.SetDescriptorHeaps(&[Some(bindless.heap.clone()), Some(bindless.sampler_heap.clone())]);
+            l.SetGraphicsRootSignature(&root);
+            l.SetPipelineState(&pipeline.inner.host);
+            for (stage, a) in at {
+                l.SetGraphicsRootConstantBufferView(user_data_param(stage), a);
+            }
+            l.SetGraphicsRootConstantBufferView(GRAPHICS_BINDINGS_PARAM, b1);
+        }
+        issue(l);
+        Ok(())
+    }
+}
+
+/// The hardware stage whose user registers a graphics stage's program has.
+fn hardware(stage: Stage) -> HwStage {
+    match stage {
+        Stage::Vertex => HwStage::Vs,
+        Stage::Pixel => HwStage::Ps,
+        Stage::Mesh => HwStage::Ms,
+        Stage::Amplification => HwStage::Cs,
+    }
+}
+
+/// `b0`: a program's user SGPRs, then its code's address.
+fn user_data(user: &[u32; MAX_USER_SGPRS as usize], code: u64) -> [u32; CODE_ADDRESS_DWORD as usize + 2] {
+    let mut b0 = [0; CODE_ADDRESS_DWORD as usize + 2];
+    b0[..MAX_USER_SGPRS as usize].copy_from_slice(user);
+    b0[CODE_ADDRESS_DWORD as usize..].copy_from_slice(&[code as u32, (code >> 32) as u32]);
+    b0
+}
+
+/// The graphics list's fields the title's inlined code reads and writes, at +0x10 (the object is
+/// 1384 bytes). The put buffer's limits stay zero, so every packet method comes to the table.
+#[repr(C)]
+pub struct ListFields {
+    pub kind: u32,
+    _pad: u32,
+    pub put_current: u64,
+    pub put_limit: u64,
+    pub put_limit_draw: u64,
+    pub put_limit_api: u64,
+    pub put_unbiased_limit_api: u64,
+    pub put_reserved: [u32; 64],
+    pub cpu_state: u32,
+    pub graphics_root_headers: [u32; 128],
+    pub compute_root_headers: [u32; 128],
+    pub pso_shadow: [u32; 8],
+    _pad2: u32,
+}
+
+const _: () = {
+    assert!(size_of::<ListFields>() == 1384 - 0x10);
+    assert!(std::mem::offset_of!(ListFields, put_limit_draw) == 0x28 - 0x10);
+    assert!(std::mem::offset_of!(ListFields, put_limit_api) == 0x30 - 0x10);
+    assert!(std::mem::offset_of!(ListFields, cpu_state) == 0x140 - 0x10);
+    assert!(std::mem::offset_of!(ListFields, compute_root_headers) == 0x344 - 0x10);
+    assert!(std::mem::offset_of!(ListFields, pso_shadow) == 0x544 - 0x10);
+};
+
+impl ListFields {
+    fn new(kind: Kind) -> ListFields {
+        ListFields {
+            kind: kind.console(),
+            _pad: 0,
+            put_current: 0,
+            put_limit: 0,
+            put_limit_draw: 0,
+            put_limit_api: 0,
+            put_unbiased_limit_api: 0,
+            put_reserved: [0; 64],
+            cpu_state: 0,
+            graphics_root_headers: [0; 128],
+            compute_root_headers: [0; 128],
+            pso_shadow: [0; 8],
+            _pad2: 0,
+        }
+    }
+}
+
+#[repr(C)]
+pub struct GraphicsList {
+    pub fields: ListFields,
+    pub rec: Recorder,
+}
+
+/// The DMA list object is the header and its type (24 bytes); nothing is inlined against it.
+#[repr(C)]
+pub struct DmaList {
+    pub kind: u32,
+    _pad: u32,
+    pub rec: Recorder,
+}
+
+impl GraphicsList {
+    pub fn new(device: ComPtr<Device>, kind: Kind) -> GraphicsList {
+        GraphicsList { fields: ListFields::new(kind), rec: Recorder::new(device, kind) }
+    }
+}
+
+impl DmaList {
+    pub fn new(device: ComPtr<Device>) -> DmaList {
+        DmaList { kind: Kind::Dma.console(), _pad: 0, rec: Recorder::new(device, Kind::Dma) }
+    }
+}
+
+/// The recorder behind a title's list pointer, of either class.
+///
+/// # Safety
+/// `raw` is null or a live COM object.
+pub unsafe fn recorder<'a>(raw: *mut c_void) -> Option<&'a Recorder> {
+    // SAFETY: the caller's contract.
+    unsafe { downcast::<GraphicsList>(raw).map(|l| &l.inner.rec).or_else(|| downcast::<DmaList>(raw).map(|l| &l.inner.rec)) }
+}
+
+/// What the methods both list classes share need from them.
+pub trait List: Class {
+    fn rec(&self) -> &Recorder;
+}
+
+impl List for GraphicsList {
+    fn rec(&self) -> &Recorder {
+        &self.rec
+    }
+}
+
+impl List for DmaList {
+    fn rec(&self) -> &Recorder {
+        &self.rec
+    }
+}
+
+fn rec<'a, T: List>(p: *mut Com<T>) -> &'a Recorder {
+    // SAFETY: the table only reaches these functions through our lists of class `T`.
+    unsafe { (*p).inner.rec() }
+}
+
+fn shared<T: List>() -> Vec<(&'static str, usize)> {
+    vec![
+        ("GetType", get_type::<T> as *const () as usize),
+        ("Close", close::<T> as *const () as usize),
+        ("Reset", reset::<T> as *const () as usize),
+        ("KickoffX", kickoff::<T> as *const () as usize),
+        ("SetMarker", set_marker::<T> as *const () as usize),
+        ("BeginEvent", begin_event::<T> as *const () as usize),
+        ("EndEvent", end_event::<T> as *const () as usize),
+        ("InsertGpuMarker", insert_gpu_marker::<T> as *const () as usize),
+        ("InsertTimingMarker", insert_timing_marker::<T> as *const () as usize),
+    ]
+}
+
+impl Class for GraphicsList {
+    const IFACE: Iface = Iface::GraphicsCommandList;
+
+    fn edition(&self) -> Edition {
+        self.rec.device.inner.edition
+    }
+
+    fn methods() -> Vec<(&'static str, usize)> {
+        let mut m = shared::<GraphicsList>();
+        m.extend(super::commands::graphics());
+        m.extend(super::arguments::graphics());
+        m.extend(super::pipeline::graphics());
+        m.extend(super::draw::graphics());
+        m
+    }
+
+    fn parent(&self) -> Option<Unknown> {
+        Some(self.rec.device.clone().into())
+    }
+}
+
+impl Class for DmaList {
+    const IFACE: Iface = Iface::DmaCommandList;
+
+    fn edition(&self) -> Edition {
+        self.rec.device.inner.edition
+    }
+
+    fn methods() -> Vec<(&'static str, usize)> {
+        let mut m = shared::<DmaList>();
+        m.extend(super::commands::dma());
+        m
+    }
+
+    fn parent(&self) -> Option<Unknown> {
+        Some(self.rec.device.clone().into())
+    }
+}
+
+unsafe extern "system" fn get_type<T: List>(p: *mut Com<T>) -> u32 {
+    rec(p).kind.console()
+}
+
+unsafe extern "system" fn close<T: List>(p: *mut Com<T>) -> Hresult {
+    #[allow(clippy::redundant_closure_call)]
+    let hr: Hresult = (move || -> Hresult { rec(p).close() })();
+    // SAFETY: the title's inputs, read only to describe a failure.
+    super::failures::failed(hr, "command list::Close", || format!("p = {:?}", p))
+}
+
+/// `Reset(allocator, initial pipeline)`; the pipeline, when there is one, must be the Core's.
+unsafe extern "system" fn reset<T: List>(p: *mut Com<T>, allocator: *mut c_void, pipeline: *mut c_void) -> Hresult {
+    #[allow(clippy::redundant_closure_call)]
+    let hr: Hresult = (move || -> Hresult {
+        // SAFETY: the title's pipeline pointer, or null.
+        let Ok(pipeline) = (unsafe { initial_pipeline(pipeline) }) else { return E_INVALIDARG };
+        // SAFETY: the title's allocator pointer.
+        match unsafe { ComPtr::<Allocator>::from_title(allocator) } {
+            Some(a) => rec(p).reset(a, pipeline),
+            None => E_INVALIDARG,
+        }
+    })();
+    // SAFETY: the title's inputs, read only to describe a failure.
+    super::failures::failed(hr, "command list::Reset", || format!("p = {:?}, allocator = {:?}, pipeline = {:?}", p, allocator, pipeline))
+}
+
+/// A list's initial pipeline: none for null, `Err` for a pointer that isn't one of the Core's pipelines.
+///
+/// # Safety
+/// `raw` is null or a live COM object.
+pub unsafe fn initial_pipeline(raw: *mut c_void) -> Result<Option<ComPtr<PipelineState>>, ()> {
+    if raw.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: the caller's contract.
+    unsafe { ComPtr::<PipelineState>::from_title(raw) }.map(Some).ok_or(())
+}
+
+unsafe extern "system" fn kickoff<T: List>(p: *mut Com<T>) {
+    rec(p).kickoff();
+}
+
+unsafe extern "system" fn set_marker<T: List>(p: *mut Com<T>, metadata: u32, data: *const c_void, size: u32) {
+    // SAFETY: the title's PIX data of `size` bytes, passed on as is.
+    rec(p).record(|l| unsafe { l.SetMarker(metadata, Some(data), size) });
+}
+
+unsafe extern "system" fn begin_event<T: List>(p: *mut Com<T>, metadata: u32, data: *const c_void, size: u32) {
+    // SAFETY: as above.
+    rec(p).record(|l| unsafe { l.BeginEvent(metadata, Some(data), size) });
+}
+
+unsafe extern "system" fn end_event<T: List>(p: *mut Com<T>) {
+    // SAFETY: a recording host list.
+    rec(p).record(|l| unsafe { l.EndEvent() });
+}
+
+/// The console's GPU and timing markers are for its own tools, never commands.
+unsafe extern "system" fn insert_gpu_marker<T: List>(_: *mut Com<T>, _kind: u8, _data: *const c_void, _size: u32) {}
+
+unsafe extern "system" fn insert_timing_marker<T: List>(_: *mut Com<T>, _kind: u8) {}

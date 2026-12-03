@@ -3,6 +3,7 @@ touches the two literals and nothing else."""
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,14 @@ class ReadPins(unittest.TestCase):
         self.assertEqual(pin.repo, "trustno1-coder/VIctory-NVIDIA")
         self.assertEqual(pin.tag, "v2026.11.28.03")
         self.assertEqual(pin.asset, "victory.exe")
+
+    def test_a_replaced_runner_and_one_without_a_repository_are_not_pinned(self):
+        replaced = SOURCE.replace("    nv.executable = nv.assetName;\n", "    nv.executable = nv.assetName;\n    nv.replacedBy = dn.id;\n")
+        self.assertNotEqual(replaced, SOURCE)
+        self.assertEqual(pin_runners.read_pins(replaced), [])
+        unhosted = SOURCE.replace('    nv.repo = QStringLiteral("trustno1-coder/VIctory-NVIDIA");\n', "")
+        self.assertNotEqual(unhosted, SOURCE)
+        self.assertEqual(pin_runners.read_pins(unhosted), [])
 
     def test_the_spans_cover_exactly_the_two_literals(self):
         pin = pin_runners.read_pins(SOURCE)[0]
@@ -209,6 +218,208 @@ class MirroredSource(unittest.TestCase):
             self.assertIn("skip whiplash-amd: https://files.zortos.me/whiplash/index.json could not be read", out.getvalue())
             self.assertEqual(source.read_text(), SOURCE + MIRRORED)
 
+
+SHAPED = '''    RunnerSpec sb;
+    sb.id = QStringLiteral("sandbar");
+    sb.repo = QStringLiteral("SandBar-developer/VIctory-SandBar");
+    sb.install = RunnerSpec::Install::ReleaseAsset;
+    sb.releaseTag = QStringLiteral("v0.3.0");
+    sb.assetName = QStringLiteral("VIctory-SandBar-0.3.0-e8d65e5a.zip");
+    sb.assetSha256 = QStringLiteral("e10142e7df945476e5b2d5ee1f1a635bd4941b09547d8a28fb3003a2e39c93b0");
+    sb.executable = QStringLiteral("victory.exe");
+    list << sb;
+'''
+
+SHAPED_RELEASE = {
+    "tag_name": "v0.4.0",
+    "draft": False,
+    "assets": [
+        {"name": "VIctory-SandBar-0.4.0-1a2b3c4d.sha256", "digest": "sha256:" + "11" * 32,
+         "browser_download_url": "https://example.invalid/VIctory-SandBar-0.4.0-1a2b3c4d.sha256"},
+        {"name": "VIctory-SandBar-0.4.0-1a2b3c4d.zip", "digest": "sha256:" + "ab" * 32},
+    ],
+}
+
+
+class VersionedAssetName(unittest.TestCase):
+    """An asset named for its version and commit (VIctory-SandBar-<version>-<commit>.zip)."""
+
+    def setUp(self):
+        self.pin = pin_runners.read_pins(SHAPED)[0]
+
+    def test_the_asset_with_the_version_and_commit_moved_along_is_taken(self):
+        tag, sha, _ = pin_runners.decide(self.pin, SHAPED_RELEASE)
+        self.assertEqual((tag, sha), ("v0.4.0", "ab" * 32))
+        self.assertEqual(pin_runners.matching_asset(self.pin, SHAPED_RELEASE)["name"], "VIctory-SandBar-0.4.0-1a2b3c4d.zip")
+
+    def test_the_rewrite_moves_the_tag_the_digest_and_the_asset_name_only(self):
+        updated = pin_runners.rewrite(SHAPED, [(self.pin, "v0.4.0", "ab" * 32, "VIctory-SandBar-0.4.0-1a2b3c4d.zip")])
+        changed = [(a, b) for a, b in zip(SHAPED.splitlines(), updated.splitlines()) if a != b]
+        self.assertEqual([b.strip() for _, b in changed], [
+            'sb.releaseTag = QStringLiteral("v0.4.0");',
+            'sb.assetName = QStringLiteral("VIctory-SandBar-0.4.0-1a2b3c4d.zip");',
+            'sb.assetSha256 = QStringLiteral("' + "ab" * 32 + '");',
+        ])
+        diff = "".join(f"-{a}\n+{b}\n" for a, b in changed)
+        self.assertTrue(pin_runners.changed_lines_are_pins(diff))
+
+    def test_another_name_or_two_of_the_same_shape_are_refused(self):
+        other = dict(SHAPED_RELEASE, assets=[{"name": "SandBar-0.4.0-1a2b3c4d.zip", "digest": "sha256:" + "ab" * 32}])
+        self.assertIsNone(pin_runners.decide(self.pin, other))
+        self.assertIn("layout changed", pin_runners.refusal(self.pin, other))
+        twice = dict(SHAPED_RELEASE, assets=[{"name": "VIctory-SandBar-0.4.0-1a2b3c4d.zip", "digest": "sha256:" + "ab" * 32},
+                                             {"name": "VIctory-SandBar-0.4.0-5e6f7a8b.zip", "digest": "sha256:" + "cd" * 32}])
+        self.assertIsNone(pin_runners.decide(self.pin, twice))
+
+    def test_an_asset_name_that_would_break_out_of_the_literal_is_not_narrow(self):
+        diff = '+    sb.assetName = QStringLiteral("a\\"); system("x"); //");\n'
+        self.assertFalse(pin_runners.changed_lines_are_pins(diff))
+
+    def test_the_published_checksum_file_must_agree_with_the_digest(self):
+        name = "VIctory-SandBar-0.4.0-1a2b3c4d.zip"
+        agree = lambda url: f"{'ab' * 32}  {name}\n"
+        self.assertIsNone(pin_runners.checksum_disagrees(SHAPED_RELEASE, name, "ab" * 32, agree))
+        self.assertIn("not the digest", pin_runners.checksum_disagrees(SHAPED_RELEASE, name, "ab" * 32, lambda url: f"{'cd' * 32}  {name}\n"))
+        self.assertIn("could not be read", pin_runners.checksum_disagrees(SHAPED_RELEASE, name, "ab" * 32, lambda url: None))
+        # no checksum file: the digest alone decides
+        self.assertIsNone(pin_runners.checksum_disagrees(RELEASE, "victory.exe", "ab" * 32, lambda url: None))
+
+    def test_a_pin_that_also_names_files_inside_its_asset_is_left_to_a_person(self):
+        inner = SHAPED.replace('    sb.executable', '    sb.fileSha256 = {{QStringLiteral("victory.exe"), QStringLiteral("' + "00" * 32 + '")}};\n    sb.executable')
+        pin = pin_runners.read_pins(inner)[0]
+        self.assertIsNone(pin_runners.decide(pin, SHAPED_RELEASE))
+        self.assertIn("fileSha256", pin_runners.refusal(pin, SHAPED_RELEASE))
+
+    def test_main_skips_a_release_whose_checksum_file_disagrees(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "Runner.cpp"
+            source.write_text(SHAPED)
+            out = io.StringIO()
+            with mock.patch.object(pin_runners, "fetch_latest", return_value=SHAPED_RELEASE), \
+                 mock.patch.object(pin_runners, "fetch_text", return_value="cd" * 32 + "\n"), contextlib.redirect_stdout(out):
+                pin_runners.main(["--file", str(source), "--write"])
+            self.assertIn("skip sandbar:", out.getvalue())
+            self.assertEqual(source.read_text(), SHAPED)
+            with mock.patch.object(pin_runners, "fetch_latest", return_value=SHAPED_RELEASE), \
+                 mock.patch.object(pin_runners, "fetch_text", return_value="ab" * 32 + "\n"), contextlib.redirect_stdout(io.StringIO()):
+                pin_runners.main(["--file", str(source), "--write"])
+            self.assertIn('sb.assetName = QStringLiteral("VIctory-SandBar-0.4.0-1a2b3c4d.zip");', source.read_text())
+
+
+    def test_a_checksum_file_that_stalls_after_its_headers_reads_as_unreadable(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.side_effect = TimeoutError("timed out")
+        with mock.patch.object(pin_runners.urllib.request, "urlopen", return_value=answer):
+            self.assertIsNone(pin_runners.fetch_text("https://example.invalid/x.sha256"))
+
+
+GITEA = '''    RunnerSpec gf;
+    gf.id = QStringLiteral("forked");
+    gf.forge = QStringLiteral("https://git.example.org");
+    gf.repo = QStringLiteral("github/owner--fork");
+    gf.install = RunnerSpec::Install::ReleaseAsset;
+    gf.releaseTag = QStringLiteral("v1.0.0");
+    gf.assetName = QStringLiteral("fork-1.0.0-win64.zip");
+    gf.assetSha256 = QStringLiteral("0000000000000000000000000000000000000000000000000000000000000000");
+    list << gf;
+
+    RunnerSpec gh;
+    gh.id = QStringLiteral("hosted");
+    gh.repo = QStringLiteral("owner/hosted");
+    gh.install = RunnerSpec::Install::ReleaseAsset;
+    gh.releaseTag = QStringLiteral("v1.0.0");
+    gh.assetName = QStringLiteral("hosted.exe");
+    gh.assetSha256 = QStringLiteral("0000000000000000000000000000000000000000000000000000000000000000");
+    list << gh;
+'''
+
+
+def gitea_release(with_checksum: bool) -> dict:
+    """A release as Gitea and Forgejo write it: assets with a download URL, no digest, no state."""
+    download = "https://git.example.org/github/owner--fork/releases/download/v1.1.0/"
+    assets = [{"id": 1, "name": "fork-1.1.0-win64.zip", "size": 10, "uuid": "u1", "type": "attachment",
+               "browser_download_url": download + "fork-1.1.0-win64.zip"}]
+    if with_checksum:
+        assets.append({"id": 2, "name": "fork-1.1.0-win64.sha256", "size": 90, "uuid": "u2", "type": "attachment",
+                       "browser_download_url": download + "fork-1.1.0-win64.sha256"})
+    return {"id": 7, "tag_name": "v1.1.0", "draft": False, "prerelease": False, "assets": assets}
+
+
+GITHUB_RELEASE = {"tag_name": "v1.1.0", "draft": False,
+                  "assets": [{"name": "hosted.exe", "state": "uploaded", "digest": "sha256:" + "cd" * 32,
+                              "browser_download_url": "https://github.com/owner/hosted/releases/download/v1.1.0/hosted.exe"}]}
+
+
+class Server:
+    """urlopen against a table of URLs, keeping every request it was given."""
+
+    def __init__(self, answers: dict):
+        self.answers = answers
+        self.requests: list = []
+
+    def __call__(self, request, timeout=None):
+        self.requests.append(request)
+        url = request.full_url
+        if url not in self.answers:
+            raise pin_runners.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        body = self.answers[url]
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.side_effect = lambda *size: body.encode("utf-8") if isinstance(body, str) else json.dumps(body).encode("utf-8")
+        return answer
+
+
+class GiteaForge(unittest.TestCase):
+    """A runner whose repository is on a Gitea or Forgejo forge (its `forge`): asked at <forge>/api/v1,
+    never with the GitHub token, and pinned only by the release's own checksum file, since Gitea
+    publishes no digest."""
+
+    LATEST = "https://git.example.org/api/v1/repos/github/owner--fork/releases/latest"
+    CHECKSUM = "https://git.example.org/github/owner--fork/releases/download/v1.1.0/fork-1.1.0-win64.sha256"
+    GITHUB = "https://api.github.com/repos/owner/hosted/releases/latest"
+
+    def run_main(self, answers: dict) -> tuple[str, str, Server]:
+        server = Server(answers)
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "Runner.cpp"
+            source.write_text(GITEA)
+            out = io.StringIO()
+            with mock.patch.object(pin_runners.urllib.request, "urlopen", server), \
+                 mock.patch.dict(pin_runners.os.environ, {"GITHUB_TOKEN": "secret-token"}), contextlib.redirect_stdout(out):
+                pin_runners.main(["--file", str(source), "--write", "--api", "https://api.github.com"])
+            return out.getvalue(), source.read_text(), server
+
+    def test_the_forge_is_read_with_the_pin(self):
+        forked, hosted = pin_runners.read_pins(GITEA)
+        self.assertEqual((forked.forge, forked.repo), ("https://git.example.org", "github/owner--fork"))
+        self.assertEqual(forked.repo_label(), "https://git.example.org/github/owner--fork")
+        self.assertEqual(hosted.forge, "")
+
+    def test_a_release_with_a_checksum_file_moves_the_pin_and_the_token_stays_with_github(self):
+        out, text, server = self.run_main({self.LATEST: gitea_release(True), self.CHECKSUM: "ef" * 32 + "  fork-1.1.0-win64.zip\n",
+                                           self.GITHUB: GITHUB_RELEASE})
+        self.assertIn("bump forked: v1.0.0 -> v1.1.0", out)
+        self.assertIn('gf.assetSha256 = QStringLiteral("' + "ef" * 32 + '");', text)
+        self.assertIn('gf.assetName = QStringLiteral("fork-1.1.0-win64.zip");', text)
+        self.assertIn('gh.assetSha256 = QStringLiteral("' + "cd" * 32 + '");', text)
+        asked = {r.full_url: r for r in server.requests}
+        self.assertIn(self.LATEST, asked)
+        self.assertIn(self.GITHUB, asked)
+        for url, request in asked.items():
+            authorization = request.get_header("Authorization")
+            if url.startswith("https://api.github.com/"):
+                self.assertEqual(authorization, "BEARER secret-token")
+            else:
+                self.assertIsNone(authorization, url)
+
+    def test_a_release_without_a_checksum_file_is_left_unverified(self):
+        out, text, _ = self.run_main({self.LATEST: gitea_release(False), self.GITHUB: GITHUB_RELEASE})
+        self.assertIn("skip forked: v1.1.0 publishes no usable SHA-256 digest", out)
+        self.assertIn('gf.releaseTag = QStringLiteral("v1.0.0");', text)
+
+    def test_a_forge_that_does_not_answer_is_named(self):
+        out, text, _ = self.run_main({self.GITHUB: GITHUB_RELEASE})
+        self.assertIn("skip forked: git.example.org did not answer with a release", out)
+        self.assertEqual(text.count("v1.0.0"), 1)
 
 if __name__ == "__main__":
     unittest.main()

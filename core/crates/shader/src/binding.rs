@@ -1,0 +1,281 @@
+//! The binding contract between translated shaders and the gpu crate's binder: which registers a translated program
+//! reads, what the binder puts in them, and how a shader reaches title memory. The translator emits against these
+//! values and the gpu crate fills them; neither side defines its own.
+//!
+//! Every translated pipeline has the same root signature, so a pipeline is a cache key of its shaders alone:
+//!
+//! - [`USER_DATA`] (`b0, space 0`): a root CBV per stage, holding that stage's user SGPRs as the console would have
+//!   loaded them from its user-data writes, dword `i` for `s[i]` ([`MAX_USER_SGPRS`] at most), and at
+//!   [`CODE_ADDRESS_DWORD`] the GPU address of the stage's code, which `s_getpc_b64` reads.
+//! - [`BINDINGS`] (`b1, space 0`): a root CBV shared by all stages, holding [`Bindings`]: where the directory's two
+//!   levels and the two remaps are, one resolved remap index per descriptor-table root parameter, and for a draw its
+//!   vertex buffers and first instance.
+//! - Every resource is reached through SM 6.6's `ResourceDescriptorHeap` and `SamplerDescriptorHeap`.
+//!
+//! Descriptors come in two forms:
+//!
+//! - Heap-indexed, for a descriptor read from a table or a heap root parameter the binder resolved, always through a
+//!   remap with one entry per console slot, since a console heap can be larger than the host's (or twice it, with the
+//!   write views). Each CBV/SRV/UAV slot has a read view at `ResourceDescriptorHeap[r]`, where
+//!   `r = resource_remap[tables[k] + slot]` (a texture or typed `Buffer` SRV, or a `ByteAddressBuffer` SRV for a V#
+//!   without a format; constant buffers are read through it too), and a write view, the same view as a UAV or a null
+//!   UAV, at `r + uav_offset`. Stores and atomics use the write view, and so does every access to a descriptor source
+//!   the shader also writes through, loads included (sources the translation can't tell apart are compared by console slot as the shader runs), where `k` is the root
+//!   slot and `slot` is the descriptor's byte offset in the table or heap (the load's immediate plus its SGPR offset)
+//!   divided by [`RESOURCE_STRIDE`]. Samplers likewise: `SamplerDescriptorHeap[sampler_remap[tables[k] + slot]]` with
+//!   a [`SAMPLER_STRIDE`] slot. An S# the code builds from constants is a static sampler: the translation lists each
+//!   distinct one in `Translated::samplers` and reaches sampler `i` as `SamplerDescriptorHeap[i]` (and [`PLAIN_SAMPLERS`] above it). Every remap entry names a valid view (a slot that's null or not mirrored yet names a
+//!   shared null pair), so the shader never checks one. The shader reads an entry once per wave where
+//!   `tables[k] + slot` is the same in every lane (it comes from SGPRs), else once per lane. A table the binder
+//!   couldn't resolve holds [`UNRESOLVED`]. Images have no memory-addressed form: the binder fails a draw or dispatch
+//!   by name when a root slot the translation lists in `Translated::heap_slots` is [`UNRESOLVED`].
+//! - Memory-addressed, for everything else (root descriptors, descriptors the code builds, a table [`UNRESOLVED`] or an
+//!   offset that isn't a multiple of the stride): the shader reads the console descriptor's bytes from title memory and
+//!   reaches the memory it names through the [`directory`].
+//!
+//! Typed UAV loads depend on the host: [`UavFormats`] says per device which formats load through a typed UAV.
+
+/// The register space of both root CBVs.
+pub const SPACE: u32 = 0;
+/// `b0`: the stage's user SGPRs.
+pub const USER_DATA: u32 = 0;
+/// `b1`: [`Bindings`].
+pub const BINDINGS: u32 = 1;
+/// User SGPRs a stage can be given (GFX10's user-data registers per stage).
+pub const MAX_USER_SGPRS: u32 = 32;
+/// The `b0` dwords (low, then high) holding the GPU address of the stage's first code dword: the binder's copy of the
+/// program's code as stored (a pixel program's with its exports patched, `NativeProgram::code_with_exports`), data
+/// after `s_endpgm` included, mapped in the directory for as long as the pipeline lives. A program reads it when
+/// `Translated::code_address` says so; in the translation alone it would key the cache on where the copy sits.
+pub const CODE_ADDRESS_DWORD: u32 = MAX_USER_SGPRS;
+
+/// Root parameters a console root signature can have, and so the length of [`Bindings::tables`].
+pub const MAX_TABLES: usize = 64;
+/// A table entry the binder couldn't resolve to a registered heap: the shader takes the memory-addressed form.
+pub const UNRESOLVED: u32 = u32::MAX;
+
+/// The input-assembler slots a pipeline's input layout can name, and so the V#s in [`Bindings::vertex_buffers`].
+pub const VERTEX_BUFFER_SLOTS: u32 = 32;
+
+/// The V# of an input-assembler slot, as the binder writes it in [`Bindings::vertex_buffers`] from
+/// `IASetVertexBuffers` (all zero for a slot that has none): `address`, `stride` in its STRIDE field, `size` bytes as
+/// NUM_RECORDS with OOB_SELECT 3, the identity DST_SEL and no format. A translated vertex program's fetch reads an
+/// element of the input layout at byte `index * stride + AlignedByteOffset` (the index being `SV_VertexID` for
+/// per-vertex data, `start_instance + SV_InstanceID / step rate` for per-instance) as a typed load in the element's
+/// format with that byte offset in a VGPR, so an element past `size` reads 0 as D3D's does.
+pub fn vertex_buffer(address: u64, size: u32, stride: u32) -> [u32; 4] {
+    let sel = 4 | 5 << 3 | 6 << 6 | 7 << 9;
+    [address as u32, (address >> 32) as u32 & 0xFFFF | (stride & 0x3FFF) << 16, size, sel | 1 << 24 | 3 << 28]
+}
+
+/// Bytes per descriptor in a console CBV/SRV/UAV heap, and in a sampler heap (types 1 and 4).
+pub const RESOURCE_STRIDE: u32 = 32;
+pub const SAMPLER_STRIDE: u32 = 16;
+/// How far above a host sampler its twin without a depth comparison is: a sample with no comparison reads
+/// `SamplerDescriptorHeap[s + PLAIN_SAMPLERS]` for the sampler at `s`, since the console applies an S#'s comparison only
+/// to the `_c` samples and a host comparison sampler takes only comparison samples. Half the host's sampler heap.
+pub const PLAIN_SAMPLERS: u32 = 1024;
+
+/// The contents of `b1`, as dwords in this order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bindings {
+    /// `ResourceDescriptorHeap` index of the directory's top level, a `StructuredBuffer<uint>` of
+    /// [`directory::TOP_ENTRIES`] block numbers, one per 4 GiB of address, [`directory::NONE`] where nothing is mapped.
+    pub directory_top: u32,
+    /// `ResourceDescriptorHeap` index of the directory's blocks, a `StructuredBuffer<uint4>` of [`directory::Entry`],
+    /// [`directory::BLOCK_PAGES`] entries per block.
+    pub directory: u32,
+    /// `ResourceDescriptorHeap` index of the sampler remap, a `StructuredBuffer<uint>` of `SamplerDescriptorHeap`
+    /// indices.
+    pub sampler_remap: u32,
+    /// What a slot's write view adds to its read view's index: one constant per device, half the host heap.
+    pub uav_offset: u32,
+    /// `ResourceDescriptorHeap` index of the resource remap, a `StructuredBuffer<uint>` with one entry per console
+    /// CBV/SRV/UAV slot of every registered shader-visible heap: the `ResourceDescriptorHeap` index of the slot's read
+    /// view.
+    pub resource_remap: u32,
+    /// Per root slot `k` holding a descriptor table or a heap (SM 6.6's dynamic resources: a resource or sampler heap
+    /// root parameter): the index of its first entry in its remap (`remap base of its heap + (address - heap start) /
+    /// stride`, a heap's address being its start), the resource remap for CBV/SRV/UAVs and the sampler remap for
+    /// samplers; [`UNRESOLVED`] otherwise.
+    pub tables: [u32; MAX_TABLES],
+    /// A draw's `StartInstanceLocation` (`SV_InstanceID` starts at 0 whatever it is); 0 for a dispatch.
+    pub start_instance: u32,
+    /// A draw's [`VERTEX_BUFFER_SLOTS`] V#s, one per input-assembler slot ([`vertex_buffer`]), each in a 16-byte row of
+    /// `b1` so a fetch reads one with a single constant-buffer load; all zero for a dispatch.
+    pub vertex_buffers: [[u32; 4]; VERTEX_BUFFER_SLOTS as usize],
+}
+
+impl Bindings {
+    /// The dword where [`Bindings::tables`] starts.
+    pub const TABLES_DWORD: u32 = 5;
+    /// The dword of [`Bindings::start_instance`], and where [`Bindings::vertex_buffers`] starts, at the next 16-byte row
+    /// (the two dwords between are zero).
+    pub const START_INSTANCE_DWORD: u32 = Self::TABLES_DWORD + MAX_TABLES as u32;
+    pub const VERTEX_BUFFERS_DWORD: u32 = (Self::START_INSTANCE_DWORD + 1).next_multiple_of(4);
+    pub const DWORDS: u32 = Self::VERTEX_BUFFERS_DWORD + 4 * VERTEX_BUFFER_SLOTS;
+
+    pub fn dwords(&self) -> [u32; Self::DWORDS as usize] {
+        let mut out = [0; Self::DWORDS as usize];
+        let head = [self.directory_top, self.directory, self.sampler_remap, self.uav_offset, self.resource_remap];
+        out[..Self::TABLES_DWORD as usize].copy_from_slice(&head);
+        out[Self::TABLES_DWORD as usize..Self::START_INSTANCE_DWORD as usize].copy_from_slice(&self.tables);
+        out[Self::START_INSTANCE_DWORD as usize] = self.start_instance;
+        out[Self::VERTEX_BUFFERS_DWORD as usize..].copy_from_slice(self.vertex_buffers.as_flattened());
+        out
+    }
+}
+
+/// The DXGI formats the host device takes typed UAVs of, and those of them it can also load through a typed UAV,
+/// asked once per device by the gpu crate. A translated `image_load` from an image the program also stores to loads
+/// through the write view in whatever format the T# names, which is only known as it runs (`Translated::uav_loads`):
+/// such a pipeline is refused by name on a host that can't load every format a console image's view can have that it
+/// takes typed UAVs of ([`UavFormats::loads_all`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UavFormats {
+    uav: [u64; 4],
+    load: [u64; 4],
+}
+
+impl UavFormats {
+    /// DXGI format values this covers (every one the host defines is below it); any other has no typed UAVs.
+    pub const FORMATS: u32 = 256;
+
+    /// From the host's answer for each format: whether it takes typed UAVs, and whether it loads through them.
+    pub fn new(mut support: impl FnMut(u32) -> (bool, bool)) -> UavFormats {
+        let mut out = UavFormats::default();
+        for format in 1..Self::FORMATS {
+            let (uav, load) = support(format);
+            let bit = 1 << (format % 64);
+            if uav {
+                out.uav[format as usize / 64] |= bit;
+                if load {
+                    out.load[format as usize / 64] |= bit;
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the host takes typed UAVs of `format`: typed stores work, and the view can be made.
+    pub fn typed_uav(&self, format: u32) -> bool {
+        Self::has(&self.uav, format)
+    }
+
+    /// Whether the host loads `format` through a typed UAV.
+    pub fn typed_load(&self, format: u32) -> bool {
+        Self::has(&self.load, format)
+    }
+
+    /// Whether the host loads through a typed UAV every format in `formats` that it takes typed UAVs of.
+    pub fn loads_all(&self, mut formats: impl Iterator<Item = u32>) -> bool {
+        formats.all(|f| !self.typed_uav(f) || self.typed_load(f))
+    }
+
+    fn has(set: &[u64; 4], format: u32) -> bool {
+        format < Self::FORMATS && set[format as usize / 64] & (1 << (format % 64)) != 0
+    }
+}
+
+pub mod directory {
+    //! The title's GPU address space (47 bits) as the shader reaches it, in two levels. The top level has one block
+    //! number per 4 GiB of address; a block has one [`Entry`] per [`PAGE_BYTES`] page of those 4 GiB, naming the raw views
+    //! (`ByteAddressBuffer` and `RWByteAddressBuffer`) in `ResourceDescriptorHeap` that cover the page and where the page
+    //! starts in them. An address at or past 2^47 (`a >> TOP_SHIFT` of [`TOP_ENTRIES`] or more) is unmapped, and the
+    //! shader tests that before it reads the top level, whose out-of-range reads would give block 0. Byte `a` of title
+    //! memory otherwise: `b = top[a >> TOP_SHIFT]`, [`NONE`] for unmapped; else
+    //! `e = blocks[b * BLOCK_PAGES + ((a >> PAGE_SHIFT) & (BLOCK_PAGES - 1))]`, and the byte is at
+    //! `e.offset + (a & (PAGE_BYTES - 1))` of `e.srv` or `e.uav`. A page with a write view (`e.uav` not [`NONE`]) is
+    //! read through it too: a dispatch that may write the page keeps it in UNORDERED_ACCESS, where a read through an SRV
+    //! is invalid D3D12. A view spans at most 4 GiB, the reach of its 32-bit offsets.
+
+    pub const PAGE_SHIFT: u32 = 16;
+    pub const PAGE_BYTES: u64 = 1 << PAGE_SHIFT;
+    /// Address bits a top-level entry covers, and the top level's length (the 47-bit address space).
+    pub const TOP_SHIFT: u32 = 32;
+    pub const TOP_ENTRIES: u32 = 1 << 15;
+    /// Entries per block: the pages of one top-level entry.
+    pub const BLOCK_PAGES: u32 = 1 << (TOP_SHIFT - PAGE_SHIFT);
+    /// No block (in the top level), or no view (in an entry): reads give 0 and writes are dropped.
+    pub const NONE: u32 = u32::MAX;
+
+    /// One page, as a `uint4`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Entry {
+        /// The `ByteAddressBuffer` view, or [`NONE`] for an unmapped page.
+        pub srv: u32,
+        /// The `RWByteAddressBuffer` view of the same bytes, or [`NONE`] where the host memory can't be written by a
+        /// shader.
+        pub uav: u32,
+        /// The byte offset in both views where the page starts.
+        pub offset: u32,
+        pub reserved: u32,
+    }
+
+    impl Entry {
+        pub const UNMAPPED: Entry = Entry { srv: NONE, uav: NONE, offset: 0, reserved: 0 };
+    }
+
+    /// A title GPU address's top-level index and its page in that block, or `None` past the 47-bit address space.
+    pub fn split(address: u64) -> Option<(u32, u32)> {
+        let top = address >> TOP_SHIFT;
+        (top < u64::from(TOP_ENTRIES)).then_some((top as u32, ((address >> PAGE_SHIFT) as u32) & (BLOCK_PAGES - 1)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uav_formats_hold_the_hosts_answer_per_format() {
+        let f = UavFormats::new(|v| (v % 2 == 1 || v == 200, v % 3 == 0));
+        assert!(f.typed_uav(41) && f.typed_uav(200) && f.typed_uav(255));
+        assert!(!f.typed_uav(0) && !f.typed_uav(40) && !f.typed_uav(256) && !f.typed_uav(u32::MAX));
+        assert!(f.typed_load(3) && f.typed_load(129));
+        assert!(!f.typed_load(6), "a load needs the UAV itself");
+        assert!(!f.typed_load(5) && !f.typed_load(300));
+        assert!(!f.loads_all(1..UavFormats::FORMATS));
+        assert!(f.loads_all([3, 9, 6, 2].into_iter()), "6 has no UAVs, 2 neither");
+        assert!(!f.loads_all([3, 5].into_iter()));
+    }
+
+    #[test]
+    fn layouts_are_the_dwords_the_shader_reads() {
+        assert_eq!(size_of::<Bindings>() + 8, Bindings::DWORDS as usize * 4, "all but the two dwords before the V#s");
+        assert_eq!((Bindings::START_INSTANCE_DWORD, Bindings::VERTEX_BUFFERS_DWORD, Bindings::DWORDS), (69, 72, 200));
+        assert_eq!(size_of::<directory::Entry>(), 16);
+        let mut tables = [UNRESOLVED; MAX_TABLES];
+        tables[3] = 77;
+        let mut b = Bindings {
+            directory_top: 1,
+            directory: 2,
+            sampler_remap: 3,
+            uav_offset: 4,
+            resource_remap: 5,
+            tables,
+            start_instance: 9,
+            vertex_buffers: [[0; 4]; VERTEX_BUFFER_SLOTS as usize],
+        };
+        b.vertex_buffers[31] = vertex_buffer(0x1_2345_6780, 4096, 24);
+        let d = b.dwords();
+        assert_eq!(d[..5], [1, 2, 3, 4, 5]);
+        assert_eq!(d[(Bindings::TABLES_DWORD + 3) as usize], 77);
+        assert_eq!(d[Bindings::TABLES_DWORD as usize], UNRESOLVED);
+        assert_eq!(d[Bindings::START_INSTANCE_DWORD as usize..Bindings::VERTEX_BUFFERS_DWORD as usize], [9, 0, 0]);
+        assert_eq!(d[196..], [0x2345_6780, 24 << 16 | 1, 4096, 0x3100_0FAC]);
+        assert_eq!(vertex_buffer(0x1_2345_6780, 4096, 24), [0x2345_6780, 24 << 16 | 1, 4096, 0x3100_0FAC]);
+    }
+
+    #[test]
+    fn an_address_splits_into_its_4_gib_block_and_64_kib_page() {
+        use directory::*;
+        assert_eq!(BLOCK_PAGES, 65_536);
+        assert_eq!(split(0x1_2345_6789), Some((1, 0x2345)));
+        assert_eq!(split(0x7FFF_FFFF_FFFF), Some((TOP_ENTRIES - 1, BLOCK_PAGES - 1)));
+        assert_eq!(split(0x8000_0000_0000), None);
+        assert_eq!(split(0xFFFF), Some((0, 0)));
+    }
+}

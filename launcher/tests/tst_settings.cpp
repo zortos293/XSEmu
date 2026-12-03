@@ -135,6 +135,9 @@ void TestSettings::runCommandLine()
              (QStringList{QStringLiteral("run"), QStringLiteral("--host-hwnd"), QStringLiteral("1a2b3c"), QStringLiteral("--control-pipe"),
                           QStringLiteral("xsemu-1-1"), QDir::toNativeSeparators(QStringLiteral("/games/A"))}));
     QCOMPARE(EmulatorController::runArguments(QStringLiteral("/g"), 0, QString()), (QStringList{QStringLiteral("run"), QDir::toNativeSeparators(QStringLiteral("/g"))}));
+    QCOMPARE(EmulatorController::runArguments(QStringLiteral("/g"), 0, QStringLiteral("xsemu-1-2"), QStringLiteral("/data/T/core-settings.toml")),
+             (QStringList{QStringLiteral("run"), QStringLiteral("--control-pipe"), QStringLiteral("xsemu-1-2"), QStringLiteral("--settings"),
+                          QDir::toNativeSeparators(QStringLiteral("/data/T/core-settings.toml")), QDir::toNativeSeparators(QStringLiteral("/g"))}));
     QTemporaryDir dir;
     qputenv("XCL_DATA_ROOT", dir.filePath(QStringLiteral("xcl")).toUtf8());
     AppSettings s(dir.filePath(QStringLiteral("s.ini")));
@@ -391,6 +394,15 @@ void TestSettings::consolePinForDexNom()
     s.setDefaultRunner(QStringLiteral("victory-dexnom"));
     s.clearGameOverride(id, QStringLiteral("runner"));
     QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("anaconda"));
+
+    // a saved runner that was removed launches with a fallback runner, and that runner's pin applies
+    const RunnerSpec* dexnom = Runners::find(QStringLiteral("victory-dexnom"));
+    const RunnerSpec* kelvaroq = Runners::find(QStringLiteral("kelvaroq"));
+    QVERIFY(dexnom && kelvaroq);
+    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("xsemu-core"));
+    QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QString());
+    QCOMPARE(LaunchConfig::deviceType(s, id, *dexnom), QStringLiteral("anaconda"));
+    QCOMPARE(LaunchConfig::deviceType(s, id, *kelvaroq), QStringLiteral("lockhart"));
 }
 
 void TestSettings::qualityPresets()

@@ -1,0 +1,1188 @@
+//! GFX10 programs to DXIL. One host thread runs one console lane; the console's wave is one host wave of the same size
+//! (`WaveSize`), so lane masks are ballots and cross-lane reads are wave reads.
+//!
+//! - Registers are 32-bit slots (SGPRs, VCC, M0, EXEC, trap temporaries, VGPRs) plus SCC as a bit, put into SSA form
+//!   while the blocks are walked ([`ssa`], after Braun et al., "Simple and Efficient Construction of Static Single
+//!   Assignment Form"). Every host thread holds the whole wave's scalar state; it is the same in every lane.
+//! - EXEC is data: a vector instruction writes `exec & (1 << lane) ? result : old`. Control flow only ever branches on
+//!   scalar state, so the host's lanes never diverge and wave operations always see the whole wave.
+//! - A lane mask written by a vector instruction (a compare, a carry) is the ballot of its per-lane bit and EXEC.
+//! - A 64-lane program takes one of two layouts ([`Layout`], chosen in [`layout`]). One with nothing reaching across
+//!   its halves ([`crate::ir::halves`]) runs as two host waves of 32, one per half (bit 5 of the flattened thread
+//!   index, as the host packs 32-lane waves): a lane mask stays a register pair, each half writes its ballot into its
+//!   own slot and zero into the other's and reads only its own slot. Any other runs as pairs: each host thread runs two
+//!   console lanes, `l` and `l + 32` of one console wave, every vector instruction twice, so a lane mask is two exact
+//!   ballots, branches test the whole wave and lane reads, first-lane reads and `v_mbcnt` see it in one host wave.
+//!   (Halves would let the scalar state of the two host waves part at any whole-mask test, EXEC skips and loops
+//!   included.)
+//!
+//! What the host binds is `crate::binding`'s contract: the user SGPRs in `b0`, title memory through `b1`'s directory
+//! ([`memory`]), images through its tables and resource remap, and samplers through its sampler remap or as static
+//! samplers ([`images`]). What isn't in yet is refused: [`Refusal`] names the first instruction a program can't take, which is what the census counts.
+
+pub mod coverage;
+pub mod descriptors;
+mod dpp;
+mod f16;
+mod formats;
+mod half;
+pub mod hwreg;
+mod images;
+mod lds;
+mod memory;
+mod packed;
+mod pixel;
+mod scalar;
+mod ssa;
+mod swizzle;
+#[cfg(test)]
+mod tests;
+mod vector;
+mod vertex;
+
+use std::collections::HashMap;
+
+use crate::container::native::ExportFormat;
+use crate::container::{HwStage, NativeProgram, StageIo, Wave};
+use crate::dxil::entry::shape;
+use crate::dxil::{Attr, BinOp, BlockId, Builder, CastOp, Class, Const, Entry, Kind, Module, Pred, Resource, Type, TypeId, Value};
+use crate::ir::cfg::CfgError;
+use crate::ir::halves::cross_half;
+use crate::ir::{Cond, Program, Term};
+use crate::isa::{Fields, Format, Inst, Op, Operand};
+
+/// Why a program wasn't translated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Refusal {
+    /// A hardware stage this translator doesn't take yet.
+    Stage(HwStage),
+    Cfg(CfgError),
+    /// The first instruction that can't be translated.
+    Op(Op),
+    /// An instruction form the translator doesn't take (an operand kind or a modifier), with the instruction.
+    Form(Op, &'static str),
+    /// A hardware register access the host can't take: the field, the value written when it is a constant, and why.
+    Hwreg {
+        op: Op,
+        field: hwreg::Field,
+        value: Option<u32>,
+        why: &'static str,
+    },
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::Stage(s) => write!(f, "a {} program", s.label()),
+            Refusal::Cfg(e) => write!(f, "control flow: {e}"),
+            Refusal::Op(op) => write!(f, "{} isn't translated yet", op.name()),
+            Refusal::Form(op, why) => write!(f, "{} with {why}", op.name()),
+            Refusal::Hwreg { op, field, value: Some(v), why } => write!(f, "{} of {field} = {v:#x} {why}", op.name()),
+            Refusal::Hwreg { op, field, value: None, why } => write!(f, "{} of {field} {why}", op.name()),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Refusal>;
+
+/// Every reason a program wasn't translated, in the order the translator met them, each with how many instructions it
+/// stopped. The walk goes on past an instruction it can't take, so one attempt names all of them; a refusal of the
+/// whole program (its stage, its control flow, its setup) ends it there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refusals(pub Vec<(Refusal, u32)>);
+
+impl Refusals {
+    fn add(&mut self, r: Refusal) {
+        match self.0.iter_mut().find(|(seen, _)| *seen == r) {
+            Some((_, n)) => *n += 1,
+            None => self.0.push((r, 1)),
+        }
+    }
+
+    fn with(mut self, r: Refusal) -> Refusals {
+        self.add(r);
+        self
+    }
+}
+
+impl From<Refusal> for Refusals {
+    fn from(r: Refusal) -> Self {
+        Refusals(vec![(r, 1)])
+    }
+}
+
+/// Exactly this one refusal, once.
+impl PartialEq<Refusal> for Refusals {
+    fn eq(&self, r: &Refusal) -> bool {
+        self.0 == [(*r, 1)]
+    }
+}
+
+impl std::fmt::Display for Refusals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, (r, n)) in self.0.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "; " };
+            match n {
+                1 => write!(f, "{sep}{r}")?,
+                _ => write!(f, "{sep}{r} ({n})")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A translated program: the unsigned DXIL container and what the host binds for it.
+#[derive(Clone, Debug)]
+pub struct Translated {
+    pub container: Vec<u8>,
+    /// User SGPRs the program reads from `b0, space 0`.
+    pub user_sgprs: u8,
+    /// The root slots whose table or heap the program indexes the heap through for images (`crate::binding`): the
+    /// binder fails a draw or dispatch by name where one of them is unresolved.
+    pub heap_slots: Vec<u32>,
+    /// Whether the program reads its code's address from `b0` (`crate::binding::CODE_ADDRESS_DWORD`).
+    pub code_address: bool,
+    /// Whether it loads images through their write views (typed UAV loads, `crate::binding::UavFormats`).
+    pub uav_loads: bool,
+    /// The S#s of its static samplers, each once: with [`translate`]'s own places, sampler `i` is
+    /// `SamplerDescriptorHeap[i]`; [`translate_on_host`] places them where its caller says.
+    pub samplers: Vec<[u32; 4]>,
+    /// Its sample instructions. Each reads an image of an integer format, which the host doesn't filter, as the texel
+    /// under its coordinates, clamped to the image, whatever its sampler says.
+    pub samples: u32,
+}
+
+/// The shader model the translator writes (6.6: dynamic resources and `WaveSize`), and for pixel programs (6.7: wave
+/// operations that count helper lanes).
+const MODEL: u32 = 6;
+const PIXEL_MODEL: u32 = 7;
+
+pub use vertex::link;
+
+/// Where a static sampler with this S# is: its `SamplerDescriptorHeap` index, or none where it has no place.
+pub type PlaceSampler<'a> = dyn FnMut(&[u32; 4]) -> Option<u32> + 'a;
+
+pub fn translate(native: &NativeProgram) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, &[], false, None, None)
+}
+
+/// [`translate`] for the host: `params` as [`translate_vertex`] takes them, for a vertex program, and each static
+/// sampler at the `SamplerDescriptorHeap` index `place` gives its S#, or refused where it gives none.
+pub fn translate_on_host(
+    native: &NativeProgram,
+    params: Option<&[(u8, u8)]>,
+    place: &mut PlaceSampler<'_>,
+) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, &[], false, params, Some(place))
+}
+
+/// [`translate`] for a vertex program whose `exp param<n>` feed a pixel program's input rows as `params` pairs them
+/// ([`link`]); [`translate`] links each parameter to the row its stage data names.
+pub fn translate_vertex(native: &NativeProgram, params: &[(u8, u8)]) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, &[], false, Some(params), None)
+}
+
+/// The space of the test dump's UAV, `u0`: a raw buffer.
+pub const DUMP_SPACE: u32 = 100;
+
+/// The pixels a row of a pixel program's test dump holds: the width of the target the tests draw.
+pub const PIXEL_DUMP_WIDTH: u32 = 64;
+
+/// [`translate`], with an epilogue that writes `dump`'s registers, as each console thread holds them when it ends, to
+/// the raw UAV `u0, space 100`: dword `(group.x * threads + thread) * dump.len() + k` for `dump[k]`, for every thread
+/// of the group whatever EXEC holds. Groups go along x only. A pixel program writes each pixel that isn't a helper as
+/// thread `y * PIXEL_DUMP_WIDTH + x` of group 0. For the dispatch tests.
+#[cfg(any(test, feature = "testing"))]
+pub fn translate_dumping(native: &NativeProgram, dump: &[Operand]) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, dump, false, None, None)
+}
+
+/// [`translate_dumping`] with a 64-lane program in pairs even where [`layout`] would run it in halves, which pairs
+/// always can: for measuring what pairs cost against halves. The translator itself only ever uses [`layout`]'s choice.
+#[cfg(any(test, feature = "testing"))]
+pub fn translate_dumping_in_pairs(native: &NativeProgram, dump: &[Operand]) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, dump, true, None, None)
+}
+
+fn translate_with(
+    native: &NativeProgram,
+    dump: &[Operand],
+    pairs: bool,
+    params: Option<&[(u8, u8)]>,
+    mut host: Option<&mut PlaceSampler<'_>>,
+) -> std::result::Result<Translated, Refusals> {
+    let code = native.code_with_exports(|_| ExportFormat::Abgr32);
+    let program = Program::build(&code, native.stage, native.wave).map_err(Refusal::Cfg)?;
+    let graphics_layout = if native.wave == Wave::W64 { Layout::Lower } else { Layout::Wave32 };
+    let graphics_users = native.layout.iter().map(|p| u32::from(native.stage.user_sgpr(p.user_data)) + p.sgprs).max().unwrap_or(0);
+    let graphics_users = graphics_users.min(32) as u8;
+    let (layout, pixel, vertex, user_sgprs) = match &native.io {
+        StageIo::Cs(io) => {
+            let layout = if pairs && native.wave == Wave::W64 { Layout::Pairs } else { layout(&program) };
+            (layout, None, None, io.user_sgprs())
+        }
+        StageIo::Ps { inputs, input_addr, .. } => {
+            (graphics_layout, Some(pixel::Pixel::new(&program, inputs, *input_addr, !dump.is_empty())?), None, graphics_users)
+        }
+        StageIo::Vs { inputs, outputs } if native.stage == HwStage::Vs => {
+            let own = vertex::own_rows(outputs);
+            let v = vertex::Vertex::new(&program, inputs.len(), params.unwrap_or(&own))?;
+            (graphics_layout, None, Some(v), graphics_users)
+        }
+        _ => return Err(Refusal::Stage(native.stage).into()),
+    };
+    let mut samplers: Vec<[u32; 4]> = Vec::new();
+    let mut place = |words: &[u32; 4]| {
+        let at = samplers.iter().position(|s| s == words).unwrap_or_else(|| {
+            samplers.push(*words);
+            samplers.len() - 1
+        });
+        match host.as_mut() {
+            Some(host) => host(words),
+            None => u32::try_from(at).ok().filter(|&at| at < crate::binding::PLAIN_SAMPLERS),
+        }
+    };
+    let images = images::bind(&program, native, &mut place)?;
+    let sampler_slots = images.values().filter_map(|b| match b.sampler {
+        Some(images::SamplerAt::Heap { k, .. }) => Some(k),
+        _ => None,
+    });
+    let mut heap_slots: Vec<u32> = images.values().map(|b| b.k).chain(sampler_slots).collect();
+    let samples = images.values().filter(|b| b.sampler.is_some()).count() as u32;
+    heap_slots.sort_unstable();
+    heap_slots.dedup();
+    let uav_loads =
+        images.iter().any(|(&(b, i), bound)| bound.view != images::View::Read && !images::writes(program.blocks[b].insts[i].op));
+    let code_address = reads_code_address(&program);
+    let mut refused = Refusals::default();
+    let mode = hwreg::scan(&program).unwrap_or_else(|e| {
+        refused.add(e);
+        hwreg::Mode::default()
+    });
+    let attrs: Vec<Attr> = pixel.iter().flat_map(|_| pixel::MAIN.iter().copied()).chain(mode.denorm()).collect();
+    let mut m = Module::new();
+    let t = Types::new(&mut m);
+    let (main, double_ext) = {
+        let b = m.define("main", t.void, &[], &attrs);
+        let mut cx = Ctx::new(b, t, &program, layout);
+        cx.dump = dump.to_vec();
+        cx.images = images;
+        cx.reads_code_address = code_address;
+        cx.lds_bytes = native.lds_bytes;
+        cx.refused = refused;
+        match (&native.io, &pixel) {
+            (StageIo::Cs(io), _) => {
+                cx.threads = io.threads.iter().product();
+                if let Err(e) = cx.prologue(io) {
+                    return Err(std::mem::take(&mut cx.refused).with(e));
+                }
+            }
+            (_, Some(p)) => {
+                cx.pixel_prologue(p);
+                cx.common_prologue(user_sgprs);
+                cx.end_prologue();
+            }
+            _ if vertex.is_some() => {
+                cx.vertex_prologue();
+                cx.common_prologue(user_sgprs);
+                cx.end_prologue();
+            }
+            _ => return Err(Refusal::Stage(native.stage).into()),
+        }
+        cx.pixel = pixel.clone();
+        cx.vertex = vertex.clone();
+        for block in program.rpo() {
+            if let Err(e) = cx.block(block as usize) {
+                return Err(std::mem::take(&mut cx.refused).with(e));
+            }
+        }
+        if !cx.refused.0.is_empty() {
+            return Err(std::mem::take(&mut cx.refused));
+        }
+        let double_ext = cx.double_ext;
+        (cx.b.finish(), double_ext)
+    };
+    let mut entry = match (&pixel, &vertex) {
+        (_, Some(v)) => {
+            let mut entry = Entry::new(Kind::Vertex, MODEL);
+            entry.inputs = v.inputs.clone();
+            entry.outputs = v.outputs.clone();
+            entry.output_position = v.position();
+            entry.dependencies = v.dependencies();
+            entry
+        }
+        (Some(p), _) => {
+            let mut entry = Entry::new(Kind::Pixel, PIXEL_MODEL);
+            entry.inputs = p.inputs.clone();
+            entry.outputs = p.outputs.clone();
+            entry.pixel.depth_output = p.depth_output();
+            entry.pixel.sample_frequency = p.sample_frequency();
+            entry.dependencies = p.dependencies();
+            entry
+        }
+        (None, None) => {
+            let mut entry = Entry::new(Kind::Compute, MODEL);
+            let StageIo::Cs(io) = &native.io else { return Err(Refusal::Stage(native.stage).into()) };
+            entry.threads = [host_threads(layout, io.threads.iter().product()), 1, 1];
+            entry.wave_size = Some(32);
+            entry
+        }
+    };
+    if user_sgprs > 0 || code_address {
+        let mut cb = Resource::new(Class::Cbv, shape::CBUFFER, 0, 0, 1);
+        cb.size = user_data_bytes(user_sgprs, code_address);
+        entry.resources.push(cb);
+    }
+    if memory::uses_memory(&program) {
+        let mut cb = Resource::new(Class::Cbv, shape::CBUFFER, crate::binding::SPACE, crate::binding::BINDINGS, 1);
+        cb.size = crate::binding::Bindings::DWORDS * 4;
+        entry.resources.push(cb);
+    }
+    if !dump.is_empty() {
+        entry.resources.push(Resource::new(Class::Uav, shape::RAW_BUFFER, DUMP_SPACE, 0, 1));
+    }
+    (entry.flags, entry.features) = flags(&m, &entry.resources, double_ext);
+    if uav_loads {
+        entry.flags |= 1 << 13;
+        entry.features |= 0x800;
+    }
+    if entry.inputs.iter().any(|e| e.semantic == crate::dxil::entry::semantic::BARYCENTRICS)
+        || m.declares(|name| name == "dx.op.attributeAtVertex.f32")
+    {
+        entry.flags |= 1 << 22;
+        entry.features |= 0x20000;
+    }
+    entry.metadata(&mut m, main);
+    Ok(Translated {
+        container: crate::dxil::container::build(&m, &entry),
+        user_sgprs,
+        code_address,
+        heap_slots,
+        uav_loads,
+        samplers,
+        samples,
+    })
+}
+
+/// How a console wave sits on the host's 32-lane waves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// A 32-lane program: one host wave.
+    Wave32,
+    /// A 64-lane program as two host waves, one per half.
+    Halves,
+    /// A 64-lane program as one host wave, each host thread running two console lanes.
+    Pairs,
+    /// A 64-lane pixel program as one host wave holding its lower half; its upper half has no pixels.
+    Lower,
+}
+
+/// The layout a program runs in: halves when nothing reaches across its halves (the cheaper one, at one console lane
+/// per host thread), else pairs.
+pub fn layout(program: &Program) -> Layout {
+    if program.wave == Wave::W32 {
+        return Layout::Wave32;
+    }
+    if cross_half(program).is_empty() { Layout::Halves } else { Layout::Pairs }
+}
+
+/// The host group for a console group of `threads`: whole host waves of 32, flat. A console wave is always whole too,
+/// its threads past the group's end with their EXEC bits clear; a host group that ended in part of a wave would leave
+/// that wave's lanes for the host to drop, which not every host does alike.
+fn host_threads(layout: Layout, threads: u32) -> u32 {
+    match layout {
+        Layout::Pairs => threads.div_ceil(64) * 32,
+        _ => threads.div_ceil(32) * 32,
+    }
+}
+
+fn user_data_bytes(user_sgprs: u8, code_address: bool) -> u32 {
+    let dwords = if code_address { crate::binding::CODE_ADDRESS_DWORD + 2 } else { user_sgprs.into() };
+    dwords.div_ceil(4) * 16
+}
+
+/// Whether a program reads its own address (`s_getpc_b64`).
+fn reads_code_address(program: &Program) -> bool {
+    program.blocks.iter().flat_map(|b| &b.insts).any(|i| i.op == Op::SGetpcB64)
+}
+
+/// The shader flags and `SFI0` features the module's types, operations and bound resources need, as the validator
+/// works them out.
+fn flags(m: &Module, resources: &[Resource], double_ext: bool) -> (u64, u64) {
+    let (mut flags, mut features) = (0u64, 0u64);
+    if m.has_type(&Type::Double) {
+        flags |= 1 << 2;
+        features |= 0x1;
+    }
+    if m.declares(|name| name == "dx.op.createHandleFromHeap") {
+        flags |= 1 << 30;
+        features |= 1 << 25;
+    }
+    if m.declares(|name| name.starts_with("dx.op.sample")) {
+        flags |= 1 << 31;
+        features |= 1 << 26;
+    }
+    if resources.iter().any(|r| matches!(r.shape, shape::RAW_BUFFER | shape::STRUCTURED_BUFFER)) {
+        flags |= 1 << 4;
+    }
+    if m.has_type(&Type::Int(64)) {
+        flags |= 1 << 20;
+        features |= 0x8000;
+    }
+    if m.declares(|name| name.starts_with("dx.op.wave")) {
+        flags |= 1 << 19;
+        features |= 0x4000;
+    }
+    if double_ext || m.declares(|name| name == "dx.op.tertiary.f64") {
+        flags |= 1 << 6;
+        features |= 0x20;
+    }
+    (flags, features)
+}
+
+/// The SSA slot of a register: the scalar operand codes for SGPRs, VCC, trap temporaries, M0 and EXEC, 256 + n for
+/// `v[n]` (512 + n for the second console lane of a thread in pairs), and [`SCC`].
+pub(crate) type Slot = u16;
+pub(crate) const VCC: Slot = 106;
+pub(crate) const EXEC: Slot = 126;
+pub(crate) const SCC: Slot = 253;
+pub(crate) const VGPR: Slot = 256;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Types {
+    pub void: TypeId,
+    pub i1: TypeId,
+    pub i8: TypeId,
+    pub i32: TypeId,
+    pub f32: TypeId,
+    pub handle: TypeId,
+}
+
+impl Types {
+    fn new(m: &mut Module) -> Self {
+        let i8 = m.int(8);
+        let i8p = m.pointer(i8, 0);
+        Types {
+            void: m.void(),
+            i1: m.int(1),
+            i8,
+            i32: m.int(32),
+            f32: m.float(),
+            handle: m.ty(Type::Struct(Some("dx.types.Handle".into()), vec![i8p])),
+        }
+    }
+}
+
+const RN: &[Attr] = &[Attr::NoUnwind, Attr::ReadNone];
+const RO: &[Attr] = &[Attr::NoUnwind, Attr::ReadOnly];
+const NU: &[Attr] = &[Attr::NoUnwind];
+
+pub(crate) struct Ctx<'m, 'p> {
+    pub b: Builder<'m>,
+    pub t: Types,
+    program: &'p Program,
+    /// The host block each console block starts in, and the one it ends in (a block may be split).
+    first: Vec<BlockId>,
+    exit: Vec<BlockId>,
+    /// The console block being translated; [`Ctx::prologue_index`] is the prologue's.
+    cur: usize,
+    /// The instruction of it being translated.
+    index: usize,
+    /// Where each image instruction's T# is, by block and index.
+    images: HashMap<(usize, usize), images::Bound>,
+    /// The SGPR offset of each scalar load that has one, by block and index, for the images whose T# it read.
+    soffsets: HashMap<(usize, usize), Value>,
+    defs: HashMap<(Slot, usize), Value>,
+    preds: Vec<Vec<usize>>,
+    filled: Vec<bool>,
+    sealed: Vec<bool>,
+    incomplete: Vec<Vec<(Slot, Value)>>,
+    /// This lane's index and `1 << lane`.
+    lane: Value,
+    lane_bit: Value,
+    user_data: Option<Value>,
+    /// Whether the program reads its code's address, and the address (i64) once the prologue has read it.
+    reads_code_address: bool,
+    /// The float mode bits written so far, in program order ([`hwreg`]).
+    pub mode: hwreg::Mode,
+    code_address: Option<Value>,
+    /// The dword offset, in the program's code, of the instruction after the one being translated.
+    next: u32,
+    /// EXEC's bit for this lane, for the current instruction.
+    active: Option<Value>,
+    /// Source 0 of the current instruction as its DPP read it.
+    dpp: Option<Value>,
+    /// The current instruction's SDWA selections: its sources' parts as it reads them and the part of `vdst` it writes.
+    sdwa: Option<crate::isa::Sdwa>,
+    layout: Layout,
+    /// In [`Layout::Halves`], whether this host wave is the upper half.
+    half: Option<Value>,
+    /// In [`Layout::Pairs`], which of this thread's two console lanes the vector pass being written is for.
+    sub: u8,
+    /// In [`Layout::Pairs`], the scalar writes of a vector instruction's first pass, held until its second has read
+    /// its sources.
+    deferred: Option<Vec<(Slot, Value)>>,
+    /// The instructions refused so far; the walk goes on past them.
+    refused: Refusals,
+    /// The directory's views, in a program that reads title memory.
+    memory: Option<memory::Memory>,
+    /// The registers the test epilogue writes, and the console threads per group.
+    dump: Vec<Operand>,
+    /// A pixel program's signatures and exports.
+    pixel: Option<pixel::Pixel>,
+    /// A vertex program's signatures and exports.
+    vertex: Option<vertex::Vertex>,
+    threads: u32,
+    /// The instruction being translated, for refusals.
+    pub op: Op,
+    /// Whether a conversion between doubles and integers was written (one of the double extensions).
+    pub double_ext: bool,
+    /// The program's LDS allocation in bytes, and its groupshared array once an instruction uses it.
+    lds_bytes: u32,
+    lds: Option<Value>,
+}
+
+impl<'m, 'p> Ctx<'m, 'p> {
+    fn new(mut b: Builder<'m>, t: Types, program: &'p Program, layout: Layout) -> Self {
+        let n = program.blocks.len();
+        let first: Vec<BlockId> = (0..n).map(|_| b.new_block()).collect();
+        let mut preds: Vec<Vec<usize>> = program.blocks.iter().map(|bl| bl.preds.iter().map(|&p| p as usize).collect()).collect();
+        preds[0].push(n);
+        preds.push(Vec::new());
+        let entry = b.current();
+        let undef = b.module.undef(t.i32);
+        Ctx {
+            b,
+            t,
+            program,
+            exit: vec![entry; n + 1],
+            first,
+            cur: n,
+            index: 0,
+            images: HashMap::new(),
+            soffsets: HashMap::new(),
+            defs: HashMap::new(),
+            preds,
+            filled: vec![false; n + 1],
+            sealed: (0..=n).map(|i| i == n).collect(),
+            incomplete: vec![Vec::new(); n + 1],
+            lane: undef,
+            lane_bit: undef,
+            user_data: None,
+            reads_code_address: false,
+            mode: hwreg::Mode::default(),
+            code_address: None,
+            next: 0,
+            active: None,
+            dpp: None,
+            sdwa: None,
+            layout,
+            half: None,
+            sub: 0,
+            deferred: None,
+            refused: Refusals::default(),
+            memory: None,
+            dump: Vec::new(),
+            pixel: None,
+            vertex: None,
+            threads: 0,
+            op: Op::SNop,
+            double_ext: false,
+            lds_bytes: 0,
+            lds: None,
+        }
+    }
+
+    fn prologue_index(&self) -> usize {
+        self.program.blocks.len()
+    }
+
+    /// The registers the hardware sets before the first instruction.
+    fn prologue(&mut self, io: &crate::container::native::ComputeIo) -> Result<()> {
+        self.lane = self.op_call("dx.op.waveGetLaneIndex", 111, self.t.i32, &[], RO, &[]);
+        let one = self.i32(1);
+        self.lane_bit = self.b.bin(BinOp::Shl, one, self.lane);
+        let zero = self.i32(0);
+        self.set(EXEC + 1, zero);
+        // The host group is whole host waves (see `host_threads`): host threads past the console group run with their
+        // EXEC bit clear. Console thread 64w + 32s + l is host thread 32w + l, pass s, in pairs; else host thread t.
+        let flat = self.op_call("dx.op.flattenedThreadIdInGroup.i32", 96, self.t.i32, &[], RN, &[]);
+        let [x, y, z] = io.threads;
+        let count = self.i32(i64::from(x * y * z));
+        if self.layout == Layout::Halves {
+            let k = self.i32(32);
+            let bit = self.b.bin(BinOp::And, flat, k);
+            self.half = Some(self.b.cmp(Pred::INe, bit, zero));
+        }
+        let subs: u8 = if self.layout == Layout::Pairs { 2 } else { 1 };
+        for sub in 0..subs {
+            let t = if self.layout == Layout::Pairs {
+                let k = self.i32(!31);
+                let wave = self.b.bin(BinOp::And, flat, k);
+                let wave = self.b.bin(BinOp::Add, wave, wave);
+                let off = self.i32(32 * i64::from(sub));
+                let t = self.b.bin(BinOp::Add, wave, off);
+                self.b.bin(BinOp::Add, t, self.lane)
+            } else {
+                flat
+            };
+            let inside = self.b.cmp(Pred::IUlt, t, count);
+            let exec = self.ballot(inside);
+            match self.layout {
+                Layout::Halves => self.set_mask(EXEC, exec),
+                _ => self.set(EXEC + Slot::from(sub), exec),
+            }
+            let (kx, kxy) = (self.i32(x.into()), self.i32(i64::from(x * y)));
+            let ky = self.i32(y.into());
+            let ids = [
+                self.b.bin(BinOp::URem, t, kx),
+                {
+                    let q = self.b.bin(BinOp::UDiv, t, kx);
+                    self.b.bin(BinOp::URem, q, ky)
+                },
+                self.b.bin(BinOp::UDiv, t, kxy),
+            ];
+            for axis in 0..io.thread_id_vgprs() {
+                self.set(VGPR + 256 * Slot::from(sub) + Slot::from(axis), ids[usize::from(axis)]);
+            }
+        }
+        self.common_prologue(io.user_sgprs());
+        let (groups, info) = io.system_sgprs();
+        if info.is_some() {
+            return Err(Refusal::Form(Op::SNop, "the thread-group info SGPR"));
+        }
+        for (axis, sgpr) in groups.iter().enumerate() {
+            if let Some(s) = sgpr {
+                let axis = self.i32(axis as i64);
+                let id = self.op_call("dx.op.groupId.i32", 94, self.t.i32, &[self.t.i32], RN, &[axis]);
+                self.set(Slot::from(*s), id);
+            }
+        }
+        self.end_prologue();
+        Ok(())
+    }
+
+    /// The user SGPRs and the code's address from `b0`, and the directory's views in a program that reads title memory.
+    fn common_prologue(&mut self, users: u8) {
+        if users > 0 || self.reads_code_address {
+            let handle = self.cbuffer_handle(crate::binding::USER_DATA, user_data_bytes(users, self.reads_code_address));
+            self.user_data = Some(handle);
+            if self.reads_code_address {
+                let dword = crate::binding::CODE_ADDRESS_DWORD;
+                let row = self.i32((dword / 4).into());
+                let ret = self.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![self.t.i32; 4]));
+                let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[handle, row]);
+                let (lo, hi) = (self.b.extract_value(row, dword % 4), self.b.extract_value(row, dword % 4 + 1));
+                self.code_address = Some(self.join(lo, hi));
+            }
+            for i in 0..users {
+                let row = self.i32(i64::from(i / 4));
+                let ret = self.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![self.t.i32; 4]));
+                let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[handle, row]);
+                let v = self.b.extract_value(row, u32::from(i % 4));
+                self.set(Slot::from(i), v);
+            }
+        }
+        if memory::uses_memory(self.program) {
+            self.memory_prologue();
+        }
+    }
+
+    fn end_prologue(&mut self) {
+        let n = self.prologue_index();
+        self.exit[n] = self.b.current();
+        self.filled[n] = true;
+        self.b.br(self.first[0]);
+        self.seal_ready();
+    }
+
+    /// The test epilogue: each console thread's `dump` registers into `u0, space 100` (see [`translate_dumping`]).
+    fn write_dump(&mut self) {
+        if self.dump.is_empty() {
+            return;
+        }
+        let m = &mut *self.b.module;
+        let bind_ty = m.ty(Type::Struct(Some("dx.types.ResBind".into()), vec![self.t.i32, self.t.i32, self.t.i32, self.t.i8]));
+        let props_ty = m.ty(Type::Struct(Some("dx.types.ResourceProperties".into()), vec![self.t.i32, self.t.i32]));
+        let int = |m: &mut Module, ty, v| m.constant(Const::Int(ty, v));
+        let space = int(m, self.t.i32, DUMP_SPACE.into());
+        let bind = vec![int(m, self.t.i32, 0), int(m, self.t.i32, 0), space, int(m, self.t.i8, Class::Uav as i64)];
+        let bind = Value::Const(m.constant(Const::Aggregate(bind_ty, bind)));
+        let props = vec![int(m, self.t.i32, i64::from(shape::RAW_BUFFER) | 1 << 12), int(m, self.t.i32, 0)];
+        let props = Value::Const(m.constant(Const::Aggregate(props_ty, props)));
+        let (index, no) = (self.i32(0), self.b.module.i1(false));
+        let h =
+            self.op_call("dx.op.createHandleFromBinding", 217, self.t.handle, &[bind_ty, self.t.i32, self.t.i1], RN, &[bind, index, no]);
+        let uav = self.op_call("dx.op.annotateHandle", 216, self.t.handle, &[self.t.handle, props_ty], RN, &[h, props]);
+        if let Some(p) = self.pixel.clone() {
+            let (thread, live) = self.dumped_pixel(&p);
+            let zero = self.i32(0);
+            return self.dump_thread(uav, zero, thread, live, 0);
+        }
+        if self.vertex.is_some() {
+            let thread = self.vertex_input(0);
+            let (zero, yes) = (self.i32(0), self.b.module.i1(true));
+            return self.dump_thread(uav, zero, thread, yes, 0);
+        }
+        let axis = self.i32(0);
+        let group = self.op_call("dx.op.groupId.i32", 94, self.t.i32, &[self.t.i32], RN, &[axis]);
+        let flat = self.op_call("dx.op.flattenedThreadIdInGroup.i32", 96, self.t.i32, &[], RN, &[]);
+        let threads = self.i32(self.threads.into());
+        let base = self.b.bin(BinOp::Mul, group, threads);
+        let subs: &[u8] = if self.layout == Layout::Pairs { &[0, 1] } else { &[0] };
+        for &sub in subs {
+            let thread = if self.layout == Layout::Pairs {
+                let k = self.i32(!31);
+                let wave = self.b.bin(BinOp::And, flat, k);
+                let wave = self.b.bin(BinOp::Add, wave, wave);
+                let off = self.i32(32 * i64::from(sub));
+                let t = self.b.bin(BinOp::Add, wave, off);
+                self.b.bin(BinOp::Add, t, self.lane)
+            } else {
+                flat
+            };
+            let inside = self.b.cmp(Pred::IUlt, thread, threads);
+            self.dump_thread(uav, base, thread, inside, sub);
+        }
+    }
+
+    /// Writes console thread `base + thread`'s dump registers, as pass `sub` holds them, where `inside` holds.
+    fn dump_thread(&mut self, uav: Value, base: Value, thread: Value, inside: Value, sub: u8) {
+        let (store, next) = (self.b.new_block(), self.b.new_block());
+        self.b.cond_br(inside, store, next);
+        self.b.at(store);
+        let at = self.b.bin(BinOp::Add, base, thread);
+        let n = self.i32(self.dump.len() as i64 * 4);
+        let at = self.b.bin(BinOp::Mul, at, n);
+        for k in 0..self.dump.len() {
+            let o = self.dump[k];
+            let v = self.with_sub(sub, |cx| cx.slot_of(o).map(|s| cx.get(s))).unwrap_or_else(|| self.i32(0));
+            let off = self.i32(4 * k as i64);
+            let byte = self.b.bin(BinOp::Add, at, off);
+            let (undef, mask) = (self.b.module.undef(self.t.i32), self.b.module.i8(1));
+            let params = [&[self.t.handle][..], &[self.t.i32; 6], &[self.t.i8]].concat();
+            self.op_call("dx.op.bufferStore.i32", 69, self.t.void, &params, NU, &[uav, byte, undef, v, undef, undef, undef, mask]);
+        }
+        self.b.br(next);
+        self.b.at(next);
+    }
+
+    /// The root constant buffer `b<register>, space 0` of `bytes`.
+    fn cbuffer_handle(&mut self, register: u32, bytes: u32) -> Value {
+        let m = &mut *self.b.module;
+        let bind_ty = m.ty(Type::Struct(Some("dx.types.ResBind".into()), vec![self.t.i32, self.t.i32, self.t.i32, self.t.i8]));
+        let props_ty = m.ty(Type::Struct(Some("dx.types.ResourceProperties".into()), vec![self.t.i32, self.t.i32]));
+        let int = |m: &mut Module, ty, v| m.constant(Const::Int(ty, v));
+        let r = i64::from(register);
+        let bind = vec![int(m, self.t.i32, r), int(m, self.t.i32, r), int(m, self.t.i32, 0), int(m, self.t.i8, Class::Cbv as i64)];
+        let bind = Value::Const(m.constant(Const::Aggregate(bind_ty, bind)));
+        let props = vec![int(m, self.t.i32, shape::CBUFFER.into()), int(m, self.t.i32, bytes.into())];
+        let props = Value::Const(m.constant(Const::Aggregate(props_ty, props)));
+        let index = self.i32(r);
+        let no = self.b.module.i1(false);
+        let h =
+            self.op_call("dx.op.createHandleFromBinding", 217, self.t.handle, &[bind_ty, self.t.i32, self.t.i1], RN, &[bind, index, no]);
+        self.op_call("dx.op.annotateHandle", 216, self.t.handle, &[self.t.handle, props_ty], RN, &[h, props])
+    }
+
+    fn block(&mut self, i: usize) -> Result<()> {
+        self.cur = i;
+        self.b.at(self.first[i]);
+        let program = self.program;
+        let block = &program.blocks[i];
+        let mut next = block.at;
+        for (index, inst) in block.insts.iter().enumerate() {
+            self.index = index;
+            next += u32::from(inst.words);
+            self.next = next;
+            if let Err(e) = self.inst(inst) {
+                self.refused.add(e);
+                self.deferred = None;
+                self.sub = 0;
+                self.active = None;
+                self.dpp = None;
+                self.sdwa = None;
+            }
+        }
+        match block.term {
+            Term::Jump(to) => self.b.br(self.first[to as usize]),
+            Term::Branch { cond, taken, next } => {
+                let c = self.cond(cond);
+                self.b.cond_br(c, self.first[taken as usize], self.first[next as usize]);
+            }
+            Term::End => {
+                self.write_dump();
+                if let Some(p) = self.pixel.clone() {
+                    self.pixel_epilogue(&p);
+                }
+                if let Some(v) = self.vertex.clone() {
+                    self.vertex_epilogue(&v);
+                }
+                self.b.ret(None)
+            }
+        }
+        self.exit[i] = self.b.current();
+        self.filled[i] = true;
+        self.seal_ready();
+        Ok(())
+    }
+
+    fn cond(&mut self, cond: Cond) -> Value {
+        let zero = self.i32(0);
+        match cond {
+            Cond::Scc1 => self.get(SCC),
+            Cond::Scc0 => {
+                let scc = self.get(SCC);
+                let f = self.b.module.i1(false);
+                self.b.cmp(Pred::IEq, scc, f)
+            }
+            Cond::Vccz | Cond::Vccnz | Cond::Execz | Cond::Execnz => {
+                let slot = if matches!(cond, Cond::Vccz | Cond::Vccnz) { VCC } else { EXEC };
+                let v = self.tested_mask(slot);
+                let pred = if matches!(cond, Cond::Vccz | Cond::Execz) { Pred::IEq } else { Pred::INe };
+                self.b.cmp(pred, v, zero)
+            }
+        }
+    }
+
+    fn inst(&mut self, inst: &Inst) -> Result<()> {
+        self.active = None;
+        self.op = inst.op;
+        match &inst.fields {
+            _ if hwreg::accesses(inst.op) => hwreg::lower(self, inst),
+            Fields::Sop2 { .. } | Fields::Sop1 { .. } | Fields::Sopk { .. } | Fields::Sopc { .. } => scalar::lower(self, inst),
+            Fields::Sopp { .. } => self.sopp(inst.op),
+            Fields::Smem(s) => memory::smem(self, inst.op, s),
+            Fields::Valu(v) if !vector::once(inst.op) => self.per_lane(|cx| vector::lower(cx, inst.op, v)),
+            Fields::Valu(v) => vector::lower(self, inst.op, v),
+            Fields::Buf(b) if matches!(inst.op.format(), Format::Mubuf | Format::Mtbuf) => {
+                self.per_lane(|cx| memory::buffer(cx, inst.op, b))
+            }
+            Fields::Flat(f) if inst.op.format() == Format::Global => self.per_lane(|cx| memory::global(cx, inst.op, f)),
+            Fields::Mimg(m) => self.per_lane(|cx| images::lower(cx, inst.op, m)),
+            Fields::Ds(d) => self.per_lane(|cx| lds::lower(cx, inst.op, d)),
+            Fields::Exp(e) if self.pixel.is_some() || self.vertex.is_some() => self.export(e),
+            Fields::Vintrp { vdst, vsrc, attr, chan } if self.pixel.is_some() => self.interp(inst.op, *vsrc, *chan, *attr, *vdst),
+            _ => Err(Refusal::Op(inst.op)),
+        }
+    }
+
+    /// Lowers a per-lane instruction: in pairs once for each of the thread's two console lanes, its writes held until
+    /// both have read their sources.
+    fn per_lane(&mut self, mut lower: impl FnMut(&mut Self) -> Result<()>) -> Result<()> {
+        if self.layout != Layout::Pairs {
+            return lower(self);
+        }
+        self.deferred = Some(Vec::new());
+        for sub in 0..2 {
+            self.sub = sub;
+            self.active = None;
+            lower(self)?;
+        }
+        self.sub = 0;
+        self.active = None;
+        for (slot, v) in self.deferred.take().unwrap_or_default() {
+            self.set(slot, v);
+        }
+        Ok(())
+    }
+
+    /// Program control: branches are the block's terminator, waits and hints have nothing to do on the host.
+    fn sopp(&mut self, op: Op) -> Result<()> {
+        match op.name() {
+            "s_barrier" => {
+                let mode = self.i32(1 | 8);
+                self.op_call("dx.op.barrier", 80, self.t.void, &[self.t.i32], &[Attr::NoDuplicate, Attr::NoUnwind], &[mode]);
+                Ok(())
+            }
+            "s_branch" | "s_cbranch_scc0" | "s_cbranch_scc1" | "s_cbranch_vccz" | "s_cbranch_vccnz" | "s_cbranch_execz"
+            | "s_cbranch_execnz" | "s_endpgm" | "s_nop" | "s_waitcnt" | "s_waitcnt_depctr" | "s_clause" | "s_inst_prefetch"
+            | "s_code_end" | "s_sleep" | "s_setprio" | "s_icache_inv" | "s_ttracedata" | "s_ttracedata_imm" | "s_wait_idle"
+            | "s_incperflevel" | "s_decperflevel" => Ok(()),
+            _ => Err(Refusal::Op(op)),
+        }
+    }
+
+    // Values.
+
+    pub fn i32(&mut self, v: i64) -> Value {
+        self.b.module.i32(v)
+    }
+
+    pub fn i64(&mut self, v: i64) -> Value {
+        self.b.module.int_const(64, v)
+    }
+
+    pub fn f32(&mut self, v: f32) -> Value {
+        self.b.module.f32(v)
+    }
+
+    pub fn f64(&mut self, v: f64) -> Value {
+        let ty = self.f64_ty();
+        Value::Const(self.b.module.constant(Const::Float(ty, v.to_bits())))
+    }
+
+    pub fn op_call(&mut self, name: &str, opcode: i64, ret: TypeId, params: &[TypeId], attrs: &[Attr], args: &[Value]) -> Value {
+        let mut types = vec![self.t.i32];
+        types.extend_from_slice(params);
+        let f = self.b.module.declare(name, ret, &types, attrs);
+        let mut all = vec![self.i32(opcode)];
+        all.extend_from_slice(args);
+        self.b.call(f, all)
+    }
+
+    /// The 32-bit ballot of a per-lane bit.
+    pub fn ballot(&mut self, bit: Value) -> Value {
+        let four = self.b.module.ty(Type::Struct(Some("dx.types.fouri32".into()), vec![self.t.i32; 4]));
+        let r = self.op_call("dx.op.waveActiveBallot", 116, four, &[self.t.i1], NU, &[bit]);
+        self.b.extract_value(r, 0)
+    }
+
+    /// The 32 bits of the lane mask at `slot` for the lanes this thread runs now: its half's, or in pairs its pass's.
+    pub fn own_mask(&mut self, slot: Slot) -> Value {
+        match (self.layout, self.half) {
+            (Layout::Halves, Some(h)) => {
+                let lo = self.get(slot);
+                let hi = self.get(slot + 1);
+                self.b.select(h, hi, lo)
+            }
+            (Layout::Pairs, _) => self.get(slot + Slot::from(self.sub)),
+            _ => self.get(slot),
+        }
+    }
+
+    /// The mask a branch or a VCCZ/EXECZ source tests for being empty: the whole console wave's in pairs.
+    fn tested_mask(&mut self, slot: Slot) -> Value {
+        if !matches!(self.layout, Layout::Pairs | Layout::Lower) {
+            return self.own_mask(slot);
+        }
+        let lo = self.get(slot);
+        let hi = self.get(slot + 1);
+        self.b.bin(BinOp::Or, lo, hi)
+    }
+
+    /// Writes this thread's ballot as its lanes' bits of the lane mask at `slot`: in halves, the other half's bits
+    /// zero; in pairs, the pass's slot.
+    fn set_mask(&mut self, slot: Slot, ballot: Value) {
+        match (self.layout, self.half) {
+            (Layout::Halves, Some(h)) => {
+                let zero = self.i32(0);
+                let lo = self.b.select(h, zero, ballot);
+                let hi = self.b.select(h, ballot, zero);
+                self.set(slot, lo);
+                self.set(slot + 1, hi);
+            }
+            (Layout::Pairs, _) => self.set(slot + Slot::from(self.sub), ballot),
+            (Layout::Lower, _) => {
+                let zero = self.i32(0);
+                self.set(slot, ballot);
+                self.set(slot + 1, zero);
+            }
+            _ => self.set(slot, ballot),
+        }
+    }
+
+    /// A lane-mask source: the 32 bits of it for the lanes this thread runs now.
+    pub fn mask_src(&mut self, o: Operand) -> Result<Value> {
+        if let Some(slot) = self.slot_of(o) {
+            return Ok(self.own_mask(slot));
+        }
+        if self.layout == Layout::Wave32 {
+            return self.src(o);
+        }
+        let v = self.src64(o, true)?;
+        let (lo, hi) = self.split(v);
+        Ok(match (self.layout, self.half) {
+            (Layout::Halves, Some(h)) => self.b.select(h, hi, lo),
+            _ if self.sub == 1 => hi,
+            _ => lo,
+        })
+    }
+
+    /// A lane-mask destination: this host wave's ballot.
+    pub fn mask_dst(&mut self, o: Operand, ballot: Value) -> Result<()> {
+        match o {
+            Operand::Null => Ok(()),
+            _ => {
+                let slot = self.slot_of(o).ok_or(Refusal::Form(self.op, "a special destination"))?;
+                self.set_mask(slot, ballot);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn lane(&self) -> Value {
+        self.lane
+    }
+
+    pub fn lane_bit(&self) -> Value {
+        self.lane_bit
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    /// In pairs, which of the thread's two console lanes the vector pass is for (0 the lower half's).
+    pub fn sub(&self) -> u8 {
+        self.sub
+    }
+
+    /// Runs `f` for the vector pass of console lane `l + 32 * sub` (pairs only).
+    pub fn with_sub<T>(&mut self, sub: u8, f: impl FnOnce(&mut Self) -> T) -> T {
+        let (old, old_active) = (self.sub, self.active.take());
+        self.sub = sub;
+        let r = f(self);
+        (self.sub, self.active) = (old, old_active);
+        r
+    }
+
+    /// The slot of `v[n]` for the vector pass being written.
+    pub fn vgpr(&self, n: u8) -> Slot {
+        VGPR + 256 * Slot::from(self.sub) + Slot::from(n)
+    }
+
+    /// Whether this lane is in EXEC, for the current instruction.
+    pub fn active(&mut self) -> Value {
+        if let Some(a) = self.active {
+            return a;
+        }
+        let exec = self.own_mask(EXEC);
+        let bit = self.b.bin(BinOp::And, exec, self.lane_bit);
+        let zero = self.i32(0);
+        let a = self.b.cmp(Pred::INe, bit, zero);
+        self.active = Some(a);
+        a
+    }
+
+    /// `i64` and `double` are interned when first used: their presence sets shader flags.
+    pub fn i64_ty(&mut self) -> TypeId {
+        self.b.module.int(64)
+    }
+
+    pub fn f64_ty(&mut self) -> TypeId {
+        self.b.module.ty(Type::Double)
+    }
+
+    pub fn zext(&mut self, v: Value, to: TypeId) -> Value {
+        self.b.cast(CastOp::ZExt, v, to)
+    }
+
+    pub fn bitcast(&mut self, v: Value, to: TypeId) -> Value {
+        self.b.cast(CastOp::BitCast, v, to)
+    }
+
+    /// `(hi << 32) | lo`.
+    pub fn join(&mut self, lo: Value, hi: Value) -> Value {
+        let i64_ty = self.i64_ty();
+        let lo = self.zext(lo, i64_ty);
+        let hi = self.zext(hi, i64_ty);
+        let k = self.i64(32);
+        let hi = self.b.bin(BinOp::Shl, hi, k);
+        self.b.bin(BinOp::Or, hi, lo)
+    }
+
+    pub fn split(&mut self, v: Value) -> (Value, Value) {
+        let lo = self.b.cast(CastOp::Trunc, v, self.t.i32);
+        let k = self.i64(32);
+        let hi = self.b.bin(BinOp::LShr, v, k);
+        let hi = self.b.cast(CastOp::Trunc, hi, self.t.i32);
+        (lo, hi)
+    }
+
+    // Operands.
+
+    fn slot_of(&self, o: Operand) -> Option<Slot> {
+        match o {
+            Operand::Sgpr(_) | Operand::VccLo | Operand::VccHi | Operand::Ttmp(_) | Operand::M0 | Operand::ExecLo | Operand::ExecHi => {
+                Some(o.code())
+            }
+            Operand::Vgpr(n) => Some(self.vgpr(n)),
+            _ => None,
+        }
+    }
+
+    /// A 32-bit source.
+    pub fn src(&mut self, o: Operand) -> Result<Value> {
+        if let Some(slot) = self.slot_of(o) {
+            return Ok(self.get(slot));
+        }
+        Ok(match o {
+            Operand::Null => self.i32(0),
+            Operand::Int(n) => self.i32(n.into()),
+            Operand::Float(f) => self.i32(f.value().to_bits().into()),
+            Operand::Literal(v) => self.i32(v.into()),
+            Operand::Scc => {
+                let scc = self.get(SCC);
+                self.zext(scc, self.t.i32)
+            }
+            Operand::Vccz | Operand::Execz => {
+                let v = self.tested_mask(if o == Operand::Vccz { VCC } else { EXEC });
+                let zero = self.i32(0);
+                let z = self.b.cmp(Pred::IEq, v, zero);
+                self.zext(z, self.t.i32)
+            }
+            _ => return Err(Refusal::Form(self.op, "a special source")),
+        })
+    }
+
+    /// A 64-bit source: a register pair, or a constant. Inline integers sign-extend; a literal sign-extends for signed
+    /// operations and zero-extends otherwise; inline floats are doubles.
+    pub fn src64(&mut self, o: Operand, signed: bool) -> Result<Value> {
+        if let Some(slot) = self.slot_of(o) {
+            let lo = self.get(slot);
+            let hi = self.get(slot + 1);
+            return Ok(self.join(lo, hi));
+        }
+        Ok(match o {
+            Operand::Null => self.i64(0),
+            Operand::Int(n) => self.i64(n.into()),
+            Operand::Float(f) => self.i64(f64::from(f.value()).to_bits() as i64),
+            Operand::Literal(v) if signed => self.i64(i64::from(v as i32)),
+            Operand::Literal(v) => self.i64(v.into()),
+            _ => {
+                let v = self.src(o)?;
+                let i64_ty = self.i64_ty();
+                self.zext(v, i64_ty)
+            }
+        })
+    }
+
+    /// Writes a scalar destination; the null register drops it.
+    pub fn dst(&mut self, o: Operand, v: Value) -> Result<()> {
+        match o {
+            Operand::Null => Ok(()),
+            _ => {
+                let slot = self.slot_of(o).ok_or(Refusal::Form(self.op, "a special destination"))?;
+                self.set(slot, v);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn dst64(&mut self, o: Operand, v: Value) -> Result<()> {
+        let (lo, hi) = self.split(v);
+        match o {
+            Operand::Null => Ok(()),
+            _ => {
+                let slot = self.slot_of(o).ok_or(Refusal::Form(self.op, "a special destination"))?;
+                self.set(slot, lo);
+                self.set(slot + 1, hi);
+                Ok(())
+            }
+        }
+    }
+
+    /// Writes `v[n]` in the lanes EXEC enables, into the part SDWA selects.
+    pub fn vdst(&mut self, n: u8, v: Value) {
+        let active = self.active();
+        let slot = self.vgpr(n);
+        let old = self.get(slot);
+        let v = match self.sdwa {
+            Some(s) => vector::sdwa_dst(self, s, v, old),
+            None => v,
+        };
+        let v = self.b.select(active, v, old);
+        self.set(slot, v);
+    }
+}

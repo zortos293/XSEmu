@@ -29,6 +29,7 @@ class RunnerManager;
 //   connect(&emu, &EmulatorController::stateChanged, ...);   // Idle/Booting/Running/Paused/Stopping
 //   connect(&emu, &EmulatorController::statsChanged, ...);   // emu.stats()
 //   connect(&emu, &EmulatorController::exited, ...);         // emu.lastExit()
+//   connect(&emu, &EmulatorController::coreSettingsChanged, ...); // emu.coreSettingValues(), saved per game
 class EmulatorController : public QObject {
     Q_OBJECT
 public:
@@ -65,7 +66,7 @@ public:
     };
 
     struct LaunchCheck {
-        enum class Problem { None, EmulatorMissing, EmulatorTooOld, RunnerNotInstalled, RunnerRuntimeMissing, GameFilesMissing, Busy, OtherEmulatorRunning, NotEnoughRam };
+        enum class Problem { None, NoRunner, EmulatorMissing, EmulatorTooOld, RunnerNotInstalled, RunnerRuntimeMissing, GameFilesMissing, Busy, OtherEmulatorRunning, NotEnoughRam };
         Problem problem = Problem::None;
         QString reason;          // a human sentence, empty when ok
         QStringList processes;   // OtherEmulatorRunning: "name pid"
@@ -78,11 +79,12 @@ public:
     EmulatorController(AppSettings& settings, ProcessGate& gate, QObject* parent = nullptr);
     ~EmulatorController() override;
 
-    // Third-party runners come from here; without it every game runs with XSEmu.
+    // Runners come from here, custom ones included; without it only the curated list is known.
     void setRunners(RunnerManager* runners) { m_runners = runners; }
-    // The runner a game would start with now (its setting, or XSEmu when that runner is unknown).
-    const RunnerSpec& runnerFor(const Game& game) const;
-    // The runner of the current (or last) run.
+    // The runner a game would start with now (RunnerManager::runnerFor); nullptr when there is none,
+    // so the player has to pick one first. Without a RunnerManager: the game's choice, if curated.
+    const RunnerSpec* runnerFor(const Game& game) const;
+    // The runner of the current (or last) run; a nameless one that runs nothing before the first run.
     const RunnerSpec& runner() const;
     bool canPause() const { return runner().canPause; }
     bool canOverlay() const { return runner().canOverlay; }
@@ -113,11 +115,17 @@ public:
     bool pipeConnected() const { return m_socket != nullptr; }
     std::optional<ExitInfo> lastExit() const { return m_lastExit; }
     QString pipeName() const { return m_pipeName; }
+    // The protocol Core's settings (v2): its schema and current values, empty until it sends them. Every
+    // value it reports changed is saved to the game's Paths::coreSettingsToml, which the next run reads.
+    QList<Protocol::SettingDef> coreSettingsSchema() const { return m_coreSchema; }
+    QJsonObject coreSettingValues() const { return m_coreValues; }
+    // Ask the Core to change a setting; it answers with coreSettingsChanged, or coreSettingError.
+    void setCoreSetting(const QString& id, const QJsonValue& value);
     // Seconds since the game first reported running this session (pauses included), 0 before.
     qint64 sessionSeconds() const { return m_playClock.isValid() ? m_playClock.elapsed() / 1000 : 0; }
 
     // The command line and environment start() uses (tested).
-    static QStringList runArguments(const QString& gameFolder, quintptr hostWindow, const QString& pipeName);
+    static QStringList runArguments(const QString& gameFolder, quintptr hostWindow, const QString& pipeName, const QString& settingsFile = {});
     static QString hwndToHex(quintptr hwnd);
 
     // Screenshot fixtures only: put the controller into a state without a process.
@@ -131,6 +139,8 @@ signals:
     void keyPressed(const QString& key); // F1, F3, F11, Escape (from the game window)
     void exited(const EmulatorController::ExitInfo& info);
     void logLine(const QString& line);   // the emulator's stdout/stderr, for a log view
+    void coreSettingsChanged();
+    void coreSettingError(const QString& id, const QString& message); // a set the Core could not apply
 
 private:
     void setState(State s);
@@ -143,6 +153,8 @@ private:
     bool startRunner(const RunnerSpec& spec, const Game& game, QString* error);
     void pollGameWindow();
     void onRunnerOutput(const QString& line);
+    void note(const QString& line); // the log view and the game's launcher.log
+    void saveCoreSetting(const QString& id, const QJsonValue& value);
 
     AppSettings& m_settings;
     ProcessGate& m_gate;
@@ -155,6 +167,8 @@ private:
     Game m_game;
     Stats m_stats;
     std::optional<Protocol::Hello> m_hello;
+    QList<Protocol::SettingDef> m_coreSchema;
+    QJsonObject m_coreValues;
     std::optional<Protocol::Exit> m_exitLine;
     std::optional<ExitInfo> m_lastExit;
     bool m_overlay = false;
@@ -168,7 +182,7 @@ private:
     qint64 m_helloAfterMs = -1;
     qint64 m_playedMs = 0;
     RunnerManager* m_runners = nullptr;
-    QString m_runnerId = QString::fromLatin1(Runners::defaultRunnerId());
+    QString m_runnerId;
     quintptr m_gameWindow = 0;
     bool m_windowReady = false;
     QTimer m_windowTimer;

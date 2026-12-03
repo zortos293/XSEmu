@@ -1,0 +1,551 @@
+use super::*;
+use crate::dxil::tests::dxv;
+
+fn dump_of(case: &Case, group: u32, thread: u32) -> Vec<u32> {
+    let all = case.reference().unwrap().dump;
+    let per = case.dump.len();
+    let at = (group * case.threads + thread) as usize * per;
+    all[at..at + per].iter().map(|v| v.expect("every register the cases check is written")).collect()
+}
+
+#[test]
+fn the_reference_reads_the_first_lane_as_the_hardware_does() {
+    let case = cases().into_iter().find(|c| c.name == "readfirstlane-exec").unwrap();
+    for g in 0..case.groups {
+        for t in [0, 17, 63, 64, 100] {
+            let w = 1000 + t / 64 * 64;
+            assert_eq!(dump_of(&case, g, t), vec![w + 32, w + 56, w + 4, w, w + 31, w], "group {g} thread {t}");
+        }
+    }
+}
+
+#[test]
+fn the_reference_reads_and_writes_lanes_across_halves() {
+    let case = cases().into_iter().find(|c| c.name == "lanes-across-halves").unwrap();
+    let v1 = |t: u32| t.wrapping_mul(0x9E37_79B9);
+    for t in 0..64 {
+        let d = dump_of(&case, 1, t);
+        let written = match t {
+            3 => v1(37),
+            40 => v1(5),
+            _ => t,
+        };
+        assert_eq!(d[0], written, "thread {t}");
+        assert_eq!(d[1], v1(37));
+        assert_eq!(d[2], v1(50));
+        let below = (0..t).filter(|&l| v1(l) > 0x8000_0000).count() as u32;
+        assert_eq!(d[3], below, "thread {t}");
+    }
+}
+
+#[test]
+fn the_reference_starts_partial_waves_without_the_missing_threads() {
+    for case in cases().into_iter().filter(|c| c.name.starts_with("partial")) {
+        let lanes = if case.wave == Wave::W64 { 64 } else { 32 };
+        for t in 0..case.threads {
+            let wave_threads = (case.threads - t / lanes * lanes).min(lanes);
+            assert_eq!(dump_of(&case, 1, t), vec![wave_threads, t % lanes, 1 + t], "{} {t}", case.name);
+        }
+    }
+}
+
+/// Every case of the suite runs in the reference, translates, passes the validator where one is set up, and takes the
+/// layout its kind is for.
+#[test]
+fn every_case_translates_in_its_layout() {
+    let mut layouts = std::collections::BTreeMap::new();
+    for case in suite() {
+        case.reference().unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        let t = case.translate().unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        if let Some(verdict) = dxv(&case.name, &t.container) {
+            assert_eq!(verdict, Ok(()), "{}", case.name);
+        }
+        if let Some(vs) = case.vertex() {
+            let t = crate::translate::translate(&vs).unwrap_or_else(|e| panic!("{} vs: {e}", case.name));
+            if let Some(verdict) = dxv(&format!("{}-vs", case.name), &t.container) {
+                assert_eq!(verdict, Ok(()), "{} vs", case.name);
+            }
+        }
+        let layout = case.layout().unwrap();
+        let want = match (case.wave, case.name.starts_with("lane-local")) {
+            (Wave::W64, _) if case.pixel.is_some() => vec![Layout::Lower],
+            (Wave::W32, _) => vec![Layout::Wave32],
+            (Wave::W64, true) => vec![Layout::Halves],
+            (Wave::W64, false) => vec![Layout::Pairs, Layout::Halves],
+        };
+        let program = Program::build(&case.code, case.stage(), case.wave).unwrap();
+        assert!(want.contains(&layout), "{}: {layout:?} {:?}", case.name, crate::ir::halves::cross_half(&program).first());
+        *layouts.entry(format!("{layout:?}")).or_insert(0) += 1;
+    }
+    eprintln!("{layouts:?}");
+    assert!(layouts.get("Pairs").copied().unwrap_or(0) >= 20, "{layouts:?}");
+    assert!(layouts.get("Lower").copied().unwrap_or(0) >= 8, "{layouts:?}");
+}
+
+/// The places a program can end early are many, and each prefix runs in the reference and translates.
+#[test]
+fn prefixes_run_and_translate() {
+    for case in suite().into_iter().filter(|c| c.name.ends_with("-3")) {
+        let cuts = case.cuts();
+        assert!(cuts.len() > 20, "{}: {}", case.name, cuts.len());
+        for (end, text) in cuts {
+            let p = case.prefix(end);
+            p.reference().unwrap_or_else(|e| panic!("{} after {text}: {e}", p.name));
+            p.translate().unwrap_or_else(|e| panic!("{} after {text}: {e}", p.name));
+        }
+    }
+}
+
+#[test]
+fn the_reference_reads_title_memory_as_the_console_does() {
+    let case = cases().into_iter().find(|c| c.name == "scalar-loads-32").unwrap();
+    let d = dump_of(&case, 0, 5);
+    let a = |j: u32| 0xA000_0000 + j;
+    let b = |j: u32| 0xB000_0000 + j;
+    let x16: Vec<u32> = (8..24).map(a).collect();
+    assert_eq!(&d[..16], &x16[..], "x16 across a 64 KiB page");
+    assert_eq!(&d[16..20], &[b(4), b(5), b(6), b(7)], "x4 across 4 GiB");
+    assert_eq!(d[20], a(15), "an SGPR offset");
+    assert_eq!(&d[21..29], &[a(4), a(5), a(6), a(7), a(8), a(9), 0, 0], "a V# of 40 bytes");
+    assert_eq!(d[29], a(9));
+    assert_eq!(&d[30..34], &[a(4), a(5), 0, 0], "a V# of 3 records of 8 bytes");
+    assert_eq!(&d[34..38], &[0, 0, 0, 0], "unmapped, and past 2^47");
+}
+
+#[test]
+fn the_reference_reads_images_at_their_texels_and_nothing_outside() {
+    let case = cases().into_iter().find(|c| c.name == "image-loads-W32").unwrap();
+    let byte = |k: u32, b: u32| (b * 37 + k * 11 + 5) as u8 & 0x3F | 0x20;
+    let d = dump_of(&case, 0, 9);
+    let unorm: Vec<u32> = (260..264).map(|b| (f32::from(byte(0, b)) / 255.0).to_bits()).collect();
+    assert_eq!(&d[..4], &unorm[..], "RGBA8 UNORM at (1, 1): row 1 starts 256 bytes in");
+    assert_eq!(d[4], u32::from_le_bytes([260, 261, 262, 263].map(|b| byte(1, b))), "R32 UINT at (1, 1, layer 0)");
+    assert_eq!(d[5], 1, "a UINT format's missing alpha");
+    assert_eq!(d[14], d[0], "mip 0 through image_load_mip");
+    let outside = dump_of(&case, 0, 13);
+    assert_eq!(&outside[..4], &[0; 4], "x 5 is past a width of 5");
+    assert_eq!(outside[5], 1, "outside, a missing alpha still reads 1");
+    let next_mip = dump_of(&case, 0, 17);
+    assert_eq!(next_mip[14], 0, "mip 1 of a one-mip image");
+}
+
+#[test]
+fn the_reference_reads_constants_after_the_code_through_its_address() {
+    for case in cases().into_iter().filter(|c| c.name.starts_with("getpc")) {
+        let d = dump_of(&case, 0, 3);
+        let data = CODE_ADDRESS + 4 * (case.code.len() as u64 - 2);
+        assert!(data >> 32 > CODE_ADDRESS >> 32, "the constants sit past a 4 GiB boundary");
+        assert_eq!(d, [0x1234_5678, 0x9ABC_DEF0, data as u32, (data >> 32) as u32], "{}", case.name);
+    }
+}
+
+#[test]
+fn the_reference_bounds_buffer_loads_as_the_hardware_does() {
+    let case = cases().into_iter().find(|c| c.name == "vector-loads-32").unwrap();
+    let a = |j: u32| 0xA000_0000 + j;
+    let lane = |t: u32| dump_of(&case, 0, t);
+    let (v10, v30, v31, v32) = (0, 20, 21, 22);
+    assert_eq!(lane(2)[v10], a(2), "raw, in range");
+    assert_eq!(lane(50)[v10], 0, "raw, past 200 bytes");
+    assert_eq!(lane(2)[v31], a(8), "raw with a stride: the index moves the address and isn't checked");
+    assert_eq!([lane(0)[v32], lane(1)[v32], lane(2)[v32]], [a(2), a(3), 0], "raw: the SGPR offset counts against the records");
+    assert_eq!([lane(0)[v30], lane(1)[v30]], [a(0), 7], "a disabled lane keeps its value");
+}
+
+#[test]
+fn the_reference_stores_as_the_console_does() {
+    let case = cases().into_iter().find(|c| c.name == "stores-64").unwrap();
+    let ran = case.reference().unwrap();
+    let words = |bytes: &[u8]| bytes.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<u32>>();
+    let (m, m4) = (words(&ran.memory[0]), words(&ran.memory[1]));
+    let a = |j: u32| 0xA000_0000 + j;
+    for t in 0..64u32 {
+        let j = t as usize;
+        assert_eq!(m[j], 3 * t + 1, "a store");
+        assert_eq!([m[64 + 2 * j], m[65 + 2 * j]], [3 * t + 1, !t], "an x2 store across a page");
+        assert_eq!(m[192 + j], t * 0x0101_0101, "umin");
+        assert_eq!(m[256 + j], if t % 2 == 1 { t + 7 } else { a(256 + t) }, "cmpswap, won by odd lanes");
+        let dump = dump_of(&case, 0, t);
+        assert_eq!(dump, vec![a(192 + t), a(256 + t), 3 * t + 1], "atomics with GLC return the old value; a load sees the store");
+    }
+    assert_eq!(m[320], a(320) + (1..=64).sum::<u32>(), "atomic adds from every lane");
+    assert_eq!(&m[324..328], &[1, 4, a(326), a(327)], "stores past the V#'s range are dropped");
+    assert_eq!(m[400], a(400) - 64, "atomic subs from every lane");
+    let want: Vec<u32> = (0..4).flat_map(|t| [t, t + 100, 0xDEAD_BEEF, !t]).collect();
+    assert_eq!(m4, want, "x4 stores across 4 GiB under a partial EXEC");
+}
+
+#[test]
+fn the_reference_takes_16_bit_halves_and_keeps_the_other_half() {
+    let case = cases().into_iter().find(|c| c.name == "int16-32").unwrap();
+    for t in [0u32, 1, 5, 17, 31, 40, 63] {
+        let (x, y, z) = (t.wrapping_mul(0x9E37_79B9), t.wrapping_mul(0x85EB_CA6B), t.wrapping_mul(0xC2B2_AE35));
+        let (lo, hi) = (|w: u32| w & 0xFFFF, |w: u32| w >> 16);
+        let s16 = |w: u32| i32::from(w as u16 as i16);
+        let d = dump_of(&case, 0, t);
+        assert_eq!(d[0], z & 0xFFFF_0000 | (lo(x) + lo(y)) & 0xFFFF, "a wrapping add into the low half");
+        assert_eq!(d[1], z & 0xFFFF_0000 | (lo(x) + lo(y)).min(0xFFFF), "an unsigned add clamped");
+        assert_eq!(
+            d[2],
+            z & 0xFFFF | ((s16(hi(x)) + s16(hi(y))).clamp(-0x8000, 0x7FFF) as u32 & 0xFFFF) << 16,
+            "a signed add of high halves into the high half"
+        );
+        assert_eq!(d[3], z & 0xFFFF_0000 | (hi(x) as i32 - lo(y) as i32).max(0) as u32, "an unsigned subtraction clamped at 0");
+        assert_eq!(d[8], z & 0xFFFF_0000 | hi(x) >> 3, "a shift of the high half by 19 & 15");
+        assert_eq!(d[23], (hi(x) * hi(y)).wrapping_add(z), "v_mad_u32_u16 writes 32 bits");
+        assert_eq!(d[25], (hi(x).abs_diff(hi(y)) + lo(x).abs_diff(lo(y))).wrapping_add(z), "v_sad_u16 sums both halves");
+        let byte = |w: u32, k: u32| (w >> (8 * k)) & 0xFF;
+        let sad8 = |a: u32, b: u32| (0..4).map(|k| byte(a, k).abs_diff(byte(b, k))).sum::<u32>();
+        assert_eq!(d[26], sad8(x, 5).wrapping_add(u32::MAX), "v_sad_u8 with inline constants");
+        assert_eq!(d[27], (sad8(x, y) << 16).wrapping_add(z), "v_sad_hi_u8");
+        assert_eq!(d[14], z & 0xFFFF_0000 | lo(x).min(hi(0xC000_0000)), "an integer operation reads an inline float as its fp32 bits");
+        let (cmp_vcc, kept) = (d[29], d[28]);
+        assert_eq!(cmp_vcc, if t & 3 == 1 { 9 } else { 0 }, "v_cmp_eq_u16 into VCC");
+        assert_eq!(kept, if t & 3 != 2 { 7 } else { z }, "v_cmpx_ne_u16 into EXEC");
+        assert_eq!(d[30], u32::from(s16(hi(x)) < s16(hi(y))), "v_cmp_lt_i16 of the high halves into an SGPR pair");
+        assert_eq!(d[31], u32::from(lo(x) >= 0x7000), "v_cmp_ge_u16 against a literal");
+    }
+}
+
+#[test]
+fn the_reference_takes_packed_halves_by_opsel_and_opsel_hi() {
+    use super::half_float::{narrow, saturate, widen};
+    let case = cases().into_iter().find(|c| c.name == "packed-32").unwrap();
+    for t in [0u32, 1, 5, 17, 31, 40, 63] {
+        let [x, y, z] = [0x9E37_79B9u32, 0x85EB_CA6B, 0xC2B2_AE35].map(|k| t.wrapping_mul(k) & 0xFBFF_FBFF);
+        let (lo, hi) = (|w: u32| w & 0xFFFF, |w: u32| w >> 16);
+        let s16 = |w: u32| i32::from(w as u16 as i16);
+        let h = |w: u32| widen(w as u16);
+        let d = dump_of(&case, 0, t);
+        assert_eq!(d[12], (lo(x) + lo(y)) & 0xFFFF | ((hi(x) + hi(y)) & 0xFFFF) << 16, "wrapping adds of each half");
+        assert_eq!(d[13], (hi(x) + lo(y)).min(0xFFFF) | (lo(x) + hi(y)).min(0xFFFF) << 16, "crossed halves, clamped");
+        assert_eq!(
+            d[17],
+            (s16(lo(x)) + 3) as u32 & 0xFFFF | ((s16(hi(x)) + 1) as u32 & 0xFFFF) << 16,
+            "an inline integer is sign-extended to 32 bits, so its high half is -1"
+        );
+        assert_eq!(d[19], ((hi(x) * 0x4000) & 0xFFFF) << 16, "an integer operation reads an inline float as its fp32 bits");
+        let one = narrow(saturate(f64::from(h(hi(x))) + 1.0));
+        assert_eq!(d[1], u32::from(one) | u32::from(narrow(saturate(h(lo(x)).into()))) << 16, "an f16 inline float's high half is 0");
+        let mix = f64::from(h(hi(x)).abs().mul_add(h(hi(y)), -h(lo(z))));
+        assert_eq!(d[32], z & 0xFFFF_0000 | u32::from(narrow(mix)), "v_fma_mixlo_f16 keeps the high half");
+        let w = (y as i32 as f32) * 2f32.powi(t as i32 - 40);
+        let mixhi = narrow(saturate(w.mul_add(h(hi(x)), -2.0).into()));
+        assert_eq!(d[33], z & 0xFFFF | u32::from(mixhi) << 16, "v_fma_mixhi_f16 on an fp32 register, a half and an fp32 constant");
+        let fmac = |a: u32, b: u32, c: u32| u32::from(narrow(f64::from(h(a).mul_add(h(b), h(c)))));
+        assert_eq!(d[34], fmac(lo(x), lo(y), lo(z)) | fmac(hi(x), hi(y), hi(z)) << 16, "VOP2's v_pk_fmac_f16");
+        assert_eq!(h(hi(d[35])), h(hi(z)), "v_pk_fmac_f16's inline float is 0 in the high half");
+        assert_eq!([d[10], d[11]], [0x8000_8000, 0], "-0 is below +0 in packed min and max");
+        assert_eq!([d[36] & 0xFFFF, d[37] & 0xFFFF, d[38] & 0xFFFF], [0x8000, 0, 0x8000], "and in min, max3 and med3");
+    }
+}
+
+#[test]
+fn the_reference_loads_and_stores_bytes_and_shorts_as_the_console_does() {
+    let case = cases().into_iter().find(|c| c.name == "sub-dword-64").unwrap();
+    let ran = case.reference().unwrap();
+    let byte = |i: u32| (i * 151 + 7) as u8 as u32;
+    let short = |i: u32| byte(i) | byte(i + 1) << 8;
+    let m = &ran.memory[0];
+    for t in 0..64u32 {
+        let (a, v2) = (3 * t, 0x8642_1357u32.wrapping_add(t.wrapping_mul(0x0003_0507)));
+        let sext8 = |x: u32| x as u8 as i8 as i32 as u32;
+        let want = vec![
+            byte(a),
+            sext8(byte(a)),
+            short(a),
+            short(a) as u16 as i16 as i32 as u32,
+            v2 & 0xFFFF_0000 | short(a + 1),
+            short(a + 1) << 16 | v2 & 0xFFFF,
+            v2 & 0xFFFF_0000 | byte(a + 1),
+            (sext8(byte(a + 1)) & 0xFFFF) << 16 | v2 & 0xFFFF,
+            if a + 2 <= 100 { short(a) } else { 0 },
+            if a < 100 { sext8(byte(a)) } else { 0 },
+            if a + 2 <= 100 { short(a) << 16 } else { 0 } | v2 & 0xFFFF,
+            v2 & 0xFFFF_0000 | if a < 100 { sext8(byte(a)) & 0xFFFF } else { 0 },
+        ];
+        assert_eq!(dump_of(&case, 0, t), want, "loads in lane {t}");
+        let at = |i: u32| u32::from(m[i as usize]);
+        assert_eq!([at(512 + a), at(513 + a)], [v2 & 0xFF, v2 >> 8 & 0xFF], "a short store");
+        assert_eq!(at(704 + a), v2 >> 16 & 0xFF, "a byte store from the high half");
+        assert_eq!([at(896 + a), at(897 + a)], [v2 >> 16 & 0xFF, v2 >> 24], "a short store from the high half");
+        let kept = |i: u32| if a + 2 <= 100 { v2 >> (8 * (i - 1088 - a)) & 0xFF } else { byte(i) };
+        assert_eq!([at(1088 + a), at(1089 + a)], [kept(1088 + a), kept(1089 + a)], "a short store, dropped past the range");
+        let on = t >= 32 || 0x6DB6_DB6Du32 >> t & 1 != 0;
+        assert_eq!(at(1280 + a), if on { v2 & 0xFF } else { byte(1280 + a) }, "a byte store under a partial EXEC");
+        for i in [514, 705, 706, 898, 1090, 1281, 1282] {
+            assert_eq!(at(i + a), byte(i + a), "bytes no store reaches keep theirs");
+        }
+    }
+}
+
+#[test]
+fn the_reference_reads_typed_records_at_their_components_alignment() {
+    let case = cases().into_iter().find(|c| c.name == "formats-picked-32").unwrap();
+    let bytes = &case.memory[0].1;
+    let u16_at = |at: usize| u32::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    for t in [1usize, 3] {
+        let d = dump_of(&case, 0, t as u32);
+        assert_eq!(&d[15..17], &[u16_at(6 * t), u16_at(6 * t + 2)], "16_16_UINT records 6 bytes apart");
+        let at = 10 * t + 2;
+        assert_eq!(&d[17..21], &[u16_at(at), u16_at(at + 2), u16_at(at + 4), u16_at(at + 6)], "16_16_16_16_UINT 10 bytes apart");
+    }
+}
+
+#[test]
+fn the_covering_vertex_shader_is_valid_dxil() {
+    if let Some(verdict) = dxv("cover", &super::draw::cover(&[[[1.0; 4]; 3]; 2])) {
+        assert_eq!(verdict, Ok(()));
+    }
+}
+
+#[test]
+fn a_cases_container_reads_back_as_its_program() {
+    use crate::container::native::{RootParam, RootType};
+    use crate::container::{Form, Shader};
+
+    for case in cases().iter().take(4) {
+        let mut native = case.native();
+        native.vgprs = 64;
+        native.layout =
+            vec![RootParam { root: RootType::Constants, table_offset_dwords: 0, sgprs: 2, base_register: 3, user_data: 0, slot: 1 }];
+        let bytes = container(&native);
+        let shader = Shader::parse(&bytes).unwrap();
+        assert_eq!(shader.form(), Form::Native, "{}", case.name);
+        let mut read = shader.native.into_iter().next().unwrap();
+        assert_eq!(read.lds_bytes, 4096, "the blob builder's");
+        read.lds_bytes = native.lds_bytes;
+        assert_eq!(read, native, "{}", case.name);
+    }
+}
+
+#[test]
+fn the_reference_reads_dpp_sources_as_rdna2_does() {
+    let case = suite().into_iter().find(|c| c.name == "dpp-64").unwrap();
+    assert_eq!(case.layout(), Some(crate::translate::Layout::Halves));
+    let pairs = suite().into_iter().find(|c| c.name == "dpp-64-pairs").unwrap();
+    assert_eq!(pairs.layout(), Some(crate::translate::Layout::Pairs));
+    let marker = 0xDEAD_0000;
+    let lane = |t: u32| t.wrapping_mul(0x0101_0101);
+    let on = |l: u32| l % 3 != 1;
+    for t in 0..128u32 {
+        let d = dump_of(&case, 0, t);
+        let l = t % 64;
+        let (row, i) = (l / 16 * 16, l % 16);
+        let base = t - l;
+        let at = |src: u32| lane(base + src);
+        if !on(l) {
+            assert!(d[1..].iter().all(|&x| x == marker), "lane {t} is off in EXEC: {d:x?}");
+            continue;
+        }
+        let quad = l / 4 * 4 + (3 - l % 4);
+        assert_eq!(d[1], if on(quad) { at(quad) } else { marker }, "quad_perm, lane {t}");
+        assert_eq!(d[2], if i + 3 < 16 && on(l + 3) { at(l + 3) } else { 0 }, "row_shl:3 bound_ctrl, lane {t}");
+        assert_eq!(d[3], if i >= 5 && on(l - 5) { at(l - 5) } else { marker }, "row_shr:5, lane {t}");
+        assert_eq!(d[4], at(row + (i + 9) % 16), "row_ror:7 fetch_inactive, lane {t}");
+        let shr1 = row / 16 % 2 == 0 && (i / 4) % 2 == 1;
+        assert_eq!(
+            d[9],
+            if !shr1 {
+                marker
+            } else if i >= 1 {
+                at(l - 1)
+            } else {
+                marker
+            },
+            "row_shr:1 masked, lane {t}"
+        );
+        let sel = (0x05_39BE >> (3 * (l % 8))) & 7;
+        assert_eq!(d[11], at(l / 8 * 8 + sel), "dpp8 fetch_inactive, lane {t}");
+    }
+}
+
+#[test]
+fn the_reference_exports_under_exec_and_keeps_the_valid_mask() {
+    let case = suite().into_iter().find(|c| c.name == "exports-64").unwrap();
+    assert_eq!(case.targets(), (2, true));
+    let pixels = case.reference().unwrap().pixels;
+    assert_eq!(pixels.len(), crate::translate::PIXEL_DUMP_WIDTH as usize);
+    for (x, p) in pixels.iter().enumerate() {
+        let f = |v: Option<u32>| v.map(f32::from_bits);
+        let xf = x as f32;
+        assert_eq!(p.kept, x % 8 != 1, "pixel {x}");
+        assert_eq!(p.values[0].map(f), [Some(xf), Some(0.25 * xf), Some(xf - 3.5), Some(-1e30 * xf)]);
+        let mrt1 = if x % 4 != 0 { [Some(xf - 3.5), None, Some(1.5), None] } else { [None; 4] };
+        assert_eq!(p.values[1].map(f), mrt1, "pixel {x}");
+        assert_eq!(f(p.values[8][0]), (x % 8 != 1).then_some(0.05 * xf - 1.0), "pixel {x}");
+    }
+}
+
+#[test]
+fn the_reference_reads_and_writes_sdwa_parts_as_rdna2_does() {
+    let part = |x: u32, sel: u32, sext: bool| -> u32 {
+        let (off, w) = match sel {
+            0..=3 => (8 * sel, 8),
+            4 | 5 => (16 * (sel - 4), 16),
+            _ => return x,
+        };
+        let f = (x >> off) & ((1 << w) - 1);
+        if sext && f >> (w - 1) == 1 { f | !((1 << w) - 1) } else { f }
+    };
+    let s0 = 0x8A3C_F1E4u32;
+    for case in suite().into_iter().filter(|c| c.name.starts_with("sdwa-")) {
+        for t in [0u32, 5, 37, 63] {
+            let d = dump_of(&case, 1, t);
+            let (v1, v2) = (t.wrapping_mul(0x9E37_79B9), (t + 7).wrapping_mul(0x85EB_CA6B));
+            assert_eq!(&d[..2], &[v1, v2]);
+            let mut want = Vec::new();
+            for sel in 0..7 {
+                for sext in [false, true] {
+                    want.push((part(v1, sel, sext) as i32 as f32).to_bits());
+                }
+            }
+            want.push((part(s0, 1, false) as f32).to_bits());
+            want.push((part(v2, 5, false) as f32).to_bits());
+            let sum = part(v1, 2, true).wrapping_add(part(v2, 5, false));
+            for sel in 0..7 {
+                for unused in 0..3 {
+                    want.push(match (sel, unused) {
+                        (6, _) => sum,
+                        (0..=3, 0) => (sum & 0xFF) << (8 * sel),
+                        (0..=3, 1) => ((sum as u8 as i8 as i32) << (8 * sel)) as u32,
+                        (0..=3, _) => (sum & 0xFF) << (8 * sel) | v2 & !(0xFF << (8 * sel)),
+                        (_, 0) => (sum & 0xFFFF) << (16 * (sel - 4)),
+                        (_, 1) => ((sum as u16 as i16 as i32) << (16 * (sel - 4))) as u32,
+                        _ => (sum & 0xFFFF) << (16 * (sel - 4)) | v2 & !(0xFFFF << (16 * (sel - 4))),
+                    });
+                }
+            }
+            want.push((s0 & 0xFF).wrapping_sub(part(v1, 3, true)));
+            want.push((((v2 >> 24) as u8 as i8 as i32) << 16) as u32);
+            let halves = 0x3C00_4400 + (t << 17 | t);
+            want.push(f32::from_bits(0x4080_0000 + (t << 13)).to_bits());
+            want.push(f32::from_bits(0x3F80_0000 + ((2 * t) << 13)).to_bits());
+            assert_eq!(halves & 0xFFFF, 0x4400 + t);
+            let neg = -0.75 * t as f32;
+            let h = if t == 0 { 0x8000 } else { 0x8000 | ((neg.abs().to_bits() >> 23) - 112) << 10 | (neg.to_bits() >> 13) & 0x3FF };
+            want.push(h << 16 | v1 & 0xFFFF);
+            want.push(u32::from((v1 & 0xFF) > ((v2 >> 8) & 0xFF)));
+            want.push(u32::from(part(v1, 4, true) != (s0 >> 8) & 0xFF));
+            assert_eq!(&d[2..], &want[..], "{} thread {t}", case.name);
+        }
+    }
+}
+
+#[test]
+fn the_reference_flushes_fp32_denormals_as_the_mode_says() {
+    for case in cases().into_iter().filter(|c| c.name.starts_with("mode-")) {
+        let flush = case.name.contains("ftz");
+        for t in [0, 1, 31, 63] {
+            let denorm = t << 4;
+            let half = f32::from_bits(0x0080_0000 | t) * 0.5;
+            let want = if flush {
+                vec![0xC0, 0, 0, 0, if half.is_subnormal() { 0 } else { half.to_bits() }, 0x0100_0000, 0x0100_0000]
+            } else {
+                vec![0xF0, 3, 3 * denorm, 2 * denorm, half.to_bits(), 0x0120_0000, 0x0120_0000]
+            };
+            assert_eq!(dump_of(&case, 0, t), want, "{} thread {t}", case.name);
+        }
+    }
+}
+
+#[test]
+fn the_reference_shifts_64_bit_pairs() {
+    for case in suite().into_iter().filter(|c| c.name.starts_with("shift64-")) {
+        for t in [0u32, 1, 31, 32, 63] {
+            let x = u64::from(t.wrapping_mul(0x9E37_79B9)) | u64::from((t + 7).wrapping_mul(0x85EB_CA6B)) << 32;
+            let s = 0x8123_4567_F00D_CAFEu64;
+            let want = [
+                x << t,
+                x >> t,
+                ((x as i64) >> t) as u64,
+                ((x as i64) >> t) as u64,
+                s >> t,
+                (-5i64 as u64) >> t,
+                0x8_0000_0010,
+                0xFFFF_FFFF_F800_0000,
+            ];
+            let got: Vec<u64> = dump_of(&case, 0, t).chunks(2).map(|p| u64::from(p[0]) | u64::from(p[1]) << 32).collect();
+            assert_eq!(got, want, "{} thread {t}", case.name);
+        }
+    }
+}
+
+#[test]
+fn the_reference_permutes_lanes_within_rows_as_rdna2_does() {
+    let exec = |l: u32| l % 5 != 2;
+    for case in suite().into_iter().filter(|c| c.name.starts_with("permlane-")) {
+        let lanes = if case.wave == Wave::W64 { 64 } else { 32 };
+        for t in 0..case.threads {
+            let l = t % lanes;
+            let wave = t / lanes * lanes;
+            let d = dump_of(&case, 0, t);
+            let mut k = 1;
+            for cross in [false, true] {
+                for (opsel, hi) in
+                    [(0, 0x0E5B_D468u32), (1, 0x0E5B_D468), (2, 0x0E5B_D468), (3, 0x0E5B_D468), (2, 0x1032_5476), (9, 0x0E5B_D468)]
+                {
+                    let j = l % 16;
+                    let sel = ((if j < 8 { 0x7F3A_2C91u32 } else { hi }) >> (4 * (j % 8))) & 15;
+                    let row = if cross { (l / 16) ^ 1 } else { l / 16 };
+                    let from = row * 16 + sel;
+                    let want = if !exec(l) {
+                        0xDEAD_0000
+                    } else if opsel & 1 != 0 || exec(from) {
+                        (wave + from).wrapping_mul(0x9E37_79B9)
+                    } else if opsel & 2 != 0 {
+                        0
+                    } else {
+                        0xDEAD_0000
+                    };
+                    assert_eq!(d[k], want, "{} thread {t} cross {cross} opsel {opsel}", case.name);
+                    k += 1;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_reference_takes_float_minimums_and_maximums_with_negative_zero_below_nan_data_ignored_and_nan_memory_replaced() {
+    let case = suite().into_iter().find(|c| c.name == "float-atomics-32").unwrap();
+    let ran = case.reference().unwrap();
+    let word = |at: usize| u32::from_le_bytes(ran.memory[0][at..at + 4].try_into().unwrap());
+    let start = |at: usize| u32::from_le_bytes(case.memory[0].1[at..at + 4].try_into().unwrap());
+    let pick = |m: u32, s: u32, max: bool| {
+        let (fm, fs) = (f32::from_bits(m), f32::from_bits(s));
+        match (fs.is_nan(), fm == 0.0 && fs == 0.0) {
+            (true, _) => m,
+            _ if fm.is_nan() => s,
+            (_, true) if max => m & s,
+            (_, true) => m | s,
+            _ if (fs > fm) == max => s,
+            _ => m,
+        }
+    };
+    for t in 0..64usize {
+        let s = start(1024 + 4 * t);
+        assert_eq!(word(4 * t), pick(start(4 * t), s, false), "fmin thread {t}");
+        assert_eq!(word(256 + 4 * t), pick(start(256 + 4 * t), s, true), "fmax thread {t}");
+        assert_eq!(word(512 + 4 * t), pick(start(512 + 4 * t), s, false), "buffer fmin thread {t}");
+    }
+}
+
+#[test]
+fn the_reference_shares_lds_across_a_groups_waves_at_barriers() {
+    for case in suite().into_iter().filter(|c| c.name.starts_with("lds-")) {
+        assert_eq!(case.layout(), Some(if case.wave == Wave::W64 { Layout::Pairs } else { Layout::Wave32 }), "{}", case.name);
+        let hash = |t: u32| t.wrapping_mul(0x9E37_79B9);
+        let sum = (0..128).fold(0u32, |s, t| s.wrapping_add(hash(t)));
+        for t in [0, 5, 64, 127] {
+            let d = dump_of(&case, 1, t);
+            let r = |n: usize| d[n - 20];
+            let other = (t + 37) % 128;
+            let written = if other % 2 == 0 { hash(other) ^ other.wrapping_mul(0x85EB_CA6B) } else { hash(other) };
+            assert_eq!(r(20), written, "{} thread {t}: another wave's dword, written under an EXEC with gaps", case.name);
+            assert_eq!((r(41), r(42), r(43)), (0, 0x1234_5678, 0), "{}: past the allocation and across its end", case.name);
+            assert_eq!(r(44), sum, "{}: every lane's add", case.name);
+            assert_eq!(r(58), 128, "{}: every lane's increment", case.name);
+        }
+    }
+}

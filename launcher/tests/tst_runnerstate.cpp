@@ -27,6 +27,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -84,7 +85,7 @@ private slots:
     void dexnomReadsInstalledEverywhere();
     void changeLocationWaitsForItsRuns();
     void leftOverFilesOfferReinstallAndUninstall();
-    void coolfoxAmbientSwitchIsOffByDefault();
+    void coolfoxAmbientSwitchIsOnByDefault();
     void the7900xtxPinIsFetchedFromSourcesThatExist();
     void precacheCapabilitiesMatchInCardsAndWarmupPicker();
     void shareDefaultsKeepsItsActionsWhenTheBodyScrolls();
@@ -212,14 +213,9 @@ void TestRunnerState::precacheCapabilitiesMatchInCardsAndWarmupPicker()
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
     w.showPage(Page::Runners);
-    auto* core = w.findChild<QWidget*>(QStringLiteral("runner-xsemu"));
-    QVERIFY(core);
-    auto* coreBadge = core->findChild<Badge*>(QStringLiteral("runnerPrecache"));
-    QVERIFY(coreBadge);
-    QVERIFY(coreBadge->text().endsWith(QStringLiteral("(off in this build)")));
-    s.settings.setXsemuWarmup(true);
-    QVERIFY(!coreBadge->text().contains(QStringLiteral("(off in this build)")));
-    s.settings.setXsemuWarmup(false);
+    // runners only: no XSEmu Core card on the Runners page, and no row for it in any picker
+    QVERIFY(!w.findChild<QWidget*>(QStringLiteral("runner-xsemu")));
+    QVERIFY(!w.findChild<QWidget*>(QStringLiteral("runner-xsemu-core")));
 
     w.showPage(Page::Warmup);
     auto* selector = w.findChild<RunsWithSelector*>(QStringLiteral("warmupRunner"));
@@ -227,7 +223,9 @@ void TestRunnerState::precacheCapabilitiesMatchInCardsAndWarmupPicker()
     selector->openPicker();
     auto* popup = w.findChild<QWidget*>(QStringLiteral("runsWithPicker"));
     QVERIFY(popup && popup->isVisible());
-    for (const auto& [id, method] : {std::pair{"xsemu", "Built-in warm-up"}, std::pair{"kelvaroq", "Shader preload"},
+    QVERIFY(!popup->findChild<QWidget*>(QStringLiteral("runsWith-xsemu")));
+    QVERIFY(!popup->findChild<QWidget*>(QStringLiteral("runsWith-xsemu-core")));
+    for (const auto& [id, method] : {std::pair{"kelvaroq", "Shader preload"},
                                     std::pair{"victory-nvidia", "victory.exe warm"}, std::pair{"victory-dexnom", "victory.exe warm"},
                                     std::pair{"victory-7900xtx", "Shaders + warm --used"}, std::pair{"coolfox", "Shaders + warm --used"},
                                     std::pair{"percyscarlett", ""}, std::pair{"xvalkyrie", ""}, std::pair{"openscarlett", ""}}) {
@@ -354,7 +352,8 @@ void TestRunnerState::runnerPickerKeepsItsRowsAndActionsInBounds()
     QVERIFY(popup);
     const auto* card = popup->findChild<QWidget*>(QStringLiteral("runsWithCard"));
     auto* list = popup->findChild<QScrollArea*>();
-    const auto* core = popup->findChild<QWidget*>(QStringLiteral("runsWith-xsemu"));
+    const auto rows = popup->findChildren<QWidget*>(QRegularExpression(QStringLiteral("^runsWith-")));
+    const auto* core = rows.isEmpty() ? nullptr : rows.first(); // the top row
     auto* install = popup->findChild<QAbstractButton*>(QStringLiteral("runsWithInstall-coolfox"));
     const auto* manage = popup->findChild<QAbstractButton*>(QStringLiteral("manageRunners"));
     QVERIFY(card && list && core && install && manage);
@@ -594,7 +593,7 @@ void TestRunnerState::leftOverFilesOfferReinstallAndUninstall()
     QVERIFY(!install->isVisibleTo(card));
 }
 
-void TestRunnerState::coolfoxAmbientSwitchIsOffByDefault()
+void TestRunnerState::coolfoxAmbientSwitchIsOnByDefault()
 {
     Services s;
     MainWindow w(s);
@@ -610,29 +609,33 @@ void TestRunnerState::coolfoxAmbientSwitchIsOffByDefault()
     QVERIFY(anyContains(shown(card), QStringLiteral("always runs the game as a Series S")));
     auto* toggle = card->findChild<QAbstractButton*>(QStringLiteral("option-coolfox-ambient"));
     QVERIFY(toggle && toggle->isVisibleTo(card));
+    QVERIFY(toggle->isChecked()); // its Play-VIctory.cmd sets the light on every run
+    QVERIFY(s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), true));
+    QTest::mouseClick(toggle, Qt::LeftButton);
     QVERIFY(!toggle->isChecked());
-    QVERIFY(!s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), false));
+    QVERIFY(!s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), true));
     QTest::mouseClick(toggle, Qt::LeftButton);
     QVERIFY(toggle->isChecked());
     QVERIFY(s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), false));
-    QTest::mouseClick(toggle, Qt::LeftButton);
-    QVERIFY(!s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), true));
 }
 
 void TestRunnerState::the7900xtxPinIsFetchedFromSourcesThatExist()
 {
-    // The fork's own repository (and its author's account) is gone; the curated entry must therefore
-    // name the audited commit, its tree, and more than one source to fetch it from. The feed above
-    // re-pins VIctory (DexNom) only, so this reads the curated list as it ships.
+    // The fork's own GitHub repository (and its author's account) is gone, and upstream VIctory is under
+    // a DMCA block; the curated entry must therefore name the audited commit, its tree, and more than
+    // one source off GitHub to fetch it from, its own copy on its forge first. The feed above re-pins
+    // VIctory (DexNom) only, so this reads the curated list as it ships.
     const RunnerSpec* r = Runners::find(QStringLiteral("victory-7900xtx"));
     QVERIFY(r);
     QCOMPARE(r->install, RunnerSpec::Install::BuildFromSource);
     QCOMPARE(r->commit.size(), 40);
     QCOMPARE(r->tree.size(), 40);
     QVERIFY(r->remotes.size() >= 2);
+    QCOMPARE(r->fetchUrls().first(), r->cloneUrl());
+    QCOMPARE(RunnerUi::owner(*r), QStringLiteral("by avatarmanz")); // not the copy's "github/" folder
     for (const QString& url : r->fetchUrls()) {
         QVERIFY2(url.startsWith(QLatin1String("https://")) && url.endsWith(QLatin1String(".git")), qPrintable(url));
-        QVERIFY2(url != r->cloneUrl(), qPrintable(url)); // the curated repo URL is the deleted one
+        QVERIFY2(!url.startsWith(QLatin1String("https://github.com/")), qPrintable(url)); // every GitHub source is gone
     }
     // the build it pins is the fork's own: the diag profile and the diagnostics feature
     QCOMPARE(r->buildSteps.size(), 1);

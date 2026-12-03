@@ -55,13 +55,47 @@ const QString& SaveTransfer::titleId()
     return id;
 }
 
+namespace {
+
+const QString kScid = QStringLiteral("00000000-0000-0000-0000-00007952987a");
+
+QString coreDataRoot(const AppSettings& settings)
+{
+    const auto env = LaunchConfig::runEnvironment(QProcessEnvironment::systemEnvironment(), settings, SaveTransfer::titleId());
+    const QString configured = QDir::fromNativeSeparators(env.value(QStringLiteral("XCL_DATA_ROOT")));
+    return configured.isEmpty() ? Paths::dataRoot() : QDir(QFileInfo(settings.emulatorPath()).absolutePath()).absoluteFilePath(configured);
+}
+
+}
+
+QString SaveTransfer::retiredName(const QString& runner)
+{
+    if (runner == QLatin1String("xsemu-core"))
+        return QStringLiteral("XSEmu Core (removed)");
+    if (runner == QLatin1String("xsemu"))
+        return QStringLiteral("XSEmu Core legacy (removed)");
+    return {};
+}
+
+QList<SaveTransfer::Target> SaveTransfer::retiredTargets(const AppSettings& settings, const QList<const RunnerSpec*>& runners)
+{
+    const QList<Target> candidates = {
+        Target{QStringLiteral("xsemu-core"), QDir(Paths::runnerDir(QStringLiteral("xsemu-core"))).filePath(QStringLiteral("data/7952987A/saves/0009000000000001/") + kScid),
+               SaveStore::Format::Victory},
+        Target{QStringLiteral("xsemu"), QDir(coreDataRoot(settings)).filePath(titleId() + QStringLiteral("/gamesave/") + kScid), SaveStore::Format::Core}};
+    QList<Target> result;
+    for (const Target& t : candidates) {
+        const bool known = std::any_of(runners.cbegin(), runners.cend(), [&t](const RunnerSpec* r) { return r && r->id == t.runner; });
+        if (!known && QFileInfo(t.root).isDir())
+            result.append(t);
+    }
+    return result;
+}
+
 QList<SaveTransfer::Target> SaveTransfer::targets(const AppSettings& settings, const QList<const RunnerSpec*>& runners)
 {
-    const QString scid = QStringLiteral("00000000-0000-0000-0000-00007952987a");
-    const auto env = LaunchConfig::runEnvironment(QProcessEnvironment::systemEnvironment(), settings, titleId());
-    const QString configured = QDir::fromNativeSeparators(env.value(QStringLiteral("XCL_DATA_ROOT")));
-    const QString coreData = configured.isEmpty() ? Paths::dataRoot()
-        : QDir(QFileInfo(settings.emulatorPath()).absolutePath()).absoluteFilePath(configured);
+    const QString scid = kScid;
+    const QString coreData = coreDataRoot(settings);
     QList<Target> result;
     for (const RunnerSpec* spec : runners) {
         if (!spec)
@@ -71,7 +105,8 @@ QList<SaveTransfer::Target> SaveTransfer::targets(const AppSettings& settings, c
             continue;
         }
         // a runner's save layout is what its own spec declares: the VIctory lineage names
-        // VICTORY_DATA_DIR for its profile and Leonida's runtime names LEONIDA_DATA_DIR. Only a
+        // VICTORY_DATA_DIR (DARNER_DATA_DIR since Darner's rename) for its profile and Leonida's
+        // runtime names LEONIDA_DATA_DIR. Only a
         // declared entry counts — the same variable in the launcher's own environment (a standalone
         // install on the machine) is not that runner's storage, so a runner that declares none has no
         // layout to write into.
@@ -79,7 +114,8 @@ QList<SaveTransfer::Target> SaveTransfer::targets(const AppSettings& settings, c
             return std::any_of(spec->environment.cbegin(), spec->environment.cend(),
                                [&name](const QPair<QString, QString>& entry) { return entry.first == name; });
         };
-        const QString dataVariable = declares(QStringLiteral("VICTORY_DATA_DIR")) ? QStringLiteral("VICTORY_DATA_DIR")
+        const QString dataVariable = declares(QStringLiteral("VICTORY_DATA_DIR"))   ? QStringLiteral("VICTORY_DATA_DIR")
+                                     : declares(QStringLiteral("DARNER_DATA_DIR"))  ? QStringLiteral("DARNER_DATA_DIR")
                                      : declares(QStringLiteral("LEONIDA_DATA_DIR")) ? QStringLiteral("LEONIDA_DATA_DIR")
                                                                                     : QString();
         const auto tokens = spec->tokens({}, {}, titleId(), QStringLiteral("lockhart"), 0);

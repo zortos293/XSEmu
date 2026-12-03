@@ -606,7 +606,8 @@ QStringList DevLever::states()
         QStringLiteral("in-game-fullscreen"), QStringLiteral("in-game-crashed"), QStringLiteral("in-game-device-removed"),
         QStringLiteral("in-game-boot-error"), QStringLiteral("in-game-back-to-library"),
         QStringLiteral("runners"), QStringLiteral("runners-install-confirm"), QStringLiteral("runners-building"),
-        QStringLiteral("runners-options"), QStringLiteral("runners-whiplash-amd"), QStringLiteral("runners-whiplash-nvidia"),
+        QStringLiteral("runners-options"), QStringLiteral("runners-whiplash-amd"), QStringLiteral("runners-whiplash-nvidia"), QStringLiteral("runners-sandbar"),
+        QStringLiteral("runners-install-confirm-sandbar"),
         QStringLiteral("details-runs-with-whiplash-amd"), QStringLiteral("details-runs-with-whiplash-nvidia"),
         QStringLiteral("runners-mandy-victory-lite"), QStringLiteral("details-runs-with-victory-lite"),
         QStringLiteral("runners-install-error"), QStringLiteral("runners-change-location"), QStringLiteral("runners-update-available"),
@@ -693,10 +694,20 @@ bool DevLever::prepare(const Options& o, QString* error)
     QFile feed(root(QStringLiteral("runner-feed.json")));
     if (feed.open(QIODevice::WriteOnly))
         feed.write(R"({"victory-7900xtx": {"keep": true}, "victory-dexnom": {"keep": true}, "kelvaroq": {"keep": true}, "coolfox": {"keep": true}, )"
-                   R"("percyscarlett": {"keep": true}, "victory-nvidia": {"keep": true}, "xvalkyrie": {"keep": true}, "openscarlett": {"keep": true}, )"
+                   R"("percyscarlett": {"keep": true}, "sandbar": {"keep": true}, "darner": {"keep": true}, "victory-nvidia": {"keep": true}, "xvalkyrie": {"keep": true}, "openscarlett": {"keep": true}, )"
                    R"("mandy": {"keep": true}, "victory-lite": {"keep": true}, "whiplash-amd": {"keep": true}, "whiplash-nvidia": {"keep": true}})");
     feed.close();
     qputenv("XSEMU_RUNNER_FEED", feed.fileName().toUtf8());
+    // the in-game states embed a protocol Core, which is a runner only while XSEMU_EMULATOR names it:
+    // fake-xsemu plays it (set before the runner list is first read)
+    if (o.state.startsWith(QLatin1String("in-game")) && qEnvironmentVariableIsEmpty("XSEMU_EMULATOR")) {
+#ifdef Q_OS_WIN
+        const QString fake = QStringLiteral("fake-xsemu.exe");
+#else
+        const QString fake = QStringLiteral("fake-xsemu");
+#endif
+        qputenv("XSEMU_EMULATOR", QDir(QCoreApplication::applicationDirPath()).filePath(fake).toUtf8());
+    }
     // the state stands in for a Windows 10 PC without Microsoft's D3D12 runtime, so its cards show the
     // gate line they show there (the host here is Linux, where the line is never needed)
     if (o.state == QLatin1String("runners-mandy-victory-lite"))
@@ -987,21 +998,15 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
             UpdateService::Status shown;
             shown.state = UpdateService::State::Available;
             shown.launcherVersion = QStringLiteral(XSEMU_VERSION);
-            shown.installedCore = QStringLiteral("0.1.0-pre.1");
-            shown.corePath = QDir(s.updates.coreDir()).filePath(QStringLiteral("XSEmu.exe"));
-            shown.coreBundled = true;
-            shown.corePreviousKept = true;
             shown.launcherUpdate = true;
-            shown.coreUpdate = true;
             shown.checkedAt = QDateTime::currentDateTimeUtc();
             ReleaseInfo release;
             release.tag = QStringLiteral("v0.1.0-pre.2");
             release.version = QStringLiteral("0.1.0-pre.2");
             release.prerelease = true;
             release.launcher.version = QStringLiteral("0.1.0-pre.2");
-            release.core.version = QStringLiteral("0.1.0-pre.2");
             shown.release = release;
-            shown.message = QStringLiteral("XSEmu Launcher 0.1.0-pre.2 and XSEmu Core 0.1.0-pre.2 are available.");
+            shown.message = QStringLiteral("XSEmu Launcher 0.1.0-pre.2 is available.");
             s.updates.simulateForScreenshot(shown);
             w.settingsPage()->showSection(SettingsPage::Section::Updates);
         }
@@ -1128,7 +1133,7 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
                 }
             });
         }
-        if (st == QLatin1String("runners-whiplash-amd") || st == QLatin1String("runners-whiplash-nvidia")) {
+        if (st == QLatin1String("runners-whiplash-amd") || st == QLatin1String("runners-whiplash-nvidia") || st == QLatin1String("runners-sandbar")) {
             // a Whiplash card's own switches, scrolled to the top (prepare() turns one on)
             const QString id = st.mid(QStringLiteral("runners-").size());
             QTimer::singleShot(350, &w, [&w, id] {
@@ -1239,6 +1244,7 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
     if (!s.shaderCache.hasSnapshot() || !s.hardware.ready())
         loop.exec();
     if (st.startsWith(QLatin1String("in-game"))) {
+        s.settings.setGameOverride(signal.titleId(), QStringLiteral("runner"), QString::fromLatin1(Runners::kProtocolCore));
         playForReal(o, s, w, signal);
         return;
     }
@@ -1248,7 +1254,7 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
     if (st == QLatin1String("warmup-runner-picker"))
         QTimer::singleShot(0, &w, [&w, &s] {
             const RunnerManager::Status missing{RunnerManager::State::NotInstalled};
-            for (const char* id : {"victory-7900xtx", "victory-nvidia", "xvalkyrie", "openscarlett", "coolfox"})
+            for (const char* id : {"victory-7900xtx", "darner", "xvalkyrie", "openscarlett", "coolfox"})
                 s.runners.simulateForScreenshot(QString::fromLatin1(id), missing);
             if (auto* picker = w.findChild<RunsWithSelector*>(QStringLiteral("warmupRunner")))
                 picker->openPicker();
@@ -1287,6 +1293,8 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
         QTimer::singleShot(0, &w, [&w, &s] { RunnerUi::openVersionPicker(&w, s, QStringLiteral("kelvaroq")); });
     if (st == QLatin1String("runners-install-confirm"))
         QTimer::singleShot(0, &w, [&w, &s] { RunnerUi::confirmInstall(&w, s, QStringLiteral("victory-7900xtx")); });
+    if (st == QLatin1String("runners-install-confirm-sandbar"))
+        QTimer::singleShot(0, &w, [&w, &s] { RunnerUi::confirmInstall(&w, s, QStringLiteral("sandbar")); });
     if (st == QLatin1String("runners-custom-remove-confirm"))
         QTimer::singleShot(0, &w, [&w, &s] {
             for (const RunnerSpec* r : s.runners.specs()) {

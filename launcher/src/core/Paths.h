@@ -16,6 +16,9 @@ QString titleDirName(const QString& identityOrFolderName);
 
 QString titleDir(const QString& titleDirName);
 QString xclToml(const QString& titleDirName);
+// <title>\core-settings.toml: the XSEmu Core's settings for this title, which the launcher keeps from the
+// Core's v2 `setting` lines and passes back with `run --settings` (docs/launcher-protocol.md).
+QString coreSettingsToml(const QString& titleDirName);
 QString logsDir(const QString& titleDirName);    // <title>\logs (xcl.log, xcl.prev.log, report.json)
 QString cacheDir(const QString& titleDirName);   // <title>\cache (boot.json)
 QString reportJson(const QString& titleDirName); // <title>\logs\report.json
@@ -51,8 +54,7 @@ QString runnerDir(const QString& runnerId); // <runnerLocation(id)>\\<id>
 // The folder the launcher runs from: its own folder, which holds the Qt runtime and the bundled
 // XSEmu Core in core\.
 QString appDir();
-// The bundled XSEmu Core: <launcher dir>\core (Linux: core/fake-xsemu). A Core update replaces the
-// files in it and keeps the previous copy in core.old until the new one has started.
+// The bundled XSEmu Core: <launcher dir>\core (Linux: core/fake-xsemu).
 QString coreDir();
 // The emulator program's file name: XSEmu.exe (Linux: fake-xsemu).
 QString emulatorExecutableName();

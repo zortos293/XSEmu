@@ -1,0 +1,635 @@
+//! The host side of the binding contract (`xsemu_shader::binding`), as logic with no D3D12 in it:
+//! where each shader-visible console heap sits in the one large host heap, how a descriptor-table
+//! address resolves to a host index, and the two-level directory that maps title GPU addresses to
+//! the raw views covering them. The Windows side (`heaps.rs`) owns the host objects these index.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
+
+pub use xsemu_shader::binding::UNRESOLVED;
+pub use xsemu_shader::binding::directory::{Entry, NONE, PAGE_SHIFT, TOP_SHIFT};
+
+/// The contract's top-level entries and pages per block, as indices.
+pub const TOP_ENTRIES: usize = xsemu_shader::binding::directory::TOP_ENTRIES as usize;
+pub const BLOCK_PAGES: usize = xsemu_shader::binding::directory::BLOCK_PAGES as usize;
+
+/// First-fit ranges of a fixed-size index space (the host heap, the sampler remap).
+#[derive(Debug)]
+pub struct Ranges {
+    /// Free spans by start: start -> length.
+    free: BTreeMap<u32, u32>,
+}
+
+impl Ranges {
+    pub fn new(capacity: u32) -> Ranges {
+        Ranges { free: BTreeMap::from([(0, capacity)]) }
+    }
+
+    pub fn alloc(&mut self, len: u32) -> Option<u32> {
+        let (&start, &have) = self.free.iter().find(|(_, l)| **l >= len)?;
+        self.free.remove(&start);
+        if have > len {
+            self.free.insert(start + len, have - len);
+        }
+        Some(start)
+    }
+
+    pub fn free(&mut self, start: u32, len: u32) {
+        let (mut start, mut len) = (start, len);
+        if let Some((&s, &l)) = self.free.range(..start).next_back()
+            && s + l == start
+        {
+            self.free.remove(&s);
+            start = s;
+            len += l;
+        }
+        if let Some(&l) = self.free.get(&(start + len)) {
+            self.free.remove(&(start + len));
+            len += l;
+        }
+        self.free.insert(start, len);
+    }
+}
+
+/// A console heap's place among the host indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Table {
+    pub bytes: u64,
+    pub stride: u32,
+    pub base: u32,
+}
+
+/// The registered shader-visible console heaps, by the address of their first descriptor.
+#[derive(Debug, Default)]
+pub struct Tables(BTreeMap<u64, Table>);
+
+impl Tables {
+    pub fn insert(&mut self, start: u64, table: Table) {
+        self.0.insert(start, table);
+    }
+
+    pub fn remove(&mut self, start: u64) -> Option<Table> {
+        self.0.remove(&start)
+    }
+
+    /// The host index of the descriptor at `address`: its heap's base plus its slot, or
+    /// [`UNRESOLVED`] when no heap holds it or it isn't on a descriptor boundary.
+    pub fn resolve(&self, address: u64) -> u32 {
+        let Some((&start, t)) = self.0.range(..=address).next_back() else { return UNRESOLVED };
+        let into = address - start;
+        if into >= t.bytes || !into.is_multiple_of(u64::from(t.stride)) {
+            return UNRESOLVED;
+        }
+        t.base + (into / u64::from(t.stride)) as u32
+    }
+}
+
+/// The top index and the page in its block of a title GPU address.
+pub fn split(address: u64) -> (usize, usize) {
+    ((address >> TOP_SHIFT) as usize, ((address >> PAGE_SHIFT) as usize) & (BLOCK_PAGES - 1))
+}
+
+/// The directory as the host keeps it: the top level and the blocks in use, each block's pages
+/// counted so an empty block goes back. The Windows side copies what changed to the GPU.
+#[derive(Debug)]
+pub struct Directory {
+    pub top: Vec<u32>,
+    pub blocks: Vec<Vec<Entry>>,
+    mapped: Vec<u32>,
+    spare: Vec<usize>,
+    capacity: usize,
+    /// Whether the top level changed since the last [`Directory::take_top_dirty`].
+    top_dirty: bool,
+}
+
+impl Directory {
+    pub fn new(capacity: usize) -> Directory {
+        Directory { top: vec![NONE; TOP_ENTRIES], blocks: Vec::new(), mapped: Vec::new(), spare: Vec::new(), capacity, top_dirty: false }
+    }
+
+    fn block_for(&mut self, top: usize) -> Option<usize> {
+        if self.top[top] != NONE {
+            return Some(self.top[top] as usize);
+        }
+        let b = match self.spare.pop() {
+            Some(b) => b,
+            None if self.blocks.len() < self.capacity => {
+                self.blocks.push(vec![Entry::UNMAPPED; BLOCK_PAGES]);
+                self.mapped.push(0);
+                self.blocks.len() - 1
+            }
+            None => return None,
+        };
+        self.top[top] = b as u32;
+        self.top_dirty = true;
+        Some(b)
+    }
+
+    /// Maps the pages of `[address, address + bytes)` to views where page `p` starts at
+    /// `first_offset + (p - first page) * 64 KiB`. `address` is on a page. False when the
+    /// directory is out of blocks; the pages mapped so far stay.
+    pub fn map(&mut self, address: u64, bytes: u64, srv: u32, uav: u32, first_offset: u32) -> bool {
+        let pages = bytes.div_ceil(1 << PAGE_SHIFT);
+        for i in 0..pages {
+            let (top, page) = split(address + (i << PAGE_SHIFT));
+            let Some(b) = self.block_for(top) else { return false };
+            let e = &mut self.blocks[b][page];
+            if e.srv == NONE {
+                self.mapped[b] += 1;
+            }
+            *e = Entry { srv, uav, offset: first_offset + ((i as u32) << PAGE_SHIFT), reserved: 0 };
+        }
+        true
+    }
+
+    /// Unmaps the pages of `[address, address + bytes)`, returning where their entries sit in the
+    /// flat array of blocks, so the GPU's copy can be cleared even when a block goes back.
+    pub fn unmap(&mut self, address: u64, bytes: u64) -> Vec<usize> {
+        let mut cleared = Vec::new();
+        let pages = bytes.div_ceil(1 << PAGE_SHIFT);
+        for i in 0..pages {
+            let (top, page) = split(address + (i << PAGE_SHIFT));
+            let b = self.top[top];
+            if b == NONE {
+                continue;
+            }
+            let b = b as usize;
+            if self.blocks[b][page].srv != NONE {
+                self.blocks[b][page] = Entry::UNMAPPED;
+                cleared.push(b * BLOCK_PAGES + page);
+                self.mapped[b] -= 1;
+                if self.mapped[b] == 0 {
+                    self.top[top] = NONE;
+                    self.spare.push(b);
+                    self.top_dirty = true;
+                }
+            }
+        }
+        cleared
+    }
+
+    /// The page's entry, as a shader would find it.
+    pub fn lookup(&self, address: u64) -> Entry {
+        let (top, page) = split(address);
+        match self.top.get(top) {
+            Some(&b) if b != NONE => self.blocks[b as usize][page],
+            _ => Entry::UNMAPPED,
+        }
+    }
+
+    /// Where the page's entry sits in the flat array of blocks the GPU reads, if it is mapped.
+    pub fn slot(&self, address: u64) -> Option<usize> {
+        let (top, page) = split(address);
+        let b = *self.top.get(top)?;
+        (b != NONE).then(|| b as usize * BLOCK_PAGES + page)
+    }
+
+    /// Whether the top level changed since the last call.
+    pub fn take_top_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.top_dirty)
+    }
+}
+
+/// Title memory ranges packed page by page into one host buffer in address order: an address keeps
+/// its offset in its page, and ranges that share a page share its host page. What the dispatch
+/// runner maps through the directory.
+#[derive(Debug, Default)]
+pub struct Packed {
+    /// Title page number -> its page in the host buffer.
+    pages: BTreeMap<u64, u64>,
+}
+
+impl Packed {
+    /// The pages `(address, bytes)` ranges touch; an error past the 47-bit address space or past
+    /// the 4 GiB one raw view reaches.
+    pub fn new(ranges: impl IntoIterator<Item = (u64, u64)>) -> Result<Packed, String> {
+        let limit = (TOP_ENTRIES as u64) << TOP_SHIFT;
+        let mut pages = BTreeMap::new();
+        for (address, bytes) in ranges.into_iter().filter(|r| r.1 > 0) {
+            let end = address.checked_add(bytes).filter(|&end| end <= limit);
+            let end = end.ok_or_else(|| format!("title memory at {address:#x} (+{bytes:#x}) passes the 47-bit address space"))?;
+            pages.extend((address >> PAGE_SHIFT..=(end - 1) >> PAGE_SHIFT).map(|p| (p, 0)));
+        }
+        if pages.len() as u64 > 1 << (32 - PAGE_SHIFT) {
+            return Err(format!("title memory touches {} pages, more than the 4 GiB one view reaches", pages.len()));
+        }
+        for (i, host) in pages.values_mut().enumerate() {
+            *host = i as u64;
+        }
+        Ok(Packed { pages })
+    }
+
+    /// The host buffer's size.
+    pub fn bytes(&self) -> u64 {
+        (self.pages.len() as u64) << PAGE_SHIFT
+    }
+
+    /// `[address, address + bytes)` cut at its pages: (host offset, offset in the range, length).
+    /// Empty unless every page was packed.
+    pub fn pieces(&self, address: u64, bytes: u64) -> Vec<(u64, u64, u64)> {
+        let mut out = Vec::new();
+        let mut at = address;
+        while at < address + bytes {
+            let Some(host) = self.pages.get(&(at >> PAGE_SHIFT)) else { return Vec::new() };
+            let in_page = at & ((1 << PAGE_SHIFT) - 1);
+            let len = ((1 << PAGE_SHIFT) - in_page).min(address + bytes - at);
+            out.push(((host << PAGE_SHIFT) + in_page, at - address, len));
+            at += len;
+        }
+        out
+    }
+
+    /// A directory with every packed page mapped to the views `srv` and `uav` of the host buffer,
+    /// and a block for each 4 GiB region the pages touch.
+    pub fn directory(&self, srv: u32, uav: u32) -> Directory {
+        let regions: BTreeSet<u64> = self.pages.keys().map(|p| p >> (TOP_SHIFT - PAGE_SHIFT)).collect();
+        let mut d = Directory::new(regions.len());
+        for (&page, &host) in &self.pages {
+            let mapped = d.map(page << PAGE_SHIFT, 1 << PAGE_SHIFT, srv, uav, (host << PAGE_SHIFT) as u32);
+            assert!(mapped, "a block for every region");
+        }
+        d
+    }
+}
+
+/// Live resources by title address, overlaps and all (titles alias placed resources): which
+/// buffer holds an address, and which texture starts at one. The newest wins where several do.
+#[derive(Debug, Default)]
+pub struct AddressIndex<T: Copy> {
+    /// (start, serial) -> (end, is a buffer, the resource).
+    by_start: BTreeMap<(u64, u64), (u64, bool, T)>,
+    /// The longest buffer ever added: no buffer starting further below an address reaches it.
+    longest: u64,
+}
+
+impl<T: Copy> AddressIndex<T> {
+    pub fn new() -> AddressIndex<T> {
+        AddressIndex { by_start: BTreeMap::new(), longest: 0 }
+    }
+
+    pub fn insert(&mut self, start: u64, bytes: u64, serial: u64, buffer: bool, value: T) {
+        let bytes = bytes.max(1);
+        if buffer {
+            self.longest = self.longest.max(bytes);
+        }
+        self.by_start.insert((start, serial), (start.saturating_add(bytes), buffer, value));
+    }
+
+    pub fn remove(&mut self, start: u64, serial: u64) {
+        self.by_start.remove(&(start, serial));
+    }
+
+    /// The newest buffer holding `address`, or with `buffer` false the newest texture starting
+    /// there, with its serial.
+    pub fn find(&self, address: u64, buffer: bool) -> Option<(u64, T)> {
+        if !buffer {
+            return self
+                .by_start
+                .range((address, 0)..=(address, u64::MAX))
+                .rev()
+                .find(|(_, (_, b, _))| !b)
+                .map(|(&(_, serial), &(_, _, v))| (serial, v));
+        }
+        let lowest = address.saturating_sub(self.longest.saturating_sub(1));
+        self.by_start
+            .range((lowest, 0)..=(address, u64::MAX))
+            .filter(|(_, (end, b, _))| *b && address < *end)
+            .max_by_key(|((_, serial), _)| *serial)
+            .map(|(&(_, serial), &(_, _, v))| (serial, v))
+    }
+
+    /// The buffers holding any of `[start, end)`, with their serials.
+    pub fn buffers_over(&self, start: u64, end: u64) -> impl Iterator<Item = (u64, T)> + '_ {
+        let lowest = start.saturating_sub(self.longest.saturating_sub(1));
+        self.by_start
+            .range((lowest, 0)..(end, 0))
+            .filter(move |(_, (e, b, _))| *b && start < *e)
+            .map(|(&(_, serial), &(_, _, v))| (serial, v))
+    }
+}
+
+/// The host's sampler heap shared by the console's sampler slots: one host sampler per distinct S#
+/// that some slot names, counted by the slots naming it. A slot that takes another S# lets go of its
+/// old one, and a host sampler no slot names is reused once the heap has no unused entries left.
+#[derive(Debug)]
+pub struct SamplerPool {
+    capacity: u32,
+    by_bytes: HashMap<[u32; 4], u32>,
+    /// Per host sampler: the S# it was made from and how many slots name it.
+    entries: Vec<([u32; 4], u32)>,
+    /// The host sampler each remap index names.
+    slots: HashMap<u32, u32>,
+    /// The host samplers [`SamplerPool::pin`] holds.
+    pinned: std::collections::HashSet<u32>,
+    full_said: bool,
+}
+
+/// Where a slot's S# went: its host sampler, and whether that sampler must be (re)made from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub index: u32,
+    pub make: bool,
+}
+
+impl SamplerPool {
+    pub fn new(capacity: u32) -> SamplerPool {
+        SamplerPool {
+            capacity,
+            by_bytes: HashMap::new(),
+            entries: Vec::new(),
+            slots: HashMap::new(),
+            pinned: Default::default(),
+            full_said: false,
+        }
+    }
+
+    /// Points remap index `slot` at the host sampler for `words`. When every host sampler is
+    /// named by some slot, the slot shares sampler 0 and the first time says so.
+    pub fn assign(&mut self, slot: u32, words: [u32; 4]) -> Placed {
+        self.release(slot);
+        if let Some(&index) = self.by_bytes.get(&words) {
+            self.entries[index as usize].1 += 1;
+            self.slots.insert(slot, index);
+            return Placed { index, make: false };
+        }
+        let index = if (self.entries.len() as u32) < self.capacity {
+            self.entries.push((words, 0));
+            self.entries.len() as u32 - 1
+        } else if let Some(free) = self.entries.iter().position(|&(_, refs)| refs == 0) {
+            let old = self.entries[free].0;
+            self.by_bytes.remove(&old);
+            self.entries[free] = (words, 0);
+            free as u32
+        } else {
+            if !self.full_said {
+                self.full_said = true;
+                eprintln!(
+                    "xsemu-core: d3d12_xs: more than {} distinct samplers are in use at once; the rest read as the first",
+                    self.capacity
+                );
+            }
+            return Placed { index: 0, make: false };
+        };
+        self.by_bytes.insert(words, index);
+        self.entries[index as usize].1 = 1;
+        self.slots.insert(slot, index);
+        Placed { index, make: true }
+    }
+
+    /// The host sampler for `words`, held for as long as the pool lives: a static sampler, which translated programs
+    /// reach by its index. `None` when every host sampler is in use.
+    pub fn pin(&mut self, words: [u32; 4]) -> Option<Placed> {
+        if let Some(&index) = self.by_bytes.get(&words) {
+            if self.pinned.insert(index) {
+                self.entries[index as usize].1 += 1;
+            }
+            return Some(Placed { index, make: false });
+        }
+        let index = if (self.entries.len() as u32) < self.capacity {
+            self.entries.push((words, 0));
+            self.entries.len() as u32 - 1
+        } else {
+            let free = self.entries.iter().position(|&(_, refs)| refs == 0)?;
+            self.by_bytes.remove(&self.entries[free].0);
+            self.entries[free] = (words, 0);
+            free as u32
+        };
+        self.by_bytes.insert(words, index);
+        self.entries[index as usize].1 = 1;
+        self.pinned.insert(index);
+        Some(Placed { index, make: true })
+    }
+
+    /// Lets go of whatever remap index `slot` names.
+    pub fn release(&mut self, slot: u32) {
+        if let Some(index) = self.slots.remove(&slot) {
+            let refs = &mut self.entries[index as usize].1;
+            *refs = refs.saturating_sub(1);
+        }
+    }
+
+    /// How many slots name the host sampler made from `words`.
+    pub fn refs(&self, words: &[u32; 4]) -> u32 {
+        self.by_bytes.get(words).map_or(0, |&i| self.entries[i as usize].1)
+    }
+}
+
+/// Which mirrored slots name which title addresses. A slot's host views are made from the resource
+/// at the address its descriptor names, so a resource made or released over that address leaves
+/// them stale even though the slot's bytes stay the same; such slots are mirrored again.
+#[derive(Debug, Default)]
+pub struct Dependents {
+    /// (title address, slot address).
+    by_target: BTreeSet<(u64, u64)>,
+    /// Slot address -> the title address its descriptor names.
+    target_of: BTreeMap<u64, u64>,
+    stale: BTreeSet<u64>,
+}
+
+impl Dependents {
+    /// The slot at `slot` now names `target`, or nothing.
+    pub fn named(&mut self, slot: u64, target: Option<u64>) {
+        if let Some(old) = self.target_of.remove(&slot) {
+            self.by_target.remove(&(old, slot));
+        }
+        if let Some(t) = target {
+            self.target_of.insert(slot, t);
+            self.by_target.insert((t, slot));
+        }
+    }
+
+    /// A resource was made or released over `bytes` from `start`: every slot naming an address
+    /// there is stale.
+    pub fn changed(&mut self, start: u64, bytes: u64) {
+        let end = start.saturating_add(bytes.max(1));
+        self.stale.extend(self.by_target.range((start, 0)..(end, 0)).map(|&(_, slot)| slot));
+    }
+
+    /// The slots of a heap that's gone.
+    pub fn forget(&mut self, slots: Range<u64>) {
+        let gone: Vec<_> = self.target_of.range(slots.clone()).map(|(&s, &t)| (t, s)).collect();
+        for (t, s) in gone {
+            self.target_of.remove(&s);
+            self.by_target.remove(&(t, s));
+        }
+        let stale: Vec<_> = self.stale.range(slots).copied().collect();
+        for s in stale {
+            self.stale.remove(&s);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn target_of(&self, slot: u64) -> Option<u64> {
+        self.target_of.get(&slot).copied()
+    }
+
+    /// The stale slots, in address order, cleared.
+    pub fn take_stale(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.stale).into_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slots_naming_an_address_go_stale_when_a_resource_changes_there() {
+        let mut d = Dependents::default();
+        d.named(0x1000, Some(0x50_0000));
+        d.named(0x1020, Some(0x50_0400));
+        d.named(0x1040, Some(0x60_0000));
+        d.named(0x1060, None);
+        d.changed(0x50_0000, 0x1000);
+        assert_eq!(d.take_stale(), [0x1000, 0x1020]);
+        assert!(d.take_stale().is_empty(), "taken once");
+        d.named(0x1020, Some(0x60_0000));
+        d.changed(0x50_0000, 0x1000);
+        assert_eq!(d.take_stale(), [0x1000], "a slot that names another address now");
+        d.changed(0x60_0000, 1);
+        d.forget(0x1000..0x1040);
+        assert_eq!(d.take_stale(), [0x1040], "a gone heap's slots are forgotten");
+        d.changed(0x50_0000, 0x1000);
+        assert!(d.take_stale().is_empty());
+    }
+
+    #[test]
+    fn ranges_reuse_and_merge_what_is_freed() {
+        let mut r = Ranges::new(100);
+        let (a, b, c) = (r.alloc(10).unwrap(), r.alloc(20).unwrap(), r.alloc(30).unwrap());
+        assert_eq!((a, b, c), (0, 10, 30));
+        assert_eq!(r.alloc(41), None);
+        r.free(b, 20);
+        assert_eq!(r.alloc(15), Some(10));
+        r.free(10, 15);
+        r.free(a, 10);
+        r.free(c, 30);
+        assert_eq!(r.alloc(100), Some(0), "everything merged back into one span");
+    }
+
+    #[test]
+    fn a_table_address_resolves_to_its_heaps_base_plus_its_slot() {
+        let mut t = Tables::default();
+        t.insert(0x10_0000, Table { bytes: 32 * 8, stride: 32, base: 500 });
+        t.insert(0x20_0000, Table { bytes: 16 * 4, stride: 16, base: 7 });
+        assert_eq!(t.resolve(0x10_0000), 500);
+        assert_eq!(t.resolve(0x10_0000 + 3 * 32), 503);
+        assert_eq!(t.resolve(0x10_0000 + 8 * 32), UNRESOLVED, "past the heap");
+        assert_eq!(t.resolve(0x10_0000 + 16), UNRESOLVED, "between descriptors");
+        assert_eq!(t.resolve(0xf_ffff), UNRESOLVED, "before any heap");
+        assert_eq!(t.resolve(0x20_0000 + 16 * 3), 10);
+        assert_eq!(t.remove(0x10_0000).map(|t| t.base), Some(500));
+        assert_eq!(t.resolve(0x10_0000), UNRESOLVED);
+    }
+
+    #[test]
+    fn the_directory_maps_pages_across_4_gib_regions_and_frees_empty_blocks() {
+        let mut d = Directory::new(4);
+        let start = 0x1_ffff_0000;
+        assert!(d.map(start, 0x2_0000, 9, 10, 0x1_0000));
+        assert_eq!(d.lookup(start), Entry { srv: 9, uav: 10, offset: 0x1_0000, reserved: 0 });
+        assert_eq!(d.lookup(start + 0x1_0000 + 0x123).offset, 0x2_0000, "the next page, in the next 4 GiB region");
+        assert_ne!(d.top[1], d.top[2]);
+        assert_eq!(d.lookup(start + 0x2_0000), Entry::UNMAPPED);
+        assert!(d.take_top_dirty());
+        assert!(!d.take_top_dirty());
+        assert_eq!(d.slot(start + 0x1_0000), Some(d.top[2] as usize * BLOCK_PAGES));
+        let first = d.slot(start).unwrap();
+        assert_eq!(d.unmap(start, 0x1_0000), vec![first], "the cleared slot, though its block went back");
+        assert_eq!(d.top[1], NONE, "its only page went");
+        assert_eq!(d.lookup(start), Entry::UNMAPPED);
+        assert!(d.map(0x7_0000_0000, 0x1_0000, 1, NONE, 0), "the freed block is reused");
+        assert_eq!(d.blocks.len(), 2);
+    }
+
+    #[test]
+    fn packed_ranges_share_pages_and_keep_their_offsets_across_4_gib() {
+        let a = 0x1_ffff_fff0;
+        let p = Packed::new([(a, 0x80), (a + 0x80, 0x80), (0x1000, 4), (0x5_0000, 0)]).unwrap();
+        assert_eq!(p.bytes(), 3 << PAGE_SHIFT, "the page at 0, the last below 8 GiB and the first above; nothing for an empty range");
+        assert_eq!(p.pieces(0x1000, 4), vec![(0x1000, 0, 4)]);
+        assert_eq!(p.pieces(a, 0x80), vec![(0x1_fff0, 0, 0x10), (0x2_0000, 0x10, 0x70)]);
+        assert_eq!(p.pieces(a + 0x80, 0x80), vec![(0x2_0070, 0, 0x80)], "the adjacent range on the same host page");
+        assert!(p.pieces(0x5_0000, 4).is_empty());
+        let d = p.directory(3, 4);
+        assert_eq!(d.blocks.len(), 3, "a block per 4 GiB region touched");
+        assert_eq!(d.lookup(a), Entry { srv: 3, uav: 4, offset: 0x1_0000, reserved: 0 });
+        assert_eq!(d.lookup(a + 0x10).offset, 0x2_0000);
+        assert_eq!(d.lookup(0x1234), Entry { srv: 3, uav: 4, offset: 0, reserved: 0 });
+        assert_eq!(d.lookup(0x1_0000), Entry::UNMAPPED);
+        assert!(Packed::new([(0x7fff_ffff_fff0, 0x10)]).is_ok());
+        assert!(Packed::new([(0x7fff_ffff_fff0, 0x11)]).is_err());
+        assert!(Packed::new([(0, (1 << 32) + 1)]).is_err());
+    }
+
+    #[test]
+    fn a_full_directory_says_so() {
+        let mut d = Directory::new(1);
+        assert!(d.map(0, 0x1_0000, 1, NONE, 0));
+        assert!(!d.map(1 << 32, 0x1_0000, 1, NONE, 0));
+        assert_eq!(d.lookup(1 << 32), Entry::UNMAPPED);
+    }
+
+    #[test]
+    fn samplers_are_shared_and_come_back_when_no_slot_names_them() {
+        let mut p = SamplerPool::new(4);
+        let s = |n: u32| [n, 0, 0, 0];
+        assert_eq!(p.assign(10, s(1)), Placed { index: 0, make: true });
+        assert_eq!(p.assign(11, s(1)), Placed { index: 0, make: false }, "the same S# shares its host sampler");
+        assert_eq!(p.refs(&s(1)), 2);
+        for n in 0..10_000 {
+            let placed = p.assign(12, s(100 + n));
+            assert!(placed.make && placed.index != 0, "one slot churning through samplers never runs out");
+        }
+        assert_eq!(p.refs(&s(1)), 2, "the shared one is never reused while named");
+        p.release(10);
+        p.release(11);
+        for (slot, n) in [(20, 7), (21, 8), (22, 9)] {
+            assert!(p.assign(slot, s(n)).make);
+        }
+        assert_eq!(p.assign(23, s(10)), Placed { index: 0, make: false }, "every host sampler named: the rest share the first");
+    }
+
+    #[test]
+    fn pinned_samplers_are_shared_with_slots_and_never_come_back() {
+        let mut p = SamplerPool::new(3);
+        let s = |n: u32| [n, 0, 0, 0];
+        assert_eq!(p.assign(10, s(1)), Placed { index: 0, make: true });
+        assert_eq!(p.pin(s(1)), Some(Placed { index: 0, make: false }), "a slot's S# is pinned where it is");
+        assert_eq!(p.pin(s(2)), Some(Placed { index: 1, make: true }));
+        assert_eq!(p.pin(s(2)), Some(Placed { index: 1, make: false }));
+        assert_eq!(p.refs(&s(2)), 1, "pinning again holds it once");
+        p.release(10);
+        for n in 0..100 {
+            let placed = p.assign(11, s(100 + n));
+            assert!(placed.make && placed.index == 2, "slots churn through the one sampler not pinned");
+        }
+        assert_eq!(p.pin(s(3)), None, "every host sampler held: no place for another");
+        p.release(11);
+        assert_eq!(p.pin(s(3)), Some(Placed { index: 2, make: true }));
+    }
+
+    #[test]
+    fn an_address_finds_the_newest_buffer_that_covers_it_and_the_texture_at_its_start() {
+        let mut a = AddressIndex::new();
+        let base = 0x10_0000_0000u64;
+        a.insert(base, 0x4_0000, 1, true, 'a');
+        a.insert(base + 0x1_0000, 0x1_0000, 2, true, 'b');
+        assert_eq!(a.find(base + 0x3_0000, true), Some((1, 'a')), "past the newer buffer, the older one still covers it");
+        assert_eq!(a.find(base + 0x1_8000, true), Some((2, 'b')), "where both do, the newer");
+        assert_eq!(a.find(base + 0x4_0000, true), None);
+        a.insert(base, 0x1000, 3, true, 'c');
+        assert_eq!(a.find(base, true), Some((3, 'c')), "an equal start doesn't replace the older one");
+        a.remove(base, 3);
+        assert_eq!(a.find(base, true), Some((1, 'a')));
+        a.insert(base + 0x2_0000, 0x10, 4, false, 't');
+        assert_eq!(a.find(base + 0x2_0000, false), Some((4, 't')));
+        assert_eq!(a.find(base + 0x2_0000, true), Some((1, 'a')), "a buffer lookup skips the texture");
+        assert_eq!(a.find(base + 0x1_0000, false), None, "a texture is found at its start only");
+        let over = |s: u64, e: u64| a.buffers_over(s, e).map(|(serial, _)| serial).collect::<Vec<_>>();
+        assert_eq!(over(base + 0x3_0000, base + 0x5_0000), [1], "the range's start inside an older buffer");
+        assert_eq!(over(base + 0x1_0000, base + 0x1_0001), [1, 2]);
+        assert!(over(base + 0x4_0000, base + 0x5_0000).is_empty(), "the texture and the bytes past every buffer");
+        assert!(over(base - 0x1000, base).is_empty());
+    }
+}

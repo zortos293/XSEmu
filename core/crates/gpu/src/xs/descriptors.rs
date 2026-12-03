@@ -1,0 +1,520 @@
+//! Descriptor heaps and the views written into them. On the console a descriptor is bytes in
+//! memory at a plain pointer (the CPU handle), in the console's sizes, and titles copy and even
+//! write them themselves. So a console heap is title memory, and a view is a record the Core
+//! writes into it: what resource and which view. The host view is made from the record when a
+//! list uses it, and cached on the resource.
+//!
+//! Render target and depth views are done here. Constant buffer, shader resource, unordered access
+//! and sampler views are the console's own descriptors instead, written by the device from
+//! [`super::views`].
+
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
+
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
+use xsemu_memory::{PAGE, Protect, Region};
+use xsemu_telemetry::alloc::owner_scope;
+use xsemu_telemetry::{Charge, Domain, Owner, charge};
+
+use super::abi::Iface;
+use super::com::{Class, Com, ComPtr, Unknown};
+use super::device::{DESCRIPTOR_SIZES, Device};
+use super::heaps::Bindless;
+use super::resource::{Chunk, Held, Resource};
+
+pub const RTV: u32 = 2;
+pub const DSV: u32 = 3;
+
+const MAGIC: u32 = u32::from_le_bytes(*b"XSvw");
+
+/// What the Core writes at a render target or depth view's handle (64 bytes, inside the console's
+/// 112 and 128). Position-independent, so a title's byte copy of it stays valid.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewRecord {
+    magic: u32,
+    pub kind: u32,
+    pub resource: u64,
+    pub serial: u64,
+    pub has_desc: u32,
+    _pad: u32,
+    /// The view description as given (24 bytes for both view kinds).
+    pub desc: [u8; 24],
+}
+
+impl ViewRecord {
+    pub fn new(kind: u32, resource: u64, serial: u64, desc: Option<[u8; 24]>) -> ViewRecord {
+        ViewRecord { magic: MAGIC, kind, resource, serial, has_desc: desc.is_some() as u32, _pad: 0, desc: desc.unwrap_or([0; 24]) }
+    }
+
+    /// # Safety
+    /// `at` points to a descriptor of `kind`'s console size.
+    pub unsafe fn write(&self, at: u64) {
+        // SAFETY: the caller's contract; a record is smaller than either descriptor size.
+        unsafe { std::ptr::write_unaligned(at as *mut ViewRecord, *self) }
+    }
+
+    /// Whether this record is a null view (no resource): commands through it do nothing.
+    pub fn is_null(&self) -> bool {
+        self.resource == 0
+    }
+
+    /// The record at a handle, if one of ours of `kind` is there.
+    ///
+    /// # Safety
+    /// `at` points to a readable descriptor of `kind`'s console size.
+    pub unsafe fn read(at: u64, kind: u32) -> Option<ViewRecord> {
+        // SAFETY: the caller's contract.
+        let r = unsafe { std::ptr::read_unaligned(at as *const ViewRecord) };
+        (r.magic == MAGIC && r.kind == kind).then_some(r)
+    }
+}
+
+/// A host CPU descriptor the Core made for a view: its slot in [`HostViews`].
+#[derive(Clone, Copy, Debug)]
+pub struct HostView {
+    kind: u32,
+    slot: u32,
+    pub handle: D3D12_CPU_DESCRIPTOR_HANDLE,
+}
+
+const PER_HEAP: u32 = 256;
+
+struct Slots {
+    heaps: Vec<(ID3D12DescriptorHeap, Charge)>,
+    free: Vec<u32>,
+    next: u32,
+    stride: u32,
+}
+
+/// Host render target and depth views, in growing non-shader-visible heaps of 256.
+pub struct HostViews {
+    rtv: Mutex<Slots>,
+    dsv: Mutex<Slots>,
+    /// Null render target views, one per description.
+    null_rtvs: Mutex<Vec<([u8; 24], D3D12_CPU_DESCRIPTOR_HANDLE)>>,
+}
+
+// SAFETY: descriptor heaps are free-threaded; the slots are mutex-guarded.
+unsafe impl Send for HostViews {}
+// SAFETY: as above.
+unsafe impl Sync for HostViews {}
+
+impl HostViews {
+    pub fn new(device: &ID3D12Device) -> HostViews {
+        // SAFETY: plain queries.
+        let stride = |t| unsafe { device.GetDescriptorHandleIncrementSize(t) };
+        let slots = |t| Mutex::new(Slots { heaps: Vec::new(), free: Vec::new(), next: 0, stride: stride(t) });
+        HostViews {
+            rtv: slots(D3D12_DESCRIPTOR_HEAP_TYPE_RTV),
+            dsv: slots(D3D12_DESCRIPTOR_HEAP_TYPE_DSV),
+            null_rtvs: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn slots(&self, kind: u32) -> &Mutex<Slots> {
+        if kind == RTV { &self.rtv } else { &self.dsv }
+    }
+
+    pub fn alloc(&self, device: &ID3D12Device, kind: u32) -> windows::core::Result<HostView> {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut s = self.slots(kind).lock().unwrap_or_else(|e| e.into_inner());
+        let slot = match s.free.pop() {
+            Some(i) => i,
+            None => {
+                if s.next == s.heaps.len() as u32 * PER_HEAP {
+                    let t = if kind == RTV { D3D12_DESCRIPTOR_HEAP_TYPE_RTV } else { D3D12_DESCRIPTOR_HEAP_TYPE_DSV };
+                    // SAFETY: a valid device and description.
+                    let heap: ID3D12DescriptorHeap = unsafe {
+                        device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                            Type: t,
+                            NumDescriptors: PER_HEAP,
+                            ..Default::default()
+                        })?
+                    };
+                    let c = charge(Owner::GpuDescriptors, Domain::Vram, u64::from(PER_HEAP * s.stride));
+                    s.heaps.push((heap, c));
+                }
+                s.next += 1;
+                s.next - 1
+            }
+        };
+        let (heap, _) = &s.heaps[(slot / PER_HEAP) as usize];
+        // SAFETY: a valid heap.
+        let start = unsafe { heap.GetCPUDescriptorHandleForHeapStart() };
+        let handle = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start.ptr + ((slot % PER_HEAP) * s.stride) as usize };
+        Ok(HostView { kind, slot, handle })
+    }
+
+    /// A host null render target view of the description `desc` (the PC's layout), or of a 2D RGBA8 target when the
+    /// title gave none: an unused output slot that discards what's written to it.
+    pub fn null_rtv(&self, device: &ID3D12Device, desc: Option<[u8; 24]>) -> windows::core::Result<D3D12_CPU_DESCRIPTOR_HANDLE> {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut key = [0u8; 24];
+        key[..8].copy_from_slice(&[28u32.to_le_bytes(), 4u32.to_le_bytes()].concat());
+        let key = desc.unwrap_or(key);
+        let mut nulls = self.null_rtvs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, h)) = nulls.iter().find(|(k, _)| *k == key) {
+            return Ok(*h);
+        }
+        let v = self.alloc(device, RTV)?;
+        // SAFETY: a valid descriptor slot; the description is the view's own bytes, in the PC layout.
+        unsafe {
+            let d = std::ptr::read_unaligned(key.as_ptr().cast::<D3D12_RENDER_TARGET_VIEW_DESC>());
+            device.CreateRenderTargetView(None, Some(&d), v.handle);
+        }
+        nulls.push((key, v.handle));
+        Ok(v.handle)
+    }
+
+    pub fn free(&self, v: HostView) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        self.slots(v.kind).lock().unwrap_or_else(|e| e.into_inner()).free.push(v.slot);
+    }
+}
+
+/// The host view a console render target or depth view handle names, made on first use and kept
+/// on the resource. `None` when the handle holds no view of ours or its resource is gone.
+///
+/// # Safety
+/// `handle` points to a readable descriptor of `kind`'s console size.
+pub unsafe fn host_view(handle: u64, kind: u32) -> Option<(ComPtr<Resource>, D3D12_CPU_DESCRIPTOR_HANDLE)> {
+    let _scope = owner_scope(Owner::TitleGraphics);
+    // SAFETY: the caller's contract.
+    let record = unsafe { ViewRecord::read(handle, kind) }?;
+    let resource = Resource::live(record.resource, record.serial)?;
+    let key = if record.has_desc != 0 { record.desc } else { [0xff; 24] };
+    let r = &resource.inner;
+    let mut views = r.views.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, v)) = views.iter().find(|(k, d, _)| *k == kind && *d == key) {
+        let h = v.handle;
+        drop(views);
+        return Some((resource, h));
+    }
+    let gpu = &r.device.inner.gpu.device;
+    let v = r.device.inner.views.alloc(gpu, kind).ok()?;
+    // SAFETY: a valid resource and descriptor slot; the description is the view's own bytes, in
+    // the PC layout both kinds share with the console.
+    unsafe {
+        if kind == RTV {
+            let d = (record.has_desc != 0).then(|| std::ptr::read_unaligned(record.desc.as_ptr().cast::<D3D12_RENDER_TARGET_VIEW_DESC>()));
+            gpu.CreateRenderTargetView(&r.host, d.as_ref().map(|d| d as *const _), v.handle);
+        } else {
+            let d = (record.has_desc != 0).then(|| std::ptr::read_unaligned(record.desc.as_ptr().cast::<D3D12_DEPTH_STENCIL_VIEW_DESC>()));
+            let d = depth_view(d, &r.desc);
+            gpu.CreateDepthStencilView(&r.host, Some(&d), v.handle);
+        }
+    }
+    views.push((kind, key, v));
+    let h = v.handle;
+    drop(views);
+    Some((resource, h))
+}
+
+/// A depth-stencil view's description, in the console resource's format where the title gave
+/// none: the host makes depth resources typeless, and a typeless resource's views name a format.
+fn depth_view(given: Option<D3D12_DEPTH_STENCIL_VIEW_DESC>, console: &D3D12_RESOURCE_DESC) -> D3D12_DEPTH_STENCIL_VIEW_DESC {
+    let format = console.Format;
+    if let Some(d) = given {
+        return D3D12_DEPTH_STENCIL_VIEW_DESC { Format: if d.Format == DXGI_FORMAT_UNKNOWN { format } else { d.Format }, ..d };
+    }
+    let array = u32::from(console.DepthOrArraySize);
+    let (dimension, anonymous) = match (console.Dimension, console.SampleDesc.Count > 1, array > 1) {
+        (D3D12_RESOURCE_DIMENSION_TEXTURE1D, _, false) => {
+            (D3D12_DSV_DIMENSION_TEXTURE1D, D3D12_DEPTH_STENCIL_VIEW_DESC_0 { Texture1D: D3D12_TEX1D_DSV { MipSlice: 0 } })
+        }
+        (D3D12_RESOURCE_DIMENSION_TEXTURE1D, _, true) => (
+            D3D12_DSV_DIMENSION_TEXTURE1DARRAY,
+            D3D12_DEPTH_STENCIL_VIEW_DESC_0 { Texture1DArray: D3D12_TEX1D_ARRAY_DSV { MipSlice: 0, FirstArraySlice: 0, ArraySize: array } },
+        ),
+        (_, true, false) => {
+            (D3D12_DSV_DIMENSION_TEXTURE2DMS, D3D12_DEPTH_STENCIL_VIEW_DESC_0 { Texture2DMS: D3D12_TEX2DMS_DSV::default() })
+        }
+        (_, true, true) => (
+            D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY,
+            D3D12_DEPTH_STENCIL_VIEW_DESC_0 { Texture2DMSArray: D3D12_TEX2DMS_ARRAY_DSV { FirstArraySlice: 0, ArraySize: array } },
+        ),
+        (_, false, false) => {
+            (D3D12_DSV_DIMENSION_TEXTURE2D, D3D12_DEPTH_STENCIL_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_DSV { MipSlice: 0 } })
+        }
+        (_, false, true) => (
+            D3D12_DSV_DIMENSION_TEXTURE2DARRAY,
+            D3D12_DEPTH_STENCIL_VIEW_DESC_0 { Texture2DArray: D3D12_TEX2D_ARRAY_DSV { MipSlice: 0, FirstArraySlice: 0, ArraySize: array } },
+        ),
+    };
+    D3D12_DEPTH_STENCIL_VIEW_DESC { Format: format, ViewDimension: dimension, Flags: D3D12_DSV_FLAG_NONE, Anonymous: anonymous }
+}
+
+/// A console descriptor heap: title memory of `count` descriptors at the console's size.
+#[repr(C)]
+pub struct DescriptorHeap {
+    pub desc: D3D12_DESCRIPTOR_HEAP_DESC,
+    /// A shader-visible heap's memory opened for the GPU and mapped in the address directory, so a
+    /// translated program reads the descriptors a table names from the title's own bytes; before
+    /// `memory`, so the host heap goes before the memory under it. Memory from a section keeps its
+    /// pages in the directory through the [`Held`] guard.
+    _reachable: Option<(Option<Held>, Arc<Chunk>)>,
+    memory: Arc<HeapMemory>,
+    device: ComPtr<Device>,
+}
+
+/// A heap's memory and, for a shader-visible CBV/SRV/UAV or sampler heap, the bytes its host
+/// mirror was last made from. Titles write descriptors inline, so the mirror follows the memory:
+/// the region is watched for writes, and [`HeapMemory::sync`] re-mirrors the slots that changed.
+pub struct HeapMemory {
+    region: Region,
+    /// The descriptors' bytes (the region is rounded up to 64 KiB).
+    bytes: usize,
+    stride: usize,
+    sampler: bool,
+    /// What the mirror was made from; none for a heap with no mirror.
+    seen: Option<Mutex<Seen>>,
+}
+
+/// A mirrored heap's bytes as its mirror last saw them, and which slots it has mirrored at all: a
+/// slot the title first writes with bytes that happen to be the starting zeros is still new.
+struct Seen {
+    bytes: Vec<u8>,
+    mirrored: Vec<u64>,
+}
+
+impl Seen {
+    fn new(bytes: usize, slots: usize) -> Seen {
+        Seen { bytes: vec![0; bytes], mirrored: vec![0; slots.div_ceil(64)] }
+    }
+
+    /// Marks slot `i` mirrored; whether it already was.
+    fn mark(&mut self, i: usize) -> bool {
+        let (word, bit) = (i / 64, 1u64 << (i % 64));
+        let was = self.mirrored[word] & bit != 0;
+        self.mirrored[word] |= bit;
+        was
+    }
+}
+
+/// Console heap types: CBV/SRV/UAV, sampler, and the unbounded sampler heap.
+const CBV_SRV_UAV: i32 = 0;
+const SAMPLER: i32 = 1;
+const UNBOUNDED_SAMPLER: i32 = 4;
+
+impl Drop for DescriptorHeap {
+    fn drop(&mut self) {
+        if let Some(seen) = &self.memory.seen {
+            // Under the lock, so a sync in flight can't mirror into a range that's handed on.
+            let _seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+            self.device.inner.bindless.remove_heap(self.memory.region.base(), self.memory.sampler);
+        }
+    }
+}
+
+impl DescriptorHeap {
+    pub fn new(device: ComPtr<Device>, desc: D3D12_DESCRIPTOR_HEAP_DESC) -> std::io::Result<DescriptorHeap> {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let stride = DESCRIPTOR_SIZES.get(desc.Type.0 as usize).copied().unwrap_or(0) as usize;
+        if stride == 0 || desc.NumDescriptors == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        let bytes = stride * desc.NumDescriptors as usize;
+        let len = bytes.next_multiple_of(0x10000);
+        let shader_visible = desc.Flags.0 & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE.0 != 0;
+        let mirrored = shader_visible && matches!(desc.Type.0, CBV_SRV_UAV | SAMPLER | UNBOUNDED_SAMPLER);
+        // The console names a shader-visible table by a 32-bit user SGPR, so those heaps sit below
+        // 4 GiB, where that address is the whole address.
+        let mut region = if shader_visible {
+            Region::reserve_below(u32::MAX.into(), len, Owner::TitleGraphics, mirrored).map_err(|e| {
+                eprintln!("xsemu-core: d3d12_xs: no room below 4 GiB for a shader-visible descriptor heap of {len:#x} bytes: {e}");
+                std::io::Error::from(std::io::ErrorKind::OutOfMemory)
+            })?
+        } else {
+            Region::reserve(None, len, Owner::TitleGraphics)?
+        };
+        region.commit(0, len, Protect::ReadWrite)?;
+        let sampler = desc.Type.0 != CBV_SRV_UAV;
+        if mirrored && device.inner.bindless.add_heap(region.base(), desc.NumDescriptors, stride as u32, sampler).is_none() {
+            return Err(std::io::Error::from(std::io::ErrorKind::OutOfMemory));
+        }
+        let memory = Arc::new(HeapMemory {
+            region,
+            bytes,
+            stride,
+            sampler,
+            seen: mirrored.then(|| Mutex::new(Seen::new(bytes, desc.NumDescriptors as usize))),
+        });
+        if mirrored {
+            device.inner.mirrored_heaps.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&memory));
+        }
+        let _reachable = if shader_visible {
+            let d = &device.inner;
+            let (base, len) = (memory.region.base(), memory.bytes as u64);
+            d.chunks
+                .open(&d.gpu.device, &d.bindless, base, len)
+                .and_then(|(chunk, into)| Ok((chunk.hold(base, len, into)?, chunk)))
+                .inspect_err(|e| {
+                    eprintln!(
+                        "xsemu-core: d3d12_xs: a shader-visible descriptor heap at {:#x} isn't reachable by address, so programs read its tables as zeros: {e}",
+                        memory.region.base()
+                    )
+                })
+                .ok()
+        } else {
+            None
+        };
+        // Opening the memory for the GPU can mark its pages written; the title hasn't been given the
+        // heap yet, so whatever is marked now isn't its.
+        if mirrored && let Err(e) = memory.region.take_written(&mut Vec::new()) {
+            eprintln!("xsemu-core: d3d12_xs: a new descriptor heap's written pages: {e}");
+        }
+        Ok(DescriptorHeap { desc, _reachable, memory, device })
+    }
+
+    /// The heap's first descriptor's address, its handle for the CPU and (shader visible) the GPU.
+    pub fn start(&self) -> u64 {
+        self.memory.region.base()
+    }
+
+    pub fn is_sampler(&self) -> bool {
+        self.desc.Type.0 != CBV_SRV_UAV
+    }
+
+    pub fn shader_visible(&self) -> bool {
+        self.desc.Flags.0 & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE.0 != 0
+    }
+}
+
+impl HeapMemory {
+    /// Brings the host mirror up to date: the `stale` slots in this heap whatever their bytes, and
+    /// the slots the title changed since the last sync, found on the pages written since then and
+    /// compared with what the mirror was made from. Holding the heap's lock throughout, so the heap
+    /// can't go while it's synced.
+    pub fn sync(&self, bindless: &Bindless, stale: &[u64], pages: &mut Vec<u64>) {
+        let Some(seen) = &self.seen else { return };
+        let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+        let base = self.region.base();
+        let slots = base..base + self.bytes as u64;
+        let first = stale.partition_point(|&a| a < slots.start);
+        for &address in stale[first..].iter().take_while(|&&a| a < slots.end) {
+            let start = (address - base) as usize;
+            if start.is_multiple_of(self.stride) {
+                let mut now = [0u8; 32];
+                let now = &mut now[..self.stride];
+                // SAFETY: a slot of this heap, read as below.
+                unsafe { std::ptr::copy_nonoverlapping(address as *const u8, now.as_mut_ptr(), now.len()) };
+                self.mirror(bindless, address, now);
+                seen.mark(start / self.stride);
+                seen.bytes[start..start + self.stride].copy_from_slice(now);
+            }
+        }
+        pages.clear();
+        if let Err(e) = self.region.take_written(pages) {
+            eprintln!("xsemu-core: d3d12_xs: a descriptor heap's written pages: {e}");
+            return;
+        }
+        let mut now = [0u8; PAGE];
+        for &page in pages.iter() {
+            let start = (page - base) as usize;
+            if start >= self.bytes {
+                continue;
+            }
+            let end = (start + PAGE).min(self.bytes);
+            let now = &mut now[..end - start];
+            // SAFETY: committed bytes of this heap. The title may be writing them as they're read;
+            // its write marks the page again, so the next sync reads it once more.
+            unsafe { std::ptr::copy_nonoverlapping(page as *const u8, now.as_mut_ptr(), now.len()) };
+            for offset in (0..now.len()).step_by(self.stride) {
+                let slot = &now[offset..offset + self.stride];
+                let fresh = !seen.mark((start + offset) / self.stride);
+                if fresh || slot != &seen.bytes[start + offset..start + offset + self.stride] {
+                    self.mirror(bindless, page + offset as u64, slot);
+                }
+            }
+            seen.bytes[start..end].copy_from_slice(now);
+        }
+    }
+
+    fn mirror(&self, bindless: &Bindless, address: u64, slot: &[u8]) {
+        if self.sampler {
+            bindless.mirror_sampler(address, &words(slot));
+        } else {
+            bindless.mirror(address, &words(slot));
+        }
+    }
+}
+
+/// A slot's bytes as the dwords of its descriptor.
+fn words<const N: usize>(slot: &[u8]) -> [u32; N] {
+    std::array::from_fn(|i| u32::from_le_bytes(slot[4 * i..4 * i + 4].try_into().unwrap()))
+}
+
+type This = *mut Com<DescriptorHeap>;
+
+fn this<'a>(p: This) -> &'a DescriptorHeap {
+    // SAFETY: the table only reaches these functions through our heaps.
+    unsafe { &(*p).inner }
+}
+
+impl Class for DescriptorHeap {
+    const IFACE: Iface = Iface::DescriptorHeap;
+
+    fn methods() -> Vec<(&'static str, usize)> {
+        vec![
+            ("GetDesc", get_desc as *const () as usize),
+            ("GetCPUDescriptorHandleForHeapStart", cpu_start as *const () as usize),
+            ("GetGPUDescriptorHandleForHeapStart", gpu_start as *const () as usize),
+            ("GetSamplerBorderColorTableX", border_colors as *const () as usize),
+        ]
+    }
+
+    fn parent(&self) -> Option<Unknown> {
+        Some(self.device.clone().into())
+    }
+}
+
+unsafe extern "system" fn get_desc(p: This, out: *mut D3D12_DESCRIPTOR_HEAP_DESC) {
+    if !out.is_null() {
+        // SAFETY: the title's out pointer.
+        unsafe { *out = this(p).desc };
+    }
+}
+
+/// 8-byte struct returns, in RAX: the handle is the heap's address, for the CPU and (shader
+/// visible) the GPU alike.
+unsafe extern "system" fn cpu_start(p: This) -> u64 {
+    this(p).memory.region.base()
+}
+
+unsafe extern "system" fn gpu_start(p: This) -> u64 {
+    let h = this(p);
+    if h.shader_visible() { h.memory.region.base() } else { 0 }
+}
+
+/// The console's per-heap sampler border colour table: this heap has none, so samplers get the
+/// standard border colours.
+unsafe extern "system" fn border_colors(_: This) -> u32 {
+    0
+}
+
+/// `CreateRenderTargetView` / `CreateDepthStencilView` on the device: writes the record.
+///
+/// # Safety
+/// `resource` is null or a live object; `desc` is null or a view description; `handle` points to a
+/// writable descriptor of `kind`'s console size.
+pub unsafe fn write_view(kind: u32, resource: *mut c_void, desc: *const c_void, handle: u64) {
+    // SAFETY: the caller's contract: 24 bytes of view description.
+    let d = (!desc.is_null()).then(|| unsafe { std::ptr::read_unaligned(desc.cast::<[u8; 24]>()) });
+    // SAFETY: the caller's contract.
+    let record = match unsafe { super::com::downcast::<Resource>(resource) } {
+        Some(r) => ViewRecord::new(kind, r as *const Com<Resource> as u64, r.inner.serial, d),
+        None => {
+            if !resource.is_null() {
+                eprintln!(
+                    "xsemu-core: d3d12_xs: a {} view of no resource of ours; the descriptor is a null view",
+                    if kind == RTV { "render target" } else { "depth" }
+                );
+            }
+            ViewRecord::new(kind, 0, 0, d)
+        }
+    };
+    // SAFETY: the caller's contract.
+    unsafe { record.write(handle) };
+}

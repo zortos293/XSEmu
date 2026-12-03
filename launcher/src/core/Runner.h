@@ -1,5 +1,7 @@
 #pragma once
 
+#include "HardwareInfo.h"
+
 #include <QHash>
 #include <QList>
 #include <QProcessEnvironment>
@@ -7,7 +9,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
-// A runner is a program that can run a game for the launcher: XSEmu itself, or a third-party port that
+// A runner is a program that can run a game for the launcher: a third-party port that
 // we start as a separate program (we never link or copy their code). The list is curated and compiled
 // in: every third-party runner is pinned to one release asset (with its SHA-256) or one commit, which
 // is what a fresh install takes. "Update available" is either a pin this launcher moved or a newer
@@ -17,13 +19,10 @@
 //   QStringList args = r->expand(r->launchArgs, {{"gameDir", game.folder()}});
 struct RunnerSpec {
     enum class Vendor { Any, Amd, Nvidia };
-    // How a runner gets onto the PC. `BuiltIn` and `Bundled` both ship inside the launcher's own
-    // folder and are never installed, pinned, updated or moved; the difference is the program.
-    // `BuiltIn` is the Core the launcher talks to: it answers --version/--control-pipe/--progress-json
-    // and runs the game inside the launcher's own view (the legacy Core). `Bundled` is a program of
-    // its own in core\ (`executable`), started with its own command line and its own window (the
-    // XSEmu Core built from core/).
-    enum class Install { BuiltIn, Bundled, ReleaseAsset, BuildFromSource };
+    // How a runner gets onto the PC. `BuiltIn` is a Core the launcher talks to: nothing to install, it
+    // answers --version/--control-pipe/--progress-json and runs the game inside the launcher's own view.
+    // No curated runner is one today (Runners::kProtocolCore is a development hook).
+    enum class Install { BuiltIn, ReleaseAsset, BuildFromSource };
     // How a run is asked to stop before the tree is killed: our control pipe, WM_CLOSE to its
     // top-level window, WM_SYSCOMMAND SC_CLOSE to it (for programs that ignore WM_CLOSE), or nothing.
     // On X11 both window requests are WM_DELETE_WINDOW.
@@ -37,7 +36,10 @@ struct RunnerSpec {
 
     QString id;
     QString name;            // "VIctory (7900 XTX)"
-    QString repo;            // "owner/name" on GitHub; empty for XSEmu and for a runner with no Git home
+    QString repo;            // "owner/name" on its forge; empty for a runner with no Git home
+    // The forge repo is on, as its web root: empty for GitHub, else a Gitea or Forgejo server
+    // ("https://git.gtahub.st"), whose REST API is <forge>/api/v1
+    QString forge;
     QString author;          // who makes it, when repo cannot say ("the Whiplash team"); empty: repo's owner
     QString badge;           // "AMD", "Vendor-neutral · tuned on RTX 5080"; empty: none
     Vendor recommendFor = Vendor::Any; // the GPU vendor the recommendation picks it for
@@ -45,6 +47,12 @@ struct RunnerSpec {
     QString summary;         // one line for the picker
     QString licence;         // SPDX id of the runner's licence
     QString note;            // behaviour the user must know about (licence handling); empty: none
+    // What its author says the PC needs for it to work as meant, shown on its card, before it installs
+    // and, when the recommendation passes it over for that, as the reason; empty: none
+    QString disclaimer;
+    // The id of the runner that took this one's place. A copy already installed keeps running, but
+    // nothing installs, repairs or updates this one any more and the recommendation passes it over.
+    QString replacedBy;
     // The only console preset the runner can use ("anaconda" or "lockhart"); empty when it accepts
     // either. A game that runs with it starts as that console whatever the settings say.
     QString consoleOnly;
@@ -57,7 +65,7 @@ struct RunnerSpec {
     QString releaseTag;      //   the pinned tag or version
     QString assetName;       //   its asset file name (zip, tar.gz or standalone exe)
     QString assetSha256;     //   lowercase hex of the asset; a download that does not match is deleted
-    QString assetUrl;        //   download URL, {tag} for releaseTag; empty: the GitHub release URL
+    QString assetUrl;        //   download URL, {tag} for releaseTag; empty: the forge's release URL
     QList<QPair<QString, QString>> fileSha256; // files inside the unpacked asset that must match
     QList<QPair<QString, QString>> copyFiles;  // {from, to} inside the unpacked asset
     QString commit;          // BuildFromSource from Git: the pinned commit SHA
@@ -82,7 +90,7 @@ struct RunnerSpec {
     QList<Fetch> fetches;    //   files the build needs that the repository does not carry
     QList<QStringList> buildSteps; // commands run in the checkout, each {program, args...}
     QList<QPair<QString, QString>> artifacts; // {built file relative to the target dir, file in bin}
-    QString executable;      // the runner's program, relative to its install dir (a Bundled one: in core\)
+    QString executable;      // the runner's program, relative to its install dir
     QString buildNote;       // shown before a source build starts
     // A file the program needs beside its executable on Windows 10 and older, where Windows' own
     // Direct3D 12 stops at shader model 6.5 (relative to its install dir), and where to get it.
@@ -95,8 +103,9 @@ struct RunnerSpec {
 
     // Tokens in arguments and environment: {gameDir} {gameExe} {gameExeDir} {titleId} {console}
     // ("series-s"/"series-x") {consoleType} ("lockhart"/"anaconda", as xcl.toml names them)
+    // {consoleModel} ("series_s"/"series_x")
     // {seriesS} ("--series-s" for a Series S, else nothing) {runnerDir} (runners\<id>) {installDir}
-    // {cacheDir} {jobs} {rtFlag} {hostHwnd}. An argument that comes out empty is left out.
+    // {cacheDir} {jobs} {hostHwnd}. An argument that comes out empty is left out.
     QStringList launchArgs;
     QList<QPair<QString, QString>> environment; // set for runs and pre-cache runs
     QStringList clearEnvironment; // never passed on from the launcher's own environment
@@ -151,6 +160,9 @@ struct RunnerSpec {
     // Its tuning assumes mesh shaders and shader model 6.6, so the recommendation only offers it for a
     // GPU that has them (Runners::gpuRunsMeshShaders): a 4 GB Pascal card cannot draw the world at all.
     bool recommendNeedsMeshShaders = false;
+    // Its memory model needs Direct3D 12 GPU upload heaps, so the recommendation offers it only where
+    // they can be had (Runners::gpuUploadHeapsProblem) and otherwise names the disclaimer as the reason.
+    bool recommendNeedsGpuUploadHeaps = false;
     QString cacheDir;        // its shader/pipeline cache (tokens allowed); empty: unknown
     // A config file written as TOML before every run and every pre-cache step, so the program finds
     // it wherever the runner is now: [paths] key = value for each entry (tokens allowed).
@@ -161,6 +173,17 @@ struct RunnerSpec {
     };
     QString configFile;      // tokens allowed; empty: none
     QList<ConfigPath> configPaths;
+    // A settings file another runner keeps, copied into this one's before its first run or pre-cache
+    // while this one has none: each line whose name starts with oldPrefix gets newPrefix instead, the
+    // rest is copied as it is. The other runner's file is only read.
+    struct SettingsCarry {
+        QString fromRunner;  // "victory-nvidia": its folder, wherever the Runners page moved it
+        QString fromFile;    // "victory-settings.txt", in that folder
+        QString toFile;      // "darner-settings.txt", in this runner's folder
+        QString oldPrefix;   // "VICTORY_"
+        QString newPrefix;   // "DARNER_"
+    };
+    QList<SettingsCarry> carrySettings;
     QString windowReadyLine; // output line after which its game window may be touched; empty: when visible
     Stop stop = Stop::CloseWindow;
     int stopGraceMs = 5000;
@@ -168,13 +191,12 @@ struct RunnerSpec {
     bool canPause = false;
     bool canOverlay = false;
 
-    // The Core the launcher talks to, as the legacy Core does: its own protocol (run,
-    // --control-pipe, --progress-json), the in-game view, the built-in warm-up. Nothing else is.
+    // A Core the launcher talks to: its own protocol (run, --control-pipe, --progress-json) and the
+    // in-game view (docs/launcher-protocol.md).
     bool speaksCoreProtocol() const { return install == Install::BuiltIn; }
-    // Ships inside the launcher's folder: nothing to install, pin, update, move or uninstall. Both
-    // Cores do; they differ in whether the launcher speaks to them (speaksCoreProtocol).
-    bool shipsWithLauncher() const { return install == Install::BuiltIn || install == Install::Bundled; }
-    bool isBundled() const { return install == Install::Bundled; }
+    // Nothing to install, pin, update, move or uninstall: the program is found through the emulator
+    // path (AppSettings::emulatorPath).
+    bool shipsWithLauncher() const { return install == Install::BuiltIn; }
     bool buildsFromArchive() const { return install == Install::BuildFromSource && commit.isEmpty(); }
     bool pinsConsole() const { return !consoleOnly.isEmpty(); }
 
@@ -193,17 +215,16 @@ struct RunnerSpec {
     QString pinnedVersion() const;
     // True when the list pins something installable on this OS (a tag with asset and hash, or a commit).
     bool isPinned() const;
-    QString downloadUrl() const; // the asset or source archive: assetUrl, else the GitHub release download URL
-    QString sourceLabel() const; // where it comes from, for people: "github.com/<repo>", or the archive's host and path
-    QString cloneUrl() const;    // BuildFromSource from Git: https://github.com/<repo>.git
+    QString repoUrl() const;     // the repository's web page: https://github.com/<repo>, or <forge>/<repo>
+    QString forgeName() const;   // who answers for the repository, for people: "GitHub", or the forge's host
+    QString downloadUrl() const; // the asset or source archive: assetUrl, else the forge's release download URL
+    QString sourceLabel() const; // where it comes from, for people: "github.com/<repo>", "<forge host>/<repo>", or the archive's host and path
+    QString cloneUrl() const;    // BuildFromSource from Git: repoUrl().git
     QStringList fetchUrls() const; // remotes, else {cloneUrl()}
     QString dataDir() const;     // runners\<id>: install record, app\, and the runner's own data
     QString installDir() const;  // runners\<id>\app (release) or runners\<id>\bin (built)
     QString checkoutDir() const; // runners\<id>\s: the source checkout (short: deep paths break some builds)
     QString targetDir() const;   // runners\<id>\t: CARGO_TARGET_DIR
-    // A bundled program's file: <launcher dir>\core\<executable> (Paths::coreDir). Empty for a runner
-    // that is not Bundled.
-    QString bundledProgram() const;
     // Values for every token, for one game (gameExe may be empty for runner-wide commands).
     QList<QPair<QString, QString>> tokens(const QString& gameDir, const QString& gameExe, const QString& titleId,
                                           const QString& deviceType, quintptr hostHwnd) const;
@@ -217,14 +238,18 @@ struct RunnerSpec {
     // A run's arguments: launchArgs, then each option's (arguments while on, offArguments while off;
     // choices from AppSettings::runnerOptions), then the game's settings', tokens filled in.
     QStringList runArguments(const QList<QPair<QString, QString>>& tokens, const QHash<QString, bool>& choices, const QVariantMap& overrides) const;
-    // The system environment less clearEnvironment, plus the spec's and that of each option on (choices
+    // The system environment less clearEnvironment and less every variable an option or a setting sets,
+    // plus the spec's and that of each option on (choices
     // from AppSettings::runnerOptions, else its default), plus the game's settings (AppSettings::
     // gameOverrides), tokens filled in; creates the *_DIR folders it names.
     QProcessEnvironment processEnvironment(const QList<QPair<QString, QString>>& tokens, const QHash<QString, bool>& choices,
                                            bool prepareDirectories = true, const QVariantMap& overrides = {}) const;
     static bool optionOn(const Option& option, const QHash<QString, bool>& choices) { return choices.value(option.key, option.on); }
-    // Writes configFile atomically and makes the folders it names; returns why it could not (empty: written or none).
+    // Before every run and pre-cache: carries settings over (carrySettings), then writes configFile
+    // atomically and makes the folders it names; returns why it could not (empty: done or nothing to do).
     QString writeConfig(const QList<QPair<QString, QString>>& tokens) const;
+    // `text` with every line whose name starts with oldPrefix (after its indentation) renamed to newPrefix.
+    static QString renamedSettings(const QString& text, const QString& oldPrefix, const QString& newPrefix);
 
     // Replace {token} in each argument with values[token]; unknown tokens stay as written.
     static QStringList expand(const QStringList& args, const QList<QPair<QString, QString>>& values);
@@ -233,21 +258,12 @@ struct RunnerSpec {
 
 namespace Runners {
 
-// The two Cores. The ids stay as they are: "xsemu" is the Core the launcher has always run, now
-// called XSEmu Core (legacy), so a choice saved before the XSEmu Core moved onto core/ still names a
-// Core that runs.
-inline constexpr const char* XSEmuCore = "xsemu-core";
-inline constexpr const char* XSEmuLegacy = "xsemu";
-// The VIctory-NVIDIA tag the bundled Core is built from; UPSTREAM.md says how to move it.
-inline constexpr const char* kCoreBaseTag = "v2026.11.29.04";
-// The runner a game uses when its own choice says nothing about it: the XSEmu Core when its program
-// is beside the launcher, the legacy Core otherwise (see Runner.cpp).
-const char* defaultRunnerId();
+// The protocol Core (docs/launcher-protocol.md): in the list only while XSEMU_EMULATOR names its
+// program, for development and the launcher's own tests. Players choose among runners only.
+inline constexpr const char* kProtocolCore = "xsemu";
 
 const QList<RunnerSpec>& curated();
 const RunnerSpec* find(const QString& id);
-// The runner defaultRunnerId() names; the list always holds it.
-const RunnerSpec& defaultSpec();
 
 // PCI vendor ids as DXGI and Linux report them.
 inline constexpr quint32 kVendorNvidia = 0x10DE;
@@ -264,6 +280,21 @@ bool onWindows10();
 // up), Intel Arc. Empty names and other vendors: no.
 bool gpuRunsMeshShaders(quint32 vendorId, const QString& gpuName);
 
+// The Windows build that first offers Direct3D 12 GPU upload heaps: Windows 11 24H2.
+inline constexpr int kUploadHeapsBuild = 26100;
+// Why Direct3D 12 GPU upload heaps (the title's memory in the card's memory over resizable BAR) cannot
+// be had on this PC, as a sentence; empty when they can or may. What Direct3D 12 answered decides when
+// it answered (`reported`); otherwise the Windows build must be 26100 or newer and the GPU a GeForce
+// RTX 30 or newer: NVIDIA gives RTX 20 and GTX 16 cards (Turing) no resizable BAR, older ones are no
+// RTX at all, and other vendors are not what a runner asking this is for.
+QString gpuUploadHeapsProblem(int windowsBuild, quint32 vendorId, const QString& gpuName, GpuUploadHeaps reported);
+
+// What the recommendation knows of this PC beyond its GPU and memory.
+struct PcFeatures {
+    int windowsBuild = Runners::windowsBuild();
+    GpuUploadHeaps uploadHeaps = GpuUploadHeaps::Unknown;
+};
+
 struct Recommendation {
     QString runnerId;
     QString reason;       // a human sentence: why this runner for this PC
@@ -272,10 +303,11 @@ struct Recommendation {
 
 // The first curated runner recommended for this PC: one tuned for a GPU with this much VRAM when the
 // card has little of it, else the first for this GPU's vendor (RunnerSpec::recommendFor) that the PC
-// has the RAM for and that is installed or installable; otherwise XSEmu. installable(id) says whether
+// has the RAM for, whose GPU runs mesh shaders when it needs them, and that is installed or
+// installable; otherwise none (runnerId empty), and the reason says what to do instead. installable(id) says whether
 // a runner is installed already or pinned so it can be installed. The reason always says why.
 template <typename Installable>
-Recommendation recommend(quint32 gpuVendorId, const QString& gpuName, quint64 vramBytes, quint64 ramBytes, Installable installable)
+Recommendation recommend(quint32 gpuVendorId, const QString& gpuName, quint64 vramBytes, quint64 ramBytes, Installable installable, const PcFeatures& pc = {})
 {
     const QString gpu = gpuName.isEmpty() ? QStringLiteral("this PC's GPU") : gpuName;
     const RunnerSpec::Vendor want = gpuVendorId == kVendorAmd      ? RunnerSpec::Vendor::Amd
@@ -296,15 +328,27 @@ Recommendation recommend(quint32 gpuVendorId, const QString& gpuName, quint64 vr
                 true};
     }
     if (want != RunnerSpec::Vendor::Any) {
+        // a runner passed over because this PC cannot give it GPU upload heaps: said after the pick
+        QString passedOver;
         for (const RunnerSpec& r : curated()) {
-            if (r.recommendFor == want && ramBytes >= r.recommendMinRamBytes && installable(r.id))
-                return {r.id, QStringLiteral("Recommended for %1: %2.").arg(gpu, r.recommendWhy)};
+            if (r.recommendFor != want || ramBytes < r.recommendMinRamBytes || !installable(r.id)
+                || (r.recommendNeedsMeshShaders && !gpuRunsMeshShaders(gpuVendorId, gpuName)))
+                continue;
+            if (r.recommendNeedsGpuUploadHeaps) {
+                if (const QString problem = gpuUploadHeapsProblem(pc.windowsBuild, gpuVendorId, gpuName, pc.uploadHeaps); !problem.isEmpty()) {
+                    if (passedOver.isEmpty())
+                        passedOver = QStringLiteral(" %1 is not recommended here: %2 %3").arg(r.name, problem, r.disclaimer).trimmed();
+                    continue;
+                }
+            }
+            return {r.id, QStringLiteral("Recommended for %1: %2.%3").arg(gpu, r.recommendWhy, passedOver.isEmpty() ? QString() : QLatin1Char(' ') + passedOver)};
         }
-        return {QLatin1String(defaultRunnerId()), QStringLiteral("No runner for %1 GPUs can be installed on this PC yet, so XSEmu Core runs games on %2.").arg(vendorName(gpuVendorId), gpu)};
+        return {QString(), QStringLiteral("No runner for %1 GPUs can be installed on this PC yet. Pick one on the Runners page.%2")
+                               .arg(vendorName(gpuVendorId), passedOver.isEmpty() ? QString() : QLatin1Char(' ') + passedOver)};
     }
     if (gpuVendorId == 0)
-        return {QLatin1String(defaultRunnerId()), QStringLiteral("The GPU could not be identified, so XSEmu Core is the safe choice.")};
-    return {QLatin1String(defaultRunnerId()), QStringLiteral("XSEmu Core supports %1; the other runners are tuned for AMD or NVIDIA GPUs.").arg(gpu)};
+        return {QString(), QStringLiteral("The GPU could not be identified, so no runner is recommended. Pick one on the Runners page.")};
+    return {QString(), QStringLiteral("The runners are tuned for AMD or NVIDIA GPUs, so none is recommended for %1. Pick one on the Runners page.").arg(gpu)};
 }
 
 }

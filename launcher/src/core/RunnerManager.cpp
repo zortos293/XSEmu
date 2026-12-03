@@ -267,6 +267,27 @@ std::optional<RunnerManager::StagedCustom> RunnerManager::refreshLocalContract(c
     return staged;
 }
 
+QString RunnerManager::defaultRunner(const AppSettings& settings) const
+{
+    const QString stored = settings.defaultRunner();
+    if (spec(stored))
+        return stored;
+    const QList<const RunnerSpec*> all = specs();
+    for (const bool replaced : {false, true}) {
+        for (const RunnerSpec* r : all) {
+            if (r->replacedBy.isEmpty() != replaced && isRunnable(r->id))
+                return r->id;
+        }
+    }
+    return {};
+}
+
+QString RunnerManager::runnerFor(const AppSettings& settings, const QString& titleId) const
+{
+    const QString chosen = settings.runnerFor(titleId);
+    return spec(chosen) ? chosen : defaultRunner(settings);
+}
+
 bool RunnerManager::buildCustom(const QString& repo, const QJsonObject& source, QString* error)
 {
     const auto runner = CustomRunner::victory(repo, source);
@@ -392,8 +413,10 @@ bool RunnerManager::relocate(const QString& id, const QString& folder, Relocatio
         return false;
     };
     const RunnerSpec* spec = this->spec(id);
-    if (!spec || spec->shipsWithLauncher())
-        return refuse(QStringLiteral("%1 comes with the launcher; it has no folder of its own to move.").arg(spec ? spec->name : QStringLiteral("The Core")));
+    if (!spec)
+        return refuse(QStringLiteral("That runner is not in the list any more."));
+    if (spec->shipsWithLauncher())
+        return refuse(QStringLiteral("%1 comes with the launcher; it has no folder of its own to move.").arg(spec->name));
     if (!m_settings)
         return refuse(QStringLiteral("Runner locations need the launcher settings."));
     if (const QString busy = busyReason(id); !busy.isEmpty())
@@ -581,12 +604,8 @@ RunnerManager::Status RunnerManager::status(const QString& id) const
     }
     s.pinnedVersion = spec->pinnedVersion();
     if (spec->shipsWithLauncher()) {
-        // It comes with the launcher, so there is nothing to install. A bundled one says where its
-        // own program is; the legacy Core is found through the emulator path in Settings
-        // (Paths::defaultEmulatorPath), which a player may have pointed somewhere else.
+        // nothing to install: the protocol Core is found through the emulator path
         s.state = State::BuiltIn;
-        if (spec->isBundled())
-            s.executable = spec->bundledProgram();
         return s;
     }
     const QJsonObject rec = installRecord(id);
@@ -637,10 +656,16 @@ RunnerManager::Status RunnerManager::status(const QString& id) const
     }
     if (!rec.isEmpty() && !QFileInfo::exists(s.executable)) {
         s.state = State::Failed;
-        s.error = m_errors.value(id, QStringLiteral("Some files of %1 were left in %2. Install it again over them, or uninstall to delete them.")
-                                         .arg(spec->name, QDir::toNativeSeparators(Paths::runnerDir(id))));
+        s.error = !spec->replacedBy.isEmpty()
+            ? QStringLiteral("Some files of %1 were left in %2. %1 can no longer be installed; uninstall to delete them.")
+                  .arg(spec->name, QDir::toNativeSeparators(Paths::runnerDir(id)))
+            : m_errors.value(id, QStringLiteral("Some files of %1 were left in %2. Install it again over them, or uninstall to delete them.")
+                                     .arg(spec->name, QDir::toNativeSeparators(Paths::runnerDir(id))));
     } else if (!rec.isEmpty()) {
         s.state = s.updateVersion.isEmpty() ? State::Installed : State::UpdateAvailable;
+    } else if (!spec->replacedBy.isEmpty()) {
+        s.state = State::Unavailable; // an install of it that failed before is not offered again
+        s.error.clear();
     } else if (!s.error.isEmpty())
         s.state = State::Failed;
     else if (spec->custom && m_installedCustom.contains(id))
@@ -653,7 +678,7 @@ RunnerManager::Status RunnerManager::status(const QString& id) const
 RunnerManager::Target RunnerManager::target(const RunnerSpec& spec, const QString& installed) const
 {
     Target want;
-    if (spec.shipsWithLauncher() || !spec.isPinned())
+    if (spec.shipsWithLauncher() || !spec.isPinned() || !spec.replacedBy.isEmpty())
         return want; // nothing on this PC to install: no update can be offered either
     const QString pin = spec.pinnedVersion();
     if (installed.isEmpty()) {
@@ -730,8 +755,10 @@ bool RunnerManager::rollback(const QString& id, QString* error)
         return false;
     };
     const RunnerSpec* spec = this->spec(id);
-    if (!spec || spec->shipsWithLauncher())
-        return refuse(QStringLiteral("%1 comes with the launcher and cannot be rolled back here.").arg(spec ? spec->name : QStringLiteral("The Core")));
+    if (!spec)
+        return refuse(QStringLiteral("That runner is not in the list any more."));
+    if (spec->shipsWithLauncher())
+        return refuse(QStringLiteral("%1 comes with the launcher and cannot be rolled back here.").arg(spec->name));
     if (const QString busy = busyReason(id); !busy.isEmpty())
         return refuse(busy);
     const QJsonObject rec = installRecord(id);
@@ -895,7 +922,7 @@ bool RunnerManager::isInstallable(const QString& id) const
     if (isRunnable(id))
         return true;
     const RunnerSpec* spec = this->spec(id);
-    return spec && spec->isPinned();
+    return spec && spec->isPinned() && spec->replacedBy.isEmpty();
 }
 
 QString RunnerManager::busyId() const
@@ -929,8 +956,14 @@ bool RunnerManager::installVersion(const QString& id, const QString& installedVe
         return false;
     };
     const RunnerSpec* spec = this->spec(id);
-    if (!spec || spec->shipsWithLauncher())
-        return refuse(QStringLiteral("%1 comes with the launcher and has nothing to install.").arg(spec ? spec->name : QStringLiteral("The Core")));
+    if (!spec)
+        return refuse(QStringLiteral("That runner is not in the list any more."));
+    if (spec->shipsWithLauncher())
+        return refuse(QStringLiteral("%1 comes with the launcher and has nothing to install.").arg(spec->name));
+    if (!spec->replacedBy.isEmpty()) {
+        const RunnerSpec* successor = this->spec(spec->replacedBy);
+        return refuse(QStringLiteral("%1 can no longer be installed: %2 replaces it.").arg(spec->name, successor ? successor->name : spec->replacedBy));
+    }
     // A rebuild installs the folder as it is now, not as it was at import.
     std::optional<StagedCustom> contractStaged;
     if (spec->isLocal()) {
@@ -971,10 +1004,16 @@ bool RunnerManager::installChosen(const QString& id, const RunnerUpdate::Entry& 
         return false;
     };
     const RunnerSpec* spec = this->spec(id);
-    if (!spec || spec->shipsWithLauncher())
-        return refuse(QStringLiteral("%1 comes with the launcher and has nothing to install.").arg(spec ? spec->name : QStringLiteral("The Core")));
+    if (!spec)
+        return refuse(QStringLiteral("That runner is not in the list any more."));
+    if (spec->shipsWithLauncher())
+        return refuse(QStringLiteral("%1 comes with the launcher and has nothing to install.").arg(spec->name));
     if (spec->custom)
         return refuse(QStringLiteral("%1 is a runner you added, so it stays at the commit you imported.").arg(spec->name));
+    if (!spec->replacedBy.isEmpty()) {
+        const RunnerSpec* successor = this->spec(spec->replacedBy);
+        return refuse(QStringLiteral("%1 can no longer be installed: %2 replaces it.").arg(spec->name, successor ? successor->name : spec->replacedBy));
+    }
     if (version.version().isEmpty())
         return refuse(QStringLiteral("That version of %1 cannot be installed from here.").arg(spec->name));
     return startInstall(id, specForEntry(*spec, version), error);
@@ -1008,8 +1047,10 @@ bool RunnerManager::startInstall(const QString& id, const RunnerSpec& chosen, QS
         return false;
     };
     const RunnerSpec* spec = this->spec(id);
-    if (!spec || spec->shipsWithLauncher())
-        return refuse(QStringLiteral("%1 comes with the launcher and has nothing to install.").arg(spec ? spec->name : QStringLiteral("The Core")));
+    if (!spec)
+        return refuse(QStringLiteral("That runner is not in the list any more."));
+    if (spec->shipsWithLauncher())
+        return refuse(QStringLiteral("%1 comes with the launcher and has nothing to install.").arg(spec->name));
     if (spec->custom && m_inUse) {
         if (const QString busy = m_inUse(id); !busy.isEmpty())
             return refuse(busy);
@@ -1083,7 +1124,8 @@ bool RunnerManager::uninstall(const QString& id, QString* error)
     const RunnerSpec* spec = this->spec(id);
     if (!spec || spec->shipsWithLauncher()) {
         if (error)
-            *error = QStringLiteral("%1 comes with the launcher and cannot be uninstalled here.").arg(spec ? spec->name : QStringLiteral("The Core"));
+            *error = spec ? QStringLiteral("%1 comes with the launcher and cannot be uninstalled here.").arg(spec->name)
+                          : QStringLiteral("That runner is not in the list any more.");
         return false;
     }
     if (const QString busy = busyReason(id); !busy.isEmpty()) {
@@ -1142,9 +1184,7 @@ bool RunnerManager::removeCustomRunner(QString id, const QString& fallbackRunner
         return refuse(QStringLiteral("Removing a runner needs the launcher settings."));
     if (const QString busy = busyReason(id); !busy.isEmpty())
         return refuse(busy);
-    const QString fallback = fallbackRunner.isEmpty() || fallbackRunner == id || !this->spec(fallbackRunner)
-                                 ? QString::fromLatin1(Runners::defaultRunnerId())
-                                 : fallbackRunner;
+    const QString fallback = fallbackRunner == id || !this->spec(fallbackRunner) ? QString() : fallbackRunner;
     // the settings go first: each write reaches the pages through applyLocations() while the runner is
     // still known, and the catalogue signal that follows a moment later takes the card away
     m_settings->removeCustomRunner(spec->settingsKey(), id, fallback);

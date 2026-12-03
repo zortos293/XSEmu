@@ -1,0 +1,819 @@
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::container::native::ComputeIo;
+use crate::dxil::tests::dxv;
+use crate::isa::{Valu, ValuEnc};
+
+/// A wave32 compute program with `user` user SGPRs, the group's x id after them and three thread-id VGPRs.
+fn cs(code: Vec<u32>, user: u8) -> NativeProgram {
+    NativeProgram {
+        stage: HwStage::Cs,
+        wave: Wave::W32,
+        vgprs: 256,
+        sgprs: 106,
+        lds_bytes: 0,
+        layout: Vec::new(),
+        used: Vec::new(),
+        io: StageIo::Cs(ComputeIo { rsrc2: u32::from(user) << 1 | 1 << 7 | 2 << 11, threads: [64, 1, 1] }),
+        code,
+    }
+}
+
+enum Item {
+    I(Inst),
+    Label(&'static str),
+    Branch(Op, &'static str),
+}
+
+fn assemble(items: Vec<Item>) -> Vec<u32> {
+    let mut at = BTreeMap::new();
+    let mut pos = 0u32;
+    for item in &items {
+        match item {
+            Item::I(i) => pos += i.encode().len() as u32,
+            Item::Label(l) => {
+                at.insert(*l, pos);
+            }
+            Item::Branch(..) => pos += 1,
+        }
+    }
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Item::I(i) => out.extend(i.encode()),
+            Item::Label(_) => {}
+            Item::Branch(op, l) => {
+                let here = out.len() as i64;
+                let simm16 = (i64::from(at[l]) - here - 1) as i16 as u16;
+                out.extend(sopp(op, simm16).encode());
+            }
+        }
+    }
+    out
+}
+
+fn inst(op: Op, fields: Fields) -> Inst {
+    Inst { op, words: 0, fields }
+}
+
+fn sop1(op: Op, sdst: Operand, src0: Operand) -> Item {
+    Item::I(inst(op, Fields::Sop1 { sdst, src0 }))
+}
+
+fn sop2(op: Op, sdst: Operand, src0: Operand, src1: Operand) -> Item {
+    Item::I(inst(op, Fields::Sop2 { sdst, src0, src1 }))
+}
+
+fn sopc(op: Op, src0: Operand, src1: Operand) -> Item {
+    Item::I(inst(op, Fields::Sopc { src0, src1 }))
+}
+
+fn sopp(op: Op, simm16: u16) -> Inst {
+    inst(op, Fields::Sopp { simm16 })
+}
+
+fn vop(op: Op, enc: ValuEnc, vdst: u8, src: &[Operand]) -> Item {
+    let mut v = Valu { enc: Some(enc), vdst, ..Valu::default() };
+    for (i, s) in src.iter().enumerate() {
+        v.src[i] = Some(*s);
+    }
+    if enc == ValuEnc::Vopc {
+        v.sdst = Some(Operand::VccLo);
+    }
+    if op == Op::VCndmaskB32 && enc == ValuEnc::Vop2 {
+        v.src[2] = Some(Operand::VccLo);
+    }
+    Item::I(inst(op, Fields::Valu(v)))
+}
+
+fn check(name: &str, t: &Translated) {
+    if let Some(verdict) = dxv(name, &t.container) {
+        assert_eq!(verdict, Ok(()), "{name}");
+    }
+}
+
+/// A loop on a user SGPR, a branch on EXEC around a divergent section, conversions and lane reads.
+#[test]
+fn loops_and_divergence_translate_to_valid_dxil() {
+    use Item::*;
+    use Op::*;
+    use Operand::*;
+    let code = assemble(vec![
+        sop1(SMovB32, Sgpr(4), Int(0)),
+        Label("loop"),
+        sop2(SAddU32, Sgpr(4), Sgpr(4), Int(1)),
+        sopc(SCmpLtU32, Sgpr(4), Sgpr(0)),
+        Branch(SCbranchScc1, "loop"),
+        vop(VCmpGtU32, ValuEnc::Vopc, 0, &[Int(16), Vgpr(0)]),
+        sop1(SAndSaveexecB32, Sgpr(5), VccLo),
+        Branch(SCbranchExecz, "skip"),
+        vop(VCvtF32U32, ValuEnc::Vop1, 1, &[Vgpr(0)]),
+        vop(VMulF32, ValuEnc::Vop2, 1, &[Float(crate::isa::InlineFloat::Half), Vgpr(1)]),
+        vop(VCvtU32F32, ValuEnc::Vop1, 1, &[Vgpr(1)]),
+        vop(VReadfirstlaneB32, ValuEnc::Vop1, 6, &[Vgpr(1)]),
+        vop(VAddNcU32, ValuEnc::Vop2, 2, &[Sgpr(6), Vgpr(1)]),
+        Label("skip"),
+        sop2(SOrB32, ExecLo, ExecLo, Sgpr(5)),
+        vop(VMbcntLoU32B32, ValuEnc::Vop3, 3, &[Int(-1), Int(0)]),
+        vop(VCndmaskB32, ValuEnc::Vop2, 4, &[Vgpr(2), Vgpr(3)]),
+        Item::I(sopp(SEndpgm, 0)),
+    ]);
+    let t = translate(&cs(code, 2)).unwrap();
+    assert_eq!(t.user_sgprs, 2);
+    check("loops", &t);
+}
+
+#[test]
+fn what_isnt_translated_is_refused_by_name() {
+    let p = cs(assemble(vec![Item::I(sopp(Op::SSendmsg, 0)), Item::I(sopp(Op::SEndpgm, 0))]), 0);
+    assert_eq!(translate(&p).unwrap_err(), Refusal::Op(Op::SSendmsg));
+}
+
+/// VOP3 `v_fmac_f16` with `opsel` on its destination or third source is refused: which half the implicit accumulator
+/// reads then is unknown on GFX10, and LLVM never emits it.
+#[test]
+fn fmac_f16_with_a_selected_accumulator_half_is_refused() {
+    use Operand::*;
+    for opsel in [0b0100, 0b1000] {
+        let v = Valu { enc: Some(ValuEnc::Vop3), vdst: 2, opsel, src: [Some(Vgpr(0)), Some(Vgpr(1)), None], ..Valu::default() };
+        let p = cs(assemble(vec![Item::I(inst(Op::VFmacF16, Fields::Valu(v))), Item::I(sopp(Op::SEndpgm, 0))]), 0);
+        assert_eq!(translate(&p).unwrap_err(), Refusal::Form(Op::VFmacF16, "a half-selected accumulator"));
+    }
+}
+
+/// SDWA forms the translator doesn't take are refused by what they are.
+#[test]
+fn sdwa_it_cant_take_is_refused_by_form() {
+    use Op::*;
+    use Operand::*;
+    let sdwa = |op, enc, sdst, src: &[Operand], s: crate::isa::Sdwa| {
+        let mut v = Valu { enc: Some(enc), vdst: 2, sdst, sdwa: Some(s), ..Valu::default() };
+        for (i, o) in src.iter().enumerate() {
+            v.src[i] = Some(*o);
+        }
+        Item::I(inst(op, Fields::Valu(v)))
+    };
+    let s = |src0_sel, src0_sext| crate::isa::Sdwa { dst_sel: 6, dst_unused: 0, src0_sel, src0_sext, src1_sel: 6, src1_sext: false };
+    let cases = [
+        (sdwa(VAddF32, ValuEnc::Vop2, None, &[Vgpr(0), Vgpr(1)], s(1, true)), "SDWA sign extension of a float source"),
+        (sdwa(VCmpxGtU32, ValuEnc::Vopc, Some(Sgpr(4)), &[Vgpr(0), Vgpr(1)], s(0, false)), "SDWA v_cmpx with a scalar destination"),
+        (sdwa(VReadfirstlaneB32, ValuEnc::Vop1, None, &[Vgpr(0)], s(0, false)), "SDWA on a double or a once-per-wave operation"),
+        (sdwa(VMovB32, ValuEnc::Vop1, None, &[Vgpr(0)], s(7, false)), "an SDWA selection past the dword"),
+    ];
+    for (item, why) in cases {
+        let Item::I(i) = &item else { unreachable!() };
+        let op = i.op;
+        let p = cs(assemble(vec![item, Item::I(sopp(SEndpgm, 0))]), 0);
+        assert_eq!(translate(&p).unwrap_err(), Refusal::Form(op, why));
+    }
+}
+
+/// The float mode set in the prologue becomes the function's denormal mode; every write or read the host can't take is
+/// refused with its field and value.
+#[test]
+fn hardware_registers_are_tracked_or_refused_with_their_values() {
+    use Op::*;
+    use Operand::*;
+    let hw = |id: u16, offset: u16, size: u16| id | offset << 6 | (size - 1) << 11;
+    let setreg = |simm16, value| Item::I(inst(SSetregImm32B32, Fields::Sopk { sdst: Sgpr(0), simm16, imm32: Some(value) }));
+    let k = |op, sdst, simm16| Item::I(inst(op, Fields::Sopk { sdst, simm16, imm32: None }));
+    let nop = || vop(VNop, ValuEnc::Vop1, 0, &[]);
+    let run = |items: Vec<Item>| {
+        let mut items = items;
+        items.push(Item::I(sopp(SEndpgm, 0)));
+        let p = cs(assemble(items), 1);
+        let program = Program::build(&p.code, p.stage, p.wave).unwrap();
+        hwreg::scan(&program).map_err(Refusals::from).and_then(|mode| translate(&p).map(|t| (mode, t)))
+    };
+    let refused = |items, want: &str| match run(items) {
+        Err(e) => assert_eq!(e.to_string(), want),
+        Ok(_) => panic!("{want}: translated"),
+    };
+
+    let (mode, t) = run(vec![setreg(hw(20, 0, 32), 0), setreg(hw(21, 0, 32), 0x400), Item::I(sopp(SDenormMode, 0xC)), nop()]).unwrap();
+    assert_eq!(mode.denorm(), Some(Attr::Fp32DenormFtz));
+    check("hwreg-ftz", &t);
+    let (mode, t) = run(vec![setreg(hw(1, 0, 8), 0xF0), k(SGetregB32, Sgpr(4), hw(1, 4, 4)), nop(), setreg(hw(1, 4, 2), 3)]).unwrap();
+    assert_eq!(mode.denorm(), Some(Attr::Fp32DenormPreserve));
+    check("hwreg-preserve", &t);
+    let (mode, _) = run(vec![k(SSetregB32, Sgpr(0), hw(20, 0, 32)), Item::I(sopp(SRoundMode, 0)), nop()]).unwrap();
+    assert_eq!(mode.denorm(), None);
+    let (mode, _) = run(vec![nop(), setreg(hw(1, 2, 2), 0), k(SGetregB32, Sgpr(4), hw(1, 2, 2))]).unwrap();
+    assert_eq!(mode.denorm(), None);
+
+    refused(vec![Item::I(sopp(SRoundMode, 1))], "s_round_mode of hwreg 1 [0:4] = 0x1 rounds other than to nearest even");
+    refused(vec![setreg(hw(1, 4, 2), 1)], "s_setreg_imm32_b32 of hwreg 1 [4:6] = 0x1 flushes fp32 denormals on input or output alone");
+    refused(vec![Item::I(sopp(SDenormMode, 3))], "s_denorm_mode of hwreg 1 [4:8] = 0x3 flushes fp16/fp64 denormals");
+    refused(vec![setreg(hw(1, 8, 1), 1)], "s_setreg_imm32_b32 of hwreg 1 [8:9] = 0x1 sets MODE bits past the float mode");
+    refused(
+        vec![Item::I(sopp(SDenormMode, 0xC)), nop(), Item::I(sopp(SDenormMode, 0xF))],
+        "s_denorm_mode of hwreg 1 [4:8] = 0xf changes the float mode after the program's start",
+    );
+    refused(vec![k(SSetregB32, Sgpr(0), hw(1, 4, 4))], "s_setreg_b32 of hwreg 1 [4:8] writes the float mode from a register");
+    refused(vec![setreg(hw(4, 0, 32), 0)], "s_setreg_imm32_b32 of hwreg 4 [0:32] = 0x0 writes a register the translator doesn't model");
+    refused(vec![k(SGetregB32, Sgpr(4), hw(4, 0, 32))], "s_getreg_b32 of hwreg 4 [0:32] reads a register the translator doesn't model");
+    refused(vec![k(SGetregB32, Sgpr(4), hw(1, 4, 4))], "s_getreg_b32 of hwreg 1 [4:8] reads float mode bits no write set");
+}
+
+/// The walk goes past what it can't take: one attempt names every refused instruction, with how often each came up.
+#[test]
+fn every_refused_instruction_is_listed_with_its_count() {
+    use Op::*;
+    use Operand::*;
+    let p = cs(
+        assemble(vec![
+            Item::I(sopp(SSendmsg, 0)),
+            vop(VMqsadPkU16U8, ValuEnc::Vop3, 2, &[Int(2), Vgpr(0)]),
+            sop2(SAddU32, Sgpr(4), Sgpr(0), Int(1)),
+            Item::I(sopp(SSendmsg, 0)),
+            vop(VNop, ValuEnc::Vop1, 0, &[]),
+            Item::I(sopp(SEndpgm, 0)),
+        ]),
+        1,
+    );
+    let e = translate(&p).unwrap_err();
+    assert_eq!(e.0, vec![(Refusal::Op(SSendmsg), 2), (Refusal::Op(VMqsadPkU16U8), 1)]);
+    assert_eq!(e.to_string(), "s_sendmsg isn't translated yet (2); v_mqsad_pk_u16_u8 isn't translated yet");
+}
+
+#[test]
+fn vector_memory_past_v255_is_refused() {
+    let buf = |vaddr, vdata| crate::isa::Buf {
+        offset: 0,
+        offen: true,
+        idxen: true,
+        glc: false,
+        dlc: false,
+        slc: false,
+        tfe: false,
+        lds: false,
+        vaddr,
+        vdata,
+        srsrc: 0,
+        soffset: Operand::Null,
+        format: None,
+    };
+    let flat =
+        |addr, vdst| crate::isa::Flat { offset: 0, dlc: false, lds: false, glc: false, slc: false, addr, data: 0, saddr: None, vdst };
+    for (op, fields) in [
+        (Op::BufferLoadDwordx4, Fields::Buf(buf(0, 253))),
+        (Op::BufferLoadDword, Fields::Buf(buf(255, 0))),
+        (Op::GlobalLoadDwordx2, Fields::Flat(flat(0, 255))),
+        (Op::GlobalLoadDword, Fields::Flat(flat(255, 0))),
+    ] {
+        let p = cs(assemble(vec![Item::I(inst(op, fields)), Item::I(sopp(Op::SEndpgm, 0))]), 0);
+        assert_eq!(translate(&p).unwrap_err(), Refusal::Form(op, "VGPRs past v255"));
+    }
+    let cmpswap = |data, glc| crate::isa::Flat { glc, data, ..flat(0, 255) };
+    let p = |f| cs(assemble(vec![Item::I(inst(Op::GlobalAtomicCmpswap, Fields::Flat(f))), Item::I(sopp(Op::SEndpgm, 0))]), 0);
+    assert!(translate(&p(cmpswap(2, true))).is_ok(), "a compare-swap returns one dword, which fits in v255");
+    assert_eq!(
+        translate(&p(cmpswap(255, true))).unwrap_err(),
+        Refusal::Form(Op::GlobalAtomicCmpswap, "VGPRs past v255"),
+        "its new and compare values take two"
+    );
+}
+
+/// A 64-lane program whose masks only steer its lanes runs as two 32-lane halves: compares and carries into register
+/// pairs, a 64-bit saveexec and restore, a select and a carry-in on the masks. With a branch on EXEC, forward or back,
+/// it runs as pairs.
+#[test]
+fn a_64_lane_program_runs_as_two_halves() {
+    use Item::*;
+    use Op::*;
+    use Operand::*;
+    let body = |branch: Option<Item>| {
+        let mut items = vec![vop(VCmpGtU32, ValuEnc::Vopc, 0, &[Int(16), Vgpr(0)]), sop1(SAndSaveexecB64, Sgpr(6), VccLo)];
+        items.extend(branch);
+        items.extend([
+            vop(VAddCoU32, ValuEnc::Vop3, 1, &[Vgpr(0), Int(-1)]),
+            vop(VAddCoCiU32, ValuEnc::Vop3, 2, &[Vgpr(0), Int(0), Sgpr(8)]),
+            Label("skip"),
+            sop2(SOrB64, ExecLo, ExecLo, Sgpr(6)),
+            vop(VCndmaskB32, ValuEnc::Vop2, 4, &[Vgpr(1), Vgpr(2)]),
+            Item::I(sopp(SEndpgm, 0)),
+        ]);
+        let mut p = cs(assemble(items), 0);
+        p.wave = Wave::W64;
+        p
+    };
+    let layout_of = |p: &NativeProgram| layout(&Program::build(&p.code, p.stage, p.wave).unwrap());
+    let plain = body(None);
+    assert_eq!(layout_of(&plain), Layout::Halves);
+    check("wave64-halves", &translate(&plain).unwrap());
+    let skip = body(Some(Branch(SCbranchExecz, "skip")));
+    assert_eq!(layout_of(&skip), Layout::Pairs);
+    check("wave64-skip", &translate(&skip).unwrap());
+    let code = assemble(vec![
+        sop1(SMovB64, ExecLo, Int(-1)),
+        Label("loop"),
+        vop(VCmpGtU32, ValuEnc::Vopc, 0, &[Int(16), Vgpr(0)]),
+        sop2(SAndn2B64, ExecLo, ExecLo, VccLo),
+        Branch(SCbranchExecnz, "loop"),
+        Item::I(sopp(SEndpgm, 0)),
+    ]);
+    let mut p = cs(code, 0);
+    p.wave = Wave::W64;
+    assert_eq!(layout_of(&p), Layout::Pairs);
+    check("wave64-loop", &translate(&p).unwrap());
+}
+
+/// A 64-lane program with operations across its halves runs as pairs, two console lanes per host thread: first-lane,
+/// lane reads and writes in both halves, `v_mbcnt` over the whole mask, a branch on VCCZ, and a mask counted.
+#[test]
+fn a_64_lane_program_with_cross_half_operations_runs_as_pairs() {
+    use Item::*;
+    use Op::*;
+    use Operand::*;
+    let code = assemble(vec![
+        vop(VCmpGtU32, ValuEnc::Vopc, 0, &[Int(40), Vgpr(0)]),
+        Branch(SCbranchVccz, "end"),
+        vop(VReadfirstlaneB32, ValuEnc::Vop1, 6, &[Vgpr(0)]),
+        vop(VReadlaneB32, ValuEnc::Vop3, 7, &[Vgpr(0), Literal(40)]),
+        vop(VWritelaneB32, ValuEnc::Vop3, 1, &[Sgpr(7), Int(33)]),
+        vop(VMbcntLoU32B32, ValuEnc::Vop3, 2, &[VccLo, Int(0)]),
+        vop(VMbcntHiU32B32, ValuEnc::Vop3, 2, &[VccHi, Vgpr(2)]),
+        sop1(SBcnt1I32B64, Sgpr(8), VccLo),
+        vop(VAddNcU32, ValuEnc::Vop2, 3, &[Sgpr(8), Vgpr(2)]),
+        Label("end"),
+        Item::I(sopp(SEndpgm, 0)),
+    ]);
+    let mut p = cs(code, 0);
+    p.wave = Wave::W64;
+    let program = Program::build(&p.code, p.stage, p.wave).unwrap();
+    assert_eq!(layout(&program), Layout::Pairs);
+    let t = translate(&p).unwrap();
+    check("wave64-pairs", &t);
+}
+
+/// `v_nop` and its kind carry a hash in their fields, modifiers included; they translate to nothing.
+#[test]
+fn an_operand_free_operation_ignores_its_hashed_fields() {
+    let v = Valu { enc: Some(ValuEnc::Vop3), vdst: 0x55, opsel: 0b1010, abs: 3, neg: 5, clamp: true, ..Valu::default() };
+    let p = cs(assemble(vec![Item::I(inst(Op::VNop, Fields::Valu(v))), Item::I(sopp(Op::SEndpgm, 0))]), 0);
+    check("hashed-nop", &translate(&p).unwrap());
+}
+
+/// Every operation in every sample form of the decoder's tests, alone before `s_endpgm`: it is refused or translated,
+/// never a panic, and what is translated passes the validator when one is set up.
+#[test]
+fn every_form_is_refused_or_valid() {
+    let (mut done, mut refused) = (0, 0);
+    let mut translated_ops = std::collections::BTreeSet::new();
+    for &op in Op::ALL {
+        for (n, form) in crate::isa::sample_forms(op).into_iter().enumerate() {
+            let mut code = form.encode();
+            code.extend(sopp(Op::SEndpgm, 0).encode());
+            match translate(&cs(code, 4)) {
+                Ok(t) => {
+                    done += 1;
+                    translated_ops.insert(op.name());
+                    check(&format!("{}-{n}", op.name()), &t);
+                }
+                Err(_) => refused += 1,
+            }
+        }
+    }
+    eprintln!("{done} forms translated ({} operations), {refused} refused", translated_ops.len());
+    assert!(translated_ops.len() > 200, "{}", translated_ops.len());
+}
+
+/// Every sample form after a first-lane read, as a 64-lane program, so it runs as pairs: each form lowered once per
+/// console lane of a thread. What translates as a 32-lane program translates here too, and passes the validator.
+#[test]
+fn every_form_runs_as_pairs() {
+    let mut done = 0;
+    for &op in Op::ALL {
+        for (n, form) in crate::isa::sample_forms(op).into_iter().enumerate() {
+            let mut code = form.encode();
+            code.extend(sopp(Op::SEndpgm, 0).encode());
+            if translate(&cs(code.clone(), 4)).is_err() {
+                continue;
+            }
+            let Item::I(first) = vop(Op::VReadfirstlaneB32, ValuEnc::Vop1, 100, &[Operand::Vgpr(0)]) else { unreachable!() };
+            let mut p = cs([first.encode(), code].concat(), 4);
+            p.wave = Wave::W64;
+            assert_eq!(layout(&Program::build(&p.code, p.stage, p.wave).unwrap()), Layout::Pairs);
+            let t = translate(&p).unwrap_or_else(|e| panic!("{}-{n}: {e}", op.name()));
+            check(&format!("pairs-{}-{n}", op.name()), &t);
+            done += 1;
+        }
+    }
+    assert!(done > 300, "{done}");
+}
+
+/// Every operation in its plain form is refused or translated, and what is translated passes the validator when one is
+/// set up. With `XSEMU_COVERAGE` set, prints each operation's verdict.
+#[test]
+fn every_operation_in_its_plain_form_is_refused_or_valid() {
+    let list = std::env::var_os("XSEMU_COVERAGE").is_some();
+    let mut done = 0;
+    for &op in Op::ALL {
+        let verdict = match super::coverage::coverage(op) {
+            Ok(t) => {
+                done += 1;
+                check(&format!("plain-{}", op.name()), &t);
+                "translated".to_owned()
+            }
+            Err(e) => e.to_string(),
+        };
+        if list {
+            eprintln!("coverage {} {:?} {verdict}", op.name(), op.format());
+        }
+    }
+    eprintln!("{done} of {} operations translated in their plain form", Op::ALL.len());
+    assert!(done > 300, "{done}");
+}
+
+/// A pixel program with `input_addr`'s system values, 64 lanes or 32.
+fn ps(code: Vec<u32>, wave: Wave, input_addr: u32) -> NativeProgram {
+    NativeProgram {
+        stage: HwStage::Ps,
+        wave,
+        vgprs: 256,
+        sgprs: 106,
+        lds_bytes: 0,
+        layout: Vec::new(),
+        used: Vec::new(),
+        io: StageIo::Ps { inputs: Vec::new(), input_addr, db_shader_control: 0, patches: Vec::new() },
+        code,
+    }
+}
+
+fn exp(target: u8, enable: u8, src: [u8; 4], valid_mask: bool) -> Item {
+    Item::I(inst(Op::Exp, Fields::Exp(crate::isa::Exp { enable, target, compr: false, done: valid_mask, valid_mask, src })))
+}
+
+/// Barycentrics, the position as floats and fixed point, and coverage in; two colour targets and depth out, from a
+/// branch on EXEC, and the valid-mask export's lanes kept.
+#[test]
+fn pixel_programs_translate_to_valid_dxil() {
+    use Item::*;
+    use Op::*;
+    use Operand::*;
+    // PERSP_CENTER (v0, v1), POS_X_FLOAT (v2), POS_Y_FLOAT (v3), SAMPLE_COVERAGE (v4), POS_FIXED_PT (v5).
+    let addr = 1 << 1 | 1 << 8 | 1 << 9 | 1 << 14 | 1 << 15;
+    for wave in [Wave::W64, Wave::W32] {
+        let save = if wave == Wave::W64 { SAndSaveexecB64 } else { SAndSaveexecB32 };
+        let code = assemble(vec![
+            vop(VCmpGtF32, ValuEnc::Vopc, 0, &[Float(crate::isa::InlineFloat::Half), Vgpr(0)]),
+            sop1(save, Sgpr(6), VccLo),
+            Branch(SCbranchExecz, "skip"),
+            vop(VMulF32, ValuEnc::Vop2, 6, &[Vgpr(1), Vgpr(2)]),
+            exp(0, 0xF, [6, 3, 4, 5], false),
+            exp(2, 0x3, [0, 1, 0, 0], false),
+            Label("skip"),
+            exp(8, 0x1, [2, 0, 0, 0], true),
+            Item::I(sopp(SEndpgm, 0)),
+        ]);
+        let t = translate(&ps(code.clone(), wave, addr)).unwrap();
+        check(&format!("pixel {wave:?}"), &t);
+        let t = translate_dumping(&ps(code, wave, addr), &[Operand::Vgpr(0), Operand::Vgpr(6), Operand::Sgpr(6)]).unwrap();
+        check(&format!("pixel {wave:?}, dumping"), &t);
+    }
+    let null = assemble(vec![exp(9, 0, [0; 4], true), Item::I(sopp(SEndpgm, 0))]);
+    check("pixel, a null export alone", &translate(&ps(null, Wave::W64, 0)).unwrap());
+    // PERSP_SAMPLE (v0, v1) and LINEAR_SAMPLE (v2, v3): a shader run per sample.
+    let sample = assemble(vec![exp(0, 0xF, [0, 1, 2, 3], true), Item::I(sopp(SEndpgm, 0))]);
+    check("pixel, sample barycentrics", &translate(&ps(sample, Wave::W32, 1 | 1 << 4)).unwrap());
+    // A lane write to the upper half of a 64-lane pixel program, which has no pixels, and a read from it.
+    let lanes = assemble(vec![
+        vop(VWritelaneB32, ValuEnc::Vop3, 0, &[Int(7), Literal(32)]),
+        vop(VReadlaneB32, ValuEnc::Vop3, 4, &[Vgpr(0), Literal(40)]),
+        exp(0, 0x1, [0, 0, 0, 0], true),
+        Item::I(sopp(SEndpgm, 0)),
+    ]);
+    check("pixel, upper-half lanes", &translate(&ps(lanes, Wave::W64, 0)).unwrap());
+}
+
+#[test]
+fn what_a_pixel_program_needs_and_isnt_in_is_refused_by_name() {
+    let end = || Item::I(sopp(Op::SEndpgm, 0));
+    let front_face = ps(assemble(vec![exp(0, 1, [0; 4], true), end()]), Wave::W64, 1 << 12);
+    assert_eq!(translate(&front_face).unwrap_err(), Refusal::Form(Op::SNop, "FRONT_FACE"));
+    let two = ps(assemble(vec![exp(0, 1, [0; 4], true), end()]), Wave::W64, 1 << 1 | 1 << 2);
+    assert_eq!(translate(&two).unwrap_err(), Refusal::Form(Op::SNop, "two perspective or two linear barycentric sets"));
+    let compr = Item::I(inst(
+        Op::Exp,
+        Fields::Exp(crate::isa::Exp { enable: 3, target: 0, compr: true, done: true, valid_mask: true, src: [0; 4] }),
+    ));
+    assert_eq!(translate(&ps(assemble(vec![compr, end()]), Wave::W32, 0)).unwrap_err(), Refusal::Form(Op::Exp, "16-bit exports"));
+}
+
+/// `v_interp_p1`/`p2` and `v_interp_mov` of two attributes, one flat, into a colour export.
+#[test]
+fn interpolation_translates_to_valid_dxil() {
+    use crate::container::native::{PsInput, Usage};
+    let interp = |op, vdst, vsrc, attr, chan| Item::I(inst(op, Fields::Vintrp { vdst, vsrc, attr, chan }));
+    let code = assemble(vec![
+        interp(Op::VInterpP1F32, 2, 0, 0, 1),
+        interp(Op::VInterpP2F32, 2, 1, 0, 1),
+        interp(Op::VInterpMovF32, 3, 2, 1, 0),
+        interp(Op::VInterpMovF32, 4, 0, 1, 2),
+        exp(0, 0x7, [2, 3, 4, 0], true),
+        Item::I(sopp(Op::SEndpgm, 0)),
+    ]);
+    let input =
+        |attr, row, flat| PsInput { usage: Usage::Generic, row, mask: 0xF, attr, flat, linear: false, fp16: false, pack2: false, row2: 0 };
+    let mut p = ps(code, Wave::W64, 1 << 1);
+    if let StageIo::Ps { inputs, .. } = &mut p.io {
+        *inputs = vec![input(0, 1, false), input(1, 3, true)];
+    }
+    check("interpolation", &translate(&p).unwrap());
+    let flat = assemble(vec![interp(Op::VInterpMovF32, 0, 2, 0, 0), exp(0, 0x1, [0, 0, 0, 0], true), Item::I(sopp(Op::SEndpgm, 0))]);
+    let mut q = ps(flat, Wave::W32, 0);
+    q.io = p.io.clone();
+    if let StageIo::Ps { input_addr, .. } = &mut q.io {
+        *input_addr = 0;
+    }
+    check("flat interpolation alone", &translate(&q).unwrap());
+    if let StageIo::Ps { inputs, .. } = &mut p.io {
+        inputs.pop();
+    }
+    assert_eq!(translate(&p).unwrap_err(), Refusal::Form(Op::VInterpP1F32, "an attribute the stage data doesn't name"));
+}
+
+/// A wave32 compute program whose root layout has a table at `s4` (root slot 1) and a resource heap at `s6` (root slot
+/// 2), the console's T#s loaded from them.
+fn with_images(code: Vec<u32>) -> NativeProgram {
+    use crate::container::native::{RootParam, RootType};
+    let param = |root, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data, slot };
+    let mut p = cs(code, 8);
+    p.layout = vec![param(RootType::Table, 4, 1), param(RootType::ResourceHeap, 6, 2)];
+    p
+}
+
+/// `s[8:15]` from the table, 32 bytes in, `s[16:23]` from the heap at the slot `s0` names, and `s[24:31]` from the
+/// table, 64 bytes in.
+fn image_descriptors(a: &mut crate::testing::Asm) {
+    a.sop1("s_mov_b32", Operand::Sgpr(5), Operand::Int(0));
+    a.sop1("s_mov_b32", Operand::Sgpr(7), Operand::Int(0));
+    a.smem("s_load_dwordx8", 8, 4, 32, None);
+    a.smem("s_load_dwordx8", 16, 6, 0, Some(Operand::Sgpr(0)));
+    a.smem("s_load_dwordx8", 24, 4, 64, None);
+}
+
+#[test]
+fn images_through_a_table_and_a_heap_translate_to_valid_dxil() {
+    for wave in [Wave::W32, Wave::W64] {
+        let mut a = crate::testing::Asm::new();
+        if wave == Wave::W64 {
+            a.v("v_readfirstlane_b32", 100, &[Operand::Vgpr(0)]);
+        }
+        image_descriptors(&mut a);
+        let mut b = a.clone();
+        let mut c = a.clone();
+        let mut d = a.clone();
+        a.image("image_load", 4, 0, 8, 0, 0xF, 1);
+        a.image("image_load_mip", 9, 0, 8, 0, 0x2, 1);
+        a.image("image_load", 10, 0, 16, 0, 0x5, 4);
+        a.image("image_load", 10, 0, 16, 0, 0x8, 2);
+        b.image("image_load", 4, 0, 8, 0, 0xF, 5);
+        b.image("image_store", 4, 0, 24, 0, 0xF, 5);
+        b.image("image_store", 4, 0, 24, 0, 0xF, 2);
+        b.image("image_store", 4, 0, 24, 0, 0xF, 0);
+        c.image("image_store", 4, 0, 8, 0, 0xF, 1);
+        c.image("image_load", 4, 0, 8, 0, 0xF, 1);
+        c.image("image_load", 8, 0, 24, 0, 0x3, 5);
+        d.image("image_store", 4, 0, 8, 0, 0xF, 1);
+        d.image("image_load", 4, 0, 16, 0, 0xF, 1);
+        d.image("image_load", 8, 0, 24, 0, 0x3, 1);
+        let cases = [
+            ("loads", a, &[1, 2][..], false),
+            ("stores", b, &[1][..], false),
+            ("loads-of-stored", c, &[1][..], true),
+            ("loads-beside-stores", d, &[1, 2][..], true),
+        ];
+        for (name, a, slots, uav_loads) in cases {
+            let mut p = with_images(a.finish());
+            p.wave = wave;
+            let t = translate(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(t.heap_slots, slots);
+            assert_eq!(t.uav_loads, uav_loads, "{name}");
+            check(&format!("images-{name}-{wave:?}"), &t);
+        }
+    }
+}
+
+/// Samples of each dimension with a static S# (constant in the code), one from a sampler table (root slot 0, at `s0`)
+/// and one from a sampler heap (root slot 3, at `s2`).
+#[test]
+fn samples_translate_to_valid_dxil() {
+    use crate::container::native::{RootParam, RootType};
+    let param = |root, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data, slot };
+    for wave in [Wave::W32, Wave::W64] {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        for (k, x) in [0x0009_0000u32, 0x0000_0000, 0x0000_0000, 0x0000_0000].into_iter().enumerate() {
+            a.sop1("s_mov_b32", Operand::Sgpr(40 + k as u8), Operand::Literal(x));
+        }
+        a.sopk("s_movk_i32", Operand::Sgpr(41), 0x7FFF);
+        a.sop1("s_mov_b32", Operand::Sgpr(1), Operand::Int(0));
+        a.sop1("s_mov_b32", Operand::Sgpr(3), Operand::Int(0));
+        a.smem("s_load_dwordx4", 44, 0, 16, None);
+        a.smem("s_load_dwordx4", 48, 2, 0, Some(Operand::Sgpr(10)));
+        a.image("image_sample_lz", 4, 0, 8, 40, 0xF, 1);
+        a.image("image_sample_l", 8, 0, 24, 40, 0x3, 5);
+        a.image("image_sample_lz", 12, 0, 8, 44, 0x1, 0);
+        a.image("image_sample_lz", 13, 0, 16, 48, 0x7, 2);
+        a.image("image_sample_l", 16, 0, 8, 44, 0x1, 4);
+        let mut p = cs(a.finish(), 8);
+        p.wave = wave;
+        p.layout = vec![
+            param(RootType::Table, 0, 0),
+            param(RootType::SamplerHeap, 2, 3),
+            param(RootType::Table, 4, 1),
+            param(RootType::ResourceHeap, 6, 2),
+        ];
+        let t = translate(&p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(t.heap_slots, [0, 1, 2, 3]);
+        assert_eq!((t.samplers.len(), t.samples), (1, 5));
+        assert!(!t.uav_loads);
+        check(&format!("samples-{wave:?}"), &t);
+    }
+}
+
+#[test]
+fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
+    let refusal = |f: &dyn Fn(&mut crate::testing::Asm)| {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        f(&mut a);
+        translate(&with_images(a.finish())).map_or_else(|e| e.to_string(), |_| "translated".into())
+    };
+    assert_eq!(
+        refusal(&|a| {
+            a.image("image_store", 4, 0, 8, 0, 0xF, 1);
+            a.image("image_load_mip", 4, 0, 8, 0, 0xF, 1);
+        }),
+        "image_load_mip with a mip load from an image the program also stores to"
+    );
+    assert_eq!(
+        refusal(&|a| {
+            a.image("image_store", 4, 0, 16, 0, 0xF, 1);
+            a.image("image_load", 4, 0, 8, 0, 0xF, 1);
+        }),
+        "image_load with a load beside a store through a T# at an SGPR offset"
+    );
+    assert_eq!(
+        refusal(&|a| {
+            a.image("image_store", 4, 0, 8, 0, 0xF, 1);
+            a.image("image_load_mip", 4, 0, 16, 0, 0xF, 1);
+        }),
+        "image_load_mip with a mip load from an image a store may reach through another descriptor"
+    );
+    assert_eq!(
+        refusal(&|a| {
+            for (k, x) in [0, 0xFFF << 12, 0, 0].into_iter().enumerate() {
+                a.sop1("s_mov_b32", Operand::Sgpr(48 + k as u8), Operand::Literal(x));
+            }
+            a.image("image_store", 4, 0, 8, 0, 0x1, 1);
+            a.image("image_sample_lz", 8, 0, 16, 48, 0xF, 1);
+        }),
+        "image_sample_lz with a sample from an image a store may reach through another descriptor"
+    );
+    assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 32, 0, 0xF, 1)), "image_load with a T# not read from a table or a resource heap");
+    assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 8, 0, 0xF, 3)), "image_load with a cube or multisampled image");
+    assert_eq!(refusal(&|a| a.image("image_store", 4, 0, 8, 0, 0x7, 1)), "translated", "a store of fewer than four channels");
+    assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 8, 0, 0, 1)), "image_load with no channels");
+    assert_eq!(refusal(&|a| a.image("image_sample", 4, 0, 8, 0, 0xF, 1)), "image_sample isn't translated yet");
+}
+
+#[test]
+fn lds_up_to_the_hosts_32_kib_translates_and_past_it_is_refused() {
+    let ds = crate::isa::Ds { offset0: 0, offset1: 0, gds: false, addr: 0, data0: 0, data1: 0, vdst: 1 };
+    let code = assemble(vec![
+        Item::I(inst(Op::DsWriteB32, Fields::Ds(ds))),
+        Item::I(inst(Op::DsAddRtnU32, Fields::Ds(ds))),
+        Item::I(sopp(Op::SEndpgm, 0)),
+    ]);
+    let program = |lds_bytes| NativeProgram { lds_bytes, ..cs(code.clone(), 0) };
+    for bytes in [0, 4, 4093, lds::HOST_BYTES] {
+        let t = translate(&program(bytes)).unwrap_or_else(|e| panic!("{bytes} bytes: {e}"));
+        check(&format!("lds-{bytes}"), &t);
+    }
+    assert_eq!(
+        translate(&program(lds::HOST_BYTES + 4)).unwrap_err().to_string(),
+        "ds_write_b32 with more LDS than a host workgroup's 32 KiB; ds_add_rtn_u32 with more LDS than a host workgroup's 32 KiB"
+    );
+}
+
+/// A 64-lane or 32-lane vertex program with the stage data's `outputs` (param, row) and `inputs` vertex inputs.
+fn vs(code: Vec<u32>, wave: Wave, outputs: &[(u8, u8)], inputs: usize) -> NativeProgram {
+    use crate::container::native::{RootParam, RootType, Usage, VsInput, VsOutput};
+    let outputs = outputs
+        .iter()
+        .map(|&(param, row)| VsOutput { usage: Usage::Generic, row, param, per_primitive: false, fp16: false, pack2: false })
+        .collect();
+    let inputs = (0..inputs as u8).map(|k| VsInput { usage: Usage::Generic, row: k, mask: 0xF, vgpr: 4 + 4 * k }).collect();
+    let user = RootParam { root: RootType::Constants, table_offset_dwords: 0, sgprs: 2, base_register: 0, user_data: 0, slot: 0 };
+    NativeProgram {
+        stage: HwStage::Vs,
+        wave,
+        vgprs: 256,
+        sgprs: 106,
+        lds_bytes: 0,
+        layout: vec![user],
+        used: Vec::new(),
+        io: StageIo::Vs { inputs, outputs },
+        code,
+    }
+}
+
+/// The vertex index and instance and a user SGPR in, the position and two parameters out: each parameter as the
+/// pixel input row it's linked to, or its own row, and one no pixel input reads left out.
+#[test]
+fn vertex_programs_translate_to_valid_dxil() {
+    use Operand::*;
+    let program = || {
+        let mut a = crate::testing::Asm::new();
+        a.v("v_cvt_f32_u32", 8, &[Vgpr(0)]);
+        a.v("v_cvt_f32_u32", 9, &[Vgpr(3)]);
+        a.v("v_mov_b32", 10, &[Sgpr(1)]);
+        a.v("v_mov_b32", 11, &[Float(crate::isa::InlineFloat::One)]);
+        a.inst(
+            Op::Exp,
+            Fields::Exp(crate::isa::Exp { enable: 0xF, target: 12, compr: false, done: true, valid_mask: false, src: [8, 9, 10, 11] }),
+        );
+        a.inst(
+            Op::Exp,
+            Fields::Exp(crate::isa::Exp { enable: 0x3, target: 32, compr: false, done: false, valid_mask: false, src: [10, 11, 0, 0] }),
+        );
+        a.inst(
+            Op::Exp,
+            Fields::Exp(crate::isa::Exp { enable: 0xF, target: 33, compr: false, done: false, valid_mask: false, src: [8, 9, 10, 11] }),
+        );
+        a.inst(
+            Op::Exp,
+            Fields::Exp(crate::isa::Exp { enable: 0x1, target: 34, compr: false, done: false, valid_mask: false, src: [8, 0, 0, 0] }),
+        );
+        a.finish()
+    };
+    for wave in [Wave::W32, Wave::W64] {
+        let native = vs(program(), wave, &[(0, 0), (1, 1), (2, 2)], 0);
+        for (name, t) in [("own", translate(&native)), ("linked", super::translate_vertex(&native, &[(1, 0), (0, 3)]))] {
+            let t = t.unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(t.user_sgprs, 2);
+            check(&format!("vertex-{name}-{wave:?}"), &t);
+        }
+    }
+    let refused = |native: &NativeProgram| translate(native).map_or_else(|e| e.to_string(), |_| "translated".into());
+    assert_eq!(refused(&vs(program(), Wave::W64, &[], 1)), "s_nop with vertex inputs from the input layout");
+    let mut a = crate::testing::Asm::new();
+    a.inst(Op::Exp, Fields::Exp(crate::isa::Exp { enable: 0x1, target: 13, compr: false, done: true, valid_mask: false, src: [0; 4] }));
+    assert_eq!(refused(&vs(a.finish(), Wave::W64, &[], 0)), "exp with a position export past pos0");
+    let mut a = crate::testing::Asm::new();
+    a.v("v_mov_b32", 1, &[Vgpr(0)]);
+    a.inst(Op::Exp, Fields::Exp(crate::isa::Exp { enable: 0x1, target: 32, compr: false, done: false, valid_mask: false, src: [1; 4] }));
+    a.inst(Op::Exp, Fields::Exp(crate::isa::Exp { enable: 0x1, target: 33, compr: false, done: true, valid_mask: false, src: [1; 4] }));
+    let two = vs(a.finish(), Wave::W32, &[(0, 0), (1, 0)], 0);
+    assert_eq!(refused(&two), "exp with two parameters linked to one pixel input");
+}
+
+/// A pixel input links to the vertex output of its semantic and index, wherever each signature puts it, and through
+/// it to the parameter that output is exported as; one no vertex output matches is named.
+#[test]
+fn vertex_parameters_link_to_pixel_inputs_by_semantic() {
+    use crate::container::Signature;
+    use crate::container::native::{PsInput, Usage, VsOutput};
+    use crate::container::signature::Element;
+    let element = |name: &str, index, register| Element {
+        stream: 0,
+        name: name.into(),
+        semantic_index: index,
+        system_value: 0,
+        component_type: 3,
+        register,
+        mask: 0xF,
+        rw_mask: 0xF,
+        min_precision: 0,
+    };
+    let vs_sig = Signature { elements: vec![element("SV_Position", 0, 0), element("TEXCOORD", 0, 1), element("COLOR", 1, 2)] };
+    let outputs: Vec<VsOutput> = [(1, 5), (2, 7)]
+        .into_iter()
+        .map(|(row, param)| VsOutput { usage: Usage::Generic, row, param, per_primitive: false, fp16: false, pack2: false })
+        .collect();
+    let ps_sig = Signature { elements: vec![element("color", 1, 0), element("TEXCOORD", 0, 3)] };
+    let input =
+        |row| PsInput { usage: Usage::Generic, row, mask: 0xF, attr: row, flat: false, linear: false, fp16: false, pack2: false, row2: 0 };
+    assert_eq!(super::link(&vs_sig, &outputs, &ps_sig, &[input(0), input(3)]), Ok(vec![(7, 0), (5, 3)]));
+    let missing = Signature { elements: vec![element("NORMAL", 0, 0)] };
+    assert_eq!(
+        super::link(&vs_sig, &outputs, &missing, &[input(0)]),
+        Err("the pixel shader reads NORMAL0, which the vertex shader doesn't write".into())
+    );
+    assert_eq!(super::link(&Signature::default(), &outputs, &ps_sig, &[input(1)]), Ok(vec![(5, 1)]), "by register");
+    let masked = |mut e: Element, mask| {
+        e.mask = mask;
+        e
+    };
+    let packed = Signature { elements: vec![masked(element("TEXCOORD", 0, 1), 0x3), masked(element("COLOR", 1, 1), 0xC)] };
+    let moved = Signature { elements: vec![masked(element("COLOR", 1, 0), 0x3)] };
+    assert_eq!(
+        super::link(&packed, &outputs, &moved, &[input(0)]),
+        Err("the pixel shader reads COLOR1 in components 0x3 of its register, which the vertex shader writes in 0xc".into())
+    );
+    let kept = Signature { elements: vec![masked(element("COLOR", 1, 0), 0x4)] };
+    assert_eq!(super::link(&packed, &outputs, &kept, &[input(0)]), Ok(vec![(5, 0)]), "a subset in place");
+}

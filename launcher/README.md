@@ -1,19 +1,14 @@
 # XSEmu Launcher
 
-`XSEmuLauncher` is the desktop front end for **XSEmu Core**, the emulator bundled next to it: a game
-library, the shader warm-up, settings, and the in-game window. It is a Qt 6 Widgets app in C++17.
+`XSEmuLauncher` is the desktop app of XSEmu: a game library, runner installs and updates, saves,
+settings, and the in-game window. It is a Qt 6 Widgets app in C++17.
 
-Two Cores ship beside it, and a game runs with one of them (its own choice, else the Core the bundle
-carries):
-
-- **XSEmu Core** — `core\XSEmuCore.exe`, built from [`core/`](../UPSTREAM.md#the-xsemu-core) (the
-  VIctory-NVIDIA tree at its pinned tag). It runs as a program of its own: the launcher starts it with
-  its own command line (`play <game> --series-s`, the paths in `VICTORY_*`), and docks its bar beside
-  its window. The game's window and its input belong to that program.
-- **XSEmu Core (legacy)** — `core\XSEmu.exe`, the XCL-based emulator in [`crates/xcl`](../crates/).
-  It is the Core the launcher has always run: it speaks the pipe and the protocol in
-  [docs/launcher-protocol.md](../docs/launcher-protocol.md), and the game runs in the launcher's own
-  view.
+Games run with **runners**: community programs the launcher installs on request, each pinned to a
+release or commit (`src/core/Runner.cpp`), plus custom runners a player adds. A game runs with its
+own choice in **Runs with**, else the default runner, else the first installed runner. With none
+installed, Play asks the player to pick one on the Runners page. No XSEmu Core ships while the new one
+is rebuilt from scratch in `core/`; a choice saved for a Core by 0.3.0 is passed over, not deleted,
+and the old Cores' save folders stay on the Saves page as transfer sources.
 
 Only one emulator process tree runs at a time: one game or one warm-up.
 
@@ -33,16 +28,12 @@ cmake --build build
 cmake --install build --prefix dist   # runs windeployqt into dist/bin
 ```
 
-A release puts both Cores in the launcher's own folder: `<launcher dir>\core\XSEmuCore.exe` (the
-XSEmu Core built from `core/`) and `<launcher dir>\core\XSEmu.exe` (the legacy Core), with the shader
-compiler the legacy one loads (`dxcompiler.dll`, `dxil.dll`) beside them, and the launcher finds them
-there.
-The legacy Core is found where it always was. For a build from source, put `XSEmu.exe` in `core\`
-next to `XSEmuLauncher.exe`, or leave it beside the launcher, or set its path in Settings: the
-launcher looks for `core\XSEmu.exe` first, then `XSEmu.exe` next to itself, and a path chosen in
-Settings or `XSEMU_EMULATOR` wins over both. The XSEmu Core is always `core\XSEmuCore.exe` beside
-the launcher, and a bundle that has that file runs games with it unless a game picks the legacy Core
-(UPSTREAM.md, "The XSEmu Core").
+A release ships the launcher alone: games run with runners, which the Runners page installs into
+`%LOCALAPPDATA%\XSEmu\runners` (or a folder you choose). No Core ships while the new XSEmu Core is
+rebuilt in `core/`. The launcher still speaks its protocol (`docs/launcher-protocol.md`): setting
+`XSEMU_EMULATOR` to a program that speaks it adds that program to the runner list as
+"XSEmu Core (development)", embedded in the launcher's window. That is how the launcher's tests run
+`fake-xsemu`, and how a Core in development is tried; players never see it.
 
 Linux (Ubuntu 24.04, development only):
 
@@ -73,14 +64,16 @@ The settings file is `settings.ini` in the app's local data folder. Set `XSEMU_L
 use another folder. The launcher reads emulator data from `%LOCALAPPDATA%\XCL` (`XCL_DATA_ROOT`
 overrides it) and the shader cache from `%LOCALAPPDATA%\xcl\dxil` (`XCL_DXIL_CACHE`).
 
-The launcher needs no wrapper script: it finds the bundled Core in `core\`, or `XSEmu.exe` next to
-itself, or the one chosen in Settings, About (or from the missing-emulator dialog); `XSEMU_EMULATOR`
-still wins over all of them. The `XCL_*` switches XSEmu Core runs with are the run profile in Settings.
+A protocol Core is offered only while `XSEMU_EMULATOR` names its program (see Build). The `XCL_*`
+switches it runs with are the run profile in Settings. A Core that speaks protocol v2 reports its
+settings and every change to them (from its F3 overlay or the launcher); the launcher keeps each
+changed value per game in `%LOCALAPPDATA%\XCL\<title>\core-settings.toml` and starts the next run with
+`--settings` pointing at it.
 
-On Linux the launcher looks for `core/fake-xsemu`, else `fake-xsemu` next to itself, instead of
-`XSEmu.exe`. Choose its
+`fake-xsemu` (`tools/fake-xsemu`) stands in for a protocol Core in tests and the screenshot lever.
+Choose its
 behaviour with `FAKE_XSEMU_SCENARIO`: `ok`, `crash`, `device_removed`, `files_missing`,
-`slow_boot`, `warmup_fail`, `warmup_partial`, `warmup_ram_floor` or `warmup_refuse`. `FAKE_XSEMU_TICK_MS` sets
+`slow_boot`, `settings` (protocol v2: a small settings schema, `set` answered, `--settings` read back), `warmup_fail`, `warmup_partial`, `warmup_ram_floor` or `warmup_refuse`. `FAKE_XSEMU_TICK_MS` sets
 its speed, and `FAKE_XSEMU_ENV_DUMP` names a folder where it writes the `XCL_*` environment of each
 run and warm-up.
 
@@ -100,38 +93,33 @@ build a newer commit; your runner does not track the branch automatically.
 
 ## Updates
 
-The launcher and XSEmu Core update separately from the releases of `zortos293/XSEmu`
-(`src/core/UpdateService.cpp`). Settings → Updates shows both versions, checks on request, and turns
-the automatic check and pre-release versions on or off. The automatic check runs a few seconds after
-the launcher starts when it is on; a build that is itself a pre-release (`XSEMU_LAUNCHER_VERSION`
-with `-`) offers pre-releases by default, and nothing is ever installed without the user pressing
-Update.
+The launcher updates itself from the releases of `zortos293/XSEmu` (`src/core/UpdateService.cpp`).
+A release publishes the launcher only; XSEmu Core is not updated through it. Settings → Updates shows
+the launcher's version, checks on request, and turns the automatic check and pre-release versions on
+or off. The automatic check runs a few seconds after the launcher starts when it is on; a build that
+is itself a pre-release (`XSEMU_LAUNCHER_VERSION` with `-`) offers pre-releases by default, and
+nothing is ever installed without the user pressing Update.
 
-The launcher takes each release's `xsemu-manifest.json`, checks the downloaded asset against its
-SHA-256 before unpacking it, checks every file inside the archive again, and asks a new Core
-`--version` before it goes into place. It updates nothing while a game or a warm-up runs. The
-previous Core is kept in `core.old` until the new one has started, and Settings → Updates can put it
-back. A launcher update stages the new files, starts a PowerShell script that waits for the launcher
-to exit, replaces the launcher's own files except `core/` (keeping a backup) and starts the launcher
-again; `core/` is only ever replaced by a Core update, so a launcher update cannot undo a newer Core.
-While an update runs the launcher holds the one-process gate, so a game or a warm-up cannot start
-under it, and a game started first blocks the update.
+The launcher takes each release's `xsemu-manifest.json` and checks the downloaded asset against its
+SHA-256 before unpacking it. A manifest from an older release may also carry a `core` entry; it is
+ignored. The launcher updates nothing while a game or a warm-up runs. An update stages the new files,
+starts a PowerShell script that waits for the launcher to exit, replaces the launcher's own files
+(keeping a backup) and starts the launcher again. The script leaves a `core/` folder alone, so the
+files an older install keeps there stay as they are. While an update runs the launcher holds the
+one-process gate, so a game or a warm-up cannot start under it, and a game started first blocks the
+update.
 
 Versions order by version alone: `0.1.1-pre.1` is above `0.1.0`, and a release is above its own
-pre-releases. The 0.1.0-pre.1 build answers `XSEmu 0.1.0` to `--version` and was built with the
-launcher version `0.1.0`, so the next release has to be tagged above it (`v0.1.1-pre.1`); a
-`v0.1.0-pre.2` would rank below what that build already reports and be offered to nobody.
+pre-releases. The 0.1.0-pre.1 build was built with the launcher version `0.1.0`, so the next release
+has to be tagged above it (`v0.1.1-pre.1`); a `v0.1.0-pre.2` would rank below what that build
+already reports and be offered to nobody.
 
-A Core update replaces only the files the manifest names, by default `XSEmu.exe` and
-`version.json`; the shader compiler DLLs belong to the launcher's bundle and stay. A release is
-packaged by `scripts/package_release.py` from `.github/workflows/release.yml`:
+A release is packaged by `scripts/package_release.py` from `.github/workflows/release.yml`:
 
 | Asset | What it is |
 | --- | --- |
-| `XSEmuLauncher-windows.zip` | `XSEmuLauncher/bin/`: the launcher, Qt, `dxcompiler.dll`, `dxil.dll`, `core/` |
-| `XSEmuCore-windows.zip` | `XSEmu.exe` and `version.json`: the Core alone, for a Core update |
-| `XSEmu.exe` | the emulator alone, for someone who copies it by hand |
-| `xsemu-manifest.json` | schema 1: the tag, and per part its version, asset, size, SHA-256 and files |
+| `XSEmuLauncher-windows.zip` | `XSEmuLauncher/bin/`: the launcher and Qt |
+| `xsemu-manifest.json` | schema 1: the tag, and the launcher's version, asset, size and SHA-256 |
 
 ## Screenshot lever
 
@@ -190,7 +178,7 @@ variables come from `LaunchConfig::runEnvironment`.
 
 | Path | Contents |
 | --- | --- |
-| `src/core` | Services without UI, built as the `xsemu_core` library and unit tested: paths, the game library, `MicrosoftGame.config` and `xcl.toml` handling, the protocol, settings, the process gate and tree, the emulator and warm-up controllers, cover art, the shader cache. |
+| `src/core` | Services without UI, built as the `xsemu_core` library and unit tested: paths, the game library, `MicrosoftGame.config`, `xcl.toml` and Core settings file handling, the protocol (v1 and v2's settings), settings, the process gate and tree, the emulator and warm-up controllers, cover art, the shader cache. |
 | `src/theme` | Design tokens, light and dark palettes, the global style sheet. |
 | `src/widgets` | The component kit: Label, Button, Badge, Toggle, SegmentedControl, SearchBox, CoverTile, ProgressBlock, Card, Dialog, InfoNote, ChoiceCard, NavItem, PageHeader, Spinner, icons and the app mark. |
 | `src/shell` | The frameless main window, title bar, sidebar, in-game view and error dialogs. |

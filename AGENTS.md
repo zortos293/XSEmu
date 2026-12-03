@@ -1,0 +1,130 @@
+# AGENTS.md — the map of XSEmu
+
+XSEmu is a Windows launcher for Xbox Series X|S (GDK) games and the runners that play them, plus the
+new XSEmu Core, which is being rebuilt from scratch in `core/`. This file says where everything
+lives, what it is for, where its tests are, and how to build and test it. A PR that adds, moves or
+removes a path updates the nearest AGENTS.md in the same PR: for a path inside a Core crate, that
+crate's own (`core/crates/<crate>/AGENTS.md`); for any other path, this file.
+
+Rules for every change: [CONTRIBUTING.md](CONTRIBUTING.md) (PR size, description sections, commits,
+licences). No game files, console SDK headers or binaries, keys or dumps in the repository, ever.
+
+## Top level
+
+| Path | What it is for | Tests |
+|---|---|---|
+| `launcher/` | XSEmu Launcher, the Qt 6 desktop app (C++17): game library, runners, saves, settings, in-game view, self-update. [launcher/README.md](launcher/README.md) is its guide. | `launcher/tests/` (ctest) |
+| `core/` | The new XSEmu Core (Rust + D3D12), its own Cargo workspace: one crate per module under `core/crates/`. Design: [docs/core/ARCHITECTURE.md](docs/core/ARCHITECTURE.md). See the core/ section below. | `cargo test --workspace` in `core/` (unit tests beside the code) |
+| `docs/` | `core/ARCHITECTURE.md` (the Core's design: process model inside the launcher, module map, memory model, GPU and shader paths, telemetry contract, ray-tracing toggle, build order), `launcher-protocol.md` (the launcher ↔ Core protocol over `--control-pipe` / `--progress-json`; `tst_protocol` checks the examples in it), `launcher-saves.md` and `launcher-wgs-format.md` (save formats the Saves page reads and writes), `self-update-test.md` (proving the self-update end to end on Windows), `releases/<tag>.md` (what is new in a release; `release.yml` opens that release's body with it). | via the launcher tests; `scripts/test_package_release.py` for `releases/` |
+| `scripts/` | `package_release.py` (builds a release's assets and `xsemu-manifest.json`), `configure-launcher-release.ps1` (configures a release build), `pin_runners.py` (moves runner pins in `launcher/src/core/Runner.cpp`), `gen_gfx10_opcodes.py` and `extract_gfx10_vectors.py` (the shader decoder's opcode tables and test vectors), `whiplash_mirror.py` (mirrors the Whiplash runner sources), `re/` (helpers for reading console binaries: PE exports, embedded shader containers). | `scripts/test_*.py` (unittest) |
+| `tools/sgdb-proxy/` | The SteamGridDB proxy the launcher's cover art goes through (Bun + TypeScript, deployed on Unkey). [Its README](tools/sgdb-proxy/README.md). | `tools/sgdb-proxy/test/` (vitest) |
+| `assets/` | `logo/` (the app mark and wordmark the launcher and the README use), `readme/` (README screenshots). | — |
+| `.github/workflows/` | `core.yml` (the Core: fmt, tests and clippy on Linux, clippy for the Windows target, a Windows build and tests, with WARP from NuGet so the dispatch test runs), `launcher.yml` (build and test the launcher on Windows and Linux), `release.yml` (a tagged release: the launcher only), `pin-runners.yml` (daily runner pin bump), `sgdb-proxy.yml` (checks the proxy). | — |
+| `README.md`, `CONTRIBUTING.md`, `HANDOFF.md`, `UPSTREAM.md`, `THIRD_PARTY.md`, `LICENSE` | What XSEmu is; how to contribute; the current state and what is next; where the removed Cores came from and where history keeps them; every outside source and fetched runner with its licence; GPL-3.0-or-later. | — |
+
+## The launcher (`launcher/`)
+
+| Path | What it is for |
+|---|---|
+| `src/main.cpp` | Entry point: services, the main window, the command-line lever (`--state`, `--grab`, `--list-states`). |
+| `src/core/` | Everything without UI, built as the `xsemu_core` library and unit tested. Runners: `Runner.{h,cpp}` (the curated runner list, pins, tokens, the recommendation), `RunnerManager` (install state, which runner a game runs with, install/update/move/uninstall), `RunnerInstall`, `RunnerUpdate`, `CustomRunner`, `Toolchains`. Running: `EmulatorController` (Play, launch checks, the control pipe), `WarmupController` (pre-cache), `ProcessGate`, `ProcessTree`, `NativeWindow`, `Protocol` (the launcher protocol's lines, v1 and v2's settings), `ProgressParsers`, `LaunchConfig`, `TitleConfig` (top-level scalars of `xcl.toml` and of the per-title Core settings file, `Paths::coreSettingsToml`). Library and art: `Library`, `GameManifest`, `CoverArtService`. Saves: `SaveStore`, `SaveTransfer`, `SaveArchive`, `SaveImport`, `SaveNativeZip`, `SaveWgs`. Settings: `AppSettings`, `SettingsProfile`, `Paths`. Updates: `UpdateService`, `Release`. |
+| `src/pages/` | The pages: Library, Game details, Runners (and `RunnerUi`, `RunsWithPicker`, `CustomRunnerDialog`), Warm-up (pre-cache), Saves, First launch (Quick Start), the settings share/import dialogs. `src/pages/settings/` holds one file per Settings section. |
+| `src/shell/` | The frameless main window, sidebar, floating bar, in-game view (`InGameView`) and launch-error dialogs (`LaunchErrors`). |
+| `src/widgets/` | The component kit (Button, Badge, Card, Dialog, SegmentedControl, CoverTile, ProgressBlock, …). |
+| `src/theme/` | Design tokens, light and dark palettes, the style sheet. |
+| `src/app/` | Service wiring (`Services`) and the screenshot lever (`DevLever`, dev builds only). |
+| `resources/` | Icons (SVG), the Qt resource file, Windows branding (`.rc`, icon). |
+| `tools/fake-xsemu/` | A stand-in program that speaks the launcher protocol and plays runners in tests (`FAKE_XSEMU_SCENARIO`; `settings` speaks protocol v2's settings). |
+| `third_party/miniz/` | Vendored miniz (MIT) for save ZIPs; provenance in its `PROVENANCE.md`. |
+| `tests/` | Qt Test programs (`tst_*.cpp`, registered in `tests/CMakeLists.txt`), stand-ins (`fake-cargo.cpp`, `fake-custom-runner-tools.cpp`, `reparent-helper.cpp`) and fixtures (`fixtures/games`, `fixtures/xcl-data`). |
+
+Games run with runners only. A game runs with its own **Runs with** choice while that names a runner,
+else the default runner, else the first installed runner; with none, Play shows "Pick a runner"
+(`RunnerManager::runnerFor`, `EmulatorController::LaunchCheck::Problem::NoRunner`). The protocol Core
+(`Runners::kProtocolCore`) is in the runner list only while `XSEMU_EMULATOR` names a program: that is
+how the tests run `fake-xsemu` and how a Core in development is tried.
+
+## core/ — the XSEmu Core
+
+A general Xbox Series X|S → Windows translation layer: the title's x64 code runs natively, and the
+Core supplies the console's OS, memory, graphics, audio, input and storage on Windows and D3D12.
+No title-specific code, ever. [docs/core/ARCHITECTURE.md](docs/core/ARCHITECTURE.md) is the design;
+this table lists the crates, and each crate's own AGENTS.md says what each of its files owns and
+where its tests are. Phase 1 is built (telemetry, the F3 overlay, live settings, the
+harness); the crates marked "empty" hold only a `lib.rs` saying what they will own.
+
+`xsemu-core.exe` is its own process. The launcher starts it like any protocol Core
+(`run --host-hwnd <hex> --control-pipe <name> <game folder>`) and it draws into a child window of
+the in-game view. F3 goes to the launcher as a `key` event and comes back as `overlay`. Settings
+use protocol v2's `settings`/`setting`/`set` lines (docs/launcher-protocol.md): the launcher saves
+each changed value in the title's `core-settings.toml` and passes it back with `run --settings`.
+
+| Crate | What it is for |
+|---|---|
+| [`core/crates/core/`](core/crates/core/AGENTS.md) | `xsemu-core.exe`: the command line, `inspect` and `shaders`, the title's start, the Windows main loop, the list of all settings and everything a title's imports bind to. |
+| [`core/crates/telemetry/`](core/crates/telemetry/AGENTS.md) | The contract every module reports into: memory owners and the ledger, named threads, frames, GPU time, the sampler and the bottleneck verdict. |
+| [`core/crates/settings/`](core/crates/settings/AGENTS.md) | Live settings: the schema, the lock-free store, typed keys, TOML profiles and the protocol's JSON forms. |
+| [`core/crates/overlay/`](core/crates/overlay/AGENTS.md) | The F3 overlay: its panels, the frame-time graph and its own D3D12 renderer. |
+| [`core/crates/shell/`](core/crates/shell/AGENTS.md) | The child window, the launcher's control pipe and protocol lines, and the crash handler. |
+| [`core/crates/gpu/`](core/crates/gpu/AGENTS.md) | D3D12.X to D3D12: the device and presentation, the console's d3d12 (`src/xs/`) and the console GPU's formats (`src/formats/`). |
+| [`core/crates/harness/`](core/crates/harness/AGENTS.md) | The synthetic workload and the synthetic title that stand in for a title. |
+| [`core/crates/memory/`](core/crates/memory/AGENTS.md) | The console address space: reserved regions, page protections and write tracking. |
+| [`core/crates/loader/`](core/crates/loader/AGENTS.md) | Title loading: the package, PE images, relocations, imports, TLS, exports and the import census. |
+| [`core/crates/kernel/`](core/crates/kernel/AGENTS.md) | The console OS surface: where each import is answered, starting the images and their TLS, and the Core's own Windows functions. |
+| [`core/crates/shader/`](core/crates/shader/AGENTS.md) | Console shaders to DXIL: containers, the GFX10 instruction set, the IR, DXIL out, the translator and the census. |
+| [`core/crates/input/`](core/crates/input/AGENTS.md) | GameInput: the PC's behind the console's interface, or the Core's own with no devices. |
+| [`core/crates/audio/`](core/crates/audio/AGENTS.md) | Audio (Phase 7): the console's audio hardware in software: the APU heap, SHAPE's contexts, the audio coprocessor, XMA2 decoding, `xapu` (Opus and rate conversion) and `chad` (the DSP's convolution). |
+| [`core/crates/storage/`](core/crates/storage/AGENTS.md) | The console's DirectStorage (`xcrdapi`): the Core's own, reading title files and memory on its own I/O threads. |
+
+Rules for the Core:
+- Every allocation has an owner (`xsemu_telemetry::Owner`): explicit memory holds a `Charge`, heap
+  work that belongs to a module runs under `owner_scope`. Every thread starts through
+  `xsemu_telemetry::thread::spawn` with a name and role. A new owner or role is a reviewed change.
+- Settings are declared as `Def`s by the module that reads them and read through a `Key`. Heavy
+  optional features (ray tracing first) are a setting, off by default, with their code in one folder.
+- Windows-only code sits behind `cfg(windows)`; logic that can be tested on Linux is kept out of it.
+- Diagnostics-only counters are behind a setting or switch that's off by default.
+- A panic in `xsemu-core run` ends the process: the crash handler reports it to the launcher, then aborts. Return errors for anything recoverable.
+
+Build and test (from `core/`; CI is `.github/workflows/core.yml`):
+
+```sh
+cargo fmt --all --check
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+rustup target add x86_64-pc-windows-msvc
+cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+```
+
+On Windows: `cargo build --release -p xsemu-core` gives `core\target\release\xsemu-core.exe`.
+`xsemu-core harness --overlay` opens it in a window of its own; to see it inside the launcher, start
+the launcher with `XSEMU_EMULATOR` set to that exe and play a game with the "XSEmu Core" runner.
+`run` runs the game's own code until it calls a function the Core lacks, which stops it with that
+function's name; a folder with no `MicrosoftGame.config` runs the harness instead. With
+`harness.title = true` in the settings file, the harness runs its synthetic title instead and the window shows that title's frames at its own frame rate.
+
+## Build and test
+
+Launcher, Linux (Ubuntu 24.04; what CI's `ubuntu` job runs):
+
+```sh
+sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins libgl-dev libxcb1-dev pkg-config xvfb xauth unzip
+cmake -S launcher -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+cmake --build build
+cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure --timeout 120
+```
+
+Launcher, Windows (Qt 6.8 MSVC 2022, from a Developer PowerShell; what CI's `windows` job runs):
+
+```powershell
+cmake -S launcher -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DXSEMU_LAUNCHER_TESTS=ON -DXSEMU_FAKE_EMULATOR=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64
+cmake --build build
+cd build; ctest --output-on-failure --timeout 120
+```
+
+Scripts: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+SteamGridDB proxy: `cd tools/sgdb-proxy && bun install && bun run typecheck && bun run test`.
+
+A design state of the launcher, headless (dev builds):
+`QT_QPA_PLATFORM=offscreen ./build/XSEmuLauncher --theme dark --state <state> --grab out.png`
+(`--list-states` lists them).

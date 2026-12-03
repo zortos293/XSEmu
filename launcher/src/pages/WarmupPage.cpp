@@ -532,12 +532,13 @@ void WarmupPage::refresh()
     const Game picked = m_s.library.game(m_game->currentData().toString());
     const QString pickedName = picked.isValid() ? picked.title() : QString();
     const QString cannot = active ? QString() : m_s.warmup.checkStart(picked);
-    const RunnerSpec& pickedRunner = m_s.warmup.runnerFor(picked);
+    const RunnerSpec* pickedRunner = m_s.warmup.runnerFor(picked);
+    const QString pickedId = pickedRunner ? pickedRunner->id : QString();
     const QString previousRunner = m_s.warmup.lastRun().value_or(WarmupRun{}).runnerId;
-    const bool showResult = !active && st != State::Idle && !m_dismissed
-                            && (previousRunner == pickedRunner.id || (previousRunner.isEmpty() && pickedRunner.speaksCoreProtocol()));
+    const bool showResult = !active && st != State::Idle && !m_dismissed && pickedRunner
+                            && (previousRunner == pickedId || (previousRunner.isEmpty() && pickedRunner->speaksCoreProtocol()));
     // Keep showing the running runner; otherwise follow the current selection.
-    const QString runnerId = active ? pr.runnerId : pickedRunner.id;
+    const QString runnerId = active ? pr.runnerId : pickedId;
     const RunnerSpec* runner = m_s.runners.spec(runnerId);
     if (runner && runner->speaksCoreProtocol())
         runner = nullptr;
@@ -579,7 +580,7 @@ void WarmupPage::refresh()
         const bool paused = m_s.emulator.state() == EmulatorController::State::Paused;
         const qint64 held = m_s.emulator.stats().heldBytes;
         m_bannerTitle->setText(QStringLiteral("Warm-up waits for %1").arg(playing.title()));
-        const QString holds = held > 0 ? QStringLiteral("The %1 game still holds %2, and XSEmu Core runs one process at a time.").arg(paused ? QStringLiteral("paused") : QStringLiteral("running"), Format::gigabytes(held))
+        const QString holds = held > 0 ? QStringLiteral("The %1 game still holds %2, and only one emulator runs at a time.").arg(paused ? QStringLiteral("paused") : QStringLiteral("running"), Format::gigabytes(held))
                                        : QStringLiteral("XSEmu Core runs one process at a time.");
         m_bannerText->setText(holds + (pickedName.isEmpty() ? QStringLiteral(" Stop the game to warm up.") : QStringLiteral(" Stop the game to warm up %1.").arg(pickedName)));
     } else if (bannerShown) {
@@ -1006,8 +1007,8 @@ void WarmupPage::refreshRuns()
     m_noRuns->setVisible(runs.isEmpty() && !active);
     const auto runnerName = [this](const QString& id) {
         // Custom runners can share a name and a description; the source tells them apart.
-        const RunnerSpec* spec = m_s.runners.spec(id.isEmpty() ? QString::fromLatin1(Runners::defaultRunnerId()) : id);
-        return spec ? RunnerUi::displayName(*spec, m_s.runners.specs()) : QString();
+        const RunnerSpec* spec = m_s.runners.spec(id.isEmpty() ? QString::fromLatin1(Runners::kProtocolCore) : id);
+        return spec ? RunnerUi::displayName(*spec, m_s.runners.specs()) : id.isEmpty() ? QStringLiteral("XSEmu Core") : id;
     };
     QList<RunsTable::Row> rows;
     if (active) {

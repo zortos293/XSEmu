@@ -216,7 +216,10 @@ QString statusDetail(Services& s, const RunnerSpec& spec, const RunnerManager::S
     case S::NotInstalled:
         return spec.install == RunnerSpec::Install::BuildFromSource ? QStringLiteral("Builds from source on this PC; build time not measured yet.")
                                                                     : QStringLiteral("Downloads %1").arg(spec.assetName);
-    case S::Unavailable: return spec.windowsOnly ? QStringLiteral("Runs on Windows only.") : QStringLiteral("No version is pinned yet.");
+    case S::Unavailable:
+        if (!spec.replacedBy.isEmpty())
+            return QStringLiteral("Replaced by %1, which installs in its place.").arg((Runners::find(spec.replacedBy) ? Runners::find(spec.replacedBy)->name : spec.replacedBy));
+        return spec.windowsOnly ? QStringLiteral("Runs on Windows only.") : QStringLiteral("No version is pinned yet.");
     case S::Failed: return st.error;
     case S::Missing: return QStringLiteral("Its folder %1 is gone.").arg(QDir::toNativeSeparators(spec.dataDir()));
     }
@@ -227,7 +230,7 @@ Runners::Recommendation recommendation(Services& s)
 {
     const HardwareInfo& hw = s.hardware.info();
     return Runners::recommend(hw.gpuVendorId, hw.gpuName, hw.dedicatedVramBytes, hw.totalRamBytes,
-                              [&s](const QString& id) { return s.runners.isInstallable(id); });
+                              [&s](const QString& id) { return s.runners.isInstallable(id); }, {Runners::windowsBuild(), hw.gpuUploadHeaps});
 }
 
 QString runtimeWarning(const RunnerSpec& spec)
@@ -331,11 +334,18 @@ void confirmInstall(QWidget* window, Services& s, const QString& runnerId, std::
                                                                                : RunnerSpec::Vendor::Any;
     if (spec->recommendFor != RunnerSpec::Vendor::Any && spec->recommendFor != have) {
         const RunnerSpec* better = Runners::find(rec.runnerId);
+        const QString vendor = spec->recommendFor == RunnerSpec::Vendor::Amd ? QStringLiteral("AMD") : QStringLiteral("NVIDIA");
         d->body()->addSpacing(12);
-        d->body()->addWidget(new InfoNote(QStringLiteral("This runner is tuned for %1 GPUs. This PC has %2, so %3 is the better fit.")
-                                              .arg(spec->recommendFor == RunnerSpec::Vendor::Amd ? QStringLiteral("AMD") : QStringLiteral("NVIDIA"),
-                                                   hw.gpuNameOrUnknown(), better ? better->name : QStringLiteral("XSEmu Core")),
+        d->body()->addWidget(new InfoNote(better ? QStringLiteral("This runner is tuned for %1 GPUs. This PC has %2, so %3 is the better fit.").arg(vendor, hw.gpuNameOrUnknown(), better->name)
+                                                 : QStringLiteral("This runner is tuned for %1 GPUs, and this PC has %2.").arg(vendor, hw.gpuNameOrUnknown()),
                                           Theme::Tone::Warning, QStringLiteral("warning")));
+    }
+    if (!spec->disclaimer.isEmpty()) {
+        d->body()->addSpacing(10);
+        auto* disclaimer = new InfoNote(spec->disclaimer, Theme::Tone::Warning, QStringLiteral("warning"));
+        disclaimer->setObjectName(QStringLiteral("installDisclaimer"));
+        disclaimer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+        d->body()->addWidget(disclaimer);
     }
     for (const QString& note : {build ? spec->buildNote : QString(), spec->note}) {
         if (note.isEmpty())
@@ -447,8 +457,8 @@ void openVersionPicker(QWidget* window, Services& s, const QString& runnerId)
     d->setObjectName(QStringLiteral("versionPicker"));
     d->setIcon(QStringLiteral("refresh"), int(Theme::Tone::Accent));
     d->setTitle(QStringLiteral("Versions of %1").arg(spec.name));
-    auto* lead = new Label(build ? QStringLiteral("GitHub lists these commits of github.com/%1, newest first. Building one takes as long as a first install, and the copy you have keeps working until it finishes.").arg(spec.repo)
-                                 : QStringLiteral("GitHub lists these releases of github.com/%1, newest first. The one you pick is downloaded and checked before it replaces the copy you have, which is kept for rollback.").arg(spec.repo),
+    auto* lead = new Label(build ? QStringLiteral("%1 lists these commits of %2, newest first. Building one takes as long as a first install, and the copy you have keeps working until it finishes.").arg(spec.forgeName(), spec.sourceLabel())
+                                 : QStringLiteral("%1 lists these releases of %2, newest first. The one you pick is downloaded and checked before it replaces the copy you have, which is kept for rollback.").arg(spec.forgeName(), spec.sourceLabel()),
                            Label::Style::Small, Theme::Role::Text2);
     lead->setWordWrap(true);
     d->body()->addWidget(lead);
@@ -748,7 +758,7 @@ bool removeCustomRunner(Services& s, const QString& runnerId, QString* error)
             *error = QStringLiteral("Only a runner you added yourself can be removed.");
         return false;
     }
-    // a default that named it goes to the runner this PC is recommended, XSEmu Core when there is none
+    // a default that named it goes to the runner this PC is recommended, or to none
     return s.runners.removeCustomRunner(runnerId, recommendation(s).runnerId, error);
 }
 

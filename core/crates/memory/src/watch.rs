@@ -1,0 +1,1072 @@
+//! Write tracking for title memory the OS's write watch can't see. `GetWriteWatch` only covers
+//! private `VirtualAlloc` memory, and title memory is views of pagefile sections
+//! ([`crate::sections`]). So a consumer arms the ranges it wants watched: each writable page of
+//! them becomes read-only, keeping its other bits (a guard page stays one, the cache mode stays).
+//! The first write to an armed page faults, and the handler records the page, gives it its write
+//! access back and resumes the write. [`take_written`] hands the written pages over and arms them
+//! again. A write that faults isn't on an armed page, or wasn't a write, goes on to the next
+//! handler, so the crash handler still sees every real access violation.
+//!
+//! The handler catches writes from every thread, the Core's own included. A write the OS makes
+//! from the kernel (`ReadFile` into an armed page) doesn't fault: it fails. The Core's own
+//! such writers hold a [`writing`] guard across the write: the range counts as written, gets its
+//! write access back, and isn't handed over or armed again until the guard drops; the kernel's
+//! `ReadFile` stand-ins do the same for the title's own reads. The kernel's `VirtualProtect` goes
+//! through [`virtual_protect`], which keeps a page armed through the title's own protection
+//! changes and tells the title its own protection, as [`title_view`] does for queries. Mapping or
+//! unmapping a view counts its pages written ([`replaced`]).
+//!
+//! One memory can be mapped at several addresses (a physical page and its aliases). xmem says
+//! which 64 KiB page holds which memory ([`mapped`], [`unmapped`]), and while any address of a
+//! memory is watched, every other address of it is armed too, as a shadow nobody takes from: a
+//! write through any of them counts as written at every watched one.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use xsemu_telemetry::Owner;
+use xsemu_telemetry::alloc::owner_scope;
+
+use crate::protect::PAGE;
+
+const P: u64 = PAGE as u64;
+
+/// What tracking costs, for the overlay and the log.
+pub struct Stats {
+    /// First writes taken as faults.
+    pub faults: AtomicU64,
+    /// Time spent in those faults.
+    pub fault_ns: AtomicU64,
+    /// Pages currently armed (read-only, waiting for their first write).
+    pub armed: AtomicU64,
+    /// Pages currently written and not yet taken.
+    pub written: AtomicU64,
+    /// Pages watched, in any state.
+    pub watched: AtomicU64,
+}
+
+pub static STATS: Stats = Stats {
+    faults: AtomicU64::new(0),
+    fault_ns: AtomicU64::new(0),
+    armed: AtomicU64::new(0),
+    written: AtomicU64::new(0),
+    watched: AtomicU64::new(0),
+};
+
+/// What the OS says of a page, and what it sets.
+pub trait Os {
+    /// The page's current protection, or `None` when nothing is committed there.
+    fn protection(&self, page: u64) -> Option<u32>;
+    /// Sets the page's protection; false when the OS refused.
+    fn protect(&self, page: u64, protection: u32) -> bool;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// Not writable (or not committed) when last looked at: writes to it are real faults.
+    Unarmed,
+    /// Read-only until its first write.
+    Armed,
+    /// Written since it was last taken, with its write access back.
+    Written,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Page {
+    /// The protection the page has when it isn't armed.
+    protection: u32,
+    state: State,
+    /// How many armed ranges hold the page; none for a shadow, armed only because another
+    /// address of its memory is watched.
+    arms: u32,
+}
+
+/// What [`mapped`] groups by: 64 KiB of memory at each of its addresses.
+const UNIT: u64 = 0x1_0000;
+
+/// The read-only form of a writable protection, other bits kept; `None` when it isn't writable.
+pub fn read_only(protection: u32) -> Option<u32> {
+    let rest = protection & !0xff;
+    match protection & 0xff {
+        0x04 | 0x08 => Some(rest | 0x02),
+        0x40 | 0x80 => Some(rest | 0x20),
+        _ => None,
+    }
+}
+
+/// Whether a write of the Core's own that outlived its call has finished.
+type Done = Box<dyn FnMut() -> bool + Send>;
+
+/// The watched pages, by address, and the written ones among them.
+#[derive(Default)]
+pub struct Pages {
+    pages: BTreeMap<u64, Page>,
+    written: BTreeSet<u64>,
+    armed: u64,
+    /// Whether this is the process's tracker, whose counts are [`STATS`].
+    global: bool,
+    /// The Core's own writes under way ([`writing`]), by id: the pages each covers, watched or
+    /// not, since a range armed while one runs mustn't take its pages away.
+    writes: BTreeMap<u64, std::ops::Range<u64>>,
+    next_write: u64,
+    /// The writes still under way after their call returned (an overlapped read), each with what
+    /// it belongs to (its `OVERLAPPED`) and how to tell it is done.
+    pending: Vec<(u64, u64, Done)>,
+    /// The memory each mapped 64 KiB unit holds, and the units holding each memory.
+    memory: BTreeMap<u64, u64>,
+    units: BTreeMap<u64, Vec<u64>>,
+}
+
+fn span(address: u64, len: u64) -> std::ops::Range<u64> {
+    let start = address & !(P - 1);
+    let end = address.saturating_add(len).saturating_add(P - 1) & !(P - 1);
+    start..end.max(start)
+}
+
+impl Pages {
+    /// Moves the page at `at` to `to`, keeping the counts; a page written there is written until
+    /// it is taken, whatever its state is later (an alias's arming can make it read-only again).
+    fn set(&mut self, at: u64, to: State) {
+        let Some(page) = self.pages.get_mut(&at) else { return };
+        if page.state == State::Armed {
+            self.armed -= 1;
+        }
+        page.state = to;
+        match to {
+            State::Armed => self.armed += 1,
+            State::Written => {
+                self.written.insert(at);
+            }
+            State::Unarmed => {}
+        }
+    }
+
+    /// Stops tracking the page at `at`, as it is.
+    fn forget(&mut self, at: u64) {
+        self.set(at, State::Unarmed);
+        self.written.remove(&at);
+        self.pages.remove(&at);
+    }
+
+    fn publish(&self) {
+        if self.global {
+            STATS.armed.store(self.armed, Ordering::Relaxed);
+            STATS.written.store(self.written.len() as u64, Ordering::Relaxed);
+            STATS.watched.store(self.pages.len() as u64, Ordering::Relaxed);
+        }
+    }
+
+    /// Lets go of the pending writes that have finished.
+    fn settle(&mut self) {
+        let mut pending = std::mem::take(&mut self.pending);
+        pending.retain_mut(|(write, _, done)| {
+            let finished = done();
+            if finished {
+                self.written(*write);
+            }
+            !finished
+        });
+        self.pending = pending;
+    }
+
+    /// `write` goes on after its call returned, until `done`; one still held for the same `owner`
+    /// has finished, since the owner is in use again.
+    pub fn pending(&mut self, write: u64, owner: u64, done: Done) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let mut pending = std::mem::take(&mut self.pending);
+        pending.retain(|&(earlier, of, _)| {
+            if of == owner {
+                self.written(earlier);
+            }
+            of != owner
+        });
+        pending.push((write, owner, done));
+        self.pending = pending;
+    }
+
+    /// Whether one of the Core's own writes is under way on the page at `at`, through any address
+    /// of its memory.
+    fn held(&self, at: u64) -> bool {
+        let twins = self.twins(at);
+        self.writes.values().any(|w| w.contains(&at) || twins.iter().any(|t| w.contains(t)))
+    }
+
+    /// The other addresses of the memory at the page `at`.
+    fn twins(&self, at: u64) -> Vec<u64> {
+        let unit = at & !(UNIT - 1);
+        let Some(memory) = self.memory.get(&unit) else { return Vec::new() };
+        self.units[memory].iter().filter(|&&u| u != unit).map(|&u| u + (at - unit)).collect()
+    }
+
+    /// Whether a range armed the page at `at`, or another address of its memory.
+    fn watched(&self, at: u64) -> bool {
+        let armed = |a: u64| self.pages.get(&a).is_some_and(|p| p.arms > 0);
+        armed(at) || self.twins(at).into_iter().any(armed)
+    }
+
+    /// Every address of the memory at `at`, watched: one nobody armed becomes a shadow, and one
+    /// open since a write is armed again, still written for whoever armed it.
+    fn guard(&mut self, os: &impl Os, at: u64) {
+        for page in std::iter::once(at).chain(self.twins(at)) {
+            match self.pages.get(&page).copied() {
+                None => {
+                    self.pages.insert(page, Page { protection: 0, state: State::Unarmed, arms: 0 });
+                    self.arm_page(os, page);
+                }
+                Some(p) if p.state == State::Written && !self.held(page) => {
+                    if p.arms == 0 {
+                        self.written.remove(&page);
+                        self.arm_page(os, page);
+                    } else if let Some(ro) = read_only(p.protection).filter(|_| os.protection(page) == Some(p.protection))
+                        && os.protect(page, ro)
+                    {
+                        self.set(page, State::Armed);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// The page at `at` was written: so was every watched address of its memory, read-only or not.
+    fn written_through(&mut self, at: u64) {
+        for twin in self.twins(at) {
+            if self.pages.get(&twin).is_some_and(|p| p.arms > 0 && p.state != State::Unarmed) {
+                self.written.insert(twin);
+            }
+        }
+    }
+
+    /// Stops watching the page at `at`, giving it its protection back.
+    fn release(&mut self, os: &impl Os, at: u64) {
+        let Some(page) = self.pages.get(&at).copied() else { return };
+        if page.state == State::Armed {
+            os.protect(at, page.protection);
+        }
+        self.forget(at);
+    }
+
+    /// Lets the shadows of the memory at `at` go once none of its addresses is watched.
+    fn drop_shadows(&mut self, os: &impl Os, at: u64) {
+        if self.watched(at) {
+            return;
+        }
+        for page in std::iter::once(at).chain(self.twins(at)) {
+            if self.pages.get(&page).is_some_and(|p| p.arms == 0) {
+                self.release(os, page);
+            }
+        }
+    }
+
+    /// Arms the page at `at` from what the OS says it is now; one the Core is writing stays
+    /// writable and counts as written.
+    fn arm_page(&mut self, os: &impl Os, at: u64) {
+        let to = match os.protection(at) {
+            None => State::Unarmed,
+            Some(now) => {
+                self.pages.get_mut(&at).expect("watched").protection = now;
+                match read_only(now) {
+                    Some(_) if self.held(at) => State::Written,
+                    Some(ro) if os.protect(at, ro) => State::Armed,
+                    Some(_) => State::Written,
+                    None => State::Unarmed,
+                }
+            }
+        };
+        self.set(at, to);
+    }
+
+    /// Watches every page of `[address, address + len)` for writes.
+    pub fn arm(&mut self, os: &impl Os, address: u64, len: u64) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        self.settle();
+        for at in span(address, len).step_by(PAGE) {
+            let page = self.pages.entry(at).or_insert(Page { protection: 0, state: State::Unarmed, arms: 0 });
+            page.arms += 1;
+            if page.arms == 1 {
+                // A shadow already armed stays as it is, and starts with nothing written.
+                let armed = page.state == State::Armed;
+                self.written.remove(&at);
+                if !armed {
+                    self.arm_page(os, at);
+                }
+                self.guard(os, at);
+            }
+        }
+        self.publish();
+    }
+
+    /// Stops watching `[address, address + len)` for one of the ranges that armed it.
+    pub fn disarm(&mut self, os: &impl Os, address: u64, len: u64) {
+        for at in span(address, len).step_by(PAGE) {
+            let Some(page) = self.pages.get_mut(&at).filter(|p| p.arms > 0) else { continue };
+            page.arms -= 1;
+            if page.arms == 0 {
+                if !self.watched(at) {
+                    self.release(os, at);
+                }
+                self.drop_shadows(os, at);
+            }
+        }
+        self.publish();
+    }
+
+    /// The written pages of `[address, address + len)`, armed again; a page the Core is still
+    /// writing ([`writing`]) waits for the next time.
+    pub fn take_written(&mut self, os: &impl Os, address: u64, len: u64) -> Vec<u64> {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        self.settle();
+        let taken: Vec<u64> =
+            self.written.range(span(address, len)).copied().filter(|&a| !self.held(a) && self.pages[&a].arms > 0).collect();
+        for &at in &taken {
+            self.written.remove(&at);
+            if self.pages[&at].state != State::Armed {
+                self.arm_page(os, at);
+            }
+            self.guard(os, at);
+        }
+        self.publish();
+        taken
+    }
+
+    /// A write to `address` faulted: true when it was the first write to an armed page, which is
+    /// now written and writable again, so the write can run again.
+    pub fn fault(&mut self, os: &impl Os, address: u64) -> bool {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let at = address & !(P - 1);
+        let Some(page) = self.pages.get(&at).copied() else { return false };
+        match page.state {
+            State::Armed if os.protect(at, page.protection) => {
+                self.set(at, State::Written);
+                self.written_through(at);
+                self.publish();
+                true
+            }
+            State::Written => os.protection(at).is_some_and(|p| read_only(p).is_some()),
+            _ => false,
+        }
+    }
+
+    /// The Core is about to write `[address, address + len)` from outside the fault path (the
+    /// OS's kernel, for a read into it): its watched pages are written now, writable, and its
+    /// pages stay that way, armed later or not, until [`Pages::written`] with the id this returns.
+    pub fn writing(&mut self, os: &impl Os, address: u64, len: u64) -> u64 {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        self.settle();
+        let pages = span(address, len);
+        let armed: Vec<(u64, u32)> =
+            self.pages.range(pages.clone()).filter(|(_, p)| p.state == State::Armed).map(|(&a, p)| (a, p.protection)).collect();
+        for (at, protection) in armed {
+            if os.protect(at, protection) {
+                self.set(at, State::Written);
+            }
+        }
+        let watched: Vec<u64> = self.pages.range(pages.clone()).map(|(&a, _)| a).collect();
+        for at in watched {
+            self.written_through(at);
+        }
+        let write = self.next_write;
+        self.next_write += 1;
+        self.writes.insert(write, pages);
+        self.publish();
+        write
+    }
+
+    /// The Core's write `write` (from [`Pages::writing`]) is done.
+    pub fn written(&mut self, write: u64) {
+        self.writes.remove(&write);
+    }
+
+    /// The title set the protection of `[address, address + len)` itself: its watched pages
+    /// that aren't written are armed again from what they are now, and written ones keep it as
+    /// the protection they get back.
+    pub fn protected(&mut self, os: &impl Os, address: u64, len: u64) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let hit: Vec<(u64, State)> = self.pages.range(span(address, len)).map(|(&a, p)| (a, p.state)).collect();
+        for (at, state) in hit {
+            if state == State::Written {
+                if let Some(now) = os.protection(at) {
+                    self.pages.get_mut(&at).expect("watched").protection = now;
+                }
+            } else {
+                self.arm_page(os, at);
+            }
+        }
+        self.publish();
+    }
+
+    /// The protection the title gave the page at `address`, where arming changed what the OS
+    /// says; `None` where it didn't.
+    pub fn title_protection(&self, address: u64) -> Option<u32> {
+        self.pages.get(&(address & !(P - 1))).filter(|p| p.state == State::Armed).map(|p| p.protection)
+    }
+
+    /// For a run of `len` bytes from the page `base` that the OS says are all `host`: the
+    /// protection the title sees at `base`, and how far that lasts.
+    pub fn title_view(&self, base: u64, len: u64, host: u32) -> (u32, u64) {
+        let seen = |at: u64| self.title_protection(at).unwrap_or(host);
+        let first = seen(base);
+        let run = (base..base.saturating_add(len)).step_by(PAGE).take_while(|&at| seen(at) == first).count() as u64;
+        (first, (run * P).min(len).max(len.min(P)))
+    }
+
+    /// A view of `[address, address + len)` was mapped or unmapped: its watched pages hold
+    /// something else from now on, so they count as written, and are armed again when taken.
+    /// One armed since (a take between the OS's change and this call) gets its access back,
+    /// where it is still what the arming made it.
+    pub fn replaced(&mut self, os: &impl Os, address: u64, len: u64) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        let hit: Vec<(u64, State, u32)> = self.pages.range(span(address, len)).map(|(&a, p)| (a, p.state, p.protection)).collect();
+        for (at, state, protection) in hit {
+            if state == State::Armed && os.protection(at).is_some_and(|now| Some(now) == read_only(protection)) {
+                os.protect(at, protection);
+            }
+            self.set(at, State::Written);
+        }
+        self.publish();
+    }
+
+    /// `[address, address + len)` now holds the memory `memory` (a physical page's own address
+    /// space, one per 64 KiB, the same wherever it is mapped).
+    pub fn mapped(&mut self, os: &impl Os, address: u64, len: u64, memory: u64) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        for offset in (0..len).step_by(UNIT as usize) {
+            let unit = address + offset;
+            self.memory.insert(unit, memory + offset);
+            self.units.entry(memory + offset).or_default().push(unit);
+            for at in (unit..unit + UNIT).step_by(PAGE) {
+                if self.watched(at) {
+                    self.guard(os, at);
+                }
+            }
+        }
+        self.publish();
+    }
+
+    /// `[address, address + len)` no longer holds what [`Pages::mapped`] said.
+    pub fn unmapped(&mut self, os: &impl Os, address: u64, len: u64) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        for unit in (address..address.saturating_add(len)).step_by(UNIT as usize) {
+            let Some(memory) = self.memory.remove(&unit) else { continue };
+            let units = self.units.get_mut(&memory).expect("grouped");
+            units.retain(|&u| u != unit);
+            let other = units.first().copied();
+            if units.is_empty() {
+                self.units.remove(&memory);
+            }
+            for at in (unit..unit + UNIT).step_by(PAGE) {
+                if self.pages.get(&at).is_some_and(|p| p.arms == 0) {
+                    self.forget(at);
+                }
+                if let Some(other) = other {
+                    self.drop_shadows(os, other + (at - unit));
+                }
+            }
+        }
+        self.publish();
+    }
+}
+
+static PAGES: Mutex<Option<Pages>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut Pages) -> R) -> R {
+    let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    f(pages.get_or_insert_with(|| Pages { global: true, ..Pages::default() }))
+}
+
+/// Watches `[address, address + len)` for writes, until [`disarm`]; ranges may overlap.
+#[cfg(windows)]
+pub fn arm(address: u64, len: u64) {
+    windows_os::install();
+    with(|p| p.arm(&windows_os::Host, address, len));
+}
+
+#[cfg(windows)]
+pub fn disarm(address: u64, len: u64) {
+    with(|p| p.disarm(&windows_os::Host, address, len));
+}
+
+/// The pages of `[address, address + len)` written since they were armed or last taken, each
+/// the address of a host page; they are armed again.
+#[cfg(windows)]
+pub fn take_written(address: u64, len: u64) -> Vec<u64> {
+    with(|p| p.take_written(&windows_os::Host, address, len))
+}
+
+/// A write of the Core's own that won't fault (the kernel's, for a `ReadFile` into title
+/// memory) under way; its pages are handed over once it drops.
+#[must_use]
+pub struct Writing(Option<u64>);
+
+impl Writing {
+    /// The write goes on after the call that started it returned (an overlapped read of
+    /// `owner`, its `OVERLAPPED`): its pages stay held until `done` says it finished, which the
+    /// next [`writing`], [`arm`] or [`take_written`] asks, or until `owner` starts another.
+    pub fn until(mut self, owner: u64, done: impl FnMut() -> bool + Send + 'static) {
+        let _scope = owner_scope(Owner::TitleGraphics);
+        if let Some(write) = self.0.take() {
+            with(|p| p.pending(write, owner, Box::new(done)));
+        }
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        if let Some(write) = self.0 {
+            with(|p| p.written(write));
+        }
+    }
+}
+
+/// The Core is about to write `[address, address + len)` without faulting: hold the guard until
+/// the write is done.
+#[cfg(windows)]
+pub fn writing(address: u64, len: u64) -> Writing {
+    Writing(Some(with(|p| p.writing(&windows_os::Host, address, len))))
+}
+
+/// The title's `VirtualProtect` of `[address, address + len)` to `new`, the host's call and the
+/// arming kept in one step: the old protection as the title gave it, or the OS's error.
+#[cfg(windows)]
+pub fn virtual_protect(address: u64, len: u64, new: u32) -> windows::core::Result<u32> {
+    use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, VirtualProtect};
+    with(|p| {
+        let before = p.title_protection(address);
+        let mut was = PAGE_PROTECTION_FLAGS::default();
+        // SAFETY: the host's VirtualProtect with the title's own arguments.
+        unsafe { VirtualProtect(address as *const std::ffi::c_void, len as usize, PAGE_PROTECTION_FLAGS(new), &mut was) }?;
+        p.protected(&windows_os::Host, address, len);
+        Ok(before.unwrap_or(was.0))
+    })
+}
+
+/// What the title should be told the page at `address` is protected as, where arming changed it.
+pub fn title_protection(address: u64) -> Option<u32> {
+    PAGES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.title_protection(address))
+}
+
+/// [`Pages::title_view`] of the process's tracker: what to tell the title of the `len` bytes from
+/// the page `base`, all `host` to the OS.
+pub fn title_view(base: u64, len: u64, host: u32) -> (u32, u64) {
+    match PAGES.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(p) => p.title_view(base, len, host),
+        None => (host, len),
+    }
+}
+
+/// xmem mapped or unmapped a view at `[address, address + len)`.
+#[cfg(windows)]
+pub fn replaced(address: u64, len: u64) {
+    if STATS.watched.load(Ordering::Relaxed) != 0 {
+        with(|p| p.replaced(&windows_os::Host, address, len));
+    }
+}
+
+/// xmem mapped the memory `memory` at `[address, address + len)` ([`Pages::mapped`]).
+#[cfg(windows)]
+pub fn mapped(address: u64, len: u64, memory: u64) {
+    with(|p| p.mapped(&windows_os::Host, address, len, memory));
+}
+
+/// xmem unmapped `[address, address + len)`.
+#[cfg(windows)]
+pub fn unmapped(address: u64, len: u64) {
+    with(|p| p.unmapped(&windows_os::Host, address, len));
+}
+
+#[cfg(windows)]
+pub(crate) mod windows_os {
+    use std::ffi::c_void;
+    use std::sync::Once;
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+
+    use windows::Win32::Foundation::EXCEPTION_ACCESS_VIOLATION;
+    use windows::Win32::System::Diagnostics::Debug::{AddVectoredExceptionHandler, EXCEPTION_POINTERS};
+    use windows::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_PROTECTION_FLAGS, VirtualProtect, VirtualQuery};
+
+    use super::{Os, PAGES, STATS};
+    use crate::protect::PAGE;
+
+    pub struct Host;
+
+    impl Os for Host {
+        fn protection(&self, page: u64) -> Option<u32> {
+            let mut m = MEMORY_BASIC_INFORMATION::default();
+            // SAFETY: queries this process's own address space into `m`.
+            let n = unsafe { VirtualQuery(Some(page as *const c_void), &mut m, size_of::<MEMORY_BASIC_INFORMATION>()) };
+            (n != 0 && m.State == MEM_COMMIT).then_some(m.Protect.0)
+        }
+
+        fn protect(&self, page: u64, protection: u32) -> bool {
+            let mut was = PAGE_PROTECTION_FLAGS::default();
+            // SAFETY: changes one committed page of this process's own memory.
+            unsafe { VirtualProtect(page as *const c_void, PAGE, PAGE_PROTECTION_FLAGS(protection), &mut was) }.is_ok()
+        }
+    }
+
+    pub const CONTINUE_EXECUTION: i32 = -1;
+    pub const CONTINUE_SEARCH: i32 = 0;
+
+    pub fn install() {
+        static ADDED: Once = Once::new();
+        // SAFETY: the handler has the signature Windows calls and lives for the process.
+        ADDED.call_once(|| unsafe {
+            AddVectoredExceptionHandler(1, Some(on_exception));
+        });
+    }
+
+    /// Takes a write to an armed page; everything else goes on to the next handler.
+    pub unsafe extern "system" fn on_exception(info: *mut EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: Windows hands the handler a valid record for the exception being dispatched.
+        let record = unsafe { &*(*info).ExceptionRecord };
+        if record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record.NumberParameters < 2 || record.ExceptionInformation[0] != 1 {
+            return CONTINUE_SEARCH;
+        }
+        let started = Instant::now();
+        let taken = {
+            let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+            pages.as_mut().is_some_and(|p| p.fault(&Host, record.ExceptionInformation[1] as u64))
+        };
+        if !taken {
+            return CONTINUE_SEARCH;
+        }
+        STATS.faults.fetch_add(1, Ordering::Relaxed);
+        STATS.fault_ns.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        CONTINUE_EXECUTION
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use super::*;
+
+    /// Pages and their protections, as an OS would keep them.
+    #[derive(Default)]
+    struct Fake(RefCell<HashMap<u64, u32>>);
+
+    impl Os for Fake {
+        fn protection(&self, page: u64) -> Option<u32> {
+            self.0.borrow().get(&page).copied()
+        }
+
+        fn protect(&self, page: u64, protection: u32) -> bool {
+            self.0.borrow_mut().get_mut(&page).map(|p| *p = protection).is_some()
+        }
+    }
+
+    const RW: u32 = 0x04;
+    const RO: u32 = 0x02;
+    const GUARD: u32 = 0x100;
+
+    fn os(pages: &[(u64, u32)]) -> Fake {
+        Fake(RefCell::new(pages.iter().copied().collect()))
+    }
+
+    #[test]
+    fn writable_protections_have_a_read_only_form_with_their_other_bits() {
+        assert_eq!(read_only(RW), Some(RO));
+        assert_eq!(read_only(0x40), Some(0x20), "execute-read-write");
+        assert_eq!(read_only(RW | GUARD | 0x400), Some(RO | GUARD | 0x400), "guard and write-combine stay");
+        assert_eq!(read_only(RO), None);
+        assert_eq!(read_only(0x01), None);
+    }
+
+    #[test]
+    fn a_first_write_is_taken_once_and_armed_again() {
+        let fake = os(&[(0x1000, RW), (0x2000, RW), (0x3000, RO)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1800, 0x2000);
+        assert_eq!((fake.protection(0x1000), fake.protection(0x2000), fake.protection(0x3000)), (Some(RO), Some(RO), Some(RO)));
+        assert!(p.fault(&fake, 0x2010), "the first write");
+        assert_eq!(fake.protection(0x2000), Some(RW), "writable again");
+        assert!(p.fault(&fake, 0x2020), "a racing write on the same page runs again");
+        fake.protect(0x2000, 0x01);
+        assert!(!p.fault(&fake, 0x2020), "unless the page isn't writable: then it's a real fault");
+        fake.protect(0x2000, RW);
+        assert!(!p.fault(&fake, 0x3000), "a page that was read-only before arming is a real fault");
+        assert!(!p.fault(&fake, 0x9000), "and so is one nobody armed");
+        assert_eq!(p.take_written(&fake, 0, 0x10000), [0x2000]);
+        assert_eq!(fake.protection(0x2000), Some(RO), "armed again");
+        assert_eq!(p.take_written(&fake, 0, 0x10000), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn a_guard_page_stays_one_and_its_protection_comes_back_whole() {
+        let fake = os(&[(0x1000, RW | GUARD)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1000, 1);
+        assert_eq!(fake.protection(0x1000), Some(RO | GUARD));
+        fake.protect(0x1000, RO);
+        assert!(p.fault(&fake, 0x1000), "the guard fired (the OS cleared it), then the write faulted");
+        assert_eq!(fake.protection(0x1000), Some(RW | GUARD), "the protection it had before arming");
+    }
+
+    #[test]
+    fn the_titles_own_protection_changes_keep_the_arming() {
+        let fake = os(&[(0x1000, RW), (0x2000, RW)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1000, 0x2000);
+        assert!(p.fault(&fake, 0x2000));
+        assert_eq!(p.title_protection(0x1000), Some(RW), "the title sees its own protection");
+        assert_eq!(p.title_protection(0x2000), None, "a written page has it already");
+        fake.protect(0x1000, RO);
+        p.protected(&fake, 0x1000, 0x1000);
+        assert_eq!(p.title_protection(0x1000), None, "made read-only by the title: not armed");
+        assert!(!p.fault(&fake, 0x1000), "so its writes are real faults");
+        fake.protect(0x1000, 0x40);
+        fake.protect(0x2000, RO);
+        p.protected(&fake, 0x1000, 0x2000);
+        assert_eq!(fake.protection(0x1000), Some(0x20), "writable again: armed again");
+        assert_eq!(p.title_protection(0x1000), Some(0x40));
+        assert_eq!(p.take_written(&fake, 0x1000, 0x2000), [0x2000], "still written");
+        assert_eq!(fake.protection(0x2000), Some(RO), "with the title's protection, not armed: it isn't writable");
+    }
+
+    #[test]
+    fn a_write_still_under_way_holds_its_pages_until_it_says_it_is_done() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let fake = os(&[(0x1000, RW)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1000, 0x1000);
+        let held = p.writing(&fake, 0x1000, 0x10);
+        let done = Arc::new(AtomicBool::new(false));
+        let seen = done.clone();
+        p.pending(held, 0x40, Box::new(move || seen.load(Ordering::Relaxed)));
+        assert_eq!(p.take_written(&fake, 0x1000, 0x1000), Vec::<u64>::new(), "the read is still pending");
+        assert_eq!(fake.protection(0x1000), Some(RW));
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(p.take_written(&fake, 0x1000, 0x1000), [0x1000]);
+        assert!(p.pending.is_empty());
+    }
+
+    #[test]
+    fn a_range_armed_while_the_core_writes_it_waits_for_the_write() {
+        let fake = os(&[(0x1000, RW), (0x2000, RW)]);
+        let mut p = Pages::default();
+        let held = p.writing(&fake, 0x1000, 0x1010);
+        p.arm(&fake, 0x1000, 0x2000);
+        assert_eq!((fake.protection(0x1000), fake.protection(0x2000)), (Some(RW), Some(RW)), "the OS can still write both");
+        assert_eq!(p.take_written(&fake, 0x1000, 0x2000), Vec::<u64>::new(), "not handed over while written");
+        p.written(held);
+        assert_eq!(p.take_written(&fake, 0x1000, 0x2000), [0x1000, 0x2000], "counted written, then armed");
+        assert_eq!((fake.protection(0x1000), fake.protection(0x2000)), (Some(RO), Some(RO)));
+    }
+
+    #[test]
+    fn finished_writes_are_let_go_without_a_take() {
+        let fake = os(&[(0x1000, RW)]);
+        let mut p = Pages::default();
+        for _ in 0..3 {
+            let write = p.writing(&fake, 0x1000, 0x10);
+            p.pending(write, 0x40, Box::new(|| true));
+        }
+        assert_eq!((p.pending.len(), p.writes.len()), (1, 1), "each new write settles the ones before it");
+    }
+
+    #[test]
+    fn a_read_reusing_an_overlapped_lets_the_earlier_one_go() {
+        let fake = os(&[(0x1000, RW), (0x2000, RW)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1000, 0x2000);
+        let first = p.writing(&fake, 0x1000, 0x10);
+        p.pending(first, 0x40, Box::new(|| false));
+        let second = p.writing(&fake, 0x2000, 0x10);
+        p.pending(second, 0x40, Box::new(|| false));
+        assert_eq!(p.take_written(&fake, 0x1000, 0x2000), [0x1000], "the first read is done; the second still runs");
+    }
+
+    #[test]
+    fn a_query_stops_where_what_the_title_sees_changes() {
+        let fake = os(&[(0x1000, RW), (0x2000, RW), (0x3000, RO), (0x4000, RO)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1000, 0x2000);
+        assert_eq!(p.title_view(0x1000, 0x4000, RO), (RW, 0x2000), "armed pages, then the title's own read-only one");
+        assert_eq!(p.title_view(0x3000, 0x2000, RO), (RO, 0x2000));
+        assert_eq!(p.title_view(0x1000, 0x10, RO), (RW, 0x10), "never past what the OS said");
+    }
+
+    #[test]
+    fn overlapping_ranges_keep_a_page_armed_until_the_last_lets_go() {
+        let fake = os(&[(0x1000, RW), (0x2000, RW)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1000, 0x2000);
+        p.arm(&fake, 0x2000, 0x1000);
+        p.disarm(&fake, 0x1000, 0x2000);
+        assert_eq!((fake.protection(0x1000), fake.protection(0x2000)), (Some(RW), Some(RO)));
+        p.disarm(&fake, 0x2000, 0x1000);
+        assert_eq!(fake.protection(0x2000), Some(RW));
+        assert!(p.pages.is_empty());
+    }
+
+    #[test]
+    fn the_cores_own_writes_and_unmapped_views_count_as_written() {
+        let fake = os(&[(0x1000, RW), (0x2000, RW), (0x3000, RW)]);
+        let mut p = Pages::default();
+        p.arm(&fake, 0x1000, 0x3000);
+        let held = p.writing(&fake, 0x1000, 0x10);
+        assert_eq!(fake.protection(0x1000), Some(RW), "the OS can write it now");
+        p.replaced(&fake, 0x3000, 0x1000);
+        fake.0.borrow_mut().remove(&0x3000);
+        assert_eq!(p.take_written(&fake, 0x1000, 0x3000), [0x3000], "the page being written waits");
+        assert_eq!(fake.protection(0x1000), Some(RW), "and stays writable");
+        p.written(held);
+        assert_eq!(p.take_written(&fake, 0x1000, 0x3000), [0x1000]);
+        assert_eq!(fake.protection(0x1000), Some(RO));
+        assert!(!p.fault(&fake, 0x3000), "nothing mapped there: not armed");
+        fake.0.borrow_mut().insert(0x3000, RW);
+        p.replaced(&fake, 0x3000, 0x1000);
+        assert_eq!(p.take_written(&fake, 0x3000, 0x1000), [0x3000], "mapped again: new contents");
+        assert_eq!(fake.protection(0x3000), Some(RO), "and armed");
+        p.replaced(&fake, 0x3000, 0x1000);
+        assert_eq!(fake.protection(0x3000), Some(RW), "armed by a take before the remap's notice: writable again");
+        assert!(p.fault(&fake, 0x3000), "a write racing it runs again");
+        assert_eq!(p.take_written(&fake, 0x3000, 0x1000), [0x3000]);
+        fake.protect(0x3000, 0x01);
+        p.replaced(&fake, 0x3000, 0x1000);
+        assert_eq!(fake.protection(0x3000), Some(0x01), "a new view's own protection isn't overwritten with an old one");
+    }
+
+    const A: u64 = 0x1_0000;
+    const B: u64 = 0x5_0000;
+
+    /// One memory at A and B, a host page of it at each.
+    fn aliased() -> (Fake, Pages) {
+        let fake = os(&[(A, RW), (B, RW)]);
+        let mut p = Pages::default();
+        p.mapped(&fake, A, UNIT, 0x100_0000);
+        p.mapped(&fake, B, UNIT, 0x100_0000);
+        (fake, p)
+    }
+
+    #[test]
+    fn a_write_through_an_alias_of_a_watched_page_is_seen() {
+        let (fake, mut p) = aliased();
+        p.arm(&fake, A, 0x1000);
+        assert_eq!((fake.protection(A), fake.protection(B)), (Some(RO), Some(RO)), "the alias is armed too");
+        assert!(p.fault(&fake, B + 0x10));
+        assert_eq!(fake.protection(B), Some(RW));
+        assert_eq!(p.take_written(&fake, 0, 0x10_0000), [A], "written at the watched address, the shadow never handed over");
+        assert_eq!((fake.protection(A), fake.protection(B)), (Some(RO), Some(RO)), "both armed again");
+        assert!(p.fault(&fake, A));
+        assert_eq!(fake.protection(B), Some(RO), "a write here leaves the alias armed");
+        assert_eq!(p.take_written(&fake, A, 0x1000), [A]);
+        p.disarm(&fake, A, 0x1000);
+        assert_eq!((fake.protection(A), fake.protection(B)), (Some(RW), Some(RW)));
+        assert!(p.pages.is_empty());
+    }
+
+    #[test]
+    fn two_watched_addresses_of_one_memory_each_see_every_write() {
+        let (fake, mut p) = aliased();
+        p.arm(&fake, A, 0x1000);
+        p.arm(&fake, B, 0x1000);
+        assert!(p.fault(&fake, A));
+        assert_eq!(p.take_written(&fake, B, 0x1000), [B], "seen at B");
+        assert_eq!(fake.protection(A), Some(RO), "B's take arms A again, still written for A");
+        assert!(p.fault(&fake, A), "the next write through A");
+        assert_eq!(p.take_written(&fake, A, 0x1000), [A], "A's first write isn't lost to B's take");
+        assert_eq!(p.take_written(&fake, B, 0x1000), [B]);
+        p.disarm(&fake, A, 0x1000);
+        assert_eq!(fake.protection(A), Some(RO), "a shadow while B is watched");
+        p.disarm(&fake, B, 0x1000);
+        assert!(p.pages.is_empty());
+        assert_eq!((fake.protection(A), fake.protection(B)), (Some(RW), Some(RW)));
+    }
+
+    #[test]
+    fn a_page_written_through_its_alias_is_still_the_trackers_to_give_back() {
+        let (fake, mut p) = aliased();
+        p.arm(&fake, A, 0x1000);
+        assert!(p.fault(&fake, B));
+        assert_eq!(fake.protection(A), Some(RO), "written, still armed");
+        assert_eq!(p.title_protection(A), Some(RW), "the title is told its own protection");
+        let held = p.writing(&fake, A, 0x10);
+        assert_eq!(fake.protection(A), Some(RW), "the OS can write it");
+        p.written(held);
+        p.disarm(&fake, A, 0x1000);
+        assert_eq!((fake.protection(A), fake.protection(B)), (Some(RW), Some(RW)), "disarmed written, both writable again");
+        assert!(p.pages.is_empty() && p.written.is_empty());
+    }
+
+    #[test]
+    fn a_write_under_way_through_an_alias_holds_the_watched_page() {
+        let (fake, mut p) = aliased();
+        p.arm(&fake, A, 0x1000);
+        let held = p.writing(&fake, B, 0x10);
+        assert_eq!(p.take_written(&fake, A, 0x1000), Vec::<u64>::new(), "waits for the write through B");
+        p.written(held);
+        assert_eq!(p.take_written(&fake, A, 0x1000), [A]);
+    }
+
+    #[test]
+    fn the_title_protecting_a_page_written_through_its_alias_keeps_it_watched() {
+        let (fake, mut p) = aliased();
+        p.arm(&fake, A, 0x1000);
+        p.arm(&fake, B, 0x1000);
+        assert!(p.fault(&fake, A));
+        assert_eq!(p.take_written(&fake, B, 0x1000), [B]);
+        assert_eq!(fake.protection(A), Some(RO), "armed again by B's take");
+        fake.protect(A, RW);
+        p.protected(&fake, A, 0x1000);
+        assert_eq!(fake.protection(A), Some(RO), "the title's change keeps it armed");
+        assert_eq!(p.take_written(&fake, A, 0x1000), [A], "and still written");
+    }
+
+    #[test]
+    fn an_alias_mapped_or_unmapped_while_watched_joins_or_leaves() {
+        let fake = os(&[(A, RW), (B, RW)]);
+        let mut p = Pages::default();
+        p.mapped(&fake, A, UNIT, 0x100_0000);
+        p.arm(&fake, A, 0x1000);
+        assert_eq!(fake.protection(B), Some(RW), "nothing else holds it yet");
+        p.mapped(&fake, B, UNIT, 0x100_0000);
+        assert_eq!(fake.protection(B), Some(RO), "a new alias is armed");
+        assert!(p.fault(&fake, B));
+        p.unmapped(&fake, B, UNIT);
+        assert_eq!(p.take_written(&fake, A, 0x1000), [A]);
+        assert!(!p.pages.contains_key(&B), "the shadow goes with its view");
+        p.disarm(&fake, A, 0x1000);
+        p.unmapped(&fake, A, UNIT);
+        assert!(p.pages.is_empty() && p.units.is_empty() && p.memory.is_empty());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use std::ffi::c_void;
+    use std::sync::atomic::Ordering;
+
+    use std::os::windows::io::AsRawHandle;
+
+    use windows::Win32::Foundation::{CloseHandle, EXCEPTION_ACCESS_VIOLATION, HANDLE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::ReadFile;
+    use windows::Win32::System::Diagnostics::Debug::{CONTEXT, EXCEPTION_POINTERS, EXCEPTION_RECORD};
+    use windows::Win32::System::Memory::{
+        CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
+    };
+
+    use super::windows_os::{CONTINUE_SEARCH, Host, on_exception};
+    use super::*;
+
+    /// A view of a pagefile section, as xmem maps title memory.
+    struct View(HANDLE, u64);
+
+    impl View {
+        fn new(len: usize) -> View {
+            // SAFETY: a pagefile-backed section and a view of all of it, released on drop.
+            unsafe {
+                let section = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, len as u32, None).unwrap();
+                let view = MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, len);
+                assert!(!view.Value.is_null());
+                View(section, view.Value as u64)
+            }
+        }
+
+        fn write(&self, offset: u64, value: u8) {
+            // SAFETY: inside the view, which is mapped read-write (armed pages fault once, then run again).
+            unsafe { ((self.1 + offset) as *mut u8).write_volatile(value) };
+        }
+    }
+
+    impl Drop for View {
+        fn drop(&mut self) {
+            // SAFETY: the view and section this value made.
+            unsafe {
+                let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.1 as *mut c_void });
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn writes_to_a_section_view_from_any_thread_are_seen_once_each() {
+        let view = View::new(8 * PAGE);
+        let base = view.1;
+        arm(base, 8 * P);
+        assert_eq!(Host.protection(base).map(|p| p & 0xff), Some(0x02), "armed pages are read-only");
+        let faults = STATS.faults.load(Ordering::Relaxed);
+        view.write(10, 1);
+        view.write(20, 2);
+        let at = base + 5 * P + 7;
+        xsemu_telemetry::thread::spawn("memory.watch-test", xsemu_telemetry::thread::Role::Other, move || {
+            // SAFETY: inside the view, which outlives this thread (joined below).
+            unsafe { (at as *mut u8).write_volatile(3) };
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+        assert!(STATS.faults.load(Ordering::Relaxed) >= faults + 2, "one fault per page");
+        assert_eq!(take_written(base, 8 * P), [base, base + 5 * P]);
+        assert_eq!(Host.protection(base + 5 * P).map(|p| p & 0xff), Some(0x02), "armed again");
+        // SAFETY: inside the view.
+        assert_eq!(unsafe { ((base + 5 * P + 7) as *const u8).read_volatile() }, 3, "the write went through");
+        view.write(P + 1, 4);
+        assert_eq!(take_written(base, 8 * P), [base + P]);
+        disarm(base, 8 * P);
+        assert_eq!(Host.protection(base).map(|p| p & 0xff), Some(0x04));
+    }
+
+    #[test]
+    fn a_read_into_an_armed_page_by_the_os_needs_writing_first() {
+        let view = View::new(2 * PAGE);
+        let base = view.1;
+        let path = std::env::temp_dir().join(format!("xsemu-watch-{}", std::process::id()));
+        std::fs::write(&path, [7u8; 64]).unwrap();
+        let opened = std::fs::File::open(&path).unwrap();
+        let file = HANDLE(opened.as_raw_handle());
+        // SAFETY: the view's first 64 bytes, committed.
+        let into = unsafe { std::slice::from_raw_parts_mut(base as *mut u8, 64) };
+        arm(base, 2 * P);
+        // SAFETY: a synchronous read of an open file into memory this test owns.
+        assert!(unsafe { ReadFile(file, Some(into), None, None) }.is_err(), "the kernel can't write a read-only page");
+        let held = writing(base, 64);
+        assert_eq!(take_written(base, 2 * P), Vec::<u64>::new(), "not handed over while the Core writes it");
+        // SAFETY: as above.
+        unsafe { ReadFile(file, Some(into), None, None) }.unwrap();
+        assert_eq!(into[63], 7);
+        drop(held);
+        assert_eq!(take_written(base, 2 * P), [base]);
+        disarm(base, 2 * P);
+        drop(opened);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn faults_that_arent_first_writes_go_on_to_the_crash_handler() {
+        let view = View::new(2 * PAGE);
+        let base = view.1;
+        arm(base, P);
+        let ask = |kind: usize, address: u64| {
+            let mut record = EXCEPTION_RECORD { ExceptionCode: EXCEPTION_ACCESS_VIOLATION, NumberParameters: 2, ..Default::default() };
+            record.ExceptionInformation[0] = kind;
+            record.ExceptionInformation[1] = address as usize;
+            let mut context = CONTEXT::default();
+            let mut pointers = EXCEPTION_POINTERS { ExceptionRecord: &mut record, ContextRecord: &mut context };
+            // SAFETY: a well-formed record and context that outlive the call.
+            unsafe { on_exception(&mut pointers) }
+        };
+        assert_eq!(ask(0, base), CONTINUE_SEARCH, "a read");
+        assert_eq!(ask(8, base), CONTINUE_SEARCH, "an execute");
+        assert_eq!(ask(1, base + P), CONTINUE_SEARCH, "a write to a page nobody armed");
+        assert_eq!(ask(1, 0x10), CONTINUE_SEARCH, "a null-page write");
+        disarm(base, P);
+    }
+
+    #[test]
+    fn an_armed_guard_page_stays_a_guard_page() {
+        let view = View::new(PAGE);
+        let base = view.1;
+        assert!(Host.protect(base, 0x04 | 0x100));
+        arm(base, P);
+        assert_eq!(Host.protection(base), Some(0x02 | 0x100));
+        disarm(base, P);
+        assert_eq!(Host.protection(base), Some(0x04 | 0x100));
+        assert!(Host.protect(base, 0x04));
+    }
+}

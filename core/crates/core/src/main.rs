@@ -1,0 +1,168 @@
+//! xsemu-core.exe. `run` runs the title the game folder's package starts, inside the launcher's
+//! window when given `--host-hwnd`, or the harness in its place when the folder has no package;
+//! `harness` opens the harness in a window of its own.
+
+#[cfg(windows)]
+mod app;
+mod cli;
+mod inspect;
+#[cfg(any(windows, test))]
+mod keys;
+#[cfg(any(windows, test))]
+mod panel;
+mod shaders;
+#[cfg(windows)]
+mod title;
+
+use std::process::ExitCode;
+
+use cli::Command;
+use xsemu_settings::{Apply, Def, Kind};
+
+#[global_allocator]
+static ALLOC: xsemu_telemetry::alloc::TaggedAlloc<std::alloc::System> = xsemu_telemetry::alloc::TaggedAlloc::new(std::alloc::System);
+
+pub const SETTINGS: &[Def] = &[Def {
+    id: "telemetry.sample_hz",
+    group: "Telemetry",
+    label: "Samples per second",
+    help: "How often CPU, threads, memory and the GPU are sampled.",
+    kind: Kind::Int { min: 1, max: 20, default: 4, unit: "Hz" },
+    apply: Apply::Live,
+}];
+
+/// Every module's settings, in the order the overlay lists them.
+pub fn all_settings() -> Vec<Def> {
+    let mut defs = Vec::new();
+    #[cfg(windows)]
+    defs.extend_from_slice(xsemu_gpu::SETTINGS);
+    defs.extend_from_slice(xsemu_audio::output::SETTINGS);
+    defs.extend_from_slice(xsemu_harness::SETTINGS);
+    defs.extend_from_slice(xsemu_input::SETTINGS);
+    defs.extend_from_slice(xsemu_kernel::SETTINGS);
+    defs.extend_from_slice(xsemu_overlay::SETTINGS);
+    defs.extend_from_slice(xsemu_storage::SETTINGS);
+    defs.extend_from_slice(SETTINGS);
+    defs
+}
+
+/// Everything the Core answers for a title's imports: the kernel's functions, the console's texture
+/// layout library (`xg_xs`) and, on Windows, the console's D3D12 (`d3d12_xs`: its entry points and
+/// interface IIDs), GameInput and DirectStorage.
+pub fn title_exports() -> xsemu_kernel::Exports {
+    #[allow(unused_mut)]
+    let mut all = xsemu_kernel::core_exports();
+    #[cfg(windows)]
+    {
+        let xs = xsemu_gpu::xs::exports();
+        let xs: Vec<_> = xs.iter().map(|e| xsemu_kernel::Export { family: e.module, name: e.name, address: e.address }).collect();
+        all.extend(&xs);
+    }
+    let xg: Vec<_> =
+        xsemu_gpu::xg::exports().iter().map(|e| xsemu_kernel::Export { family: e.module, name: e.name, address: e.address }).collect();
+    all.extend(&xg);
+    let input: Vec<_> =
+        xsemu_input::exports().iter().map(|e| xsemu_kernel::Export { family: e.module, name: e.name, address: e.address }).collect();
+    all.extend(&input);
+    let storage: Vec<_> =
+        xsemu_storage::exports().iter().map(|e| xsemu_kernel::Export { family: e.module, name: e.name, address: e.address }).collect();
+    all.extend(&storage);
+    let audio: Vec<_> =
+        xsemu_audio::exports().iter().map(|e| xsemu_kernel::Export { family: e.module, name: e.name, address: e.address }).collect();
+    all.extend(&audio);
+    all
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match cli::parse(&args) {
+        Ok(Command::Version) => {
+            println!("{}", cli::version_line());
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Help) => {
+            print!("{}", cli::HELP);
+            ExitCode::SUCCESS
+        }
+        Ok(Command::WarmUp { progress_json }) => {
+            if progress_json {
+                println!(r#"{{"ev":"warmup_start","total":0,"full":false,"threads":0}}"#);
+                println!(
+                    r#"{{"ev":"warmup_done","built":0,"failed":0,"left":0,"too_big":0,"took_s":0.0,"complete":true,"cancelled":false,"code":0}}"#
+                );
+            } else {
+                eprintln!("Nothing to warm up: this build runs the Phase 1 harness only.");
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Run(opts)) => run(opts),
+        Ok(Command::Inspect { path, map }) => match inspect::run(&path, map) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("xsemu-core: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(Command::Shaders { paths }) => match shaders::run(&paths) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("xsemu-core: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(e) => {
+            eprintln!("xsemu-core: {e}\n\n{}", cli::HELP);
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run(opts: cli::RunOptions) -> ExitCode {
+    let reserved = opts.game.as_deref().map(title::reserve_early).transpose().map(Option::flatten);
+    app::run(opts, reserved)
+}
+
+#[cfg(not(windows))]
+fn run(_opts: cli::RunOptions) -> ExitCode {
+    eprintln!("xsemu-core runs on Windows only.");
+    ExitCode::from(2)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_setting_has_a_unique_id_and_a_valid_default() {
+        let store = xsemu_settings::Store::new(super::all_settings()).unwrap();
+        assert!(store.key::<bool>("gpu.raytracing").is_ok() || cfg!(not(windows)));
+        assert!(store.key::<i64>("telemetry.sample_hz").is_ok());
+        assert!(store.key::<f64>("overlay.scale").is_ok());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_title_binds_d3d12_xs_to_the_core() {
+        use xsemu_kernel::Name;
+        let exports = super::title_exports();
+        assert!(exports.find("d3d12_xs.dll", Name::Name("D3D12XboxCreateDevice")).is_some());
+        assert!(exports.find("D3D12_XS", Name::Name("D3D12ConfigureVirtualMemoryX")).is_some());
+        assert!(exports.find("d3d12_xs.dll", Name::Name("IID_ID3D12Device")).is_some(), "interface IIDs, as data");
+        assert!(exports.find("kernel32.dll", Name::Name("LoadLibraryW")).is_some(), "with the kernel's own");
+        #[cfg(windows)]
+        assert!(exports.find("GameInput.dll", Name::Ordinal(1)).is_some(), "GameInputCreate, by ordinal");
+    }
+
+    #[test]
+    fn a_title_binds_xg_xs_to_the_core_on_every_host() {
+        use xsemu_kernel::Name;
+        let exports = super::title_exports();
+        assert!(exports.find("xg_xs.dll", Name::Name("XGCreateTextureComputer")).is_some());
+        assert!(exports.find("XG_XS", Name::Name("XGSuggestSwizzleMode")).is_some());
+    }
+}

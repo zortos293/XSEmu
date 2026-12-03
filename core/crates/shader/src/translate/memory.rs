@@ -1,0 +1,953 @@
+//! Title memory, memory-addressed (`crate::binding`): a 64-bit title GPU address is looked up in the two-level
+//! directory, and the bytes are read from the raw view its page names. The directory's own views are bounds-checked
+//! (an out-of-range read of them gives 0), so only the read of title memory itself, which indexes the heap with the
+//! page's view, waits behind a branch on the page being mapped. A page with a write view is read through it, never its
+//! read view: the dispatch may write it, so it stays in UNORDERED_ACCESS, where a read through an SRV is invalid.
+//!
+//! Scalar loads: `s_load_dword*` from an address in an SGPR pair, `s_buffer_load_dword*` from a V#'s range, each dword
+//! checked against it (bytes `num_records`, times the stride when it has one); a dword out of range, unmapped, or past
+//! the 47-bit address space reads 0.
+//!
+//! Vector loads, per lane and only in the lanes EXEC enables: `buffer_load_dword*` (MUBUF) from a V# in four SGPRs,
+//! `global_load_dword*` from a 64-bit address in a VGPR pair or an SGPR pair plus a VGPR. A buffer address is the V#'s
+//! base, the SGPR offset, the stride times the index (`idxen`) and the VGPR (`offen`) and immediate offsets; each dword
+//! is range-checked by the V#'s OOB_SELECT: 0 the index against `num_records` and the offset against the stride, 1 the
+//! index alone, 2 only `num_records` being zero, 3 (raw) the offset plus the SGPR offset against `num_records` bytes,
+//! the stride times the index moving the address but not checked (RDNA2 ISA, "Range Checking", as measured on RDNA2
+//! hardware; "offset" is the VGPR and immediate offsets). A dword out of range or unmapped reads 0. Addresses
+//! are dword-aligned, as D3D's raw buffers are. The V#'s ADD_TID and swizzle (scratch layouts) aren't modelled yet; nor
+//! are loads to LDS or with TFE, which are refused.
+//!
+//! Typed loads (`buffer_load_format_*` with the V#'s format, `tbuffer_load_format_*` with the instruction's): the
+//! element's bytes are read raw and unpacked in the shader (`formats.rs`), its range checked all or nothing for the
+//! element's bytes, its channels picked by the V#'s DST_SEL. An element only needs its components' alignment (a 16_16
+//! record may start 2 bytes into a dword), so its bytes are shifted out of the dwords around them; four dwords hold
+//! every element at its alignment, the 16-byte ones being dword-aligned.
+//!
+//! Vector stores and 32-bit atomics (`buffer_store_dword*`, `global_store_dword*`, `buffer_atomic_*`, `global_atomic_*`
+//! with add, sub, the mins and maxes, and, or, xor, swap and cmpswap) address memory as the loads do and go through the
+//! page's write view (Amendment 2: a page that is written is reached through its UAV). A dword out of range, unmapped
+//! or on a page without a write view is dropped; an atomic there returns 0. With GLC an atomic returns the value
+//! before it.
+//!
+//! Bytes and shorts (`*_load_ubyte`, `sbyte`, `ushort`, `sshort` and their `d16`/`d16_hi` forms, `*_store_byte`,
+//! `short` and their `d16_hi` forms) sit at any byte, a short possibly across two dwords and two pages. A buffer's
+//! range is checked for the element's bytes, all or nothing. A load reads 0 out of range; the D16 forms write the low or
+//! high half of the VGPR and keep the other (RDNA2 ISA, "D16 Instructions"). A store changes only its own bytes, with an
+//! atomic AND and an atomic OR on each dword it touches, since other lanes may write the rest of the dword.
+
+use super::{Ctx, NU, RN, RO, Refusal, Result, Slot, Type, Value};
+use crate::binding::{self, Bindings, directory};
+use crate::dxil::entry::shape;
+use crate::dxil::{BinOp, CastOp, Const, Pred, TypeId};
+use crate::isa::{Buf, Fields, Flat, Op, Smem};
+
+/// The directory's views and `b1`, made in the prologue of a program that reads title memory.
+#[derive(Clone, Copy)]
+pub(super) struct Memory {
+    top: Value,
+    blocks: Value,
+    bindings: Value,
+    /// The resource remap's view, in a program with images.
+    remap: Option<Value>,
+    /// The sampler remap's view, in a program that samples.
+    samplers: Option<Value>,
+}
+
+/// A page's entry: whether it is mapped, its raw read and write views and where the page starts in them.
+struct Page {
+    mapped: Value,
+    srv: Value,
+    uav: Value,
+    offset: Value,
+}
+
+/// Whether a program reaches title memory, so its prologue binds `b1` and the directory.
+pub(super) fn uses_memory(program: &crate::ir::Program) -> bool {
+    program
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .any(|i| (matches!(i.fields, Fields::Smem(_) | Fields::Buf(_) | Fields::Flat(_)) && access(i.op).is_some()) || has_image(i))
+}
+
+fn has_image(i: &crate::isa::Inst) -> bool {
+    matches!(i.fields, Fields::Mimg(_))
+}
+
+/// What a memory operation this module takes does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    /// Loads that many dwords.
+    Load(u32),
+    /// Stores that many dwords.
+    Store(u32),
+    /// A 32-bit atomic.
+    Atomic(Atomic),
+    /// Loads that many channels of a typed element, unpacked from its format.
+    Format(u32),
+    /// Loads a byte or a short (`bytes`), zero- or sign-extended into the VGPR or into the half of it `place` names.
+    Part { bytes: u32, signed: bool, place: Place },
+    /// Stores the low byte or short (`bytes`) of the VGPR, or of its high half.
+    StorePart { bytes: u32, high: bool },
+}
+
+/// Where a byte or short load puts its value: the whole VGPR, or its low or high half (D16, D16_HI) with the other half
+/// kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Whole,
+    Low,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Atomic {
+    /// DXIL's `AtomicBinOpCode`, with the operand negated first for a subtraction.
+    Bin(i64, bool),
+    CmpSwap,
+    /// `fmin` or `fmax` of fp32 values, as integer atomics: a non-negative value orders as a signed integer and a
+    /// negative one as an unsigned integer in reverse, so a value of each sign takes one integer minimum or maximum
+    /// (-0 below +0). A NaN value leaves memory as it is. A NaN already in memory
+    /// that the integer atomic kept is replaced by a compare-swap from the value it returned; when another lane changed it
+    /// first, the integer atomic runs again and its value before is the one returned.
+    Float {
+        max: bool,
+    },
+}
+
+impl Access {
+    /// The VGPRs its data takes.
+    fn data(self) -> u32 {
+        match self {
+            Access::Load(_) | Access::Format(_) | Access::Part { .. } => 0,
+            Access::Store(n) => n,
+            Access::StorePart { .. } => 1,
+            Access::Atomic(Atomic::CmpSwap) => 2,
+            Access::Atomic(_) => 1,
+        }
+    }
+
+    /// The VGPRs its results take: an atomic returns one dword, and only with GLC.
+    fn results(self, glc: bool) -> u32 {
+        match self {
+            Access::Load(n) | Access::Format(n) => n,
+            Access::Part { .. } => 1,
+            Access::Store(_) | Access::StorePart { .. } => 0,
+            Access::Atomic(_) => u32::from(glc),
+        }
+    }
+}
+
+fn access(op: Op) -> Option<Access> {
+    let name = op.name();
+    let count = |rest: &str| match rest {
+        "" => Some(1),
+        _ => rest.strip_prefix('x')?.parse().ok(),
+    };
+    for prefix in ["s_load_dword", "s_buffer_load_dword", "buffer_load_dword", "global_load_dword"] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return count(rest).map(Access::Load);
+        }
+    }
+    if let Some(rest) = name.strip_prefix("buffer_load_format_").or_else(|| name.strip_prefix("tbuffer_load_format_")) {
+        let n = ["x", "xy", "xyz", "xyzw"].iter().position(|&c| c == rest)?;
+        return Some(Access::Format(n as u32 + 1));
+    }
+    if let Some(part) = name.strip_prefix("buffer_").or_else(|| name.strip_prefix("global_")).and_then(part) {
+        return Some(part);
+    }
+    for prefix in ["buffer_store_dword", "global_store_dword"] {
+        if let Some(rest) = name.strip_prefix(prefix) {
+            return count(rest).map(Access::Store);
+        }
+    }
+    let rest = name.strip_prefix("buffer_atomic_").or_else(|| name.strip_prefix("global_atomic_"))?;
+    let bin = |code, negate| Some(Access::Atomic(Atomic::Bin(code, negate)));
+    match rest {
+        "add" => bin(0, false),
+        "sub" => bin(0, true),
+        "and" => bin(1, false),
+        "or" => bin(2, false),
+        "xor" => bin(3, false),
+        "smin" => bin(4, false),
+        "smax" => bin(5, false),
+        "umin" => bin(6, false),
+        "umax" => bin(7, false),
+        "swap" => bin(8, false),
+        "cmpswap" => Some(Access::Atomic(Atomic::CmpSwap)),
+        "fmin" => Some(Access::Atomic(Atomic::Float { max: false })),
+        "fmax" => Some(Access::Atomic(Atomic::Float { max: true })),
+        _ => None,
+    }
+}
+
+/// A byte or short load or store, by its name past the unit.
+fn part(rest: &str) -> Option<Access> {
+    let load = |bytes, signed, place| Some(Access::Part { bytes, signed, place });
+    match rest {
+        "load_ubyte" => load(1, false, Place::Whole),
+        "load_sbyte" => load(1, true, Place::Whole),
+        "load_ushort" => load(2, false, Place::Whole),
+        "load_sshort" => load(2, true, Place::Whole),
+        "load_ubyte_d16" => load(1, false, Place::Low),
+        "load_ubyte_d16_hi" => load(1, false, Place::High),
+        "load_sbyte_d16" => load(1, true, Place::Low),
+        "load_sbyte_d16_hi" => load(1, true, Place::High),
+        "load_short_d16" => load(2, false, Place::Low),
+        "load_short_d16_hi" => load(2, false, Place::High),
+        "store_byte" => Some(Access::StorePart { bytes: 1, high: false }),
+        "store_byte_d16_hi" => Some(Access::StorePart { bytes: 1, high: true }),
+        "store_short" => Some(Access::StorePart { bytes: 2, high: false }),
+        "store_short_d16_hi" => Some(Access::StorePart { bytes: 2, high: true }),
+        _ => None,
+    }
+}
+
+/// The dwords a scalar load reads.
+fn dwords(op: Op) -> Option<u32> {
+    match access(op) {
+        Some(Access::Load(n)) => Some(n),
+        _ => None,
+    }
+}
+
+impl Ctx<'_, '_> {
+    fn ret_ty(&mut self) -> TypeId {
+        self.b.module.ty(Type::Struct(Some("dx.types.ResRet.i32".into()), vec![self.t.i32, self.t.i32, self.t.i32, self.t.i32, self.t.i32]))
+    }
+
+    /// A view of `ResourceDescriptorHeap[index]` with the given resource properties; `word1` is a structured buffer's
+    /// stride, or a typed view's component type and count above it.
+    pub(super) fn heap_view(&mut self, index: Value, kind: u8, uav: bool, word1: u32, non_uniform: bool) -> Value {
+        let (f, nu) = (self.b.module.i1(false), self.b.module.i1(non_uniform));
+        let h = self.op_call("dx.op.createHandleFromHeap", 218, self.t.handle, &[self.t.i32, self.t.i1, self.t.i1], RN, &[index, f, nu]);
+        let m = &mut *self.b.module;
+        let props_ty = m.ty(Type::Struct(Some("dx.types.ResourceProperties".into()), vec![self.t.i32, self.t.i32]));
+        let word0 = i64::from(kind) | if uav { 1 << 12 } else { 0 };
+        let w0 = m.constant(Const::Int(self.t.i32, word0));
+        let w1 = m.constant(Const::Int(self.t.i32, word1.into()));
+        let props = Value::Const(m.constant(Const::Aggregate(props_ty, vec![w0, w1])));
+        self.op_call("dx.op.annotateHandle", 216, self.t.handle, &[self.t.handle, props_ty], RN, &[h, props])
+    }
+
+    /// `rawBufferLoad` of the dwords in `mask` at `index` (a byte offset for a raw view, an element for a structured one,
+    /// with `offset` bytes into it).
+    pub(super) fn raw_load(&mut self, view: Value, index: Value, offset: Option<Value>, mask: u8) -> Value {
+        let ret = self.ret_ty();
+        let offset = offset.unwrap_or_else(|| self.b.module.undef(self.t.i32));
+        let (m, align) = (self.b.module.i8(mask.into()), self.i32(4));
+        let params = [self.t.handle, self.t.i32, self.t.i32, self.t.i8, self.t.i32];
+        self.op_call("dx.op.rawBufferLoad.i32", 139, ret, &params, RO, &[view, index, offset, m, align])
+    }
+
+    /// Binds `b1` and the directory's two levels.
+    pub(super) fn memory_prologue(&mut self) {
+        let b1 = self.cbuffer_handle(binding::BINDINGS, Bindings::DWORDS * 4);
+        let ret = self.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![self.t.i32; 4]));
+        let row = self.i32(0);
+        let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[b1, row]);
+        let (top, blocks) = (self.b.extract_value(row, 0), self.b.extract_value(row, 1));
+        let top = self.heap_view(top, shape::STRUCTURED_BUFFER, false, 4, false);
+        let blocks = self.heap_view(blocks, shape::STRUCTURED_BUFFER, false, 16, false);
+        let remap = self.program.blocks.iter().flat_map(|b| &b.insts).any(has_image).then(|| {
+            let dword = Bindings::TABLES_DWORD - 1;
+            let row = self.i32((dword / 4).into());
+            let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[b1, row]);
+            let remap = self.b.extract_value(row, dword % 4);
+            self.heap_view(remap, shape::STRUCTURED_BUFFER, false, 4, false)
+        });
+        let samplers = self.program.blocks.iter().flat_map(|b| &b.insts).any(|i| i.op.name().starts_with("image_sample")).then(|| {
+            let remap = self.b.extract_value(row, 2);
+            self.heap_view(remap, shape::STRUCTURED_BUFFER, false, 4, false)
+        });
+        self.memory = Some(Memory { top, blocks, bindings: b1, remap, samplers });
+    }
+
+    /// Where console slot `slot` (i32) of root slot `k`'s table or heap is in the resource remap: one place per
+    /// console descriptor.
+    pub(super) fn console_slot(&mut self, k: u32, slot: Value) -> Value {
+        let Memory { bindings, .. } = self.memory.expect("the prologue binds b1 in a program with images");
+        let ret = self.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![self.t.i32; 4]));
+        let dword = Bindings::TABLES_DWORD + k;
+        let row = self.i32((dword / 4).into());
+        let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[bindings, row]);
+        let base = self.b.extract_value(row, dword % 4);
+        self.b.bin(BinOp::Add, base, slot)
+    }
+
+    /// The `ResourceDescriptorHeap` index of console slot `slot` (i32) of root slot `k`'s table or heap, through the
+    /// resource remap, read once per wave; its write view's when `write`.
+    pub(super) fn resource_index(&mut self, k: u32, slot: Value, write: bool) -> Value {
+        let Memory { remap, .. } = self.memory.expect("the prologue binds b1 in a program with images");
+        let remap = remap.expect("the prologue binds the resource remap in a program with images");
+        let at = self.console_slot(k, slot);
+        let zero = self.i32(0);
+        let entry = self.raw_load(remap, at, Some(zero), 1);
+        let entry = self.b.extract_value(entry, 0);
+        let entry = self.op_call("dx.op.waveReadLaneFirst.i32", 118, self.t.i32, &[self.t.i32], NU, &[entry]);
+        if write { self.write_view(entry) } else { entry }
+    }
+
+    /// The `SamplerDescriptorHeap` index of console sampler slot `slot` (i32) of root slot `k`'s table or sampler heap,
+    /// through the sampler remap, read once per wave.
+    pub(super) fn sampler_index(&mut self, k: u32, slot: Value) -> Value {
+        let Memory { samplers, .. } = self.memory.expect("the prologue binds b1 in a program that samples");
+        let remap = samplers.expect("the prologue binds the sampler remap in a program that samples");
+        let at = self.console_slot(k, slot);
+        let zero = self.i32(0);
+        let entry = self.raw_load(remap, at, Some(zero), 1);
+        let entry = self.b.extract_value(entry, 0);
+        self.op_call("dx.op.waveReadLaneFirst.i32", 118, self.t.i32, &[self.t.i32], NU, &[entry])
+    }
+
+    /// A handle to `SamplerDescriptorHeap[index]`.
+    pub(super) fn sampler_view(&mut self, index: Value) -> Value {
+        let (t, f) = (self.b.module.i1(true), self.b.module.i1(false));
+        let h = self.op_call("dx.op.createHandleFromHeap", 218, self.t.handle, &[self.t.i32, self.t.i1, self.t.i1], RN, &[index, t, f]);
+        let m = &mut *self.b.module;
+        let props_ty = m.ty(Type::Struct(Some("dx.types.ResourceProperties".into()), vec![self.t.i32, self.t.i32]));
+        let w0 = m.constant(Const::Int(self.t.i32, shape::SAMPLER.into()));
+        let w1 = m.constant(Const::Int(self.t.i32, 0));
+        let props = Value::Const(m.constant(Const::Aggregate(props_ty, vec![w0, w1])));
+        self.op_call("dx.op.annotateHandle", 216, self.t.handle, &[self.t.handle, props_ty], RN, &[h, props])
+    }
+
+    /// The `ResourceDescriptorHeap` index of the write view whose read view is at `read`.
+    pub(super) fn write_view(&mut self, read: Value) -> Value {
+        let Memory { bindings, .. } = self.memory.expect("the prologue binds b1 in a program with images");
+        let ret = self.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![self.t.i32; 4]));
+        let row = self.i32(0);
+        let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[bindings, row]);
+        let offset = self.b.extract_value(row, 3);
+        self.b.bin(BinOp::Add, read, offset)
+    }
+
+    /// The directory entry of the page holding `address` (i64).
+    fn page(&mut self, address: Value) -> Page {
+        let Memory { top, blocks, .. } = self.memory.expect("the prologue binds the directory of a program that reads memory");
+        let limit = self.i64(1 << 47);
+        let inside = self.b.cmp(Pred::IUlt, address, limit);
+        let k = self.i64(directory::TOP_SHIFT.into());
+        let t = self.b.bin(BinOp::LShr, address, k);
+        let t = self.b.cast(CastOp::Trunc, t, self.t.i32);
+        let m = self.i32(i64::from(directory::TOP_ENTRIES - 1));
+        let t = self.b.bin(BinOp::And, t, m);
+        let zero = self.i32(0);
+        let block = self.raw_load(top, t, Some(zero), 1);
+        let block = self.b.extract_value(block, 0);
+        let none = self.i32(i64::from(directory::NONE));
+        let has_block = self.b.cmp(Pred::INe, block, none);
+        let k = self.i64(directory::PAGE_SHIFT.into());
+        let p = self.b.bin(BinOp::LShr, address, k);
+        let p = self.b.cast(CastOp::Trunc, p, self.t.i32);
+        let m = self.i32(i64::from(directory::BLOCK_PAGES - 1));
+        let p = self.b.bin(BinOp::And, p, m);
+        let k = self.i32(directory::BLOCK_PAGES.trailing_zeros().into());
+        let at = self.b.bin(BinOp::Shl, block, k);
+        let at = self.b.bin(BinOp::Or, at, p);
+        let entry = self.raw_load(blocks, at, Some(zero), 0b0111);
+        let (srv, uav, offset) = (self.b.extract_value(entry, 0), self.b.extract_value(entry, 1), self.b.extract_value(entry, 2));
+        let has_view = self.b.cmp(Pred::INe, srv, none);
+        let mapped = self.b.bin(BinOp::And, inside, has_block);
+        let mapped = self.b.bin(BinOp::And, mapped, has_view);
+        Page { mapped, srv, uav, offset }
+    }
+
+    /// Runs `f` where `ok` holds (an i1), and gives its value there and 0 elsewhere.
+    pub(super) fn guarded(&mut self, ok: Value, f: impl FnOnce(&mut Self) -> Option<Value>) -> Option<Value> {
+        let (then, join) = (self.b.new_block(), self.b.new_block());
+        let from = self.b.current();
+        self.b.cond_br(ok, then, join);
+        self.b.at(then);
+        let v = f(self);
+        let end = self.b.current();
+        self.b.br(join);
+        self.b.at(join);
+        let zero = self.i32(0);
+        v.map(|v| self.b.phi(self.t.i32, vec![(v, end), (zero, from)]))
+    }
+
+    /// Where `address` (i64) is in its page's views.
+    fn in_page(&mut self, page: &Page, address: Value) -> Value {
+        let low = self.b.cast(CastOp::Trunc, address, self.t.i32);
+        let m = self.i32((directory::PAGE_BYTES - 1) as i64);
+        let low = self.b.bin(BinOp::And, low, m);
+        self.b.bin(BinOp::Add, page.offset, low)
+    }
+
+    fn writable(&mut self, page: &Page) -> Value {
+        let none = self.i32(i64::from(directory::NONE));
+        self.b.cmp(Pred::INe, page.uav, none)
+    }
+
+    /// The dword at `address` (i64, dword-aligned) of title memory in `page`, or 0 where `read` is false or the page
+    /// is unmapped.
+    fn read_dword(&mut self, page: &Page, address: Value, read: Value, non_uniform: bool) -> Value {
+        let ok = self.b.bin(BinOp::And, read, page.mapped);
+        let v = self.guarded(ok, |cx| {
+            let at = cx.in_page(page, address);
+            let writable = cx.writable(page);
+            let (via_uav, via_srv, read) = (cx.b.new_block(), cx.b.new_block(), cx.b.new_block());
+            cx.b.cond_br(writable, via_uav, via_srv);
+            let mut values = Vec::new();
+            for (block, index, uav) in [(via_uav, page.uav, true), (via_srv, page.srv, false)] {
+                cx.b.at(block);
+                let view = cx.heap_view(index, shape::RAW_BUFFER, uav, 0, non_uniform);
+                let v = cx.raw_load(view, at, None, 1);
+                values.push((cx.b.extract_value(v, 0), cx.b.current()));
+                cx.b.br(read);
+            }
+            cx.b.at(read);
+            Some(cx.b.phi(cx.t.i32, values))
+        });
+        v.expect("a read gives a value")
+    }
+
+    /// The write view of `page` where `enable` holds and the page has one, for `f` to write through at `address`'s place;
+    /// what `f` gives there, and 0 elsewhere.
+    fn through_write_view(
+        &mut self,
+        page: &Page,
+        address: Value,
+        enable: Value,
+        f: impl FnOnce(&mut Self, Value, Value) -> Option<Value>,
+    ) -> Option<Value> {
+        let ok = self.b.bin(BinOp::And, enable, page.mapped);
+        let writable = self.writable(page);
+        let ok = self.b.bin(BinOp::And, ok, writable);
+        self.guarded(ok, |cx| {
+            let at = cx.in_page(page, address);
+            let view = cx.heap_view(page.uav, shape::RAW_BUFFER, true, 0, true);
+            f(cx, view, at)
+        })
+    }
+
+    /// Each of the `n` dwords from `address` (i64) on, aligned down to a dword, with its page. The dwords span at most
+    /// two pages: the first dword's and the last's.
+    fn dword_pages(&mut self, address: Value, n: u32) -> Vec<(Page, Value)> {
+        let m = self.i64(!3);
+        let address = self.b.bin(BinOp::And, address, m);
+        let first = self.page(address);
+        let last = if n > 1 {
+            let k = self.i64(i64::from(4 * (n - 1)));
+            let a = self.b.bin(BinOp::Add, address, k);
+            Some(self.page(a))
+        } else {
+            None
+        };
+        let k = self.i64(directory::PAGE_SHIFT.into());
+        let first_page = self.b.bin(BinOp::LShr, address, k);
+        (0..n)
+            .map(|i| {
+                let k = self.i64(i64::from(4 * i));
+                let a = self.b.bin(BinOp::Add, address, k);
+                let page = match &last {
+                    Some(last) if i > 0 => {
+                        let shift = self.i64(directory::PAGE_SHIFT.into());
+                        let p = self.b.bin(BinOp::LShr, a, shift);
+                        let same = self.b.cmp(Pred::IEq, p, first_page);
+                        Page {
+                            mapped: self.b.select(same, first.mapped, last.mapped),
+                            srv: self.b.select(same, first.srv, last.srv),
+                            uav: self.b.select(same, first.uav, last.uav),
+                            offset: self.b.select(same, first.offset, last.offset),
+                        }
+                    }
+                    _ => Page { mapped: first.mapped, srv: first.srv, uav: first.uav, offset: first.offset },
+                };
+                (page, a)
+            })
+            .collect()
+    }
+
+    /// `n` dwords from `address` (i64) on, dword `i` read where `read(i)` holds (an i1).
+    fn read_dwords(&mut self, address: Value, n: u32, non_uniform: bool, mut read: impl FnMut(&mut Self, u32) -> Value) -> Vec<Value> {
+        let pages = self.dword_pages(address, n);
+        pages
+            .into_iter()
+            .enumerate()
+            .map(|(i, (page, a))| {
+                let r = read(self, i as u32);
+                self.read_dword(&page, a, r, non_uniform)
+            })
+            .collect()
+    }
+}
+
+/// A scalar memory instruction.
+pub(super) fn smem(cx: &mut Ctx<'_, '_>, op: Op, s: &Smem) -> Result<()> {
+    if matches!(op, Op::SDcacheInv | Op::SGl1Inv | Op::SDcacheWb | Op::SDcacheDiscard) {
+        return Ok(());
+    }
+    let n = dwords(op).ok_or(Refusal::Op(op))?;
+    let base = Slot::from(s.sbase);
+    let soffset = match s.soffset {
+        Some(o) => {
+            let v = cx.src(o)?;
+            cx.soffsets.insert((cx.cur, cx.index), v);
+            v
+        }
+        None => cx.i32(0),
+    };
+    let i64_ty = cx.i64_ty();
+    let (w0, w1) = (cx.get(base), cx.get(base + 1));
+    let k = cx.i32(0xFFFF);
+    let hi = cx.b.bin(BinOp::And, w1, k);
+    let address = cx.join(w0, hi);
+    let values = if op.name().starts_with("s_buffer_") {
+        // The offset is 32 bits, the immediate and the SGPR added; each dword is checked against the V#'s range.
+        let imm = cx.i32(s.offset.into());
+        let offset = cx.b.bin(BinOp::Add, imm, soffset);
+        let offset = cx.zext(offset, i64_ty);
+        let k = cx.i32(16);
+        let stride = cx.b.bin(BinOp::LShr, w1, k);
+        let k = cx.i32(0x3FFF);
+        let stride = cx.b.bin(BinOp::And, stride, k);
+        let records = cx.get(base + 2);
+        let records = cx.zext(records, i64_ty);
+        let wide = cx.zext(stride, i64_ty);
+        let scaled = cx.b.bin(BinOp::Mul, records, wide);
+        let zero = cx.i32(0);
+        let raw = cx.b.cmp(Pred::IEq, stride, zero);
+        let bytes = cx.b.select(raw, records, scaled);
+        let address = cx.b.bin(BinOp::Add, address, offset);
+        cx.read_dwords(address, n, false, |cx, i| {
+            let k = cx.i64(i64::from(4 * i));
+            let at = cx.b.bin(BinOp::Add, offset, k);
+            cx.b.cmp(Pred::IUlt, at, bytes)
+        })
+    } else {
+        // The immediate is signed, the SGPR unsigned.
+        let imm = cx.i64(s.offset.into());
+        let soffset = cx.zext(soffset, i64_ty);
+        let address = cx.b.bin(BinOp::Add, address, imm);
+        let address = cx.b.bin(BinOp::Add, address, soffset);
+        let yes = cx.b.module.i1(true);
+        cx.read_dwords(address, n, false, |_, _| yes)
+    };
+    for (i, v) in values.into_iter().enumerate() {
+        cx.set(Slot::from(s.sdata) + i as Slot, v);
+    }
+    Ok(())
+}
+
+/// A buffer address: the V#'s fields and the parts of the address its range checks look at.
+struct BufferAt {
+    address: Value,
+    /// The V#'s last word: its DST_SEL and format.
+    word3: Value,
+    /// The VGPR and immediate offsets (i64).
+    offset: Value,
+    /// The offset plus the SGPR offset, which a raw buffer checks (i64).
+    raw_at: Value,
+    stride: Value,
+    records: Value,
+    index_in: Value,
+    has_records: Value,
+    oob: Value,
+}
+
+impl BufferAt {
+    fn new(cx: &mut Ctx<'_, '_>, b: &Buf) -> Result<BufferAt> {
+        let i64_ty = cx.i64_ty();
+        let w: Vec<Value> = (0..4).map(|i| cx.get(Slot::from(b.srsrc) + i)).collect();
+        let k = cx.i32(0xFFFF);
+        let hi = cx.b.bin(BinOp::And, w[1], k);
+        let base = cx.join(w[0], hi);
+        let k = cx.i32(16);
+        let stride = cx.b.bin(BinOp::LShr, w[1], k);
+        let k = cx.i32(0x3FFF);
+        let stride = cx.b.bin(BinOp::And, stride, k);
+        let k = cx.i32(28);
+        let oob = cx.b.bin(BinOp::LShr, w[3], k);
+        let k = cx.i32(3);
+        let oob = cx.b.bin(BinOp::And, oob, k);
+        let zero = cx.i32(0);
+        let index = if b.idxen { cx.get(cx.vgpr(b.vaddr)) } else { zero };
+        let voffset = if b.offen { cx.get(cx.vgpr(b.vaddr + u8::from(b.idxen))) } else { zero };
+        let soffset = cx.src(b.soffset)?;
+        let imm = cx.i32(b.offset.into());
+        let offset = cx.b.bin(BinOp::Add, voffset, imm);
+        let offset = cx.zext(offset, i64_ty);
+        let (stride, index) = (cx.zext(stride, i64_ty), cx.zext(index, i64_ty));
+        let strided = cx.b.bin(BinOp::Mul, stride, index);
+        let at = cx.b.bin(BinOp::Add, strided, offset);
+        let soffset = cx.zext(soffset, i64_ty);
+        let address = cx.b.bin(BinOp::Add, base, soffset);
+        let address = cx.b.bin(BinOp::Add, address, at);
+        let raw_at = cx.b.bin(BinOp::Add, offset, soffset);
+        let records = cx.zext(w[2], i64_ty);
+        let index_in = cx.b.cmp(Pred::IUlt, index, records);
+        let none = cx.i64(0);
+        let has_records = cx.b.cmp(Pred::INe, records, none);
+        Ok(BufferAt { address, word3: w[3], offset, raw_at, stride, records, index_in, has_records, oob })
+    }
+
+    /// Whether dword `i` is in the V#'s range, by its OOB_SELECT.
+    fn inside(&self, cx: &mut Ctx<'_, '_>, i: u32) -> Value {
+        let k = cx.i64(i64::from(4 * (i + 1)));
+        self.holds(cx, k)
+    }
+
+    /// Whether the first `k` bytes (i64) are in the V#'s range, by its OOB_SELECT.
+    fn holds(&self, cx: &mut Ctx<'_, '_>, k: Value) -> Value {
+        let end = cx.b.bin(BinOp::Add, self.offset, k);
+        let in_stride = cx.b.cmp(Pred::IUle, end, self.stride);
+        let structured_offset = cx.b.bin(BinOp::And, self.index_in, in_stride);
+        let end = cx.b.bin(BinOp::Add, self.raw_at, k);
+        let raw = cx.b.cmp(Pred::IUle, end, self.records);
+        let modes = [structured_offset, self.index_in, self.has_records];
+        let mut ok = raw;
+        for (mode, v) in modes.into_iter().enumerate() {
+            let m = cx.i32(mode as i64);
+            let is = cx.b.cmp(Pred::IEq, self.oob, m);
+            ok = cx.b.select(is, v, ok);
+        }
+        ok
+    }
+}
+
+/// Refuses an instruction whose `count` VGPRs from `first` on run past v255.
+fn vgprs(op: Op, first: u8, count: u32) -> Result<()> {
+    if u32::from(first) + count > 256 { Err(Refusal::Form(op, "VGPRs past v255")) } else { Ok(()) }
+}
+
+/// A MUBUF instruction: dword loads and stores and 32-bit atomics, and the cache invalidations, which have nothing to
+/// do on the host.
+pub(super) fn buffer(cx: &mut Ctx<'_, '_>, op: Op, b: &Buf) -> Result<()> {
+    if matches!(op, Op::BufferGl0Inv | Op::BufferGl1Inv) {
+        return Ok(());
+    }
+    let access = access(op).ok_or(Refusal::Op(op))?;
+    if b.lds || b.tfe {
+        return Err(Refusal::Form(op, "the data to LDS or TFE"));
+    }
+    vgprs(op, b.vaddr, u32::from(b.idxen) + u32::from(b.offen))?;
+    vgprs(op, b.vdata, access.data().max(access.results(b.glc)))?;
+    let at = BufferAt::new(cx, b)?;
+    let active = cx.active();
+    if let Access::Format(n) = access {
+        let format = match b.format {
+            Some(f) => cx.i32(f.into()),
+            None => {
+                let k = cx.i32(12);
+                let f = cx.b.bin(BinOp::LShr, at.word3, k);
+                let k = cx.i32(0x7F);
+                cx.b.bin(BinOp::And, f, k)
+            }
+        };
+        format_load(cx, &at, format, active, n, b.vdata);
+        return Ok(());
+    }
+    if let Access::Part { bytes, .. } | Access::StorePart { bytes, .. } = access {
+        let k = cx.i64(bytes.into());
+        let inside = at.holds(cx, k);
+        let ok = cx.b.bin(BinOp::And, inside, active);
+        sub_dword(cx, access, at.address, b.vdata, b.vdata, ok);
+        return Ok(());
+    }
+    vector(cx, access, at.address, b.vdata, b.vdata, b.glc, |cx, i| {
+        let ok = at.inside(cx, i);
+        cx.b.bin(BinOp::And, ok, active)
+    });
+    Ok(())
+}
+
+/// A typed load: the element of `format` (i32) at the buffer address, checked all or nothing against the V#'s range,
+/// unpacked, and its first `n` channels written to `v[vdata]` on as the V#'s DST_SEL picks them. Out of range, every
+/// channel is 0 but a selected one.
+fn format_load(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, active: Value, n: u32, vdata: u8) {
+    let element = super::formats::element(cx, format);
+    let i64_ty = cx.i64_ty();
+    let bytes = cx.zext(element.bytes, i64_ty);
+    let inside = at.holds(cx, bytes);
+    let inside = cx.b.bin(BinOp::And, inside, active);
+    let low = cx.b.cast(CastOp::Trunc, at.address, cx.t.i32);
+    let k = cx.i32(3);
+    let shift = cx.b.bin(BinOp::And, low, k);
+    let end = cx.b.bin(BinOp::Add, element.bytes, shift);
+    let dwords = cx.read_dwords(at.address, 4, true, |cx, i| {
+        let k = cx.i32(i64::from(4 * i));
+        let needed = cx.b.cmp(Pred::IUlt, k, end);
+        cx.b.bin(BinOp::And, inside, needed)
+    });
+    let k = cx.i32(3);
+    let bits = cx.b.bin(BinOp::Shl, shift, k);
+    let k = cx.i32(32);
+    let rest = cx.b.bin(BinOp::Sub, k, bits);
+    let k = cx.i32(31);
+    let rest = cx.b.bin(BinOp::And, rest, k);
+    let zero = cx.i32(0);
+    let aligned = cx.b.cmp(Pred::IEq, bits, zero);
+    let element_dwords: [Value; 4] = std::array::from_fn(|i| {
+        let low = cx.b.bin(BinOp::LShr, dwords[i], bits);
+        let high = match dwords.get(i + 1) {
+            Some(&next) => cx.b.bin(BinOp::Shl, next, rest),
+            None => zero,
+        };
+        let high = cx.b.select(aligned, zero, high);
+        cx.b.bin(BinOp::Or, low, high)
+    });
+    let channels = element.unpack(cx, &element_dwords);
+    let zero = cx.i32(0);
+    let channels = channels.map(|c| cx.b.select(inside, c, zero));
+    let one = element.one(cx);
+    for k in 0..n {
+        let shift = cx.i32(i64::from(3 * k));
+        let sel = cx.b.bin(BinOp::LShr, at.word3, shift);
+        let seven = cx.i32(7);
+        let sel = cx.b.bin(BinOp::And, sel, seven);
+        let mut v = zero;
+        for (code, value) in [(1, one), (4, channels[0]), (5, channels[1]), (6, channels[2]), (7, channels[3])] {
+            let c = cx.i32(code);
+            let is = cx.b.cmp(Pred::IEq, sel, c);
+            v = cx.b.select(is, value, v);
+        }
+        cx.vdst(vdata + k as u8, v);
+    }
+}
+
+/// A GLOBAL instruction: dword loads and stores and 32-bit atomics at a 64-bit address, unchecked but for the
+/// directory.
+pub(super) fn global(cx: &mut Ctx<'_, '_>, op: Op, f: &Flat) -> Result<()> {
+    let access = access(op).ok_or(Refusal::Op(op))?;
+    if f.lds {
+        return Err(Refusal::Form(op, "the data to LDS"));
+    }
+    vgprs(op, f.addr, if f.saddr.is_some() { 1 } else { 2 })?;
+    vgprs(op, f.data, access.data())?;
+    vgprs(op, f.vdst, access.results(f.glc))?;
+    let i64_ty = cx.i64_ty();
+    let address = match f.saddr {
+        Some(o) => {
+            let slot = cx.slot_of(o).ok_or(Refusal::Form(op, "a special scalar base"))?;
+            let (lo, hi) = (cx.get(slot), cx.get(slot + 1));
+            let base = cx.join(lo, hi);
+            let v = cx.get(cx.vgpr(f.addr));
+            let v = cx.zext(v, i64_ty);
+            cx.b.bin(BinOp::Add, base, v)
+        }
+        None => {
+            let (lo, hi) = (cx.get(cx.vgpr(f.addr)), cx.get(cx.vgpr(f.addr + 1)));
+            cx.join(lo, hi)
+        }
+    };
+    let imm = cx.i64(f.offset.into());
+    let address = cx.b.bin(BinOp::Add, address, imm);
+    let active = cx.active();
+    if let Access::Part { .. } | Access::StorePart { .. } = access {
+        sub_dword(cx, access, address, f.data, f.vdst, active);
+        return Ok(());
+    }
+    vector(cx, access, address, f.data, f.vdst, f.glc, |_, _| active);
+    Ok(())
+}
+
+/// A byte or short load or store at `address` (i64, any alignment) in the lanes where `ok` holds: its bytes are in the
+/// dword around `address` and, where they cross its end, the next one. A load reads both dwords (0 where `ok` is false
+/// or a page is unmapped) and shifts the value out; a store clears its bits in each dword it touches with an atomic AND
+/// and sets them with an atomic OR, so lanes writing other bytes of the same dword keep theirs.
+fn sub_dword(cx: &mut Ctx<'_, '_>, access: Access, address: Value, data: u8, vdst: u8, ok: Value) {
+    let low = cx.b.cast(CastOp::Trunc, address, cx.t.i32);
+    let k = cx.i32(3);
+    let low = cx.b.bin(BinOp::And, low, k);
+    let k = cx.i32(3);
+    let bits = cx.b.bin(BinOp::Shl, low, k);
+    match access {
+        Access::Part { bytes, signed, place } => {
+            let end = cx.i32(i64::from(4 - bytes));
+            let crosses = cx.b.cmp(Pred::IUgt, low, end);
+            let next = cx.b.bin(BinOp::And, ok, crosses);
+            let dwords = cx.read_dwords(address, 2, true, |_, i| if i == 0 { ok } else { next });
+            let first = cx.b.bin(BinOp::LShr, dwords[0], bits);
+            let k = cx.i32(32);
+            let rest = cx.b.bin(BinOp::Sub, k, bits);
+            let k = cx.i32(31);
+            let rest = cx.b.bin(BinOp::And, rest, k);
+            let second = cx.b.bin(BinOp::Shl, dwords[1], rest);
+            let zero = cx.i32(0);
+            let aligned = cx.b.cmp(Pred::IEq, bits, zero);
+            let second = cx.b.select(aligned, zero, second);
+            let value = cx.b.bin(BinOp::Or, first, second);
+            let k = cx.i32(i64::from(32 - 8 * bytes));
+            let up = cx.b.bin(BinOp::Shl, value, k);
+            let value = cx.b.bin(if signed { BinOp::AShr } else { BinOp::LShr }, up, k);
+            let old = cx.get(cx.vgpr(vdst));
+            let value = match place {
+                Place::Whole => value,
+                Place::Low => {
+                    let (keep, half) = (cx.i32(0xFFFF_0000), cx.i32(0xFFFF));
+                    let kept = cx.b.bin(BinOp::And, old, keep);
+                    let value = cx.b.bin(BinOp::And, value, half);
+                    cx.b.bin(BinOp::Or, kept, value)
+                }
+                Place::High => {
+                    let (keep, k) = (cx.i32(0xFFFF), cx.i32(16));
+                    let kept = cx.b.bin(BinOp::And, old, keep);
+                    let value = cx.b.bin(BinOp::Shl, value, k);
+                    cx.b.bin(BinOp::Or, kept, value)
+                }
+            };
+            cx.vdst(vdst, value);
+        }
+        Access::StorePart { bytes, high } => {
+            let i64_ty = cx.i64_ty();
+            let mut v = cx.get(cx.vgpr(data));
+            if high {
+                let k = cx.i32(16);
+                v = cx.b.bin(BinOp::LShr, v, k);
+            }
+            let width = (1i64 << (8 * bytes)) - 1;
+            let k = cx.i32(width);
+            let v = cx.b.bin(BinOp::And, v, k);
+            let v = cx.zext(v, i64_ty);
+            let bits = cx.zext(bits, i64_ty);
+            let value = cx.b.bin(BinOp::Shl, v, bits);
+            let k = cx.i64(width);
+            let mask = cx.b.bin(BinOp::Shl, k, bits);
+            for (i, (page, a)) in cx.dword_pages(address, 2).into_iter().enumerate() {
+                let k = cx.i64(32 * i as i64);
+                let part = |cx: &mut Ctx<'_, '_>, x| {
+                    let x = cx.b.bin(BinOp::LShr, x, k);
+                    cx.b.cast(CastOp::Trunc, x, cx.t.i32)
+                };
+                let (value, mask) = (part(cx, value), part(cx, mask));
+                let zero = cx.i32(0);
+                let touched = cx.b.cmp(Pred::INe, mask, zero);
+                let enable = cx.b.bin(BinOp::And, ok, touched);
+                let ones = cx.i32(-1);
+                let clear = cx.b.bin(BinOp::Xor, mask, ones);
+                cx.through_write_view(&page, a, enable, |cx, view, at| {
+                    let undef = cx.b.module.undef(cx.t.i32);
+                    let params = [&[cx.t.handle][..], &[cx.t.i32; 5]].concat();
+                    for (code, operand) in [(1, clear), (2, value)] {
+                        let code = cx.i32(code);
+                        cx.op_call("dx.op.atomicBinOp.i32", 78, cx.t.i32, &params, NU, &[view, code, at, undef, undef, operand]);
+                    }
+                    None
+                });
+            }
+        }
+        _ => unreachable!("only bytes and shorts take this path"),
+    }
+}
+
+/// A vector memory access at `address` (i64) in the lanes and dwords `enable` gives: data from `v[data]` on, results to
+/// `v[vdst]` on.
+fn vector(
+    cx: &mut Ctx<'_, '_>,
+    access: Access,
+    address: Value,
+    data: u8,
+    vdst: u8,
+    glc: bool,
+    mut enable: impl FnMut(&mut Ctx<'_, '_>, u32) -> Value,
+) {
+    match access {
+        Access::Format(_) => unreachable!("typed loads take a V#"),
+        Access::Part { .. } | Access::StorePart { .. } => unreachable!("bytes and shorts take `sub_dword`"),
+        Access::Load(n) => {
+            let values = cx.read_dwords(address, n, true, |cx, i| enable(cx, i));
+            for (i, v) in values.into_iter().enumerate() {
+                cx.vdst(vdst + i as u8, v);
+            }
+        }
+        Access::Store(n) => {
+            let values: Vec<Value> = (0..n).map(|i| cx.get(cx.vgpr(data + i as u8))).collect();
+            for (i, (page, a)) in cx.dword_pages(address, n).into_iter().enumerate() {
+                let e = enable(cx, i as u32);
+                cx.through_write_view(&page, a, e, |cx, view, at| {
+                    let (undef, mask) = (cx.b.module.undef(cx.t.i32), cx.b.module.i8(1));
+                    let params = [&[cx.t.handle][..], &[cx.t.i32; 6], &[cx.t.i8]].concat();
+                    let args = [view, at, undef, values[i], undef, undef, undef, mask];
+                    cx.op_call("dx.op.bufferStore.i32", 69, cx.t.void, &params, NU, &args);
+                    None
+                });
+            }
+        }
+        Access::Atomic(atomic) => {
+            let src = cx.get(cx.vgpr(data));
+            let cmp = (atomic == Atomic::CmpSwap).then(|| cx.get(cx.vgpr(data + 1)));
+            let (page, a) = cx.dword_pages(address, 1).remove(0);
+            let e = enable(cx, 0);
+            let old = cx.through_write_view(&page, a, e, |cx, view, at| {
+                let undef = cx.b.module.undef(cx.t.i32);
+                Some(match (atomic, cmp) {
+                    (Atomic::Bin(code, negate), _) => {
+                        let value = if negate {
+                            let zero = cx.i32(0);
+                            cx.b.bin(BinOp::Sub, zero, src)
+                        } else {
+                            src
+                        };
+                        let code = cx.i32(code);
+                        let params = [&[cx.t.handle][..], &[cx.t.i32; 5]].concat();
+                        cx.op_call("dx.op.atomicBinOp.i32", 78, cx.t.i32, &params, NU, &[view, code, at, undef, undef, value])
+                    }
+                    (Atomic::Float { max }, _) => {
+                        let zero = cx.i32(0);
+                        let neg = cx.b.cmp(Pred::ISlt, src, zero);
+                        let k = cx.i32(0x7FFF_FFFF);
+                        let magnitude = cx.b.bin(BinOp::And, src, k);
+                        let inf = cx.i32(0x7F80_0000);
+                        let nan = cx.b.cmp(Pred::IUgt, magnitude, inf);
+                        let keep = cx.i32(if max { i64::from(i32::MIN) } else { i64::from(i32::MAX) });
+                        let signed = cx.b.select(nan, keep, src);
+                        let t = cx.b.module.i1(true);
+                        let not_nan = cx.b.bin(BinOp::Xor, nan, t);
+                        let unsigned = cx.b.bin(BinOp::And, neg, not_nan);
+                        let not_unsigned = cx.b.bin(BinOp::Xor, unsigned, t);
+                        let params = [&[cx.t.handle][..], &[cx.t.i32; 5]].concat();
+                        let atomic = |cx: &mut Ctx<'_, '_>, ok, code: i64, value| {
+                            cx.guarded(ok, |cx| {
+                                let code = cx.i32(code);
+                                Some(cx.op_call("dx.op.atomicBinOp.i32", 78, cx.t.i32, &params, NU, &[view, code, at, undef, undef, value]))
+                            })
+                        };
+                        let both = |cx: &mut Ctx<'_, '_>, ok: Value| {
+                            let first = cx.b.bin(BinOp::And, ok, not_unsigned);
+                            let second = cx.b.bin(BinOp::And, ok, unsigned);
+                            let a = atomic(cx, first, if max { 5 } else { 4 }, signed);
+                            let b = atomic(cx, second, if max { 6 } else { 7 }, src);
+                            let (a, b) = (a.expect("an atomic gives the value before it"), b.expect("an atomic gives the value before it"));
+                            cx.b.bin(BinOp::Or, a, b)
+                        };
+                        let old = both(cx, t);
+                        let old_magnitude = cx.b.bin(BinOp::And, old, k);
+                        let old_nan = cx.b.cmp(Pred::IUgt, old_magnitude, inf);
+                        let kept_signed = cx.b.cmp(if max { Pred::ISge } else { Pred::ISle }, old, signed);
+                        let kept_unsigned = cx.b.cmp(if max { Pred::IUle } else { Pred::IUge }, old, src);
+                        let kept = cx.b.select(unsigned, kept_unsigned, kept_signed);
+                        let repair = cx.b.bin(BinOp::And, old_nan, not_nan);
+                        let repair = cx.b.bin(BinOp::And, repair, kept);
+                        let swapped = cx.guarded(repair, |cx| {
+                            let params = [&[cx.t.handle][..], &[cx.t.i32; 5]].concat();
+                            Some(cx.op_call(
+                                "dx.op.atomicCompareExchange.i32",
+                                79,
+                                cx.t.i32,
+                                &params,
+                                NU,
+                                &[view, at, undef, undef, old, src],
+                            ))
+                        });
+                        let swapped = swapped.expect("a compare-swap gives the value before it");
+                        let lost = cx.b.cmp(Pred::INe, swapped, old);
+                        let retry = cx.b.bin(BinOp::And, repair, lost);
+                        let before = both(cx, retry);
+                        cx.b.select(retry, before, old)
+                    }
+                    (Atomic::CmpSwap, cmp) => {
+                        let cmp = cmp.expect("a compare-swap reads its compare value");
+                        let params = [&[cx.t.handle][..], &[cx.t.i32; 5]].concat();
+                        cx.op_call("dx.op.atomicCompareExchange.i32", 79, cx.t.i32, &params, NU, &[view, at, undef, undef, cmp, src])
+                    }
+                })
+            });
+            if glc {
+                cx.vdst(vdst, old.expect("an atomic gives the value before it"));
+            }
+        }
+    }
+}

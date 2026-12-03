@@ -1,62 +1,66 @@
-# The XSEmu Core is built from core/, the imported VIctory-NVIDIA tree (UPSTREAM.md, "The XSEmu Core").
-# Upstream's own tests and clippy runs are theirs, on their repository; here the Core only has to build
-# for Windows, which is the platform both it and the launcher ship for, and come out as the artifact the
-# launcher runs: XSEmuCore.exe, the program a bundle carries as core\XSEmuCore.exe.
-#
-# Only a change under core/ (or to what it needs to build) runs this: the other checks are not about it.
-name: Core
+# The new XSEmu Core (core/): tests and clippy on Linux (the platform-neutral logic), clippy for
+# the Windows target from Linux, and a build plus tests on Windows.
+name: core
 
 on:
   pull_request:
-    paths:
-      - core/**
-      - scripts/fetch-core-assets.py
-      - .github/workflows/core.yml
+    paths: ["core/**", ".github/workflows/core.yml"]
   push:
     branches: [main]
-  workflow_dispatch:
+    paths: ["core/**", ".github/workflows/core.yml"]
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: core
+
 jobs:
-  windows:
-    runs-on: windows-2025
-    # Upstream's CI gives its Windows build and test run 60 minutes; this one builds only, cold.
-    timeout-minutes: 60
+  linux:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          persist-credentials: false
-      - name: Install the toolchain core/rust-toolchain.toml pins
-        working-directory: core
-        run: rustup toolchain install --profile minimal
-      - name: Fetch the Core's compiled-in format tables
-        # The one file the tree needs that this repository keeps out of git (no binaries outside
-        # tests/data/): fetched from the imported tag and checked against its SHA-256.
-        run: python scripts/fetch-core-assets.py
-      - name: Build the XSEmu Core
-        working-directory: core
-        run: cargo build --locked --release -p victory --bin victory
-      - name: Check the Core answers --version
+          components: clippy, rustfmt
+          targets: x86_64-pc-windows-msvc
+      - run: cargo fmt --all --check
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      # The dispatch tests run translated shaders on WARP: shader model 6.6 with 32-lane waves needs a newer WARP
+      # than Windows ships, so it comes from NuGet and is loaded by path (XSEMU_WARP_DLL); dxil.dll is the SDK's.
+      - name: WARP from NuGet
         shell: pwsh
         run: |
-          $core = 'core\target\release\victory.exe'
-          if (-not (Test-Path $core)) { throw 'the build made no victory.exe' }
-          $line = & $core --version
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($line)) { throw "the Core did not answer --version: '$line'" }
-          Write-Host "Core: $line"
-      - name: Name it XSEmu Core
-        # The program is the XSEmu Core wherever a player sees it (UPSTREAM.md). Windows takes no
-        # notice of the file's name; everything the program writes stays in its own data folder.
+          $version = "1.0.23"
+          $dir = Join-Path $env:RUNNER_TEMP "warp"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/$version/microsoft.direct3d.warp.$version.nupkg" -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" $dir
+          "XSEMU_WARP_DLL=$dir\build\native\bin\x64\d3d10warp.dll" >> $env:GITHUB_ENV
+          "XSEMU_REQUIRE_WARP=1" >> $env:GITHUB_ENV
+      # The gpu crate's own tests run their device under the D3D12 debug layer (XSEMU_D3D12_DEBUG), and those that
+      # record GPU work fail on any error it reports; the layer is a Windows optional feature.
+      - name: D3D12 debug layer
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          Copy-Item 'core\target\release\victory.exe' 'out\XSEmuCore.exe'
-          Get-Item 'out\XSEmuCore.exe' | ForEach-Object { '{0} {1} bytes' -f $_.Name, $_.Length }
-      - name: Upload the XSEmu Core
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+          "XSEMU_D3D12_DEBUG=1" >> $env:GITHUB_ENV
+      - run: cargo test --workspace --locked -- --skip translated_programs_compute_what_the_reference_does
+      - run: cargo test -p xsemu-gpu --test dispatch --test translated --locked -- --nocapture
+        timeout-minutes: 20
+      - run: cargo build --release --locked -p xsemu-core
+      - uses: actions/upload-artifact@v4
         with:
-          name: XSEmuCore-windows-x64
-          path: out/XSEmuCore.exe
+          name: xsemu-core-windows
+          path: core/target/release/xsemu-core.exe
           if-no-files-found: error

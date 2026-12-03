@@ -1,0 +1,555 @@
+//! Pipelines on the host: the console's pipeline state object, made from a title's containers through `compute.rs`
+//! (each program translated) and `graphics.rs` (what a graphics pipeline asks for) against the binding contract's root
+//! signatures, and the graphics list's `SetPipelineState`, `Dispatch` and `DispatchX`. Draws aren't built yet.
+//!
+//! The host root signatures (`b0` the user data, `b1` the `Bindings`, both root CBVs, with both descriptor heaps
+//! directly indexed) are made once per device, when the first pipeline of their kind is: compute's with one `b0`,
+//! graphics' with a `b0` per stage, each visible to its stage alone. A pipeline keeps the title's root signature as
+//! its identity; what binds is each program's own root layout.
+
+use std::ffi::c_void;
+
+use windows::Win32::Graphics::Direct3D::ID3DBlob;
+use windows::Win32::Graphics::Direct3D12::*;
+use xsemu_shader::binding::{BINDINGS, SPACE, USER_DATA};
+use xsemu_shader::container::native::RootParam;
+use xsemu_shader::container::{NativeProgram, Shader, StageIo};
+use xsemu_shader::translate;
+use xsemu_telemetry::Owner;
+use xsemu_telemetry::alloc::owner_scope;
+
+use super::abi::{Guid, Iface};
+use super::com::{Class, Com, ComPtr, E_FAIL, E_INVALIDARG, E_NOTIMPL, Hresult, Unknown, hand_out};
+use super::compute::{self, ComputeStream, Program, dispatch_groups};
+use super::device::{Device, name_host};
+use super::failures::failed;
+use super::graphics::{self, Graphics, Stage};
+use super::list::GraphicsList;
+use super::signature::RootSignature;
+use windows::core::Interface;
+
+/// The compute root signature's parameters: `b0` and `b1`.
+pub const USER_DATA_PARAM: u32 = 0;
+pub const BINDINGS_PARAM: u32 = 1;
+/// The graphics root signature's: a `b0` per stage in `Stage::ALL`'s order, then `b1`.
+pub const GRAPHICS_BINDINGS_PARAM: u32 = Stage::ALL.len() as u32;
+
+/// The graphics root signature's parameter holding `stage`'s `b0`.
+pub fn user_data_param(stage: Stage) -> u32 {
+    Stage::ALL.iter().position(|&s| s == stage).expect("every stage") as u32
+}
+fn visibility(stage: Stage) -> D3D12_SHADER_VISIBILITY {
+    match stage {
+        Stage::Vertex => D3D12_SHADER_VISIBILITY_VERTEX,
+        Stage::Pixel => D3D12_SHADER_VISIBILITY_PIXEL,
+        Stage::Mesh => D3D12_SHADER_VISIBILITY_MESH,
+        Stage::Amplification => D3D12_SHADER_VISIBILITY_AMPLIFICATION,
+    }
+}
+
+/// The console's pipeline state object. Its first field is the 32-byte packet a title's inlined `SetPipelineState`
+/// would copy, read only when the list's put buffer has room, which the Core's lists never have; it stays zero.
+#[repr(C)]
+pub struct PipelineState {
+    packet: [u32; 8],
+    pub host: ID3D12PipelineState,
+    pub programs: Programs,
+    /// The title's root signature, kept as the pipeline's identity; `None` when it gave none.
+    _root_signature: Option<ComPtr<RootSignature>>,
+    device: ComPtr<Device>,
+}
+
+/// A translated program as a pipeline binds it.
+pub struct Bound {
+    /// Where the program takes its root parameters, for the binder.
+    pub layout: Vec<RootParam>,
+    /// The program's code where it reads it; its address goes in `b0`.
+    pub code: super::code::Code,
+    /// The root slots the program reads images through.
+    pub heap_slots: Vec<u32>,
+}
+
+/// What a pipeline runs.
+pub enum Programs {
+    Compute {
+        program: Bound,
+        threads: [u32; 3],
+    },
+    /// Each stage it has, whose `b0` is that stage's parameter of the graphics root signature.
+    Graphics(Vec<(Stage, Bound)>),
+}
+
+#[cfg(test)]
+impl PipelineState {
+    /// A graphics pipeline of host-built `host` whose stages take their root arguments as `stages` lays them out, for
+    /// the draw tests while the translator has no vertex stage.
+    pub(super) fn graphics_for_tests(
+        device: ComPtr<Device>,
+        host: ID3D12PipelineState,
+        stages: Vec<(Stage, Vec<RootParam>)>,
+    ) -> PipelineState {
+        let d = &device.inner;
+        let stages = stages
+            .into_iter()
+            .map(|(s, layout)| {
+                (s, Bound { layout, code: d.code.place(&d.gpu.device, &d.bindless, &[0xBF81_0000]).unwrap(), heap_slots: Vec::new() })
+            })
+            .collect();
+        PipelineState { packet: [0; 8], host, programs: Programs::Graphics(stages), _root_signature: None, device }
+    }
+}
+
+impl Class for PipelineState {
+    const IFACE: Iface = Iface::PipelineState;
+
+    fn methods() -> Vec<(&'static str, usize)> {
+        vec![("GetCachedBlob", get_cached_blob as *const () as usize)]
+    }
+
+    fn parent(&self) -> Option<Unknown> {
+        Some(self.device.clone().into())
+    }
+
+    fn named(&self, name: &[u16]) {
+        name_host(&self.host, name);
+    }
+}
+
+/// The binding contract's compute root signature, made the first time a device needs it.
+pub fn host_root(device: &Device) -> Result<ID3D12RootSignature, Hresult> {
+    device
+        .compute_root
+        .get_or_init(|| {
+            let _scope = owner_scope(Owner::TitleGraphics);
+            make_root(&device.gpu.device, &[(USER_DATA, D3D12_SHADER_VISIBILITY_ALL), (BINDINGS, D3D12_SHADER_VISIBILITY_ALL)])
+                .map_err(|e| e.code().0)
+        })
+        .clone()
+}
+
+/// Its graphics root signature, likewise: a `b0` per stage in `Stage::ALL`'s order, each seen by its stage alone, then
+/// `b1`.
+pub fn graphics_root(device: &Device) -> Result<ID3D12RootSignature, Hresult> {
+    device
+        .graphics_root
+        .get_or_init(|| {
+            let _scope = owner_scope(Owner::TitleGraphics);
+            let mut params: Vec<_> = Stage::ALL.iter().map(|&s| (USER_DATA, visibility(s))).collect();
+            params.push((BINDINGS, D3D12_SHADER_VISIBILITY_ALL));
+            make_root(&device.gpu.device, &params).map_err(|e| e.code().0)
+        })
+        .clone()
+}
+
+/// A root signature of root CBVs, each a register of the contract's space seen by its stages, with both descriptor
+/// heaps directly indexed.
+pub(super) fn make_root(device: &ID3D12Device, cbvs: &[(u32, D3D12_SHADER_VISIBILITY)]) -> windows::core::Result<ID3D12RootSignature> {
+    let params: Vec<D3D12_ROOT_PARAMETER1> = cbvs
+        .iter()
+        .map(|&(register, visibility)| D3D12_ROOT_PARAMETER1 {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_CBV,
+            Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                Descriptor: D3D12_ROOT_DESCRIPTOR1 {
+                    ShaderRegister: register,
+                    RegisterSpace: SPACE,
+                    Flags: D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC,
+                },
+            },
+            ShaderVisibility: visibility,
+        })
+        .collect();
+    let desc = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
+        Version: D3D_ROOT_SIGNATURE_VERSION_1_1,
+        Anonymous: D3D12_VERSIONED_ROOT_SIGNATURE_DESC_0 {
+            Desc_1_1: D3D12_ROOT_SIGNATURE_DESC1 {
+                NumParameters: params.len() as u32,
+                pParameters: params.as_ptr(),
+                Flags: D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
+                    | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED,
+                ..Default::default()
+            },
+        },
+    };
+    let mut blob: Option<ID3DBlob> = None;
+    // SAFETY: a valid description and out pointer.
+    unsafe { D3D12SerializeVersionedRootSignature(&desc, &mut blob, None)? };
+    let blob = blob.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(E_FAIL)))?;
+    // SAFETY: the blob holds the serialized signature.
+    unsafe { device.CreateRootSignature(0, std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())) }
+}
+
+/// `D3D12_COMPUTE_PIPELINE_STATE_DESC`, the PC's layout, which the console shares.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ComputeDesc {
+    pub root_signature: *mut c_void,
+    pub cs: *const c_void,
+    pub cs_bytes: usize,
+    pub node_mask: u32,
+    pub cached: *const c_void,
+    pub cached_bytes: usize,
+    pub flags: u32,
+}
+
+const _: () = assert!(size_of::<ComputeDesc>() == 56);
+
+/// `D3D12_PIPELINE_STATE_STREAM_DESC`: the stream's size and its first subobject.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct StreamDesc {
+    pub bytes: usize,
+    pub stream: *const c_void,
+}
+
+/// Why a pipeline wasn't made: the result its creation returns and the reason it logs.
+type Refusal = (Hresult, String);
+
+fn refused(r: compute::Refused) -> Refusal {
+    (r.hr, r.why)
+}
+
+/// The title's root signature, `None` for null.
+///
+/// # Safety
+/// `root` is null or a live COM object.
+unsafe fn title_root(root: *mut c_void) -> Result<Option<ComPtr<RootSignature>>, Refusal> {
+    if root.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: the caller's contract.
+    match unsafe { ComPtr::<RootSignature>::from_title(root) } {
+        Some(r) => Ok(Some(r)),
+        None => Err((E_INVALIDARG, "the root signature isn't one the Core made".into())),
+    }
+}
+
+fn device_of(p: *mut Com<Device>) -> Result<ComPtr<Device>, Refusal> {
+    // SAFETY: the table only reaches device methods through our devices.
+    unsafe { ComPtr::<Device>::from_title(p.cast()) }.ok_or((E_INVALIDARG, String::new()))
+}
+
+/// `program` bound: its code placed where it reads it. One that loads images through their write views is refused on
+/// a host that can't load every format a console image is viewed in that it takes typed UAVs of, since the format is
+/// only known as it runs.
+fn bound(device: &Device, program: Program) -> Result<Bound, Refusal> {
+    let console_formats = (1..xsemu_shader::binding::UavFormats::FORMATS).filter(|&f| crate::formats::dxgi::format(f).is_some());
+    if program.uav_loads && !device.bindless.uav_formats.loads_all(console_formats) {
+        return Err((
+            E_NOTIMPL,
+            "the program loads images through typed UAVs, and the host can't load every format it takes them of".into(),
+        ));
+    }
+    let code = device
+        .code
+        .place(&device.gpu.device, &device.bindless, &program.code)
+        .map_err(|e| (e.code().0, "no memory the GPU reads for the program's code".to_string()))?;
+    Ok(Bound { layout: program.layout, code, heap_slots: program.heap_slots })
+}
+
+/// Logs a creation's outcome at `site` and returns its result.
+fn outcome(made: Result<Hresult, Refusal>, site: &'static str, inputs: impl FnOnce(&str) -> String) -> Hresult {
+    match made {
+        Ok(hr) => failed(hr, site, || inputs("")),
+        Err((hr, why)) => failed(hr, site, || inputs(&why)),
+    }
+}
+
+/// Makes a compute pipeline from the title's root signature (or null) and container, handing it out as `iid`.
+///
+/// # Safety
+/// `root` is null or a live COM object; `cs` points to `cs_bytes` readable bytes; `iid` and `out` are as for
+/// [`hand_out`].
+unsafe fn create(
+    p: *mut Com<Device>,
+    root: *mut c_void,
+    cs: *const c_void,
+    cs_bytes: usize,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Result<Hresult, Refusal> {
+    let _scope = owner_scope(Owner::TitleGraphics);
+    // SAFETY: the caller's contract.
+    let root_signature = unsafe { title_root(root) }?;
+    if cs.is_null() || cs_bytes == 0 {
+        return Err((E_INVALIDARG, "no compute shader".into()));
+    }
+    // SAFETY: the caller's contract.
+    let container = unsafe { std::slice::from_raw_parts(cs.cast::<u8>(), cs_bytes) };
+    let device = device_of(p)?;
+    let (program, threads) = compute::prepare(container, &mut |w| device.inner.bindless.static_sampler(w)).map_err(refused)?;
+    let root = host_root(&device.inner).map_err(|hr| (hr, "the host refused the binding contract's root signature".to_string()))?;
+    let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        // SAFETY: a bitwise copy of the interface pointer without AddRef, used while `root` is alive and never dropped.
+        pRootSignature: unsafe { std::mem::transmute_copy(&root) },
+        CS: D3D12_SHADER_BYTECODE { pShaderBytecode: program.dxil.as_ptr().cast(), BytecodeLength: program.dxil.len() },
+        ..Default::default()
+    };
+    // SAFETY: a valid description whose pointers outlive the call.
+    let host: ID3D12PipelineState = unsafe { device.inner.gpu.device.CreateComputePipelineState(&desc) }
+        .map_err(|e| (e.code().0, "the host refused the translated program".to_string()))?;
+    let programs = Programs::Compute { program: bound(&device.inner, program)?, threads };
+    let pipeline = PipelineState { packet: [0; 8], host, programs, _root_signature: root_signature, device };
+    // SAFETY: the caller's contract.
+    Ok(unsafe { hand_out(pipeline, iid, out) })
+}
+
+/// The host pipeline for `g`, its stages' DXIL in `shaders`, against the graphics root signature.
+pub(super) fn host_graphics(device: &Device, g: &Graphics, shaders: &[(Stage, &[u8])]) -> Result<ID3D12PipelineState, Refusal> {
+    let root = graphics_root(device).map_err(|hr| (hr, "the host refused the binding contract's graphics root signature".to_string()))?;
+    let at: Vec<_> = shaders.iter().map(|&(s, dxil)| (s, dxil.as_ptr() as u64, dxil.len() as u64)).collect();
+    let words = graphics::host_stream(g, root.as_raw() as u64, &at);
+    let desc =
+        D3D12_PIPELINE_STATE_STREAM_DESC { SizeInBytes: words.len() * 8, pPipelineStateSubobjectStream: words.as_ptr().cast_mut().cast() };
+    let host: ID3D12Device2 = device.gpu.device.cast().map_err(|e| (e.code().0, "the host has no pipeline-state streams".to_string()))?;
+    // SAFETY: a valid stream whose pointers (root signature, DXIL) outlive the call.
+    unsafe { host.CreatePipelineState(&desc) }.map_err(|e| (e.code().0, "the host refused the pipeline".to_string()))
+}
+
+/// Makes a graphics pipeline from what the title asked for (or the reason it can't), handing it out as `iid`. Each
+/// stage's container is translated; a refusal names the stage.
+///
+/// # Safety
+/// `g`'s root signature is null or a live COM object and its bytecode readable; `iid` and `out` are as for
+/// [`hand_out`].
+unsafe fn create_graphics_from(
+    p: *mut Com<Device>,
+    g: Result<Graphics, compute::Refused>,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Result<Hresult, Refusal> {
+    let _scope = owner_scope(Owner::TitleGraphics);
+    let g = g.map_err(refused)?;
+    // SAFETY: the caller's contract.
+    let root_signature = unsafe { title_root(g.root_signature as *mut c_void) }?;
+    if let Some(what) = g.unbuilt() {
+        return Err((E_NOTIMPL, format!("the pipeline uses {what}, which the Core doesn't build yet")));
+    }
+    let device = device_of(p)?;
+    let named = |stage: Stage| move |r: compute::Refused| (r.hr, format!("the {} shader: {}", stage.name(), r.why));
+    let mut shaders = Vec::new();
+    for (stage, code) in g.stages() {
+        if code.bytes == 0 {
+            return Err((E_INVALIDARG, format!("the {} shader has no bytecode", stage.name())));
+        }
+        // SAFETY: the caller's contract.
+        let container = unsafe { std::slice::from_raw_parts(code.at as *const u8, code.bytes as usize) };
+        shaders.push((stage, compute::parse(container).map_err(named(stage))?));
+    }
+    let natives = shaders
+        .iter()
+        .map(|(stage, shader)| Ok((*stage, shader, compute::program_of(shader, stage.hardware(), stage.name()).map_err(named(*stage))?)))
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    let params = linked_parameters(&natives)?;
+    let mut programs = Vec::new();
+    for &(stage, _, native) in &natives {
+        let params = (stage == Stage::Vertex).then_some(&params[..]);
+        let translated = translate::translate_on_host(native, params, &mut |w| device.inner.bindless.static_sampler(w));
+        programs.push((stage, compute::finish(native, translated).map_err(named(stage))?));
+    }
+    let dxil: Vec<_> = programs.iter().map(|(s, p)| (*s, &p.dxil[..])).collect();
+    let host = host_graphics(&device.inner, &g, &dxil)?;
+    let stages = programs.into_iter().map(|(s, p)| Ok((s, bound(&device.inner, p)?))).collect::<Result<_, Refusal>>()?;
+    let pipeline = PipelineState { packet: [0; 8], host, programs: Programs::Graphics(stages), _root_signature: root_signature, device };
+    // SAFETY: the caller's contract.
+    Ok(unsafe { hand_out(pipeline, iid, out) })
+}
+
+/// Which pixel input row each of the vertex program's parameters feeds (`translate::link`): none without a pixel program.
+fn linked_parameters(natives: &[(Stage, &Shader<'_>, &NativeProgram)]) -> Result<Vec<(u8, u8)>, Refusal> {
+    let of = |want: Stage| natives.iter().find(|(s, ..)| *s == want);
+    let (Some((_, vs, vs_native)), Some((_, ps, ps_native))) = (of(Stage::Vertex), of(Stage::Pixel)) else { return Ok(Vec::new()) };
+    let (StageIo::Vs { outputs, .. }, StageIo::Ps { inputs, .. }) = (&vs_native.io, &ps_native.io) else { return Ok(Vec::new()) };
+    translate::link(&vs.outputs, outputs, &ps.inputs, inputs)
+        .map_err(|why| (E_NOTIMPL, format!("the vertex and pixel shaders don't link: {why}")))
+}
+
+/// The title's IID, for a failure's description.
+fn iid_of(iid: *const Guid) -> Option<Guid> {
+    // SAFETY: the title's IID, or null; read only to describe a failure.
+    (!iid.is_null()).then(|| unsafe { iid.read_unaligned() })
+}
+
+/// The title's description, for a failure's description.
+fn read<T: Copy>(desc: *const T) -> Option<T> {
+    // SAFETY: as above.
+    (!desc.is_null()).then(|| unsafe { desc.read_unaligned() })
+}
+
+/// `CreateComputePipelineState(desc, iid, out)`.
+pub unsafe extern "system" fn create_compute(
+    p: *mut Com<Device>,
+    desc: *const ComputeDesc,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    let made = match read(desc) {
+        // SAFETY: the title's description and out pointer.
+        Some(d) => unsafe { create(p, d.root_signature, d.cs, d.cs_bytes, iid, out) },
+        None => Err((E_INVALIDARG, String::new())),
+    };
+    outcome(made, "ID3D12Device::CreateComputePipelineState", |why| {
+        format!("p = {:?}, desc = {:?}, iid = {:?}, out = {:?}: {why}", p, read(desc), iid_of(iid), out)
+    })
+}
+
+/// `CreateComputePipelineStateX(desc, extension count, extensions, iid, out)`: as `CreateComputePipelineState`.
+/// The extensions tune the console's compiler and scheduling, which the host's driver does its own way.
+pub unsafe extern "system" fn create_compute_x(
+    p: *mut Com<Device>,
+    desc: *const ComputeDesc,
+    extensions: u32,
+    extension: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    let made = match read(desc) {
+        // SAFETY: the title's description and out pointer.
+        Some(d) => unsafe { create(p, d.root_signature, d.cs, d.cs_bytes, iid, out) },
+        None => Err((E_INVALIDARG, String::new())),
+    };
+    outcome(made, "ID3D12Device::CreateComputePipelineStateX", |why| {
+        format!(
+            "p = {:?}, desc = {:?}, extensions = {extensions}, extension = {:?}, iid = {:?}, out = {:?}: {why}",
+            p,
+            read(desc),
+            extension,
+            iid_of(iid),
+            out
+        )
+    })
+}
+
+/// The title's graphics description, read.
+fn graphics_desc(desc: *const c_void) -> Result<Graphics, compute::Refused> {
+    if desc.is_null() {
+        return Err(compute::Refused { hr: E_INVALIDARG, why: "no description".into() });
+    }
+    // SAFETY: the title's description, which has the PC's size.
+    graphics::desc(unsafe { std::slice::from_raw_parts(desc.cast::<u8>(), graphics::DESC_BYTES) })
+}
+
+/// `CreateGraphicsPipelineState(desc, iid, out)`.
+pub unsafe extern "system" fn create_graphics(
+    p: *mut Com<Device>,
+    desc: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    // SAFETY: the title's description and out pointer.
+    let made = unsafe { create_graphics_from(p, graphics_desc(desc), iid, out) };
+    outcome(made, "ID3D12Device::CreateGraphicsPipelineState", |why| {
+        format!("p = {:?}, desc = {:?}, iid = {:?}, out = {:?}: {why}", p, graphics_desc(desc).ok(), iid_of(iid), out)
+    })
+}
+
+/// `CreateGraphicsPipelineStateX(desc, extension count, extensions, iid, out)`: as `CreateGraphicsPipelineState`, the
+/// extensions (the console compiler's and scheduler's tuning) left to the host's driver.
+pub unsafe extern "system" fn create_graphics_x(
+    p: *mut Com<Device>,
+    desc: *const c_void,
+    extensions: u32,
+    extension: *const c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    // SAFETY: the title's description and out pointer.
+    let made = unsafe { create_graphics_from(p, graphics_desc(desc), iid, out) };
+    outcome(made, "ID3D12Device::CreateGraphicsPipelineStateX", |why| {
+        format!(
+            "p = {:?}, desc = {:?}, extensions = {extensions}, extension = {:?}, iid = {:?}, out = {:?}: {why}",
+            p,
+            graphics_desc(desc).ok(),
+            extension,
+            iid_of(iid),
+            out
+        )
+    })
+}
+
+/// `CreatePipelineState(stream desc, iid, out)`: a compute pipeline when the stream has a compute shader, else a
+/// graphics one.
+pub unsafe extern "system" fn create_from_stream(
+    p: *mut Com<Device>,
+    desc: *const StreamDesc,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    let made = match read(desc) {
+        Some(d) if !d.stream.is_null() => {
+            // SAFETY: the title's stream of `bytes` bytes.
+            let stream = unsafe { std::slice::from_raw_parts(d.stream.cast::<u8>(), d.bytes) };
+            let compute = graphics::subobjects(stream).any(|s| matches!(s, Ok((compute::subobject::CS, _))));
+            if compute {
+                match compute::compute_stream(stream) {
+                    // SAFETY: the stream's pointers, which the title vouches for as it would for a description.
+                    Ok(ComputeStream { root_signature, cs, cs_bytes }) => unsafe {
+                        create(p, root_signature as *mut c_void, cs as *const c_void, cs_bytes as usize, iid, out)
+                    },
+                    Err(r) => Err(refused(r)),
+                }
+            } else {
+                // SAFETY: as above.
+                unsafe { create_graphics_from(p, graphics::stream(stream), iid, out) }
+            }
+        }
+        _ => Err((E_INVALIDARG, String::new())),
+    };
+    outcome(made, "ID3D12Device::CreatePipelineState", |why| {
+        format!("p = {:?}, desc = {:?}, iid = {:?}, out = {:?}: {why}", p, read(desc), iid_of(iid), out)
+    })
+}
+
+/// `GetCachedBlob(out)`: the host's blob would mean nothing to the console's deserializer, so there is none.
+unsafe extern "system" fn get_cached_blob(p: *mut Com<PipelineState>, out: *mut *mut c_void) -> Hresult {
+    if !out.is_null() {
+        // SAFETY: the title's out pointer.
+        unsafe { *out = std::ptr::null_mut() };
+    }
+    failed(E_NOTIMPL, "ID3D12PipelineState::GetCachedBlob", || format!("p = {:?}, out = {:?}", p, out))
+}
+
+type List = *mut Com<GraphicsList>;
+
+/// `SetPipelineState(pipeline)`: the pipeline the list's dispatches run.
+unsafe extern "system" fn set_pipeline_state(p: List, pipeline: *mut c_void) {
+    // SAFETY: the title's pipeline pointer.
+    match unsafe { ComPtr::<PipelineState>::from_title(pipeline) } {
+        // SAFETY: the table only reaches these functions through our graphics lists.
+        Some(ps) => unsafe { (*p).inner.rec.set_pipeline(ps) },
+        None => {
+            failed(E_INVALIDARG, "command list::SetPipelineState", || {
+                format!("p = {:?}, pipeline = {:?}: not a pipeline the Core made", p, pipeline)
+            });
+        }
+    }
+}
+
+fn dispatch_with(p: List, site: &'static str, groups: impl FnOnce([u32; 3]) -> [u32; 3]) {
+    let issue = |l: &ID3D12GraphicsCommandList, threads| {
+        let [x, y, z] = groups(threads);
+        // SAFETY: a recording host list.
+        unsafe { l.Dispatch(x, y, z) }
+    };
+    // SAFETY: the table only reaches these functions through our graphics lists.
+    if let Err((hr, why)) = unsafe { (*p).inner.rec.dispatch(issue) } {
+        failed(hr, site, || format!("p = {p:?}: {why}; the dispatch is dropped"));
+    }
+}
+
+unsafe extern "system" fn dispatch(p: List, x: u32, y: u32, z: u32) {
+    dispatch_with(p, "command list::Dispatch", |_| [x, y, z]);
+}
+
+/// `DispatchX(x, y, z, flags)`: with `DISPATCH_THREADS` the counts are threads, rounded up to whole groups.
+unsafe extern "system" fn dispatch_x(p: List, x: u32, y: u32, z: u32, flags: u32) {
+    dispatch_with(p, "command list::DispatchX", |threads| dispatch_groups([x, y, z], flags, threads));
+}
+
+/// The graphics list's pipeline and dispatch methods.
+pub fn graphics() -> Vec<(&'static str, usize)> {
+    vec![
+        ("SetPipelineState", set_pipeline_state as *const () as usize),
+        ("Dispatch", dispatch as *const () as usize),
+        ("DispatchX", dispatch_x as *const () as usize),
+    ]
+}

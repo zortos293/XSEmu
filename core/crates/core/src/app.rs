@@ -1,0 +1,484 @@
+//! The Windows main loop: window thread, present thread (this one), sampler thread, control pipe.
+//! With a title, its main thread runs beside them; without one, the harness stands in for it.
+
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use xsemu_gpu::blit::Blit;
+use xsemu_gpu::device::Gpu;
+use xsemu_gpu::present::{Frame, Presenter, SLOTS};
+use xsemu_gpu::xs::ScreenFrame;
+use xsemu_harness::gpu::GpuWork;
+use xsemu_harness::title::SyntheticTitle;
+use xsemu_harness::workload::Workload;
+use xsemu_loader::map::Reserved;
+use xsemu_overlay::{FrameInfo, Input, Overlay};
+use xsemu_settings::{Key, Source, Store};
+use xsemu_shell::pipe::Pipe;
+use xsemu_shell::protocol::{self, Command, ExitReason, State};
+use xsemu_shell::window::{Event, Window};
+use xsemu_telemetry::sampler::{self, Sampler};
+use xsemu_telemetry::thread::{Role, register_current};
+
+use crate::cli::RunOptions;
+use crate::keys;
+use crate::title::{self, Running};
+
+const MB: u64 = 1 << 20;
+
+struct Keys {
+    vsync: Key<bool>,
+    frame_cap: Key<i64>,
+    sample_hz: Key<i64>,
+}
+
+/// Runs the title whose image range `reserved` holds, or the harness when there is none. A title
+/// whose range couldn't be reserved fails the run.
+pub fn run(opts: RunOptions, reserved: Result<Option<Reserved>, String>) -> ExitCode {
+    let _me = register_current("present", Role::Present);
+    let pipe = match &opts.control_pipe {
+        Some(name) => match Pipe::connect(name) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("xsemu-core: can't connect to the launcher's pipe {name}: {e}");
+                return ExitCode::from(3);
+            }
+        },
+        None => None,
+    };
+    let _crash = xsemu_shell::crash::install(pipe.as_ref());
+    xsemu_shell::crash::set_notes(stop_notes);
+    let send = |line: String| {
+        if let Some(p) = &pipe {
+            p.send(&line);
+        }
+    };
+    let ran = main_loop(&opts, reserved, pipe.as_ref(), &send);
+    if xsemu_kernel::title::get().is_some() {
+        stop_notes();
+    }
+    match ran {
+        Ok((reason, code)) => {
+            send(protocol::exit(code, reason, ""));
+            if code != 0 {
+                // A title's exit value is 32 bits wide: the process ends with all of it. The main
+                // loop's resources are released by now.
+                std::process::exit(code);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            let reason = if e.code() == windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED {
+                ExitReason::DeviceRemoved
+            } else {
+                ExitReason::Error
+            };
+            eprintln!("xsemu-core: {e}");
+            send(protocol::exit(e.code().0, reason, &e.message()));
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The title's place in the loop: the title itself, or the harness standing in for it, with its
+/// synthetic title when `harness.title` is on.
+#[expect(clippy::large_enum_variant, reason = "one for the process's life")]
+enum Work {
+    Title(Running),
+    Harness { workload: Workload, gpu: GpuWork, synthetic: Option<SyntheticTitle> },
+}
+
+fn main_loop(
+    opts: &RunOptions,
+    reserved: Result<Option<Reserved>, String>,
+    pipe: Option<&Pipe>,
+    send: &dyn Fn(String),
+) -> windows::core::Result<(ExitReason, i32)> {
+    let invalid = |e: xsemu_settings::Error| windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, e.to_string());
+    let store = Arc::new(Store::new(crate::all_settings()).map_err(invalid)?);
+    if let Some(path) = &opts.settings {
+        match std::fs::read_to_string(path) {
+            Ok(text) => store.load_toml(&text).iter().for_each(|p| eprintln!("xsemu-core: {p}")),
+            Err(e) => eprintln!("xsemu-core: settings file {}: {e}", path.display()),
+        }
+    }
+    let keys = Keys {
+        vsync: store.key("present.vsync").map_err(invalid)?,
+        frame_cap: store.key("present.frame_cap").map_err(invalid)?,
+        sample_hz: store.key("telemetry.sample_hz").map_err(invalid)?,
+    };
+
+    let sample_store = store.clone();
+    let sample_hz = keys.sample_hz;
+    let _sampler = Sampler::start(move || Duration::from_secs_f64(1.0 / sample_store.get(sample_hz).clamp(1, 20) as f64))
+        .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?;
+
+    let reserved = reserved.map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e))?;
+    let game = opts.game.as_deref().zip(reserved);
+    let label = if game.is_some() { "XSEmu Core" } else { "XSEmu Core harness" };
+    let window =
+        Window::open(opts.host_hwnd, label).map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?;
+    send(protocol::hello(std::process::id(), env!("CARGO_PKG_VERSION"), label, "lockhart", opts.host_hwnd.map(|_| window.raw())));
+    send(protocol::state(State::Booting));
+    send(protocol::settings(store.schema_json(), store.values_json()));
+
+    if store.get(store.key::<bool>("gpu.dred").map_err(invalid)?)
+        && let Err(e) = xsemu_gpu::removed::enable_dred()
+    {
+        eprintln!("xsemu-core: gpu.dred: {e}");
+    }
+    let gpu = Gpu::new(opts.warp)?;
+    xsemu_telemetry::gpu::register_probe(gpu.clone());
+    let mut renderer = xsemu_overlay::d3d12::Renderer::new(&gpu.device)?;
+    let mut overlay = Overlay::new(store.clone()).map_err(invalid)?;
+    if opts.overlay {
+        overlay.set_visible(true);
+    }
+    let raytracing: Key<bool> = store.key("gpu.raytracing").map_err(invalid)?;
+    xsemu_gpu::xs::install(gpu.clone(), store.get(raytracing));
+    let log_failures: Key<bool> = store.key("gpu.log_failures").map_err(invalid)?;
+    xsemu_gpu::xs::failures::set_log_failures(store.get(log_failures));
+    let synthetic = game.is_none() && store.get(store.key::<bool>("harness.title").map_err(invalid)?);
+    // A title's frames, or the synthetic title's, are what the window shows.
+    let mut screen = if game.is_some() || synthetic { Some(Screen::new(&gpu.device)?) } else { None };
+    let mut work = match game {
+        Some((folder, reserved)) => {
+            let sandbox = match &opts.sandbox {
+                Some(s) => s.clone(),
+                None => std::env::current_exe()
+                    .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?
+                    .with_file_name("run-sandbox"),
+            };
+            let runtime: Key<u32> = store.key("kernel.gameruntime").map_err(invalid)?;
+            xsemu_kernel::set_game_runtime(xsemu_kernel::GameRuntime::from_choice(store.get(runtime)));
+            let input: Key<u32> = store.key("input.gameinput").map_err(invalid)?;
+            xsemu_input::set_mode(xsemu_input::Mode::from_choice(store.get(input)));
+            xsemu_input::set_title_thread(xsemu_kernel::start::ready_thread);
+            let traps: Key<u32> = store.key("kernel.traps").map_err(invalid)?;
+            let traps = xsemu_kernel::unimplemented::Mode::from_choice(store.get(traps));
+            xsemu_kernel::unimplemented::set_mode(traps);
+            if traps == xsemu_kernel::unimplemented::Mode::Log {
+                xsemu_gpu::xs::com::set_trap_hook(Some(log_gpu_trap));
+                xsemu_audio::set_trap_hook(Some(log_audio_trap));
+            }
+            let dstorage: Key<u32> = store.key("storage.dstorage").map_err(invalid)?;
+            xsemu_storage::set_mode(xsemu_storage::Mode::from_choice(store.get(dstorage)));
+            xsemu_storage::set_fence_signal(xsemu_gpu::xs::signal_fence);
+            let output: Key<u32> = store.key("audio.output").map_err(invalid)?;
+            xsemu_audio::output::set_mode(xsemu_audio::output::Mode::from_choice(store.get(output)));
+            let bcpack: Key<u32> = store.key("storage.bcpack_tables").map_err(invalid)?;
+            xsemu_storage::tables_file::start(store.get(bcpack) == 0);
+            Work::Title(
+                title::start(folder, reserved, &sandbox, confine)
+                    .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e))?,
+            )
+        }
+        None => Work::Harness {
+            workload: Workload::new(store.clone()).map_err(invalid)?,
+            gpu: GpuWork::new(&gpu.device, &store)?,
+            synthetic: match synthetic {
+                true => Some(
+                    SyntheticTitle::start(store.clone())
+                        .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?,
+                ),
+                false => None,
+            },
+        },
+    };
+    // Declared last so it drops first: its Drop waits for the GPU, so the renderer's and the
+    // workload's resources outlive every frame that uses them, on every return path.
+    let (w, h) = window.client_size();
+    let mut presenter = Presenter::new(gpu.clone(), window.hwnd(), w, h)?;
+
+    let mut state = State::Booting;
+    let mut last_stats = Instant::now();
+    loop {
+        if let Work::Title(t) = &mut work
+            && let Some(code) = t.exited()
+        {
+            return Ok((ExitReason::TitleExit, code as i32));
+        }
+        for e in window.events() {
+            match e {
+                Event::Closed => return Ok((ExitReason::Stopped, 0)),
+                Event::Resized { width, height } => presenter.resize(width, height)?,
+                Event::Key { vk, down } => {
+                    if let Some(name) = keys::launcher_shortcut(vk) {
+                        if down {
+                            match pipe {
+                                Some(_) => send(protocol::key(name)),
+                                None if name == "F3" => overlay.toggle(),
+                                None => {}
+                            }
+                        }
+                    } else if let Some(key) = keys::overlay_key(vk) {
+                        overlay.input(Input::Key { key, down });
+                    }
+                }
+                Event::Char(c) => overlay.input(Input::Text(c.to_string())),
+                Event::PointerMoved { x, y } => overlay.input(Input::PointerMoved { x, y }),
+                Event::PointerLeft => overlay.input(Input::PointerLeft),
+                Event::Button { primary, down } => overlay.input(Input::Button { primary, down }),
+                Event::Wheel { lines } => overlay.input(Input::Wheel { lines }),
+                Event::FocusLost => overlay.input(Input::FocusLost),
+            }
+        }
+        if let Some(p) = pipe {
+            let Some(lines) = p.received() else { return Ok((ExitReason::Stopped, 0)) };
+            for line in lines {
+                match protocol::parse(&line) {
+                    Ok(Command::Stop) => {
+                        send(protocol::state(State::Stopping));
+                        return Ok((ExitReason::Stopped, 0));
+                    }
+                    // Pausing a title needs its threads held, which the Core can't do yet: the
+                    // pause isn't acknowledged rather than claimed while the title runs on.
+                    Ok(Command::Pause) if state != State::Paused && matches!(work, Work::Harness { .. }) => {
+                        state = State::Paused;
+                        if let Work::Harness { workload, .. } = &work {
+                            workload.pause();
+                        }
+                        sampler::frames().pause();
+                        send(protocol::state(state));
+                    }
+                    Ok(Command::Resume) if state == State::Paused => {
+                        state = if sampler::frames().presented() > 0 { State::Running } else { State::Booting };
+                        send(protocol::state(state));
+                    }
+                    Ok(Command::Overlay(on)) => overlay.set_visible(on.unwrap_or(!overlay.visible())),
+                    Ok(Command::Focus) => window.focus(),
+                    Ok(Command::Set { id, value }) => {
+                        if let Err(e) = store.set_json(&id, &value, Source::Launcher) {
+                            send(protocol::setting_error(&id, &e.to_string()));
+                        }
+                    }
+                    Ok(Command::Settings) => send(protocol::settings(store.schema_json(), store.values_json())),
+                    Ok(_) | Err(_) => {}
+                }
+            }
+        }
+        for change in store.take_changes() {
+            let index = store.index(change.id).unwrap_or_default();
+            send(protocol::setting(change.id, store.value_json(index), change.source.label()));
+        }
+        if state == State::Paused {
+            std::thread::sleep(Duration::from_millis(16));
+            continue;
+        }
+
+        let frame_started = Instant::now();
+        if let Work::Harness { workload, .. } = &mut work {
+            workload.frame();
+        }
+        let shown = match (&mut screen, &mut work) {
+            (Some(s), _) => s.take(&presenter),
+            (None, Work::Harness { gpu, .. }) => {
+                gpu.update(&store)?;
+                None
+            }
+            (None, Work::Title(_)) => None,
+        };
+        let frame = presenter.begin_frame()?;
+        match (&mut screen, &work) {
+            (Some(s), _) => s.draw(&presenter, &frame)?,
+            (None, Work::Harness { gpu, .. }) => gpu.record(presenter.list(), &frame, &store),
+            (None, Work::Title(_)) => {}
+        }
+        presenter.mark_overlay(&frame);
+        let vsync = store.get(keys.vsync);
+        if overlay.visible() {
+            let info = FrameInfo {
+                frames: sampler::frames().recent(240),
+                gpu_frame_ms: presenter.last_gpu.frame_ms,
+                overlay_gpu_ms: presenter.last_gpu.overlay_ms,
+                refresh_hz: presenter.refresh_hz(),
+                vsync,
+                tearing: presenter.tearing(),
+                title: match &work {
+                    Work::Title(_) => crate::panel::sections(),
+                    Work::Harness { .. } => Vec::new(),
+                },
+                notes: match &work {
+                    Work::Title(_) => Vec::new(),
+                    Work::Harness { workload, gpu: work, .. } => vec![
+                        format!("{} title-like threads", workload.threads()),
+                        format!("{} MB title RAM, {} MB texture VRAM", workload.ram_bytes() as u64 / MB, work.vram_bytes() / MB),
+                        format!("adapter: {}", gpu.info.name),
+                    ],
+                },
+            };
+            if let Some(out) = overlay.build(frame.width, frame.height, &sampler::latest(), &info) {
+                renderer.paint(presenter.list(), &frame, out)?;
+            }
+        }
+        presenter.end_frame(frame, vsync)?;
+        if let (Some(token), Some(s)) = (shown, &mut screen) {
+            s.shown(token, &presenter);
+        }
+        if let Work::Harness { synthetic: Some(t), .. } = &work
+            && let Some(e) = t.failed()
+        {
+            return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("synthetic title: {e}")));
+        }
+        if state == State::Booting {
+            state = State::Running;
+            send(protocol::state(state));
+        }
+
+        let cap = store.get(keys.frame_cap);
+        let refresh_ms = presenter.refresh_hz().map(|hz| 1000.0 / hz);
+        let cap_ms: Option<f32> = (cap > 0).then(|| 1000.0 / cap as f32);
+        sampler::set_pace_ms(match (cap_ms, vsync.then_some(refresh_ms).flatten()) {
+            (Some(c), Some(r)) => Some(c.max(r)),
+            (c, r) => c.or(r),
+        });
+        if let Some(c) = cap_ms {
+            pace(frame_started, Duration::from_secs_f32(c / 1000.0));
+        }
+
+        if last_stats.elapsed() >= Duration::from_secs(1) {
+            last_stats = Instant::now();
+            let s = sampler::latest();
+            send(protocol::stats(&protocol::Stats {
+                fps: s.frame.fps,
+                frame_ms: s.frame.mean_ms,
+                worst_ms: s.frame.worst_ms,
+                stalls: s.frame.stalls,
+                ram_free_mb: Some(s.system.available / MB),
+                vram_used_mb: s.gpu_memory.map(|m| m.local_usage / MB),
+                vram_budget_mb: s.gpu_memory.map(|m| m.local_budget / MB),
+            }));
+        }
+    }
+}
+
+/// Sleeps until `interval` after `start`, spinning the last millisecond for accuracy.
+/// The title's side of the screen: the frames it presented, the newest drawn each frame. The last
+/// few are held so their resources outlive the GPU work that reads them (the presenter has
+/// [`SLOTS`] frames in flight).
+struct Screen {
+    blit: Blit,
+    held: std::collections::VecDeque<ScreenFrame>,
+    /// Frames drawn and not yet reported flipped: their token and the presenter's fence value
+    /// for the frame that drew them.
+    drawn: std::collections::VecDeque<(u64, u64)>,
+    refresh: Option<f32>,
+}
+
+impl Screen {
+    fn new(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> windows::core::Result<Screen> {
+        Ok(Screen {
+            blit: Blit::new(device, xsemu_gpu::present::FORMAT)?,
+            held: std::collections::VecDeque::new(),
+            drawn: std::collections::VecDeque::new(),
+            refresh: None,
+        })
+    }
+
+    /// Waits up to a tenth of a second for the title's next frame, which paces this loop at the
+    /// title's rate; returns its token when one came. While it waits, it reports each drawn frame
+    /// flipped once the GPU has finished drawing it, so the title reuses a display resource only
+    /// after the presenter is done reading it.
+    fn take(&mut self, presenter: &Presenter) -> Option<u64> {
+        let refresh = presenter.refresh_hz();
+        if refresh != self.refresh && refresh.is_none_or(xsemu_gpu::xs::screen::set_refresh) {
+            self.refresh = refresh;
+        }
+        let until = Instant::now() + Duration::from_millis(100);
+        loop {
+            let done = presenter.completed();
+            while self.drawn.front().is_some_and(|(_, v)| *v <= done) {
+                let (token, _) = self.drawn.pop_front().unwrap_or_default();
+                xsemu_gpu::xs::screen::flipped(token);
+            }
+            if let Some(f) = xsemu_gpu::xs::screen::next(Duration::from_millis(2)) {
+                let token = f.token;
+                self.held.push_back(f);
+                while self.held.len() > SLOTS + 1 {
+                    self.held.pop_front();
+                }
+                return Some(token);
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+        }
+    }
+
+    fn draw(&mut self, presenter: &Presenter, frame: &Frame) -> windows::core::Result<()> {
+        if let Some(f) = self.held.back() {
+            f.wait_on(&presenter.gpu().queue)?;
+            self.blit.record(presenter.list(), f, frame.rtv, frame.width, frame.height);
+        }
+        Ok(())
+    }
+
+    /// The frame with `token` went to the screen in the presenter's latest submit.
+    fn shown(&mut self, token: u64, presenter: &Presenter) {
+        self.drawn.push_back((token, presenter.submitted()));
+    }
+}
+
+fn pace(start: Instant, interval: Duration) {
+    let end = start + interval;
+    loop {
+        let now = Instant::now();
+        if now >= end {
+            return;
+        }
+        let left = end - now;
+        if left > Duration::from_millis(2) {
+            std::thread::sleep(left - Duration::from_millis(1));
+        } else {
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// What the log says when the title stops, by a crash or by ending: DirectStorage's and audio's
+/// counters and the calls `kernel.traps = log` counted.
+fn stop_notes() {
+    for line in xsemu_storage::status().into_iter().chain(xsemu_audio::status()) {
+        eprintln!("xsemu-core: {line}");
+    }
+    for (name, n) in xsemu_kernel::unimplemented::logged() {
+        eprintln!("xsemu-core: trap log total: {name} x{n}");
+    }
+}
+
+/// In `kernel.traps = log`: a console D3D12 slot nothing implements is logged with its method's
+/// name and returns `E_NOTIMPL` (a method returning a structure gets its buffer back unfilled).
+fn log_gpu_trap(iface: xsemu_gpu::xs::abi::Iface, slot: usize) -> u64 {
+    use xsemu_gpu::xs::abi::Edition;
+    let layout = iface.layout();
+    let (marked, unmarked) = (layout.methods_in(Edition::Marked), layout.methods_in(Edition::Unmarked));
+    let method = match (marked.get(slot), unmarked.get(slot)) {
+        (Some(a), Some(b)) if a != b => format!("{a} or {b}"),
+        (Some(a), _) | (None, Some(a)) => (*a).to_owned(),
+        (None, None) => "?".to_owned(),
+    };
+    let name = format!("d3d12_xs {}::{method} (slot {slot})", layout.name);
+    let failure = xsemu_kernel::unimplemented::Failure::Hresult(xsemu_kernel::unimplemented::E_NOTIMPL);
+    xsemu_kernel::unimplemented::record(&name, failure);
+    failure.value()
+}
+
+/// In `kernel.traps = log`: an audio call or command the Core doesn't do yet is logged by name and
+/// fails with `E_NOTIMPL`.
+fn log_audio_trap(name: &str) -> i32 {
+    let failure = xsemu_kernel::unimplemented::Failure::Hresult(xsemu_kernel::unimplemented::E_NOTIMPL);
+    xsemu_kernel::unimplemented::record(name, failure);
+    failure.value() as i32
+}
+
+/// Makes the title's GameInput and opens the audio output, then confines the process to the
+/// sandbox, before any title code runs. The PC's GameInput can't be made at low integrity: loading
+/// `GameInput.dll` never returned there (contained runs 16 to 22, made from title code or just
+/// after confining), while made first it answers and keeps answering once the process is confined
+/// (runs 23 and 24). The PC's audio device is opened first for the same reason.
+fn confine(sandbox: &std::path::Path) -> Result<(), String> {
+    xsemu_input::prepare();
+    xsemu_audio::output::start();
+    xsemu_kernel::files::confine(sandbox)
+}
