@@ -501,19 +501,19 @@ void RunnerInstall::fetchFrom(const QString& src, int remote, QStringList refuse
 
 QString RunnerInstall::pinMismatch(const QString& src, const QString& rev)
 {
-    const auto parse = [this, src](const QString& what) {
+    const auto parse = [this, src](const QStringList& args) {
         QProcess git;
         git.setWorkingDirectory(src);
         git.setProcessEnvironment(m_env);
-        git.start(resolveProgram(m_git, m_env), {QStringLiteral("rev-parse"), QStringLiteral("--verify"), QStringLiteral("-q"), what});
+        git.start(resolveProgram(m_git, m_env), args);
         return git.waitForFinished(30000) && git.exitCode() == 0 ? QString::fromLatin1(git.readAllStandardOutput()).trimmed() : QString();
     };
-    const QString commit = parse(rev + QStringLiteral("^0"));
+    const QString commit = parse({QStringLiteral("rev-list"), QStringLiteral("--no-walk"), rev, QStringLiteral("--")});
     if (commit != m_spec.commit)
         return QStringLiteral("it has commit %1, not %2").arg(commit.isEmpty() ? QStringLiteral("none") : commit, m_spec.commit);
     if (m_spec.tree.isEmpty())
         return {};
-    const QString tree = parse(rev + QStringLiteral(":"));
+    const QString tree = parse({QStringLiteral("rev-parse"), QStringLiteral("--verify"), QStringLiteral("-q"), rev + QStringLiteral(":")});
     if (tree != m_spec.tree)
         return QStringLiteral("commit %1 has tree %2, not %3").arg(commit.left(7), tree.isEmpty() ? QStringLiteral("none") : tree, m_spec.tree);
     return {};
