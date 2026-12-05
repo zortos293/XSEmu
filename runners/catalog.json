@@ -516,6 +516,149 @@
       "embed": "docked"
     },
     {
+      "id": "butucas-build",
+      "name": "Butuca's Build",
+      "comments": [
+        "lennix1337/butucas-build (GPL-3.0): the public build of a private VIctory-derived tree, one release zip per tag with a .sha256 beside it; the pin is that file's SHA-256, which is also GitHub's digest of the asset. The zip holds the whole tree under one top-level folder, so the program is target/release/victory.exe inside it. It holds no game file and no NVIDIA file.",
+        "no precache steps: `victory preload` run alone would translate for its own settings, not the ones `play` sets (translations depend on them), so `play` preloads itself at its first start (VICTORY_PRELOAD_AUTO, on). `victory play` clears every VICTORY_* it was started with but its paths, and what its F1 menu saved wins over its flags, so every choice here is a `--set` (which wins over both) or a flag the menu can still override. Its speed defaults are one file built into the program (apps/victory/play-defaults.txt), the same Play-VIctory.cmd reads.",
+        "the title folder (title.toml and bcpack-tables.bin of the player's own copy) is looked for in VICTORY_TITLE_DIR, then beside the program, then in the package folder, then in VICTORY_DATA_DIR\\title: here {runnerDir}/data/title. Without it the program stops and names these places.",
+        "its README asks for 32 GB of RAM and an RTX card (mesh shaders and shader model 6.6); a 32 GB PC reports a little under 32 GiB, so the bar is 30 GiB",
+        "DLSS runs through NVIDIA's Streamline files from NVIDIA's own GitHub; `victory play` offers to fetch them only when stdin is a terminal, which it is not under this launcher, so the note asks for `victory get-dlss` once by hand; this release holds no NVIDIA code"
+      ],
+      "author": "lennix1337",
+      "repo": "lennix1337/butucas-build",
+      "summary": "A VIctory-derived build for NVIDIA RTX, aiming at 60 fps without frame generation.",
+      "badge": "NVIDIA RTX",
+      "licence": "GPL-3.0",
+      "note": "Windows 11 only (this build has no Windows 10 support). NVIDIA RTX only (mesh shaders needed; GTX cards do not run it). Needs 32 GB of RAM. Needs your own title folder (title.toml and bcpack-tables.bin) in the runner's data\\title folder; the program names the places it looked if it is missing. Its first Play translates every shader before the game window opens (from under a minute to over ten on slower CPUs), with no window meanwhile; later starts skip it. DLSS and frame generation need NVIDIA's files, which this launcher's start does not offer to fetch (the program asks only in a terminal): on a PC without them, run the installed target\\release\\victory.exe get-dlss once in a terminal before Play; a PC that already has them needs nothing. victory.exe is unsigned, so Windows and some antivirus programs warn about it.",
+      "windowsOnly": true,
+      "recommendFor": "nvidia",
+      "recommendWhy": "Butuca's Build is tuned for GeForce RTX cards",
+      "recommendMinRamGiB": 30,
+      "recommendNeedsMeshShaders": true,
+      "install": "release",
+      "releaseTag": "v2026.12.03.6",
+      "assetName": "butucas-build-v2026.12.03.6-windows-x64.zip",
+      "assetSha256": "f7088a06fdff8993f01023c1de5923e2b186bb635c5ede25aa6b03e8e1ccb8f5",
+      "executable": "target/release/victory.exe",
+      "launchArgs": ["play", "{gameExe}", "{seriesS}"],
+      "environment": [
+        "VICTORY_GAME_DIR={gameExeDir}",
+        "VICTORY_DATA_DIR={runnerDir}/data",
+        "VICTORY_CACHE_DIR={runnerDir}/cache"
+      ],
+      "clearEnvironment": ["VICTORY_CONFIG", "VICTORY_TITLE_DIR", "VICTORY_STREAMLINE_DIR"],
+      "options": [
+        {
+          "key": "fullscreen",
+          "label": "Borderless fullscreen",
+          "description": "A borderless window that covers the screen (VICTORY_FULLSCREEN). Off: what its F1 menu chose.",
+          "on": false,
+          "arguments": ["--set", "VICTORY_FULLSCREEN=1"]
+        },
+        {
+          "key": "fpsLine",
+          "label": "FPS at the top",
+          "description": "The frame rate line at the top of the picture (VICTORY_FPS_LINE). On: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_FPS_LINE=0"]
+        },
+        {
+          "key": "reflections",
+          "label": "Reflection estimate",
+          "description": "A stand-in for what reflections would show, instead of only the sky (VICTORY_AMBIENT_SPECULAR). It can take odd colours. Off: what its F1 menu chose.",
+          "on": false,
+          "arguments": ["--set", "VICTORY_AMBIENT_SPECULAR=1"]
+        },
+        {
+          "key": "mouse",
+          "label": "Mouse look",
+          "description": "The mouse looks around (right stick) and its buttons are the triggers (VICTORY_MOUSE); the window holds the cursor. A Mouse look choice saved in its own controls menu wins over this switch: change it there.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_MOUSE=0"]
+        }
+      ],
+      "settings": [
+        {
+          "key": "res",
+          "label": "Picture size",
+          "description": "--res: the size of the output and the scene, with the Series X profile only (with Series S the title keeps its own sizes). 1080to1440 draws 1920x1080 and upscales; wide and ultrawide are 32:9 and 21:9. What its F1 menu saved wins.",
+          "choices": [
+            {"label": "Default (1440)", "value": ""},
+            {"label": "1080 up to 1440", "value": "1080to1440"},
+            {"label": "4K", "value": "4k"},
+            {"label": "Wide (32:9)", "value": "wide"},
+            {"label": "Ultrawide (21:9)", "value": "ultrawide"}
+          ],
+          "arguments": ["--res", "{value}"]
+        },
+        {
+          "key": "dlss",
+          "label": "DLSS mode",
+          "description": "--dlss: DLSS in place of the title's upscaling; it needs NVIDIA's files and does nothing without them. What its F1 menu saved wins.",
+          "choices": [
+            {"label": "Default (quality)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "DLAA", "value": "dlaa"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Performance", "value": "performance"}
+          ],
+          "arguments": ["--dlss", "{value}"]
+        },
+        {
+          "key": "fps",
+          "label": "Frame rate cap",
+          "description": "--fps: the most frames a second. 60 is what its defaults are tuned for; 30 is the title's own rate. What its F1 menu saved wins.",
+          "choices": [
+            {"label": "Default (60)", "value": ""},
+            {"label": "30", "value": "30"},
+            {"label": "120", "value": "120"},
+            {"label": "No cap", "value": "1000"}
+          ],
+          "arguments": ["--fps", "{value}"]
+        },
+        {
+          "key": "framegen",
+          "label": "Frame generation",
+          "description": "--framegen: DLSS frame generation on from the start, with this many frames shown for each one rendered. Default: ready and off, unless its F1 menu saved a choice. What its F1 menu saved wins.",
+          "choices": [
+            {"label": "Default (ready, off)", "value": ""},
+            {"label": "2x", "value": "2"},
+            {"label": "3x", "value": "3"},
+            {"label": "4x", "value": "4"}
+          ],
+          "arguments": ["--framegen", "{value}"]
+        },
+        {
+          "key": "lod",
+          "label": "Detail distance",
+          "description": "VICTORY_LOD_SCALE: how far the title's own level-of-detail distance reaches. The default is 0.3; 1 gives the console's own distance back, at a cost in frame time.",
+          "choices": [
+            {"label": "Default (0.3)", "value": ""},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "1 (the console's)", "value": "1"}
+          ],
+          "arguments": ["--set", "VICTORY_LOD_SCALE={value}"]
+        },
+        {
+          "key": "ambient",
+          "label": "Light estimate",
+          "description": "VICTORY_AMBIENT: light for places the title lights with ray tracing, made without it. Higher is brighter indoors and in shade; 0 leaves them much darker.",
+          "choices": [
+            {"label": "Default (1.5)", "value": ""},
+            {"label": "1", "value": "1"},
+            {"label": "0.8", "value": "0.8"},
+            {"label": "Off", "value": "0"}
+          ],
+          "arguments": ["--set", "VICTORY_AMBIENT={value}"]
+        }
+      ],
+      "cacheDir": "{runnerDir}/cache",
+      "stop": "closeWindow",
+      "stopGraceMs": 10000,
+      "embed": "docked"
+    },
+    {
       "id": "darner",
       "name": "Darner",
       "comments": [
