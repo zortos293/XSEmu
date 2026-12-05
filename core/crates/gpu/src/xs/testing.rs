@@ -1341,7 +1341,7 @@ mod resources {
         let new_tiles = new.inner.reserved().unwrap();
         assert!(new_tiles.mapped(0));
 
-        old.inner.device.inner.fills.touch(&old.inner);
+        old.inner.device().inner.fills.touch(&old.inner);
         submit();
         assert_eq!(old_tiles.bytes(), 16 * TILE, "used again, the older texture takes its tiles again");
         write(0x33);
@@ -1877,6 +1877,85 @@ mod resources {
         });
         assert!(res.shared().is_none(), "a transition places its own");
         assert!(got().iter().all(|&b| b == 0xa5), "the copy through its own buffer lands");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// Buffers placed alike on one run of one heap share what they have in common, but each create is its own object:
+    /// its own pointer, reference count, width, private data and name, and releasing one leaves the other whole.
+    #[test]
+    fn buffers_placed_alike_are_their_own_objects() {
+        let Some(d) = title_device() else { return };
+        let mut region = xsemu_memory::Region::reserve(None, 0x10000, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(0, 0x10000, xsemu_memory::Protect::ReadWrite).unwrap();
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let place = |at: u64, width: u64| {
+            let mut out = std::ptr::null_mut();
+            // SAFETY: CreatePlacedResourceX's shape, on memory we own.
+            let hr = unsafe { f(d.as_raw(), region.base() + at, &buffer(width), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
+            (hr != 0x8000_4001_u32 as i32).then(|| take(hr, out))
+        };
+        let Some(a) = place(0x1000, 0x1000) else {
+            skip("this host's D3D12 cannot open title memory as a heap");
+            return;
+        };
+        let same = place(0x1000, 0x1000).unwrap();
+        let narrow = place(0x2000, 0x100).unwrap();
+        assert_ne!(a.as_raw(), same.as_raw(), "two creates at one address and description are two objects");
+        let res = |u: &Unknown| {
+            // SAFETY: one of ours, alive while `u` is.
+            &unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(u.as_raw()) }.unwrap().inner
+        };
+        assert!(res(&a).shares_shape_with(res(&same)) && res(&a).shares_shape_with(res(&narrow)), "made alike, they share a shape");
+        let get_desc: unsafe extern "system" fn(*mut c_void, *mut D3D12_RESOURCE_DESC) = call(a.as_raw(), "GetDesc");
+        let desc = |u: &Unknown| {
+            let mut d = D3D12_RESOURCE_DESC::default();
+            // SAFETY: GetDesc's shape.
+            unsafe { get_desc(u.as_raw(), &mut d) };
+            d
+        };
+        assert_eq!((desc(&a).Width, desc(&narrow).Width), (0x1000, 0x100), "each keeps its own width");
+        assert_eq!(D3D12_RESOURCE_DESC { Width: 0x1000, ..desc(&narrow) }, desc(&a), "and the rest of its description");
+        assert_eq!(gpu_address(&narrow), region.base() + 0x2000);
+
+        let key = Guid::new(0x1234_5678, 1, 2, [3, 4, 5, 6, 7, 8, 9, 10]);
+        let set: unsafe extern "system" fn(*mut c_void, *const Guid, u32, *const c_void) -> Hresult = call(a.as_raw(), "SetPrivateData");
+        let get: unsafe extern "system" fn(*mut c_void, *const Guid, *mut u32, *mut c_void) -> Hresult = call(a.as_raw(), "GetPrivateData");
+        let value = 0xfeed_u32;
+        // SAFETY: SetPrivateData's shape, with 4 bytes of ours.
+        assert_eq!(unsafe { set(a.as_raw(), &key, 4, (&raw const value).cast()) }, S_OK);
+        let read = |u: &Unknown| {
+            let (mut size, mut got) = (4u32, 0u32);
+            // SAFETY: GetPrivateData's shape, with room for 4 bytes.
+            let hr = unsafe { get(u.as_raw(), &key, &mut size, (&raw mut got).cast()) };
+            (hr == S_OK).then_some(got)
+        };
+        assert_eq!((read(&a), read(&same)), (Some(0xfeed), None), "private data is the object's own");
+        let set_name: unsafe extern "system" fn(*mut c_void, *const u16) -> Hresult = call(same.as_raw(), "SetName");
+        let name: Vec<u16> = "same\0".encode_utf16().collect();
+        // SAFETY: SetName's shape, with a NUL-terminated name.
+        assert_eq!(unsafe { set_name(same.as_raw(), name.as_ptr()) }, S_OK);
+        assert_eq!(read(&same), None, "a name is under its own key");
+
+        let up = resources::committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(0x1000), 0xac3);
+        // SAFETY: a mapped upload buffer.
+        unsafe { std::ptr::write_bytes(map(&up), 0x3c, 0x1000) };
+        let raw = a.as_raw() as u64;
+        let serial = res(&a).serial;
+        drop(a);
+        assert!(crate::xs::resource::Resource::live(raw, serial).is_none(), "the released one is gone");
+        run(&d, DMA, |l| copy_buffer(l, &same, &up, 0x1000));
+        // SAFETY: the region's committed pages.
+        let got = unsafe { std::slice::from_raw_parts((region.base() + 0x1000) as *const u8, 0x1000) };
+        assert!(got.iter().all(|&b| b == 0x3c), "the other still reaches its memory");
+        assert_eq!(desc(&same).Width, 0x1000);
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 

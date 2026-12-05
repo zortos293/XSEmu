@@ -325,7 +325,7 @@ pub unsafe fn planes(count: u32, planes: *const PlaneParams) -> Result<(u64, Vec
         token = token.max(p.token);
         // SAFETY: the title's optional rectangle and placement.
         let (source, dest) = unsafe { (p.source_rects.as_ref().copied(), p.dest.as_ref().copied().unwrap_or([0.0, 0.0, 1.0, 1.0])) };
-        let desc = &keep.inner.desc;
+        let desc = keep.inner.desc();
         if noted {
             shown.push(Shown {
                 width: desc.Width,

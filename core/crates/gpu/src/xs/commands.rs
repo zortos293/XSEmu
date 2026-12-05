@@ -240,9 +240,9 @@ fn shadow_transition(r: &Resource, b: &Barrier, out: &mut HostBarriers) -> bool 
     transition(r.host(), sub, before, depth_copy).into_iter().chain(transition(&shadow, sub, UAV, shadow_copy)).for_each(|b| out.push(b));
     out.steps.push(Step::Copy(ShadowCopy { to, from, subresource: (!all).then_some(sub) }));
     transition(&shadow, sub, shadow_copy, UAV).into_iter().chain(transition(r.host(), sub, depth_copy, after)).for_each(|b| out.push(b));
-    let layers = if all { u64::from(r.desc.DepthOrArraySize) } else { 1 };
+    let layers = if all { u64::from(r.desc().DepthOrArraySize) } else { 1 };
     super::activity::add(super::activity::Count::ShadowCopies, 1);
-    super::activity::add(super::activity::Count::ShadowBytes, r.desc.Width * u64::from(r.desc.Height) * layers * r.host_format_bytes());
+    super::activity::add(super::activity::Count::ShadowBytes, r.desc().Width * u64::from(r.desc().Height) * layers * r.host_format_bytes());
     true
 }
 
@@ -262,7 +262,7 @@ pub(super) fn barriers(count: u32, list: *const Barrier) -> HostBarriers {
                     let map = host_states(Some(r));
                     let changes = r.shared().is_some() && map(b.before()) != map(b.after());
                     let refused = changes && r.own(D3D12_RESOURCE_STATES(map(b.before()) as i32)).is_none();
-                    r.states.set(b.subresource(), b.after());
+                    r.set_state(b.subresource(), b.after());
                     if refused {
                         // With no buffer of its own to transition, the transition orders all work, as a sync point does.
                         out.push(D3D12_RESOURCE_BARRIER {
@@ -377,7 +377,7 @@ pub(super) fn filled_transitions(count: u32, list: *const Barrier) -> Vec<Transi
             && !D3D12_RESOURCE_BARRIER_FLAGS(states::host_barrier_flags(b.flags) as i32).contains(D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY)
     });
     ends.filter_map(|b| {
-        let r = resource(b.a).filter(|r| r.fill.is_some())?;
+        let r = resource(b.a).filter(|r| r.fill().is_some())?;
         let after = D3D12_RESOURCE_STATES(host_states(Some(r))(b.after()) as i32);
         Some(Transition { raw: b.a as u64, serial: r.serial, subresource: b.subresource(), after })
     })
@@ -436,7 +436,7 @@ pub(super) fn buffer_states(kind: Kind, count: u32, list: *const Barrier) -> Vec
             && !D3D12_RESOURCE_BARRIER_FLAGS(states::host_barrier_flags(b.flags) as i32).contains(D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY)
     });
     ends.filter_map(|b| {
-        let r = resource(b.a).filter(|r| r.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)?;
+        let r = resource(b.a).filter(|r| r.desc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)?;
         Some(((b.a as u64, r.serial), queue_state(kind, D3D12_RESOURCE_STATES(host_states(Some(r))(b.after()) as i32))))
     })
     .collect()
@@ -479,7 +479,8 @@ unsafe extern "system" fn clear_rtv(p: *mut Com<GraphicsList>, handle: u64, colo
     let Some((r, h)) = (unsafe { host_view(handle, RTV) }) else { return unknown_view("ClearRenderTargetView", handle, RTV) };
     // SAFETY: the title's colour.
     let mut color = unsafe { color.as_ref() }.copied().unwrap_or_default();
-    if super::resource::rendered_as(&r.inner.desc).is_some() && crate::formats::dxgi::stored_without_alpha(r.inner.desc.Format.0 as u32) {
+    if super::resource::rendered_as(&r.inner.desc()).is_some() && crate::formats::dxgi::stored_without_alpha(r.inner.desc().Format.0 as u32)
+    {
         color[3] = 1.0;
     }
     let rects = rects(count, list);
@@ -680,13 +681,13 @@ unsafe extern "system" fn copy_texture_region<T: List>(
         && l.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX.0 as u32
         && let Some(r) = resource(l.resource)
     {
-        r.device.inner.fills.map_for_copy(&r.device.inner.gpu.device, r, Some(&[l.footprint.Offset as u32]));
+        r.device().inner.fills.map_for_copy(&r.device().inner.gpu.device, r, Some(&[l.footprint.Offset as u32]));
     }
     // SAFETY: the title's location, or null.
     if let Some(l) = unsafe { src.as_ref() }
         && let Some(r) = resource(l.resource)
     {
-        r.device.inner.fills.touch(r);
+        r.device().inner.fills.touch(r);
     }
     let (Some(d), Some(s)) = (location(dst), location(src)) else { return };
     // SAFETY: live host resources; the title's box, or null.
@@ -698,12 +699,12 @@ unsafe extern "system" fn copy_texture_region<T: List>(
 /// format than the title's ([`super::resource::stored_form`]) copied to or from anything not stored the same way,
 /// whose bytes are laid out in the title's format.
 fn stored_apart(site: &'static str, d: &Resource, s: &Resource) -> bool {
-    let (to, from) = (super::resource::stored_form(&d.desc), super::resource::stored_form(&s.desc));
+    let (to, from) = (super::resource::stored_form(&d.desc()), super::resource::stored_form(&s.desc()));
     if to == from {
         return false;
     }
     failures::failed_each(E_NOTIMPL, site, "a texture stored in another format on the host", || {
-        format!("to {:#x} (format {}), from {:#x} (format {})", d.address, d.desc.Format.0, s.address, s.desc.Format.0)
+        format!("to {:#x} (format {}), from {:#x} (format {})", d.address, d.desc().Format.0, s.address, s.desc().Format.0)
     });
     true
 }
@@ -731,9 +732,9 @@ unsafe extern "system" fn copy_resource<T: List>(p: *mut Com<T>, dst: *mut c_voi
     if stored_apart("ID3D12GraphicsCommandList::CopyResource", dr, sr) {
         return;
     }
-    dr.device.inner.fills.map_for_copy(&dr.device.inner.gpu.device, dr, None);
-    sr.device.inner.fills.touch(sr);
-    let (d_at, s_at) = (dr.offset, sr.offset);
+    dr.device().inner.fills.map_for_copy(&dr.device().inner.gpu.device, dr, None);
+    sr.device().inner.fills.touch(sr);
+    let (d_at, s_at) = (dr.offset(), sr.offset());
     if d_at == 0 && s_at == 0 && dr.whole() && sr.whole() && dr.shared().is_none() && sr.shared().is_none() {
         let (d, s) = (dr.host(), sr.host());
         // SAFETY: live host resources.
@@ -741,7 +742,7 @@ unsafe extern "system" fn copy_resource<T: List>(p: *mut Com<T>, dst: *mut c_voi
         rec(p).probe("CopyResource");
         return;
     }
-    let copies = buffer_copies(dr, 0, sr, 0, dr.desc.Width);
+    let copies = buffer_copies(dr, 0, sr, 0, dr.desc().Width);
     rec(p).record(|l| {
         for (d, d_at, s, s_at, n) in &copies {
             // SAFETY: live host buffers.
@@ -897,7 +898,7 @@ pub(super) fn host_spans(rec: &Recorder, address: u64, len: u64, write: bool) ->
     if let Some(r) = buffer_at(address) {
         let res = &r.inner;
         let at = address - res.address;
-        if at + len > res.desc.Width {
+        if at + len > res.desc().Width {
             return Err(format!("{len:#x} bytes at {address:#x} run past the buffer there"));
         }
         let pieces: Pieces = res.pieces(at, len);
@@ -1260,7 +1261,7 @@ unsafe extern "system" fn resolve_subresource(
     if stored_apart("ID3D12GraphicsCommandList::ResolveSubresource", d, s) {
         return;
     }
-    let stored = super::resource::rendered_as(&d.desc).and_then(|_| crate::formats::dxgi::rendered_as(format));
+    let stored = super::resource::rendered_as(&d.desc()).and_then(|_| crate::formats::dxgi::rendered_as(format));
     let format = windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(stored.unwrap_or(format) as i32);
     // SAFETY: live host textures.
     rec(p).record(|l| unsafe { l.ResolveSubresource(d.host(), dst_sub, s.host(), src_sub, format) });

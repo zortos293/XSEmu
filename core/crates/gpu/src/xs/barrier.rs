@@ -136,7 +136,7 @@ fn uav(resource: *mut c_void) -> Barrier {
 /// state its last transition left it in when `before` is `None`; and a UAV barrier where both sides
 /// are unordered access, which the transitions drop as no change.
 fn legacy(r: &Resource, resource: *mut c_void, subresources: Option<Vec<u32>>, before: Option<u32>, after: u32) -> Vec<Barrier> {
-    let each = r.states.each();
+    let each = r.states();
     let tracked = |i: u32| each.get(i as usize).copied().unwrap_or(0);
     let pairs: Vec<(u32, u32)> = match (subresources, before) {
         (None, Some(b)) => vec![(D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, b)],
@@ -170,8 +170,8 @@ fn texture(t: &Texture, compute: bool) -> Vec<Barrier> {
         return if t.layout_before != UNDEFINED && state(t.layout_before) & UNORDERED != 0 { vec![uav(t.resource)] } else { Vec::new() };
     }
     let before = (t.layout_before != UNDEFINED && t.layout_before != GENERIC_READ).then(|| state(t.layout_before));
-    let slices = if r.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D { 1 } else { u32::from(r.desc.DepthOrArraySize) };
-    let mips = u32::from(r.desc.MipLevels.max(1));
+    let slices = if r.desc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D { 1 } else { u32::from(r.desc().DepthOrArraySize) };
+    let mips = u32::from(r.desc().MipLevels.max(1));
     legacy(r, t.resource, subresources(t.range, mips, slices), before, state(t.layout_after))
 }
 

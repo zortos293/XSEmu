@@ -189,13 +189,18 @@ impl Device {
             // Loose tables mirrored before view the retired texture: they are mirrored again.
             self.bindless.resource_released();
         }
+        if buffer && super::activity::on() {
+            let (n, bytes) = views.buffer_census();
+            super::activity::placed_now(super::activity::Placed::RawViewBuffers, n as i64);
+            super::activity::placed_now(super::activity::Placed::RawViewBytes, bytes as i64);
+        }
     }
 
     /// Whether a view at `address` as `key` describes is backed already: by a texture made there as it describes, the
     /// title's own or one made for a view before, which the view must see the writes of, so it's used again, after any
     /// placed over it since; or by a resource made for such a view.
     fn raw_backed(&self, address: u64, key: &Desc, buffer: bool, views: &RawViews<ComPtr<Resource>, Work>) -> bool {
-        if !buffer && let Some(r) = super::resource::texture_at(address).filter(|r| desc_key(&r.inner.desc) == *key) {
+        if !buffer && let Some(r) = super::resource::texture_at(address).filter(|r| desc_key(&r.inner.desc()) == *key) {
             self.fills.touch(&r.inner);
             return true;
         }

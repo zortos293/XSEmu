@@ -16,6 +16,14 @@ use std::collections::HashMap;
 /// A resource description's fields, packed.
 pub type Desc = [u64; 6];
 
+/// A description's digest: its fields mixed into 64 bits.
+fn digest(desc: &Desc) -> u64 {
+    desc.iter().fold(0x243f_6a88_85a3_08d3, |h, &w| {
+        let x = (h ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        x ^ (x >> 29)
+    })
+}
+
 enum Stage<S> {
     /// Retired since the last descriptor sync began.
     Retired,
@@ -30,7 +38,10 @@ enum Stage<S> {
 pub struct RawViews<T, S> {
     /// The texture made for each address, with its description and the order it was made in.
     textures: HashMap<u64, (Desc, u64, T)>,
-    buffers: HashMap<(u64, Desc), T>,
+    /// The buffers made, by address and a digest of their description ([`digest`]): a title can name millions of
+    /// buffers by raw views, and the whole description as key cost 56 bytes of each entry. Two descriptions at one
+    /// address sharing a 64-bit digest would share a buffer.
+    buffers: HashMap<(u64, u64), T>,
     retired: Vec<(Stage<S>, T)>,
 }
 
@@ -43,7 +54,11 @@ impl<T, S> Default for RawViews<T, S> {
 impl<T, S: Clone> RawViews<T, S> {
     /// Whether a resource for a view at `address` as `desc` describes is already made.
     pub fn holds(&self, address: u64, desc: &Desc, buffer: bool) -> bool {
-        if buffer { self.buffers.contains_key(&(address, *desc)) } else { self.textures.get(&address).is_some_and(|(d, _, _)| d == desc) }
+        if buffer {
+            self.buffers.contains_key(&(address, digest(desc)))
+        } else {
+            self.textures.get(&address).is_some_and(|(d, _, _)| d == desc)
+        }
     }
 
     /// Whether a texture made after the one made `order`th is kept at `address`: the later one stands, and the earlier
@@ -56,7 +71,7 @@ impl<T, S: Clone> RawViews<T, S> {
     /// `address` before it; true when one was.
     pub fn keep(&mut self, address: u64, desc: Desc, buffer: bool, order: u64, value: T) -> bool {
         if buffer {
-            self.buffers.insert((address, desc), value);
+            self.buffers.insert((address, digest(&desc)), value);
             return false;
         }
         let Some((_, _, old)) = self.textures.insert(address, (desc, order, value)) else { return false };
@@ -99,6 +114,11 @@ impl<T, S: Clone> RawViews<T, S> {
     /// Resources made and still reachable, and retired ones not yet released.
     pub fn counts(&self) -> (usize, usize) {
         (self.textures.len() + self.buffers.len(), self.retired.len())
+    }
+
+    /// The buffers made, and about what their table takes: its buckets and a control byte each.
+    pub fn buffer_census(&self) -> (usize, usize) {
+        (self.buffers.len(), self.buffers.capacity() * 8 / 7 * (size_of::<((u64, u64), T)>() + 1))
     }
 }
 
@@ -152,6 +172,19 @@ mod tests {
         v.stamp(0);
         assert!(v.release(|_| true).is_empty());
         assert_eq!(v.counts(), (3, 0));
+    }
+
+    #[test]
+    fn descriptions_differing_in_one_field_have_other_digests() {
+        let mut seen = std::collections::HashSet::new();
+        for field in 0..6 {
+            for bit in 0..64 {
+                let mut d = A;
+                d[field] ^= 1 << bit;
+                assert!(seen.insert(digest(&d)), "field {field} bit {bit}");
+            }
+        }
+        assert!(!seen.contains(&digest(&A)));
     }
 
     #[test]

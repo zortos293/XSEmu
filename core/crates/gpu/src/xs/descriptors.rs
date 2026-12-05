@@ -193,24 +193,24 @@ pub unsafe fn host_view(handle: u64, kind: u32) -> Option<(ComPtr<Resource>, D3D
     let resource = Resource::live(record.resource, record.serial)?;
     let key = if record.has_desc != 0 { record.desc } else { [0xff; 24] };
     let r = &resource.inner;
-    let mut views = r.views.lock().unwrap_or_else(|e| e.into_inner());
+    let mut views = r.views().lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, v)) = views.iter().find(|(k, d, _)| *k == kind && *d == key) {
         let h = v.handle;
         drop(views);
         return Some((resource, h));
     }
-    let gpu = &r.device.inner.gpu.device;
-    let v = r.device.inner.views.alloc(gpu, kind).ok()?;
+    let gpu = &r.device().inner.gpu.device;
+    let v = r.device().inner.views.alloc(gpu, kind).ok()?;
     // SAFETY: a valid resource and descriptor slot; the description is the view's own bytes, in
     // the PC layout both kinds share with the console.
     unsafe {
         if kind == RTV {
             let d = (record.has_desc != 0).then(|| std::ptr::read_unaligned(record.desc.as_ptr().cast::<D3D12_RENDER_TARGET_VIEW_DESC>()));
-            let d = d.map(|d| D3D12_RENDER_TARGET_VIEW_DESC { Format: target_format(d.Format, &r.desc), ..d });
+            let d = d.map(|d| D3D12_RENDER_TARGET_VIEW_DESC { Format: target_format(d.Format, &r.desc()), ..d });
             gpu.CreateRenderTargetView(r.host(), d.as_ref().map(|d| d as *const _), v.handle);
         } else {
             let d = (record.has_desc != 0).then(|| std::ptr::read_unaligned(record.desc.as_ptr().cast::<D3D12_DEPTH_STENCIL_VIEW_DESC>()));
-            let d = depth_view(d, &r.desc);
+            let d = depth_view(d, &r.desc());
             gpu.CreateDepthStencilView(r.host(), Some(&d), v.handle);
         }
     }

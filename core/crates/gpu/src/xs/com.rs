@@ -2,8 +2,8 @@
 //! everything but struct returns: an object starts with a pointer to a flat table of functions in
 //! the console's slot order ([`super::abi`]), then a u32 of flags and a u32 reference count, then
 //! the fields the title's inlined code reads (the list's put buffer, the device's null CBV address).
-//! [`Com`] is that layout: the header, the class's own state (`repr(C)`, its console-visible fields
-//! first), then what every object keeps for itself (private data).
+//! [`Com`] is that layout: the header, then the class's own state (`repr(C)`, its console-visible fields
+//! first). Private data, which few objects ever hold, is kept beside them, keyed by the object.
 //!
 //! Every slot a class doesn't implement is a named trap: calling it stops the process with the
 //! interface, the method and the slot, through a panic the crash handler reports. Nothing answers
@@ -13,6 +13,7 @@
 //! entry before slot 0 points to the class's [`ClassInfo`], which is how the shared methods and the
 //! traps find what they need without knowing the class.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -52,15 +53,20 @@ enum Private {
 /// Object flags bit 0: the object holds private data.
 const FLAG_PRIVATE_DATA: u32 = 1;
 
-/// A console object: the 16-byte header every class shares, the class's own state at +0x10, then
-/// what every object keeps for the shared methods.
+/// The private data of every object that holds some, by the object's address: an object pays for it only once the
+/// title gives it some, and its entry goes with it ([`release`]). Values are dropped outside the lock, since one may
+/// hold the last reference to another object with private data.
+static PRIVATE: Mutex<Option<HashMap<usize, PrivateData>>> = Mutex::new(None);
+
+type PrivateData = Vec<(Guid, Private)>;
+
+/// A console object: the 16-byte header every class shares, then the class's own state at +0x10.
 #[repr(C)]
 pub struct Com<T> {
     vtbl: *const usize,
     flags: AtomicU32,
     refs: AtomicU32,
     pub inner: T,
-    private: Mutex<Vec<(Guid, Private)>>,
 }
 
 /// What the shared methods and traps know about an object's class, found through its table.
@@ -71,10 +77,9 @@ pub struct ClassInfo {
     named: fn(*mut c_void, &[u16]),
     parent: fn(*mut c_void) -> Option<Unknown>,
     other: fn(*mut c_void, &Guid) -> Option<Unknown>,
-    private_offset: usize,
 }
 
-// SAFETY: the header is an immutable vtable pointer, an atomic and a mutex; `T: Class` is Send + Sync.
+// SAFETY: the header is an immutable vtable pointer and two atomics; `T: Class` is Send + Sync.
 unsafe impl<T: Class> Send for Com<T> {}
 // SAFETY: as above.
 unsafe impl<T: Class> Sync for Com<T> {}
@@ -118,13 +123,7 @@ unsafe impl<T: Class> Sync for ComPtr<T> {}
 impl<T: Class> ComPtr<T> {
     pub fn new(inner: T) -> ComPtr<T> {
         let _scope = owner_scope(Owner::GpuObjects);
-        let com = Box::new(Com {
-            vtbl: vtable::<T>(inner.edition()),
-            flags: AtomicU32::new(0),
-            refs: AtomicU32::new(1),
-            inner,
-            private: Mutex::new(Vec::new()),
-        });
+        let com = Box::new(Com { vtbl: vtable::<T>(inner.edition()), flags: AtomicU32::new(0), refs: AtomicU32::new(1), inner });
         ComPtr(NonNull::from(Box::leak(com)))
     }
 
@@ -353,7 +352,6 @@ fn vtable<T: Class>(edition: Edition) -> *const usize {
             named: named_hook::<T>,
             parent: parent_hook::<T>,
             other: other_hook::<T>,
-            private_offset: std::mem::offset_of!(Com<T>, private),
         }));
         let release = release::<T> as *const () as usize;
         let traps = methods.iter().enumerate().map(|(i, m)| if returns_struct(layout.name, m) { trap_ret_at(i) } else { trap_at(i) });
@@ -424,13 +422,6 @@ unsafe fn info(this: *mut c_void) -> &'static ClassInfo {
     unsafe { &*(*header(this).vtbl.sub(1) as *const ClassInfo) }
 }
 
-/// # Safety
-/// As [`header`].
-unsafe fn private<'a>(this: *mut c_void) -> &'a Mutex<Vec<(Guid, Private)>> {
-    // SAFETY: the offset is the class's own, from `offset_of!`.
-    unsafe { &*this.cast::<u8>().add(info(this).private_offset).cast() }
-}
-
 unsafe extern "system" fn query_interface(this: *mut c_void, iid: *const Guid, out: *mut *mut c_void) -> Hresult {
     #[allow(clippy::redundant_closure_call)]
     let hr: Hresult = (move || -> Hresult {
@@ -480,6 +471,15 @@ unsafe extern "system" fn release<T: Class>(this: *mut c_void) -> u32 {
     // SAFETY: `this` is ours, of class `T`.
     let left = unsafe { header(this) }.refs.fetch_sub(1, Ordering::AcqRel) - 1;
     if left == 0 {
+        // SAFETY: as above; nothing else reaches the object now.
+        let private = (unsafe { header(this) }.flags.load(Ordering::Acquire) & FLAG_PRIVATE_DATA != 0).then(|| {
+            let mut all = PRIVATE.lock().unwrap_or_else(|e| e.into_inner());
+            let all = all.as_mut()?;
+            let gone = all.remove(&(this as usize));
+            private_census(all, gone.as_ref().map_or(0, |p| -private_bytes(p)));
+            gone
+        });
+        drop(private);
         // SAFETY: the last reference is gone; the object was made by `Box` in `ComPtr::new`.
         drop(unsafe { Box::from_raw(this.cast::<Com<T>>()) });
     }
@@ -492,10 +492,11 @@ unsafe extern "system" fn get_private_data(this: *mut c_void, guid: *const Guid,
         if guid.is_null() || size.is_null() {
             return E_INVALIDARG;
         }
-        // SAFETY: `this` is ours; the title's pointers were checked above.
-        let (private, guid) = unsafe { (private(this), &*guid) };
-        let private = private.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((_, value)) = private.iter().find(|(g, _)| g == guid) else {
+        // SAFETY: the title's pointer, checked above.
+        let guid = unsafe { &*guid };
+        let all = PRIVATE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((_, value)) = all.as_ref().and_then(|all| all.get(&(this as usize))).and_then(|p| p.iter().find(|(g, _)| g == guid))
+        else {
             // SAFETY: checked above.
             unsafe { *size = 0 };
             return DXGI_ERROR_NOT_FOUND;
@@ -538,19 +539,49 @@ unsafe extern "system" fn get_private_data(this: *mut c_void, guid: *const Guid,
     })
 }
 
+/// What one object's private data takes: its list and the bytes it holds.
+fn private_bytes(p: &PrivateData) -> i64 {
+    let held: usize = p.iter().map(|(_, v)| if let Private::Bytes(b) = v { b.capacity() } else { 0 }).sum();
+    (p.capacity() * size_of::<(Guid, Private)>() + held) as i64
+}
+
+/// The objects holding private data now, and what it took less what it takes now, for \`gpu.activity\`; the table's
+/// bytes go up and down with its room.
+fn private_census(all: &HashMap<usize, PrivateData>, change: i64) {
+    use super::activity::{Placed, placed, placed_now};
+    if !super::activity::on() {
+        return;
+    }
+    static TABLE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let table = (all.capacity() * 8 / 7 * (size_of::<(usize, PrivateData)>() + 1)) as i64;
+    placed_now(Placed::PrivateObjects, all.len() as i64);
+    placed(Placed::PrivateBytes, change + table - TABLE.swap(table, Ordering::Relaxed));
+}
+
 fn store(this: *mut c_void, guid: Guid, value: Option<Private>) {
+    let _scope = owner_scope(Owner::GpuObjects);
     // SAFETY: `this` is ours.
-    let (h, private) = unsafe { (header(this), private(this)) };
-    let mut private = private.lock().unwrap_or_else(|e| e.into_inner());
-    private.retain(|(g, _)| *g != guid);
+    let h = unsafe { header(this) };
+    let mut guard = PRIVATE.lock().unwrap_or_else(|e| e.into_inner());
+    let all = guard.get_or_insert_with(HashMap::new);
+    let key = this as usize;
+    let mut private = all.remove(&key).unwrap_or_default();
+    let before = private_bytes(&private);
+    let old = private.iter().position(|(g, _)| *g == guid).map(|i| private.swap_remove(i));
     if let Some(v) = value {
+        private.reserve_exact(1);
         private.push((guid, v));
     }
+    let after = private_bytes(&private);
     if private.is_empty() {
-        h.flags.fetch_and(!FLAG_PRIVATE_DATA, Ordering::Relaxed);
+        h.flags.fetch_and(!FLAG_PRIVATE_DATA, Ordering::Release);
     } else {
-        h.flags.fetch_or(FLAG_PRIVATE_DATA, Ordering::Relaxed);
+        all.insert(key, private);
+        h.flags.fetch_or(FLAG_PRIVATE_DATA, Ordering::Release);
     }
+    private_census(all, after - before);
+    drop(guard);
+    drop(old);
 }
 
 unsafe extern "system" fn set_private_data(this: *mut c_void, guid: *const Guid, size: u32, data: *const c_void) -> Hresult {
@@ -612,7 +643,8 @@ unsafe extern "system" fn set_name(this: *mut c_void, name: *const u16) -> Hresu
             let len = (0..).take_while(|&i| *name.add(i) != 0).count();
             std::slice::from_raw_parts(name, len + 1)
         };
-        let bytes = name.iter().flat_map(|c| c.to_le_bytes()).collect();
+        let mut bytes = Vec::with_capacity(name.len() * 2);
+        bytes.extend(name.iter().flat_map(|c| c.to_le_bytes()));
         store(this, DEBUG_OBJECT_NAME_W, Some(Private::Bytes(bytes)));
         // SAFETY: `this` is ours; the class hook gets the name without its NUL.
         (unsafe { info(this) }.named)(this, &name[..name.len() - 1]);

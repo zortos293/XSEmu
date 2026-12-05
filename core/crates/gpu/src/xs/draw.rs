@@ -250,7 +250,7 @@ unsafe extern "system" fn set_index_buffer(p: *mut Com<GraphicsList>, view: *con
     const SITE: &str = "command list::IASetIndexBuffer";
     let rec = rec(p);
     let bytes = match super::resource::buffer_at(v.address) {
-        Some(r) => u64::from(v.bytes).min(r.inner.desc.Width - (v.address - r.inner.address)),
+        Some(r) => u64::from(v.bytes).min(r.inner.desc().Width - (v.address - r.inner.address)),
         None => u64::from(v.bytes),
     };
     let host = match super::commands::host_spans(rec, v.address, bytes.max(1), false) {
@@ -470,8 +470,8 @@ impl Source {
         // SAFETY: the title's resource pointer.
         let r = &unsafe { downcast::<Resource>(raw) }.ok_or("not a resource the Core made")?.inner;
         let (least, len) = len;
-        if at.checked_add(least).is_none_or(|end| end > r.desc.Width) {
-            return Err(format!("{least:#x} bytes at {at:#x} run past its {:#x}", r.desc.Width));
+        if at.checked_add(least).is_none_or(|end| end > r.desc().Width) {
+            return Err(format!("{least:#x} bytes at {at:#x} run past its {:#x}", r.desc().Width));
         }
         let covering = |len: u64| Some(r.pieces(at, len)).filter(|p| p.iter().map(|(.., n)| n).sum::<u64>() == len);
         let Some((mut pieces, len)) = covering(len).map(|p| (p, len)).or_else(|| covering(least).map(|p| (p, least))) else {
@@ -578,7 +578,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// The width of the title buffer `raw`.
 fn width(raw: *mut c_void) -> Result<u64, String> {
     // SAFETY: the title's resource pointer.
-    Ok(unsafe { downcast::<Resource>(raw) }.ok_or("not a resource the Core made")?.inner.desc.Width)
+    Ok(unsafe { downcast::<Resource>(raw) }.ok_or("not a resource the Core made")?.inner.desc().Width)
 }
 
 /// [`Flatten`]'s threads in a group, as `FLATTEN` declares.

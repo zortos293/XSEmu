@@ -15,9 +15,9 @@
 //!   address range with no memory behind it, so its GPU address is its own; a placed one keeps the
 //!   title's address, and the title's pages under it are never touched.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -34,6 +34,7 @@ use xsemu_telemetry::ranges::{Span, span};
 use xsemu_telemetry::{Charge, Domain, Owner, charge};
 
 use super::abi::Iface;
+use super::activity::Placed;
 use super::bindless::AddressIndex;
 use super::com::{Class, Com, ComPtr, E_INVALIDARG, Hresult, S_OK, Unknown};
 use super::descriptors::HostView;
@@ -261,6 +262,7 @@ impl Chunk {
                 ));
             }
         }
+        held_census(&held);
         drop(held);
         drop(replaced);
         Ok(Some(held_pages))
@@ -306,23 +308,58 @@ impl Held {
         if self.released.swap(true, Ordering::AcqRel) {
             return;
         }
-        let _scope = owner_scope(Owner::GpuObjects);
-        let mut held = self.pages.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut closed = Vec::new();
-        for p in 0..self.count {
-            let page = self.start + p * PAGE64K;
-            if let Some(h) = held.get_mut(&page)
-                && h.bytes == (self.section, self.first + p * PAGE64K)
-            {
-                h.count -= 1;
-                if h.count == 0 {
-                    closed.extend(held.remove(&page));
-                    self.bindless.unmap_pages(page, PAGE64K);
-                }
+        release_pages(&self.pages, &self.bindless, self.section, self.first, self.start, self.count);
+    }
+
+    /// Lets go of the handle while its pages stay held: whoever keeps them gives them back with [`Chunk::unhold`].
+    fn keep(self) {
+        self.released.store(true, Ordering::Release);
+    }
+}
+
+/// Gives back `count` directory pages from title address `start`, held as section `section`'s bytes from `first` on.
+fn release_pages(pages: &HeldPages, bindless: &Bindless, section: u64, first: u64, start: u64, count: u64) {
+    let _scope = owner_scope(Owner::GpuObjects);
+    let mut held = pages.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut closed = Vec::new();
+    for p in 0..count {
+        let page = start + p * PAGE64K;
+        if let Some(h) = held.get_mut(&page)
+            && h.bytes == (section, first + p * PAGE64K)
+        {
+            h.count -= 1;
+            if h.count == 0 {
+                closed.extend(held.remove(&page));
+                bindless.unmap_pages(page, PAGE64K);
             }
         }
-        drop(held);
-        drop(closed);
+    }
+    held_census(&held);
+    drop(held);
+    drop(closed);
+}
+
+/// The directory pages placed resources hold, and their table's bytes, for \`gpu.activity\`.
+fn held_census(held: &HashMap<u64, HeldPage>) {
+    if super::activity::on() {
+        super::activity::placed_now(Placed::HeldPages, held.len() as i64);
+        super::activity::placed_now(Placed::HeldBytes, table_bytes(held.capacity(), size_of::<(u64, HeldPage)>()));
+    }
+}
+
+/// About what a hash table with room for \`capacity\` entries of \`entry\` bytes takes: its buckets and a control byte each.
+fn table_bytes(capacity: usize, entry: usize) -> i64 {
+    (capacity * 8 / 7 * (entry + 1)) as i64
+}
+
+impl Chunk {
+    /// Gives back the directory pages [`Chunk::hold`] took for `[address, address + len)` from heap offset `into`,
+    /// whose [`Held`] was let go of with [`Held::keep`].
+    fn unhold(&self, address: u64, len: u64, into: u64) {
+        let (Some(_), Some(section)) = (&self.views, self.section) else { return };
+        let start = address & !(PAGE64K - 1);
+        let first = self.base + into - (address - start);
+        release_pages(&self.pages, &self.bindless, section, first, start, (address + len - start).div_ceil(PAGE64K));
     }
 }
 
@@ -621,30 +658,36 @@ fn run_at(
     Ok(Run { at: 0, len, host, offset, into: chunk.base + into, _chunk: chunk, _held: held, left: false })
 }
 
-/// A buffer of title memory in one run of one heap with no host buffer of its own yet: its bytes are the chunk's
-/// buffer from the heap offset of `address`, and its own buffer is placed there the first time one is needed
-/// ([`Host`]). None when the host made no buffer over the chunk; then [`run_at`] places one at once.
-fn lazy_at(device: &ComPtr<Device>, address: u64, len: u64, host_desc: &D3D12_RESOURCE_DESC) -> windows::core::Result<Option<OnTitle>> {
+/// A buffer of title memory in one run of one heap with no host buffer of its own yet, as its shape: its bytes are
+/// the chunk's buffer from the heap offset of `address`, and its own buffer is placed there the first time one is
+/// needed ([`Resource::own`]). Its directory pages stay held until the resource gives them back. None when the host
+/// made no buffer over the chunk; then [`run_at`] places one at once.
+fn lazy_at(
+    device: &ComPtr<Device>,
+    address: u64,
+    len: u64,
+    desc: &D3D12_RESOURCE_DESC,
+    host_desc: &D3D12_RESOURCE_DESC,
+) -> windows::core::Result<Option<Arc<Shape>>> {
     let gpu = &device.inner.gpu.device;
     let (chunk, into) = device.inner.chunks.open(gpu, &device.inner.bindless, address, len)?;
-    let Some(raw) = chunk.raw().cloned() else { return Ok(None) };
-    let offset = into % PAGE64K;
-    if offset != address % PAGE64K {
+    let Some(raw) = chunk.raw() else { return Ok(None) };
+    if into % PAGE64K != address % PAGE64K {
         return Err(invalid("title memory whose section offset isn't at the same place in its 64 KiB page as its address"));
     }
-    let desc = D3D12_RESOURCE_DESC { Width: len + offset, Flags: host_desc.Flags | cross_adapter(&chunk.heap), ..*host_desc };
     let held = chunk.hold(address, len, into)?;
-    let lazy = Lazy { raw, heap: chunk.heap.clone(), at: into - offset, desc };
-    Ok(Some(OnTitle { host: Host { made: OnceLock::new(), lazy: Some(Box::new(lazy)) }, chunk, held, offset }))
+    let shape = Shape::placed(device, desc, &chunk, raw, into.wrapping_sub(address), host_desc);
+    if let Some(h) = held {
+        h.keep();
+    }
+    Ok(Some(shape))
 }
 
-/// A buffer on title memory in one run of one heap: its host resource, the chunk and the directory pages it holds,
-/// and where it starts in its host buffer.
-struct OnTitle {
-    host: Host,
-    chunk: Arc<Chunk>,
-    held: Option<Held>,
-    offset: u64,
+/// A buffer on title memory in one run of one heap: one whose host buffer waits until it is needed, as its shape, or
+/// one placed at once.
+enum OnTitle {
+    Shared(Arc<Shape>),
+    Own(Run),
 }
 
 /// The host buffers of a console buffer at `address` over `views`: one per run of a section's
@@ -696,31 +739,6 @@ fn whole_chunk(device: &ID3D12Device, heap: &ID3D12Heap, size: u64) -> windows::
         ..Default::default()
     };
     placed(device, heap, 0, &desc, D3D12_RESOURCE_STATE_COMMON)
-}
-
-/// A resource's host resource. Most are made with the resource. A buffer on title memory in one run of one heap has
-/// none of its own until a command needs that buffer itself (a transition, an aliasing barrier, a debug name):
-/// until then its bytes are the chunk's buffer over the whole heap at the buffer's offset, which views, copies and
-/// unordered-access barriers use, so the D3D12 object a placed buffer costs the host is paid only by those that
-/// need one.
-pub struct Host {
-    made: OnceLock<ID3D12Resource>,
-    lazy: Option<Box<Lazy>>,
-}
-
-/// Where a buffer's own host buffer goes once it is needed: the chunk's buffer and heap, the heap offset and the
-/// description to place it with.
-struct Lazy {
-    raw: ID3D12Resource,
-    heap: ID3D12Heap,
-    at: u64,
-    desc: D3D12_RESOURCE_DESC,
-}
-
-impl From<ID3D12Resource> for Host {
-    fn from(r: ID3D12Resource) -> Host {
-        Host { made: OnceLock::from(r), lazy: None }
-    }
 }
 
 /// What a resource's address is backed by; held for its lifetime.
@@ -906,51 +924,225 @@ fn widest(base: u64, width: u64, at: u64, len: u64, id: u64, offset: u64) -> (u6
     (start, end - start)
 }
 
-/// Every live resource by serial, so a descriptor (bytes in title memory) can name one without
-/// keeping it alive.
-static LIVE: Mutex<Option<HashMap<u64, usize>>> = Mutex::new(None);
+/// Every live resource, by its object's address, so a descriptor (bytes in title memory) can name one, by that and
+/// its serial, without keeping it alive.
+static LIVE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 /// Every live resource by its title address: where it ends, its object and serial. A descriptor
 /// names memory by address, so the mirror finds the resource holding it here.
 static BY_ADDRESS: Mutex<Option<AddressIndex<usize>>> = Mutex::new(None);
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
-/// The console resource object is just the header (16 bytes); everything here is the Core's.
+/// The console resource object is just the header (16 bytes); everything here is the Core's. A title may place
+/// thousands of buffers a second and keep them all, each its own object (it compares pointers, names them, releases
+/// one while it uses another), so what every resource needs is all it carries itself: its address, width, serial and
+/// state, its [`Shape`], shared with every resource made alike, and a pointer to [`More`], made only for a resource
+/// that needs any of it.
 #[repr(C)]
 pub struct Resource {
-    host: Host,
-    /// The description as the title gave it, console values and all.
-    pub desc: D3D12_RESOURCE_DESC,
     pub address: u64,
-    /// Where the title's resource starts in `host`: a buffer placed at an address the host can't
-    /// place at (host buffers sit on 64 KiB) is the tail of a host buffer placed at the 64 KiB
-    /// boundary below it.
-    pub offset: u64,
-    pub cpu_visible: bool,
+    /// The width of its description, whose other fields are its shape's.
+    width: u64,
     pub serial: u64,
+    /// The console state its last recorded transition left it in, or the one it was made in, for a resource with one
+    /// subresource ([`More::states`] for one with more): what a barrier from `UNDEFINED` or no access transitions it from.
+    state: AtomicU32,
+    more: OnceBox<More>,
+    shape: Arc<Shape>,
+}
+
+/// What resources made alike share. A buffer on title memory in one run of one heap shares it with every buffer of the
+/// same description (but width) at the same place in the same chunk ([`Shape::placed`]); every other resource has
+/// its own.
+struct Shape {
+    /// The description as the title gave it, console values and all, but its width, 0 here.
+    desc: D3D12_RESOURCE_DESC,
     heap: D3D12_HEAP_PROPERTIES,
     heap_flags: D3D12_HEAP_FLAGS,
+    cpu_visible: bool,
+    device: ComPtr<Device>,
+    place: Option<Place>,
+}
+
+/// Where buffers on title memory in one run of one heap are, with no host buffer of their own until a command needs
+/// that buffer itself (a transition, an aliasing barrier, a debug name): until then their bytes are the chunk's buffer
+/// over the whole heap at their offset, which views, copies and unordered-access barriers use, so the D3D12 object a
+/// placed buffer costs the host is paid only by those that need one.
+struct Place {
+    chunk: Arc<Chunk>,
+    raw: ID3D12Resource,
+    /// A buffer's heap offset less its address (wrapping): one value for every buffer on one mapping of the chunk.
+    delta: u64,
+    /// The host description its own buffer is placed with, its width 0: the buffer's width and its offset in its 64 KiB
+    /// page make it.
+    host_desc: D3D12_RESOURCE_DESC,
+}
+
+/// What makes two placed buffers' shapes one: the description but its width, the chunk, the place in it and the device.
+type ShapeKey = ((i32, u64, u32, u16, u16, i32, u32, u32, i32, i32), usize, u64, usize);
+
+/// The live shapes of placed buffers. Dead ones are cleared once there are twice as many as were live at the last clear.
+#[derive(Default)]
+struct Shapes {
+    by_key: HashMap<ShapeKey, Weak<Shape>>,
+    clear_at: usize,
+}
+
+static SHAPES: Mutex<Option<Shapes>> = Mutex::new(None);
+
+impl Shape {
+    /// The shape of a buffer described by `desc` on `chunk` at heap offset `address + delta`, shared.
+    fn placed(
+        device: &ComPtr<Device>,
+        desc: &D3D12_RESOURCE_DESC,
+        chunk: &Arc<Chunk>,
+        raw: &ID3D12Resource,
+        delta: u64,
+        host_desc: &D3D12_RESOURCE_DESC,
+    ) -> Arc<Shape> {
+        let d = desc;
+        let fields = (
+            d.Dimension.0,
+            d.Alignment,
+            d.Height,
+            d.DepthOrArraySize,
+            d.MipLevels,
+            d.Format.0,
+            d.SampleDesc.Count,
+            d.SampleDesc.Quality,
+            d.Layout.0,
+            d.Flags.0,
+        );
+        let key = (fields, Arc::as_ptr(chunk) as usize, delta, device.as_raw() as usize);
+        let _scope = owner_scope(Owner::GpuObjects);
+        let mut shapes = SHAPES.lock().unwrap_or_else(|e| e.into_inner());
+        let shapes = shapes.get_or_insert_with(Shapes::default);
+        if let Some(s) = shapes.by_key.get(&key).and_then(Weak::upgrade) {
+            return s;
+        }
+        let place = Place {
+            chunk: chunk.clone(),
+            raw: raw.clone(),
+            delta,
+            host_desc: D3D12_RESOURCE_DESC { Width: 0, Flags: host_desc.Flags | cross_adapter(&chunk.heap), ..*host_desc },
+        };
+        let s = Arc::new(Shape {
+            desc: D3D12_RESOURCE_DESC { Width: 0, ..*desc },
+            heap: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            heap_flags: D3D12_HEAP_FLAG_NONE,
+            cpu_visible: true,
+            device: device.clone(),
+            place: Some(place),
+        });
+        if shapes.by_key.len() >= shapes.clear_at {
+            shapes.by_key.retain(|_, w| w.strong_count() > 0);
+            shapes.clear_at = (shapes.by_key.len() * 2).max(64);
+        }
+        shapes.by_key.insert(key, Arc::downgrade(&s));
+        super::activity::placed(Placed::Shapes, 1);
+        super::activity::placed(Placed::ShapeBytes, SHAPE_BYTES);
+        s
+    }
+}
+
+/// What a shape's allocation takes: the shape and its two reference counts.
+const SHAPE_BYTES: i64 = (size_of::<Shape>() + 2 * size_of::<usize>()) as i64;
+
+impl Drop for Shape {
+    fn drop(&mut self) {
+        if self.place.is_some() {
+            super::activity::placed(Placed::Shapes, -1);
+            super::activity::placed(Placed::ShapeBytes, -SHAPE_BYTES);
+        }
+    }
+}
+
+/// What only some resources need: made with those that need it from the start, and the first time a placed buffer
+/// needs any of it, which holds only what a placed buffer can need.
+struct More {
+    /// The resource's own host resource: made with it, or for a placed buffer the first time a command needs one.
+    made: OnceLock<ID3D12Resource>,
     /// Host views made for descriptors that name this resource, by the view's bytes.
-    pub views: Mutex<Vec<(u32, [u8; 24], HostView)>>,
+    views: Mutex<Vec<(u32, [u8; 24], HostView)>>,
+    /// For a buffer placed on title memory all mapped, once the title remapped pages under it: from then on it follows
+    /// its mapping as one placed with pages unmapped does, and its host resource and runs name pages no longer there.
+    followed: OnceBox<Unplaced>,
+    /// The rest, for every resource but a placed buffer.
+    full: Option<Box<Full>>,
+}
+
+/// What a resource other than a placed buffer keeps.
+struct Full {
+    /// Where the title's resource starts in its host resource: a buffer placed at an address the host can't place at
+    /// (host buffers sit on 64 KiB) is the tail of a host buffer placed at the 64 KiB boundary below it.
+    offset: u64,
     /// Its views and pages in the address directory, for a buffer translated shaders reach by
     /// address on memory of its own.
     bound: Mutex<Option<Bound>>,
     backing: Backing,
-    /// For a buffer on title memory mapped out of order, its host buffers run by run; `host` and
-    /// `offset` are the first run's. Empty otherwise.
-    pub runs: Vec<Run>,
-    /// For a buffer placed on title memory all mapped, once the title remapped pages under it: from then on it follows
-    /// its mapping as one placed with pages unmapped does, and `host` and `runs` name pages no longer there.
-    followed: OnceLock<Unplaced>,
+    /// For a buffer on title memory mapped out of order, its host buffers run by run; its host resource and offset are
+    /// the first run's. Empty otherwise.
+    runs: Vec<Run>,
     /// For a texture placed on title memory that is filled from it, its watched bytes and states.
-    pub fill: Option<fill::Tracked>,
-    /// The console state each subresource's last recorded transition left it in, or the one it was
-    /// made in: what a barrier from `UNDEFINED` or no access transitions it from.
-    pub states: States,
+    fill: Option<fill::Tracked>,
+    /// Each subresource's console state, for a resource with more than one.
+    states: Option<States>,
     /// For a depth target shaders also write ([`Resource::depth_shadowed`]), the texture its writes go to, made the
     /// first time the title moves it into unordered access.
     shadow: OnceLock<Option<Shadow>>,
     _charge: Option<Charge>,
-    pub device: ComPtr<Device>,
+}
+
+impl More {
+    fn new(full: Option<Box<Full>>) -> More {
+        More { made: OnceLock::new(), views: Mutex::new(Vec::new()), followed: OnceBox::new(None), full }
+    }
+}
+
+/// A box made at most once, on first use: one pointer, null until then.
+struct OnceBox<T>(AtomicPtr<T>);
+
+impl<T> OnceBox<T> {
+    fn new(value: Option<Box<T>>) -> OnceBox<T> {
+        OnceBox(AtomicPtr::new(value.map_or(std::ptr::null_mut(), Box::into_raw)))
+    }
+
+    fn get(&self) -> Option<&T> {
+        // SAFETY: null, or a box of ours that lives as long as `self`.
+        unsafe { self.0.load(Ordering::Acquire).as_ref() }
+    }
+
+    fn get_mut(&mut self) -> Option<&mut T> {
+        // SAFETY: as above, borrowed uniquely.
+        unsafe { self.0.get_mut().as_mut() }
+    }
+
+    /// The box, made now if there was none, and whether this call made it.
+    fn get_or_make(&self, make: impl FnOnce() -> T) -> (&T, bool) {
+        if let Some(v) = self.get() {
+            return (v, false);
+        }
+        let made = Box::into_raw(Box::new(make()));
+        match self.0.compare_exchange(std::ptr::null_mut(), made, Ordering::AcqRel, Ordering::Acquire) {
+            // SAFETY: ours now, for as long as `self`.
+            Ok(_) => (unsafe { &*made }, true),
+            Err(won) => {
+                // SAFETY: `made` lost the race and was never shared.
+                drop(unsafe { Box::from_raw(made) });
+                // SAFETY: the box that won, which lives as long as `self`.
+                (unsafe { &*won }, false)
+            }
+        }
+    }
+}
+
+impl<T> Drop for OnceBox<T> {
+    fn drop(&mut self) {
+        let p = *self.0.get_mut();
+        if !p.is_null() {
+            // SAFETY: a box of ours, dropped once.
+            drop(unsafe { Box::from_raw(p) });
+        }
+    }
 }
 
 /// A depth target's shadow: a texture of its typeless format and size that takes unordered access, which a depth
@@ -1270,21 +1462,18 @@ impl Resource {
                 let runs = runs_on(&device, address, &views, &host_desc, host_state)?;
                 let (host, offset) = (runs[0].host.clone(), runs[0].offset);
                 let mut r = Self::make(device, host, desc, address, true, heap, D3D12_HEAP_FLAG_NONE, Backing::Runs, None, state);
-                r.offset = offset;
-                r.runs = runs;
+                let full = r.full_mut();
+                full.offset = offset;
+                full.runs = runs;
                 return Ok(r);
             }
-            let made = lazy_at(&device, address, width, &host_desc).and_then(|lazy| match lazy {
-                Some(lazy) => Ok(lazy),
-                None => run_at(&device, address, width, &host_desc, host_state).map(|run| OnTitle {
-                    host: run.host.into(),
-                    chunk: run._chunk,
-                    held: run._held,
-                    offset: run.offset,
-                }),
+            let made = lazy_at(&device, address, width, &desc, &host_desc).and_then(|shape| match shape {
+                Some(shape) => Ok(OnTitle::Shared(shape)),
+                None => run_at(&device, address, width, &host_desc, host_state).map(OnTitle::Own),
             });
-            let OnTitle { host, chunk, held, offset } = match made {
-                Ok(made) => made,
+            let run = match made {
+                Ok(OnTitle::Shared(shape)) => return Ok(Self::shared_on(shape, address, desc.Width, state)),
+                Ok(OnTitle::Own(run)) => run,
                 Err(e) if not_all_mapped(address, width) => {
                     super::failures::failed_each(e.code().0, SITE_UNPLACED, "placed with pages unmapped", || {
                         format!("{width:#x} bytes at {address:#x}, its runs made as they are mapped: {e}")
@@ -1296,19 +1485,10 @@ impl Resource {
                 }
                 Err(e) => return Err(e),
             };
-            let mut r = Self::make(
-                device,
-                host,
-                desc,
-                address,
-                true,
-                heap,
-                D3D12_HEAP_FLAG_NONE,
-                Backing::Title { _chunk: chunk, _held: held },
-                None,
-                state,
-            );
-            r.offset = offset;
+            let Run { host, offset, _chunk, _held, .. } = run;
+            let backing = Backing::Title { _chunk, _held };
+            let mut r = Self::make(device, host, desc, address, true, heap, D3D12_HEAP_FLAG_NONE, backing, None, state);
+            r.full_mut().offset = offset;
             return Ok(r);
         }
         let mut r = match device.inner.small.place(gpu, &host_desc, host_state) {
@@ -1344,14 +1524,28 @@ impl Resource {
         };
         // SAFETY: a valid resource.
         let subresources = u32::from(unsafe { r.host().GetDesc() }.MipLevels) * u32::from(desc.DepthOrArraySize);
-        r.fill = fill::Tracked::new(&desc, address, subresources, host_state);
+        r.full_mut().fill = fill::Tracked::new(&desc, address, subresources, host_state);
         Ok(r)
+    }
+
+    /// A buffer on title memory in one run of one heap, of `width` bytes at `address`, whose shape holds the rest.
+    fn shared_on(shape: Arc<Shape>, address: u64, width: u64, state: u32) -> Resource {
+        super::activity::placed(Placed::Buffers, 1);
+        super::activity::placed(Placed::BufferBytes, size_of::<Com<Resource>>() as i64);
+        Resource {
+            address,
+            width,
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            state: AtomicU32::new(state),
+            more: OnceBox::new(None),
+            shape,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn make(
         device: ComPtr<Device>,
-        host: impl Into<Host>,
+        host: ID3D12Resource,
         desc: D3D12_RESOURCE_DESC,
         address: u64,
         cpu_visible: bool,
@@ -1361,29 +1555,130 @@ impl Resource {
         charge: Option<Charge>,
         state: u32,
     ) -> Resource {
-        let host = host.into();
-        let subresources = host.made.get().map_or(1, |h| subresource_count(&device, h));
-        let states = States::new(subresources, state);
-        Resource {
-            host,
-            desc,
-            address,
+        let _scope = owner_scope(Owner::GpuObjects);
+        let subresources = subresource_count(&device, &host);
+        let full = Full {
             offset: 0,
-            cpu_visible,
-            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
-            heap,
-            heap_flags,
-            views: Mutex::new(Vec::new()),
             bound: Mutex::new(None),
             backing,
             runs: Vec::new(),
-            followed: OnceLock::new(),
             fill: None,
-            states,
+            states: (subresources > 1).then(|| States::new(subresources, state)),
             shadow: OnceLock::new(),
             _charge: charge,
-            device,
+        };
+        let more = More { made: OnceLock::from(host), ..More::new(Some(Box::new(full))) };
+        let shape = Shape { desc: D3D12_RESOURCE_DESC { Width: 0, ..desc }, heap, heap_flags, cpu_visible, device, place: None };
+        Resource {
+            address,
+            width: desc.Width,
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            state: AtomicU32::new(state),
+            more: OnceBox::new(Some(Box::new(more))),
+            shape: Arc::new(shape),
         }
+    }
+
+    /// The description as the title gave it, console values and all.
+    pub fn desc(&self) -> D3D12_RESOURCE_DESC {
+        D3D12_RESOURCE_DESC { Width: self.width, ..self.shape.desc }
+    }
+
+    pub fn device(&self) -> &ComPtr<Device> {
+        &self.shape.device
+    }
+
+    pub fn cpu_visible(&self) -> bool {
+        self.shape.cpu_visible
+    }
+
+    /// Where the title's resource starts in [`Resource::host`].
+    pub fn offset(&self) -> u64 {
+        match &self.shape.place {
+            Some(_) => self.address % PAGE64K,
+            None => self.full().map_or(0, |f| f.offset),
+        }
+    }
+
+    /// For a texture placed on title memory that is filled from it, its watched bytes and states.
+    pub fn fill(&self) -> Option<&fill::Tracked> {
+        self.full()?.fill.as_ref()
+    }
+
+    /// Host views made for descriptors that name this resource, by the view's bytes.
+    pub fn views(&self) -> &Mutex<Vec<(u32, [u8; 24], HostView)>> {
+        &self.more().views
+    }
+
+    /// Each subresource's console state, in the host's subresource order.
+    pub fn states(&self) -> Vec<u32> {
+        match self.full().and_then(|f| f.states.as_ref()) {
+            Some(s) => s.each(),
+            None => vec![self.state.load(Ordering::Acquire)],
+        }
+    }
+
+    /// Records `subresource` (every one at `D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES`) as in `state`.
+    pub fn set_state(&self, subresource: u32, state: u32) {
+        match self.full().and_then(|f| f.states.as_ref()) {
+            Some(s) => s.set(subresource, state),
+            None if subresource == 0 || subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES => {
+                self.state.store(state, Ordering::Release)
+            }
+            None => {}
+        }
+    }
+
+    fn first_state(&self) -> u32 {
+        match self.full().and_then(|f| f.states.as_ref()) {
+            Some(s) => s.each().first().copied().unwrap_or(0),
+            None => self.state.load(Ordering::Acquire),
+        }
+    }
+
+    /// What only some resources need, if this one has any of it.
+    fn extra(&self) -> Option<&More> {
+        self.more.get()
+    }
+
+    /// What only some resources need, made now for a placed buffer that had none of it.
+    fn more(&self) -> &More {
+        let (more, made) = self.more.get_or_make(|| {
+            let _scope = owner_scope(Owner::GpuObjects);
+            More::new(None)
+        });
+        if made {
+            super::activity::placed(Placed::WithMore, 1);
+            super::activity::placed(Placed::MoreBytes, size_of::<More>() as i64);
+        }
+        more
+    }
+
+    /// The heap offset of a placed buffer's address.
+    fn heap_offset(&self, place: &Place) -> u64 {
+        self.address.wrapping_add(place.delta)
+    }
+
+    #[cfg(test)]
+    pub fn shares_shape_with(&self, other: &Resource) -> bool {
+        Arc::ptr_eq(&self.shape, &other.shape)
+    }
+
+    fn runs(&self) -> &[Run] {
+        self.full().map_or(&[], |f| &f.runs)
+    }
+
+    fn backing(&self) -> Option<&Backing> {
+        self.full().map(|f| &f.backing)
+    }
+
+    /// What a resource other than a placed buffer keeps.
+    fn full(&self) -> Option<&Full> {
+        self.extra()?.full.as_deref()
+    }
+
+    fn full_mut(&mut self) -> &mut Full {
+        self.more.get_mut().and_then(|m| m.full.as_deref_mut()).expect("made with it")
     }
 
     /// The host buffers holding bytes `[from, from + len)` of this resource, in order: each
@@ -1392,16 +1687,16 @@ impl Resource {
     pub fn pieces(&self, from: u64, len: u64) -> Vec<(ID3D12Resource, u64, u64)> {
         let _scope = owner_scope(Owner::GpuObjects);
         if let Some(u) = self.unplaced() {
-            return u.pieces(&self.device, self.address, self.desc.Width, self.address + from, len, self.host_state_now());
+            return u.pieces(self.device(), self.address, self.width, self.address + from, len, self.host_state_now());
         }
-        if let Some((raw, at)) = self.shared().filter(|_| self.runs.is_empty()) {
+        if let Some((raw, at)) = self.shared() {
             return vec![(raw.clone(), at + from, len)];
         }
-        if self.runs.is_empty() {
-            return vec![(self.host().clone(), self.offset + from, len)];
+        if self.runs().is_empty() {
+            return vec![(self.host().clone(), self.offset() + from, len)];
         }
         let end = from + len;
-        self.runs
+        self.runs()
             .iter()
             .filter(|r| r.at < end && r.at + r.len > from)
             .map(|r| {
@@ -1415,25 +1710,27 @@ impl Resource {
     /// ([`Host`]). Where the host refuses to place it, the chunk's buffer, whose offset is [`Resource::shared`]'s:
     /// commands that reach a buffer's bytes ask `shared` first.
     pub fn host(&self) -> &ID3D12Resource {
-        match self.host.made.get() {
+        match self.extra().and_then(|m| m.made.get()) {
             Some(made) => made,
-            None => self.own(self.host_state_now()).unwrap_or_else(|| &self.host.lazy.as_ref().expect("lazy").raw),
+            None => self.own(self.host_state_now()).unwrap_or_else(|| &self.shape.place.as_ref().expect("a placed buffer").raw),
         }
     }
 
     /// The resource's own host resource, placed now in `state` if it had none; none when the host refused to place
     /// it, and the resource goes on as its chunk's buffer at its offset ([`Resource::shared`]).
     pub fn own(&self, state: D3D12_RESOURCE_STATES) -> Option<&ID3D12Resource> {
-        if let Some(made) = self.host.made.get() {
+        if let Some(made) = self.extra().and_then(|m| m.made.get()) {
             return Some(made);
         }
         let _scope = owner_scope(Owner::GpuObjects);
-        let lazy = self.host.lazy.as_ref().expect("a host resource not made with its resource has a place to go");
-        match placed(&self.device.inner.gpu.device, &lazy.heap, lazy.at, &lazy.desc, state) {
-            Ok(r) => Some(self.host.made.get_or_init(|| r)),
+        let place = self.shape.place.as_ref().expect("a host resource not made with its resource has a place to go");
+        let offset = self.address % PAGE64K;
+        let desc = D3D12_RESOURCE_DESC { Width: self.width.max(1) + offset, ..place.host_desc };
+        match placed(&self.device().inner.gpu.device, &place.chunk.heap, self.heap_offset(place) - offset, &desc, state) {
+            Ok(r) => Some(self.more().made.get_or_init(|| r)),
             Err(e) => {
                 super::failures::failed(e.code().0, "ID3D12Device::CreatePlacedResource (a buffer's own host buffer)", || {
-                    format!("{:#x} bytes at {:#x}, which go on as its chunk's buffer: {e}", self.desc.Width, self.address)
+                    format!("{:#x} bytes at {:#x}, which go on as its chunk's buffer: {e}", self.width, self.address)
                 });
                 None
             }
@@ -1442,8 +1739,11 @@ impl Resource {
 
     /// The chunk's buffer and where this resource starts in it, while the resource has no host buffer of its own.
     pub fn shared(&self) -> Option<(&ID3D12Resource, u64)> {
-        let lazy = self.host.lazy.as_ref().filter(|_| self.host.made.get().is_none())?;
-        Some((&lazy.raw, lazy.at + self.offset))
+        let place = self.shape.place.as_ref()?;
+        if self.extra().is_some_and(|m| m.made.get().is_some()) {
+            return None;
+        }
+        Some((&place.raw, self.heap_offset(place)))
     }
 
     /// The host resource unordered-access barriers name: the resource's own, else the chunk's buffer it is part of.
@@ -1454,28 +1754,28 @@ impl Resource {
     /// Whether `host` from `offset` holds all of this resource: not a buffer on title memory mapped out of order or
     /// not all mapped.
     pub fn whole(&self) -> bool {
-        self.runs.is_empty() && self.unplaced().is_none()
+        self.runs().is_empty() && self.unplaced().is_none()
     }
 
     /// How a buffer that follows its mapping makes its host buffers: placed with pages unmapped, or remapped under.
     fn unplaced(&self) -> Option<&Unplaced> {
-        match &self.backing {
-            Backing::Unplaced(u) => Some(u),
-            _ => self.followed.get(),
+        match self.backing() {
+            Some(Backing::Unplaced(u)) => Some(u),
+            _ => self.extra()?.followed.get(),
         }
     }
 
     /// Whether this is a buffer translated shaders can write, whose shader states are the host's
     /// `UNORDERED_ACCESS` ([`states::host_buffer_state`]).
     pub fn shader_writable(&self) -> bool {
-        is_buffer(&self.desc) && self.takes_uav()
+        is_buffer(&self.shape.desc) && self.takes_uav()
     }
 
     /// Whether the host resource takes unordered access: for a buffer on title memory not all mapped, its runs.
     pub fn takes_uav(&self) -> bool {
         let flags = match self.unplaced() {
             Some(u) => u.host_desc.Flags,
-            None if let Some(lazy) = &self.host.lazy => lazy.desc.Flags,
+            None if let Some(place) = &self.shape.place => place.host_desc.Flags,
             // SAFETY: a plain query on a live resource.
             None => unsafe { self.host().GetDesc() }.Flags,
         };
@@ -1487,7 +1787,7 @@ impl Resource {
     /// unordered access in.
     pub fn depth_shadowed(&self) -> bool {
         // SAFETY: a plain query on a live resource.
-        states::depth_written_by_shaders(self.desc.Flags.0 as u32) && shadowable(&unsafe { self.host().GetDesc() })
+        states::depth_written_by_shaders(self.shape.desc.Flags.0 as u32) && shadowable(&unsafe { self.host().GetDesc() })
     }
 
     /// Bytes per texel of the host's format: 2 for `R16_TYPELESS`, else 4 (a shadowed depth target's two formats).
@@ -1499,7 +1799,7 @@ impl Resource {
 
     /// The shadow taking this depth target's writes, if made.
     pub fn shadow(&self) -> Option<&ID3D12Resource> {
-        self.shadow.get().and_then(|s| s.as_ref()).map(|s| &s.host)
+        self.full()?.shadow.get().and_then(|s| s.as_ref()).map(|s| &s.host)
     }
 
     /// The shadow taking this depth target's writes, made in `UNORDERED_ACCESS` the first time it is asked for: by the
@@ -1510,7 +1810,7 @@ impl Resource {
         if !self.depth_shadowed() {
             return None;
         }
-        let made = self.shadow.get_or_init(|| {
+        let made = self.full()?.shadow.get_or_init(|| {
             let _scope = owner_scope(Owner::GpuObjects);
             // SAFETY: a plain query on a live resource.
             let host = unsafe { self.host().GetDesc() };
@@ -1518,7 +1818,7 @@ impl Resource {
                 Flags: (host.Flags & !D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                 ..host
             };
-            let gpu = &self.device.inner.gpu.device;
+            let gpu = &self.device().inner.gpu.device;
             // SAFETY: a plain query.
             let bytes = unsafe { gpu.GetResourceAllocationInfo(0, &[desc]) }.SizeInBytes;
             let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
@@ -1541,14 +1841,14 @@ impl Resource {
 
     /// The host state a buffer's run made now starts in: its console state now, as barriers map it.
     pub fn host_state_now(&self) -> D3D12_RESOURCE_STATES {
-        let console = self.states.each().first().copied().unwrap_or(0);
+        let console = self.first_state();
         let host = if self.shader_writable() { states::host_buffer_state(console) } else { states::host_state(console) };
         D3D12_RESOURCE_STATES(host as i32)
     }
 
     /// The reserved host texture's tiles, for a placed texture made so.
     pub fn reserved(&self) -> Option<&super::tiles::Reserved> {
-        match &self.backing {
+        match self.backing()? {
             Backing::Reserved(r) => Some(r),
             _ => None,
         }
@@ -1561,24 +1861,30 @@ impl Resource {
         if let Some(u) = self.unplaced() {
             return u.runs.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, r)| r.host.clone()).collect();
         }
-        if self.runs.is_empty() { vec![self.barrier_host().clone()] } else { self.runs.iter().map(|r| r.host.clone()).collect() }
+        let runs = self.runs();
+        if runs.is_empty() { vec![self.barrier_host().clone()] } else { runs.iter().map(|r| r.host.clone()).collect() }
     }
 
     /// The resource a descriptor names, if it is still alive.
     pub fn live(raw: u64, serial: u64) -> Option<ComPtr<Resource>> {
         let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-        if live.as_ref()?.get(&serial) != Some(&(raw as usize)) {
+        if !live.as_ref()?.contains(&(raw as usize)) {
             return None;
         }
+        let raw = raw as *mut Com<Resource>;
         // SAFETY: the entry is removed in the resource's drop, under this lock, so the object's
-        // memory is valid while we hold it.
-        unsafe { ComPtr::upgrade(raw as *mut Com<Resource>) }
+        // memory is valid while we hold it; its serial says whether it is the one named.
+        if unsafe { (*raw).inner.serial } != serial {
+            return None;
+        }
+        // SAFETY: as above.
+        unsafe { ComPtr::upgrade(raw) }
     }
 
     /// What a shader-visible view needs of this resource: its title address and description. The
     /// Core lays resources out the host's way, so their swizzle mode is linear.
     pub fn viewed(&self) -> Viewed {
-        viewed_at(&self.desc, self.address)
+        viewed_at(&self.desc(), self.address)
     }
 }
 
@@ -1622,23 +1928,34 @@ pub fn remapped_under(address: u64, len: u64) {
     };
     for r in over.into_iter().filter_map(|(serial, raw)| Resource::live(raw as u64, serial)) {
         let res = &r.inner;
-        let u = match &res.backing {
-            Backing::Unplaced(u) => u,
-            Backing::Title { .. } | Backing::Runs => res.followed.get_or_init(|| {
-                if let Backing::Title { _held: Some(h), .. } = &res.backing {
-                    h.release();
-                }
-                for run in &res.runs {
-                    if let Some(h) = &run._held {
-                        h.release();
-                    }
-                }
-                Unplaced { host_desc: host_desc(&res.desc, true, |f| res.device.inner.bindless.typed_uav(f)), runs: Mutex::new(Vec::new()) }
-            }),
+        let u = match res.backing() {
+            Some(Backing::Unplaced(u)) => u,
+            None | Some(Backing::Title { .. } | Backing::Runs) => {
+                res.more()
+                    .followed
+                    .get_or_make(|| {
+                        match (res.backing(), &res.shape.place) {
+                            (Some(Backing::Title { _held: Some(h), .. }), _) => h.release(),
+                            (None, Some(place)) => place.chunk.unhold(res.address, res.width.max(1), res.heap_offset(place)),
+                            _ => {}
+                        }
+                        for run in res.runs() {
+                            if let Some(h) = &run._held {
+                                h.release();
+                            }
+                        }
+                        let desc = res.desc();
+                        Unplaced {
+                            host_desc: host_desc(&desc, true, |f| res.device().inner.bindless.typed_uav(f)),
+                            runs: Mutex::new(Vec::new()),
+                        }
+                    })
+                    .0
+            }
             _ => continue,
         };
         u.remapped(res.address, address, len);
-        let (start, end) = (res.address, res.address + res.desc.Width.max(1));
+        let (start, end) = (res.address, res.address + res.width.max(1));
         let mut page = start & !(PAGE64K - 1);
         let mut mapped: Option<u64> = None;
         while page < end {
@@ -1646,7 +1963,7 @@ pub fn remapped_under(address: u64, len: u64) {
             match (xsemu_memory::sections::views(lo, hi - lo).is_some(), mapped) {
                 (true, None) => mapped = Some(lo),
                 (false, Some(from)) => {
-                    let _ = u.pieces(&res.device, res.address, res.desc.Width, from, lo - from, res.host_state_now());
+                    let _ = u.pieces(res.device(), res.address, res.width, from, lo - from, res.host_state_now());
                     mapped = None;
                 }
                 _ => {}
@@ -1654,9 +1971,9 @@ pub fn remapped_under(address: u64, len: u64) {
             page += PAGE64K;
         }
         if let Some(from) = mapped {
-            let _ = u.pieces(&res.device, res.address, res.desc.Width, from, end - from, res.host_state_now());
+            let _ = u.pieces(res.device(), res.address, res.width, from, end - from, res.host_state_now());
         }
-        res.device.inner.bindless.resource_changed(res.address, res.desc.Width);
+        res.device().inner.bindless.resource_changed(res.address, res.width);
     }
 }
 
@@ -1680,20 +1997,20 @@ pub fn target_at(address: u64, buffer: bool) -> Option<(Target, ID3D12Resource, 
     let r = Resource::live(raw as u64, serial)?;
     let res = &r.inner;
     if let Some(u) = res.unplaced() {
-        let (at, host, offset) = u.run_holding(&res.device, res.address, res.desc.Width, address, res.host_state_now())?;
+        let (at, host, offset) = u.run_holding(res.device(), res.address, res.width, address, res.host_state_now())?;
         // SAFETY: a valid resource.
         let h = unsafe { host.GetDesc() };
-        let desc = D3D12_RESOURCE_DESC { Width: res.desc.Width - at, ..res.desc };
+        let desc = D3D12_RESOURCE_DESC { Width: res.width - at, ..res.desc() };
         let target = Target { viewed: viewed_at(&desc, res.address + at), offset, host_format: h.Format.0 as u32 };
         let write = h.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS).then(|| host.clone());
         return Some((target, host, write));
     }
-    if let Some(run) = res.runs.iter().find(|run| (res.address + run.at..res.address + run.at + run.len).contains(&address)) {
+    if let Some(run) = res.runs().iter().find(|run| (res.address + run.at..res.address + run.at + run.len).contains(&address)) {
         // SAFETY: a valid resource.
         let host = unsafe { run.host.GetDesc() };
         // The rest of the console buffer from the run on, so a view running past the run keeps its
         // size and the mirror refuses it rather than cutting it short.
-        let desc = D3D12_RESOURCE_DESC { Width: res.desc.Width - run.at, ..res.desc };
+        let desc = D3D12_RESOURCE_DESC { Width: res.width - run.at, ..res.desc() };
         let target = Target { viewed: viewed_at(&desc, res.address + run.at), offset: run.offset, host_format: host.Format.0 as u32 };
         let write = host.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS).then(|| run.host.clone());
         return Some((target, run.host.clone(), write));
@@ -1706,7 +2023,7 @@ pub fn target_at(address: u64, buffer: bool) -> Option<(Target, ID3D12Resource, 
     let host = res.host();
     // SAFETY: a valid resource.
     let desc = unsafe { host.GetDesc() };
-    let target = Target { viewed: res.viewed(), offset: res.offset, host_format: desc.Format.0 as u32 };
+    let target = Target { viewed: res.viewed(), offset: res.offset(), host_format: desc.Format.0 as u32 };
     let write =
         if desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) { Some(host.clone()) } else { res.make_shadow().cloned() };
     Some((target, host.clone(), write))
@@ -1717,57 +2034,84 @@ pub fn target_at(address: u64, buffer: bool) -> Option<(Target, ID3D12Resource, 
 /// room for it: the resource can't be made.
 pub fn register(r: &ComPtr<Resource>) -> bool {
     let _scope = owner_scope(Owner::GpuObjects);
-    LIVE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(r.inner.serial, r.as_raw() as usize);
+    {
+        let mut live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let live = live.get_or_insert_with(HashSet::new);
+        live.insert(r.as_raw() as usize);
+        super::activity::placed_now(Placed::LiveBytes, table_bytes(live.capacity(), size_of::<usize>()));
+        super::activity::placed(Placed::IndexEntries, 1);
+    }
     let res = &r.inner;
+    let buffer = is_buffer(&res.shape.desc);
     BY_ADDRESS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(AddressIndex::new).insert(
         res.address,
-        res.desc.Width,
+        res.width,
         res.serial,
-        is_buffer(&res.desc),
+        buffer,
         r.as_raw() as usize,
     );
-    res.device.inner.bindless.resource_changed(res.address, res.desc.Width);
-    if !is_buffer(&res.desc) {
-        if res.fill.is_some() {
-            res.device.inner.fills.add(r);
+    res.device().inner.bindless.resource_changed(res.address, res.width);
+    if !buffer {
+        if res.fill().is_some() {
+            res.device().inner.fills.add(r);
         }
         return true;
     }
-    let writable = match res.backing {
-        Backing::Mapped { .. } if res.heap.Type == D3D12_HEAP_TYPE_UPLOAD => false,
-        Backing::Address { .. } => res.takes_uav(),
+    let writable = match res.backing() {
+        Some(Backing::Mapped { .. }) if res.shape.heap.Type == D3D12_HEAP_TYPE_UPLOAD => false,
+        Some(Backing::Address { .. }) => res.takes_uav(),
         _ => return true,
     };
-    if !Bindless::reachable(res.address, res.desc.Width) {
+    if !Bindless::reachable(res.address, res.width) {
         return true;
     }
-    let bound = res.device.inner.bindless.map_buffer(res.host(), res.address, res.desc.Width, writable);
+    let bound = res.device().inner.bindless.map_buffer(res.host(), res.address, res.width, writable);
     let made = bound.is_some();
-    *res.bound.lock().unwrap_or_else(|e| e.into_inner()) = bound;
+    if let Some(full) = res.full() {
+        *full.bound.lock().unwrap_or_else(|e| e.into_inner()) = bound;
+    }
     made
 }
 
 impl Drop for Resource {
     fn drop(&mut self) {
-        if let Some(live) = LIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            live.remove(&self.serial);
+        if let Some(live) = LIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+            && live.remove(&(self as *const Resource as usize - std::mem::offset_of!(Com<Resource>, inner)))
+        {
+            super::activity::placed_now(Placed::LiveBytes, table_bytes(live.capacity(), size_of::<usize>()));
+            super::activity::placed(Placed::IndexEntries, -1);
         }
         if let Some(index) = BY_ADDRESS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             index.remove(self.address, self.serial);
         }
-        self.device.inner.bindless.resource_changed(self.address, self.desc.Width);
-        self.device.inner.bindless.resource_released();
-        if let Some(b) = self.bound.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            self.device.inner.bindless.unmap(b);
+        let device = self.shape.device.clone();
+        device.inner.bindless.resource_changed(self.address, self.width);
+        device.inner.bindless.resource_released();
+        if let Some(more) = self.more.get_mut() {
+            for (_, _, v) in std::mem::take(more.views.get_mut().unwrap_or_else(|e| e.into_inner())) {
+                device.inner.views.free(v);
+            }
         }
-        let views = std::mem::take(&mut *self.views.lock().unwrap_or_else(|e| e.into_inner()));
-        for (_, _, v) in views {
-            self.device.inner.views.free(v);
+        if let Some(full) = self.more.get_mut().and_then(|m| m.full.as_deref_mut()) {
+            if let Some(b) = full.bound.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+                device.inner.bindless.unmap(b);
+            }
+            if let Some(t) = &full.fill {
+                device.inner.fills.forget(self.address, t.bytes, self.serial);
+                if t.bytes != 0 {
+                    xsemu_memory::watch::disarm(self.address, t.bytes);
+                }
+            }
         }
-        if let Some(t) = &self.fill {
-            self.device.inner.fills.forget(self.address, t.bytes, self.serial);
-            if t.bytes != 0 {
-                xsemu_memory::watch::disarm(self.address, t.bytes);
+        if let Some(place) = &self.shape.place {
+            if self.extra().is_none_or(|m| m.followed.get().is_none()) {
+                place.chunk.unhold(self.address, self.width.max(1), self.heap_offset(place));
+            }
+            super::activity::placed(Placed::Buffers, -1);
+            super::activity::placed(Placed::BufferBytes, -(size_of::<Com<Resource>>() as i64));
+            if self.extra().is_some() {
+                super::activity::placed(Placed::WithMore, -1);
+                super::activity::placed(Placed::MoreBytes, -(size_of::<More>() as i64));
             }
         }
     }
@@ -1815,11 +2159,11 @@ impl Class for Resource {
     }
 
     fn parent(&self) -> Option<Unknown> {
-        Some(self.device.clone().into())
+        Some(self.device().clone().into())
     }
 
     fn named(&self, name: &[u16]) {
-        if !matches!(self.backing, Backing::Unplaced(_)) && self.shared().is_none() {
+        if !matches!(self.backing(), Some(Backing::Unplaced(_))) && self.shared().is_none() {
             super::device::name_host(self.host(), name);
         }
     }
@@ -1836,7 +2180,7 @@ unsafe extern "system" fn map(p: This, subresource: u32, _read: *const c_void, o
     #[allow(clippy::redundant_closure_call)]
     let hr: Hresult = (move || -> Hresult {
         let r = this(p);
-        if !(r.cpu_visible || r.fill.as_ref().is_some_and(|t| t.fillable)) || subresource != 0 {
+        if !(r.cpu_visible() || r.fill().is_some_and(|t| t.fillable)) || subresource != 0 {
             return E_INVALIDARG;
         }
         if !out.is_null() {
@@ -1850,7 +2194,7 @@ unsafe extern "system" fn map(p: This, subresource: u32, _read: *const c_void, o
         let r = this(p);
         format!(
             "p = {:?}, subresource = {:?}, read = {:?}, out = {:?}; at {:#x}, heap type {}, {:?}, {}x{}",
-            p, subresource, _read, out, r.address, r.heap.Type.0, r.desc.Dimension, r.desc.Width, r.desc.Height
+            p, subresource, _read, out, r.address, r.shape.heap.Type.0, r.shape.desc.Dimension, r.width, r.shape.desc.Height
         )
     })
 }
@@ -1860,7 +2204,7 @@ unsafe extern "system" fn unmap(_: This, _subresource: u32, _written: *const c_v
 unsafe extern "system" fn get_desc(p: This, out: *mut D3D12_RESOURCE_DESC) {
     if !out.is_null() {
         // SAFETY: the title's out pointer.
-        unsafe { *out = this(p).desc };
+        unsafe { *out = this(p).desc() };
     }
 }
 
@@ -1876,10 +2220,10 @@ unsafe extern "system" fn heap_properties(p: This, props: *mut D3D12_HEAP_PROPER
         // SAFETY: the title's out pointers, either may be null.
         unsafe {
             if let Some(props) = props.as_mut() {
-                *props = r.heap;
+                *props = r.shape.heap;
             }
             if let Some(flags) = flags.as_mut() {
-                *flags = r.heap_flags;
+                *flags = r.shape.heap_flags;
             }
         }
         S_OK
@@ -1893,4 +2237,43 @@ unsafe extern "system" fn heap_properties(p: This, props: *mut D3D12_HEAP_PROPER
             (!flags.is_null()).then(|| unsafe { flags.read_unaligned() })
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What one buffer placed on title memory in one run of one heap costs the Core in its own objects (\`lazy_at\`):
+    /// its object and its entries in the registries descriptors read. Its shape is shared with every buffer made alike
+    /// and its [\`More\`] made only once it needs any of it, so neither is a buffer's own; hash and tree overhead past the
+    /// entries themselves isn't counted.
+    #[test]
+    fn a_placed_buffer_costs_what_its_parts_add_up_to() {
+        let parts = [
+            ("Com<Resource>", size_of::<Com<Resource>>()),
+            ("LIVE entry", size_of::<usize>()),
+            ("BY_ADDRESS entry", size_of::<((u64, u64), (u64, usize))>()),
+        ];
+        for (name, bytes) in parts {
+            println!("{name}: {bytes} B");
+        }
+        for (name, bytes) in [
+            ("Resource", size_of::<Resource>()),
+            ("Shape (shared)", size_of::<Shape>()),
+            ("Place (in the shape)", size_of::<Place>()),
+            ("More (on first need)", size_of::<More>()),
+            ("Full (resources but placed buffers)", size_of::<Full>()),
+            ("Backing", size_of::<Backing>()),
+            ("Held", size_of::<Held>()),
+            ("States", size_of::<States>()),
+        ] {
+            println!("  {name}: {bytes} B");
+        }
+        let total: usize = parts.iter().map(|(_, b)| b).sum();
+        println!("one placed buffer: {total} B");
+        assert_eq!(size_of::<Com<Resource>>(), 64);
+        assert_eq!(size_of::<Resource>(), 48);
+        assert_eq!(size_of::<More>(), 64, "a placed buffer that needs more pays for no texture's fields");
+        assert_eq!(total, 104);
+    }
 }
