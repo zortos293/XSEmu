@@ -11,7 +11,9 @@ use crate::isa::{Buf, Dpp, Ds, Exp, Fields, Flat, Mimg, Op, Operand, Sdwa, Smem,
 
 /// What a dispatch runs: groups along x of `threads` console threads each, `user_data` in the user SGPRs, the group's x
 /// id in the SGPR after them, a compute program's thread-group info (TG_SIZE: the group's wave count in bits 0-5, the
-/// wave's index in bits 6-11 and 20-24) in the next, and the thread's index in `v0`.
+/// wave's index in bits 6-11 and 20-24) in the next, and the thread's index in `v0`; with `compute`, its
+/// COMPUTE_PGM_RSRC2's system SGPRs (the group's id on each enabled axis, y and z 0, then the thread-group info) and
+/// its group's thread ids in `v0` to `v2` instead, `threads` being the group's size.
 pub struct Dispatch<'a> {
     pub code: &'a [u32],
     pub wave: Wave,
@@ -28,6 +30,7 @@ pub struct Dispatch<'a> {
     pub memory: &'a [(u64, Vec<u8>)],
     /// The program's LDS allocation: each group's starts as zeros.
     pub lds_bytes: u32,
+    pub compute: Option<&'a crate::container::native::ComputeIo>,
 }
 
 /// The dump the translated program writes for the same dispatch: `dump[k]` of thread `t` of group `g` at dword
@@ -38,6 +41,7 @@ pub fn run(d: &Dispatch<'_>) -> Result<Ran, String> {
     let mut memory = d.memory.to_vec();
     let per = d.dump.len();
     let mut out = vec![None; (d.groups * d.threads) as usize * per];
+    let mut visited = vec![false; d.code.len()];
     let mut pixels = Vec::new();
     for g in 0..d.groups {
         let (waves, per_wave) = if d.pixel.is_some() { (d.threads, 1) } else { (d.threads.div_ceil(lanes), lanes) };
@@ -51,14 +55,40 @@ pub fn run(d: &Dispatch<'_>) -> Result<Ran, String> {
                 st.export_formats = px.exports;
             }
             let info = (d.pixel.is_none()).then_some(waves | w << 6 | w << 20);
-            for (i, &u) in d.user_data.iter().chain([g].iter()).chain(info.iter()).enumerate() {
-                st.swrite(Operand::Sgpr(i as u8), u)?;
+            match d.compute {
+                Some(io) => {
+                    for (i, &u) in d.user_data.iter().take(io.user_sgprs().into()).enumerate() {
+                        st.swrite(Operand::Sgpr(i as u8), u)?;
+                    }
+                    let (ids, tg_size) = io.system_sgprs();
+                    for (s, u) in ids.iter().zip([g, 0, 0]).filter_map(|(s, u)| s.map(|s| (s, u))) {
+                        st.swrite(Operand::Sgpr(s), u)?;
+                    }
+                    if let (Some(s), Some(info)) = (tg_size, info) {
+                        st.swrite(Operand::Sgpr(s), info)?;
+                    }
+                }
+                None => {
+                    for (i, &u) in d.user_data.iter().chain([g].iter()).chain(info.iter()).enumerate() {
+                        st.swrite(Operand::Sgpr(i as u8), u)?;
+                    }
+                }
             }
             let mut exec = 0u64;
             for l in 0..per_wave {
                 let t = w * per_wave + l;
-                st.v[l as usize][0] = t;
-                st.vdef[l as usize][0] = true;
+                let ids = match d.compute {
+                    Some(io) => {
+                        let [x, y, _] = io.threads;
+                        [t % x, t / x % y, t / (x * y)]
+                    }
+                    None => [t, 0, 0],
+                };
+                let given = d.compute.map_or(1, |io| io.thread_id_vgprs());
+                for (axis, id) in ids.into_iter().enumerate().take(given.into()) {
+                    st.v[l as usize][axis] = id;
+                    st.vdef[l as usize][axis] = true;
+                }
                 if t < d.threads {
                     exec |= 1 << l;
                 }
@@ -73,7 +103,7 @@ pub fn run(d: &Dispatch<'_>) -> Result<Ran, String> {
         let mut ended = vec![false; states.len()];
         while ended.contains(&false) {
             for (st, ended) in states.iter_mut().zip(&mut ended).filter(|(_, e)| !**e) {
-                *ended = st.run(d.code, &mut memory, &mut lds)?;
+                *ended = st.run(d.code, &mut memory, &mut lds, &mut visited)?;
             }
         }
         for (w, st) in (0..waves).zip(&states) {
@@ -91,7 +121,8 @@ pub fn run(d: &Dispatch<'_>) -> Result<Ran, String> {
             }
         }
     }
-    Ok(Ran { dump: out, memory: memory.into_iter().map(|(_, bytes)| bytes).collect(), pixels })
+    let visited = visited.into_iter().filter(|&v| v).count();
+    Ok(Ran { dump: out, memory: memory.into_iter().map(|(_, bytes)| bytes).collect(), pixels, visited })
 }
 
 /// What a dispatch leaves: the dump, each range of title memory's bytes after it, and a pixel program's exports, by
@@ -100,6 +131,8 @@ pub struct Ran {
     pub dump: Vec<Option<u32>>,
     pub memory: Vec<Vec<u8>>,
     pub pixels: Vec<Exported>,
+    /// The instructions any wave ran, each once.
+    pub visited: usize,
 }
 
 /// What a pixel exports: each colour target's components and depth (`values[8]`), `None` where it never exported that
@@ -748,10 +781,13 @@ impl State {
 
     /// Runs the wave from where it stopped to its end (true) or to an `s_barrier`, past which it waits for the group's other
     /// waves (false).
-    fn run(&mut self, code: &[u32], memory: &mut [(u64, Vec<u8>)], lds: &mut [u8]) -> Result<bool, String> {
+    fn run(&mut self, code: &[u32], memory: &mut [(u64, Vec<u8>)], lds: &mut [u8], visited: &mut [bool]) -> Result<bool, String> {
         let mut pc = self.pc;
         for _ in 0..STEPS {
             let inst = decode(code, pc).map_err(|e| format!("dword {pc}: {e:?}"))?;
+            if let Some(v) = visited.get_mut(pc) {
+                *v = true;
+            }
             let next = pc + inst.words as usize;
             let name = inst.op.name();
             match &inst.fields {
@@ -770,7 +806,7 @@ impl State {
                         "s_cbranch_vccnz" => self.mask(VCC) != 0,
                         "s_cbranch_execz" => self.exec() == 0,
                         "s_cbranch_execnz" => self.exec() != 0,
-                        "s_nop" | "s_waitcnt" | "s_sleep" | "s_setprio" | "s_clause" => false,
+                        "s_nop" | "s_waitcnt" | "s_waitcnt_depctr" | "s_sleep" | "s_setprio" | "s_clause" | "s_inst_prefetch" => false,
                         "s_denorm_mode" => self.set_mode(name, 0xF0, u32::from(*simm16 & 0xF) << 4)?,
                         "s_round_mode" => self.set_mode(name, 0xF, u32::from(*simm16 & 0xF))?,
                         _ => return err(missing(name)),
