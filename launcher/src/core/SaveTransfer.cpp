@@ -5,9 +5,12 @@
 #include "Paths.h"
 #include "Runner.h"
 #include "SaveArchive.h"
+#include "TreeCopy.h"
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
+#include <QTemporaryDir>
 #include <algorithm>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -24,6 +27,8 @@ QString backupFolder(const SaveTransfer::Target& target, const QString& launcher
     const QString profile = QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex());
     return QDir(launcherData).filePath(QStringLiteral("save-backups/%1/%2").arg(target.runner, profile));
 }
+
+constexpr int kMaxStorageEntries = 4096;
 
 bool cleanParents(const QString& path)
 {
@@ -46,6 +51,19 @@ bool fail(QString* error, const QString& reason)
     if (error)
         *error = reason;
     return false;
+}
+
+// A fresh title creates empty folders in its persistent local storage; what matters is whether
+// it already keeps any file of its own there.
+bool holdsFiles(const QString& directory)
+{
+    QDirIterator files(directory, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    int seen = 0;
+    while (files.hasNext()) {
+        if (++seen > kMaxStorageEntries)
+            return true;
+    }
+    return seen > 0;
 }
 
 }
@@ -203,4 +221,32 @@ bool SaveTransfer::restore(const Target& target, const Backup& backup, const QSt
     if (package->sourceRunner != target.runner)
         return fail(error, QStringLiteral("This backup belongs to another runner."));
     return install(target, package->snapshot, launcherData, {}, error);
+}
+
+bool SaveTransfer::installStorage(const Target& target, const QString& storageRoot, QString* error)
+{
+    if (!target.format || *target.format != SaveStore::Format::Victory)
+        return fail(error, QStringLiteral("This runner has no verified persistent-storage layout."));
+    QDir up(target.root);
+    if (!up.cdUp() || !up.cdUp() || up.dirName().compare(QStringLiteral("saves"), Qt::CaseInsensitive) != 0)
+        return fail(error, QStringLiteral("This save location doesn't have a verified persistent-storage layout."));
+    const QDir title(up.filePath(QStringLiteral("..")));
+    const QString destination = title.filePath(QStringLiteral("storage"));
+    const QFileInfo existing(destination);
+    if (existing.exists()) {
+        if (existing.isSymLink() || existing.isJunction() || !existing.isDir())
+            return fail(error, QStringLiteral("The runner's persistent-storage folder is a link or not a folder."));
+        if (holdsFiles(destination))
+            return fail(error, QStringLiteral("This runner already holds persistent storage for the title, and the import keeps it. Move or delete its storage folder first."));
+    }
+    QTemporaryDir staged(title.filePath(QStringLiteral("storage~import-XXXXXX")));
+    if (!staged.isValid())
+        return fail(error, QStringLiteral("Could not create a temporary folder for the storage part."));
+    if (!TreeCopy::copy(storageRoot, staged.filePath(QStringLiteral("storage")), error))
+        return false;
+    if (existing.exists() && !QDir(destination).removeRecursively())
+        return fail(error, QStringLiteral("Could not clear the empty persistent-storage folder."));
+    if (!QDir().rename(staged.filePath(QStringLiteral("storage")), destination))
+        return fail(error, QStringLiteral("Could not publish the storage part."));
+    return true;
 }

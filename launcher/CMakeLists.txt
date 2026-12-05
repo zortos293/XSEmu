@@ -103,6 +103,7 @@ add_library(xsemu_core STATIC
     src/core/SaveStore.cpp src/core/SaveStore.h
     src/core/SaveTransfer.cpp src/core/SaveTransfer.h
     src/core/SaveWgs.cpp src/core/SaveWgs.h
+    src/core/TreeCopy.cpp src/core/TreeCopy.h
     src/core/Protocol.cpp src/core/Protocol.h
     src/core/ShaderCacheInfo.cpp src/core/ShaderCacheInfo.h
     src/core/SettingsProfile.cpp src/core/SettingsProfile.h

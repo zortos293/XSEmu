@@ -51,5 +51,10 @@ bool install(const Target& target, const Saves::Snapshot& snapshot, const QStrin
              const Saves::Progress& progress, QString* error);
 bool restore(const Target& target, const Backup& backup, const QString& launcherData,
              const Saves::Progress& progress, QString* error);
+// Publishes a source's persistent-local-storage part (the staged storage folder of a
+// SaveImport::read source) into the Victory target's own storage folder beside its saves. A
+// target storage folder that already holds anything is kept: the call refuses, and nothing at
+// the target changes.
+bool installStorage(const Target& target, const QString& storageRoot, QString* error);
 
 }

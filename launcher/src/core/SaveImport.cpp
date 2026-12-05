@@ -4,6 +4,7 @@
 #include "SaveNativeZip.h"
 #include "SaveStore.h"
 #include "SaveWgs.h"
+#include "TreeCopy.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -22,7 +23,9 @@ constexpr qint64 kMaxBytes = 256 * 1024 * 1024;
 
 bool linked(const QFileInfo& info) { return info.isSymLink() || info.isJunction(); }
 
-std::optional<QList<Saves::Snapshot>> reject(QString* error, const QString& why)
+const QRegularExpression hashedContainer(u"~[0-9a-f]{16}\\z"_s);
+
+auto reject(QString* error, const QString& why)
 {
     if (error)
         *error = why;
@@ -32,7 +35,6 @@ std::optional<QList<Saves::Snapshot>> reject(QString* error, const QString& why)
 std::optional<SaveStore::Format> nativeFormat(const QDir& dir)
 {
     static const QRegularExpression config(u"\\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\z"_s);
-    static const QRegularExpression hashed(u"~[0-9a-f]{16}\\z"_s);
     static const QRegularExpression account(u"\\A[0-9a-fA-F]{16}\\z"_s);
 
     if (QFileInfo::exists(dir.filePath(u"b/~xclsave.current"_s))
@@ -40,7 +42,7 @@ std::optional<SaveStore::Format> nativeFormat(const QDir& dir)
         return SaveStore::Format::Core;
     if (QFileInfo::exists(dir.filePath(u".display"_s)))
         return SaveStore::Format::Victory;
-    if (hashed.match(dir.dirName()).hasMatch())
+    if (hashedContainer.match(dir.dirName()).hasMatch())
         return SaveStore::Format::Victory;
 
     QDir parent(dir);
@@ -64,7 +66,23 @@ std::optional<SaveStore::Format> nativeFormat(const QDir& dir)
     return std::nullopt;
 }
 
-std::optional<QList<Saves::Snapshot>> readFolder(const QString& root, QString* error)
+// A versioned Victory container found inside a `saves` folder also marks where the source keeps
+// the title's persistent local storage: the runner's data folder holds them side by side, and its
+// own save export carries both. Containers found on their own (a legacy copy, a bare container)
+// say nothing about a storage part.
+void noteStorage(const QFileInfo& container, QSet<QString>& candidates)
+{
+    if (!hashedContainer.match(container.fileName()).hasMatch())
+        return;
+    QDir up(container.absolutePath());
+    if (up.cdUp() && up.cdUp() && up.dirName().compare(u"saves"_s, Qt::CaseInsensitive) == 0) {
+        const QFileInfo found(QDir::cleanPath(up.filePath(u"../storage"_s)));
+        if (found.isDir() && !linked(found))
+            candidates.insert(found.absoluteFilePath());
+    }
+}
+
+std::optional<QList<Saves::Snapshot>> readFolder(const QString& root, QString* storage, QString* error)
 {
     struct Folder {
         QString path;
@@ -73,6 +91,7 @@ std::optional<QList<Saves::Snapshot>> readFolder(const QString& root, QString* e
     QList<Folder> pending{{root, 0}};
     QList<Saves::Snapshot> snapshots;
     QSet<QString> names;
+    QSet<QString> storageParts;
     QString scope;
     int visited = 0;
     qint64 size = 0;
@@ -129,6 +148,8 @@ std::optional<QList<Saves::Snapshot>> readFolder(const QString& root, QString* e
             auto save = SaveStore::readContainer(folder.path, *format, error);
             if (!save || !append({std::move(*save)}, info.absolutePath()))
                 return std::nullopt;
+            if (*format == SaveStore::Format::Victory)
+                noteStorage(info, storageParts);
             continue;
         }
         QDirIterator children(folder.path, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
@@ -143,32 +164,65 @@ std::optional<QList<Saves::Snapshot>> readFolder(const QString& root, QString* e
     }
     if (snapshots.isEmpty())
         return reject(error, u"No supported save structure was found. Choose an XSEmu share ZIP, a native runner save, or a supported connected-storage export."_s);
+    if (storageParts.size() > 1)
+        return reject(error, u"This source holds more than one storage part. Choose one title's folder at a time."_s);
+    if (storage)
+        *storage = storageParts.isEmpty() ? QString() : *storageParts.cbegin();
     return snapshots;
 }
 
 }
 
-std::optional<QList<Saves::Snapshot>> SaveImport::read(const QString& path, const Saves::Progress& progress, QString* error)
+std::optional<SaveImport::Source> SaveImport::read(const QString& path, const Saves::Progress& progress, QString* error)
 {
     if (error)
         error->clear();
     const QFileInfo input(path);
     if (linked(input) || !input.exists())
         return reject(error, u"Choose a regular save ZIP or folder, not a link."_s);
-    if (input.isDir())
-        return readFolder(input.absoluteFilePath(), error);
+    if (input.isDir()) {
+        QString storagePart;
+        auto snapshots = readFolder(input.absoluteFilePath(), &storagePart, error);
+        if (!snapshots)
+            return std::nullopt;
+        SaveImport::Source source;
+        source.snapshots = std::move(*snapshots);
+        if (!storagePart.isEmpty()) {
+            source.storage = std::make_unique<QTemporaryDir>();
+            if (!source.storage->isValid())
+                return reject(error, u"Could not create a temporary folder for the storage part."_s);
+            if (!TreeCopy::copy(storagePart, source.storage->filePath(u"storage"_s), error))
+                return std::nullopt;
+        }
+        return source;
+    }
     if (!input.isFile())
         return reject(error, u"Choose a regular save ZIP or folder."_s);
 
     QString shareError;
-    if (auto share = SaveArchive::read(path, progress, &shareError))
-        return QList<Saves::Snapshot>{std::move(share->snapshot)};
-    QTemporaryDir stage;
-    if (!stage.isValid())
+    if (auto share = SaveArchive::read(path, progress, &shareError)) {
+        SaveImport::Source source;
+        source.snapshots.append(std::move(share->snapshot));
+        return source;
+    }
+    auto stage = std::make_unique<QTemporaryDir>();
+    if (!stage->isValid())
         return reject(error, u"Could not create a temporary folder for the save ZIP."_s);
-    if (!SaveNativeZip::extract(path, stage.path(), progress, error))
+    if (!SaveNativeZip::extract(path, stage->path(), progress, error))
         return std::nullopt;
-    if (QFileInfo::exists(stage.filePath(u"manifest.json"_s)))
+    if (QFileInfo::exists(stage->filePath(u"manifest.json"_s)))
         return reject(error, shareError);
-    return readFolder(stage.path(), error);
+    QString storagePart;
+    auto snapshots = readFolder(stage->path(), &storagePart, error);
+    if (!snapshots)
+        return std::nullopt;
+    SaveImport::Source source;
+    source.snapshots = std::move(*snapshots);
+    if (!storagePart.isEmpty()) {
+        const QString expected = stage->filePath(u"storage"_s);
+        if (storagePart != expected && !QDir().rename(storagePart, expected))
+            return reject(error, u"Could not stage the storage part from the save ZIP."_s);
+        source.storage = std::move(stage);
+    }
+    return source;
 }

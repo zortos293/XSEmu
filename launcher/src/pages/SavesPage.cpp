@@ -427,15 +427,20 @@ void SavesPage::importSaves(bool folder)
         runJob(QStringLiteral("Reading saves"), QStringLiteral("Imported to %1.").arg(this->runnerName(target.runner)),
                {target.runner}, [target, path, appData](const Saves::Progress& progress) {
             QString error;
-            const auto saves = SaveImport::read(path, progress, &error);
-            if (!saves)
+            const auto source = SaveImport::read(path, progress, &error);
+            if (!source)
                 return error;
             qsizetype imported = 0;
-            for (const auto& save : *saves) {
+            for (const auto& save : source->snapshots) {
                 if (!SaveTransfer::install(target, save, appData, {}, &error))
-                    return imported == 0 ? error : QStringLiteral("Import stopped after %1 of %2 slots: %3").arg(imported).arg(saves->size()).arg(error);
+                    return imported == 0 ? error : QStringLiteral("Import stopped after %1 of %2 slots: %3")
+                                                 .arg(imported).arg(source->snapshots.size()).arg(error);
                 ++imported;
             }
+            if (source->storage && target.format && *target.format == SaveStore::Format::Victory
+                && !SaveTransfer::installStorage(target, source->storage->filePath(QStringLiteral("storage")), &error))
+                return imported == 0 ? error
+                                     : QStringLiteral("The %1 save slots were imported, but the storage part was not: %2").arg(imported).arg(error);
             return QString();
         });
     });

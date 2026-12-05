@@ -295,8 +295,8 @@ void TestSaveWgs::writesDecodedSnapshotToCore()
     const auto snapshots = SaveImport::read(wgs.path(), {}, &error);
     QVERIFY2(snapshots, qPrintable(error));
     QVERIFY(error.isEmpty());
-    QCOMPARE(snapshots->size(), 1);
-    const auto& snapshot = snapshots->first();
+    QCOMPARE(snapshots->snapshots.size(), 1);
+    const auto& snapshot = snapshots->snapshots.first();
     QCOMPARE(snapshot.name, u"Slot 1"_s);
     QCOMPARE(snapshot.display, u"Fictional checkpoint"_s);
 
@@ -446,7 +446,7 @@ void TestSaveWgs::skipsDeletedAndRemote()
         QVERIFY(error.isEmpty());
         const auto complete = SaveImport::read(root.path(), {}, &error);
         QVERIFY2(complete, qPrintable(error));
-        QCOMPARE(complete->size(), 1);
+        QCOMPARE(complete->snapshots.size(), 1);
     } else {
         QVERIFY2((error.contains(u"Skipped"_s)
                   && error.contains(u"not on this PC"_s, Qt::CaseInsensitive))

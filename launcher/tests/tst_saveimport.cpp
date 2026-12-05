@@ -1,5 +1,6 @@
 #include "SaveArchive.h"
 #include "SaveImport.h"
+#include "SaveNativeZip.h"
 #include "SaveTransfer.h"
 
 #include <QDir>
@@ -57,6 +58,30 @@ QByteArray manifest()
     return out;
 }
 
+QByteArray wrappedVictoryStorage() { return QByteArrayLiteral("<settings><keep>1</keep></settings>"); }
+
+QByteArray wrappedVictoryExport()
+{
+    return QByteArray::fromBase64(
+        "UEsDBBQAAAAIAApshV3LnGMbPAAAAEgAAABnAAAAd3JhcHBlZC9zYXZlcy8wMDA5MDAwMDAwMDAwMDAxLzAwMDAwMDAwLTAw"
+        "MDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMS9QbGF5ZXJ+MzMzZGM1NmRkZmZkOGVhMC92MS9tYW5pZmVzdGNjYGAIyEmsTC0S"
+        "AbLcMpNLMvPzEnMUkjNSk7ML8jPzSgSA4sGJZakK7om5qQoeqYkpqUV8KGIuiSWJAFBLAwQUAAAACAAKbIVdQITejwcAAAAF"
+        "AAAAYAAAAHdyYXBwZWQvc2F2ZXMvMDAwOTAwMDAwMDAwMDAwMS8wMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAw"
+        "MDEvUGxheWVyfjMzM2RjNTZkZGZmZDhlYTAvdjEvMPvPuO/9fwBQSwMEFAAAAAgACmyFXbeHaGgGAAAABAAAAGAAAAB3cmFw"
+        "cGVkL3NhdmVzLzAwMDkwMDAwMDAwMDAwMDEvMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxL1BsYXllcn4z"
+        "MzNkYzU2ZGRmZmQ4ZWEwL3YxLzFjqG/4DwBQSwMEFAAAAAgACmyFXYO+86waAAAAIwAAABwAAAB3cmFwcGVkL3N0b3JhZ2Uv"
+        "c2V0dGluZ3MueG1ssylOLSnJzEsvtrPJTk0tsDO00QfTNvpwCQBQSwMEFAAAAAgACmyFXUO/pqMEAAAAAgAAABUAAAB3cmFw"
+        "cGVkL2dhbWVpbmZvLmpzb26rrgUAUEsBAhQDFAAAAAgACmyFXcucYxs8AAAASAAAAGcAAAAAAAAAAAAAAIABAAAAAHdyYXBw"
+        "ZWQvc2F2ZXMvMDAwOTAwMDAwMDAwMDAwMS8wMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEvUGxheWVyfjMz"
+        "M2RjNTZkZGZmZDhlYTAvdjEvbWFuaWZlc3RQSwECFAMUAAAACAAKbIVdQITejwcAAAAFAAAAYAAAAAAAAAAAAAAAgAHBAAAA"
+        "d3JhcHBlZC9zYXZlcy8wMDA5MDAwMDAwMDAwMDAxLzAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMS9QbGF5"
+        "ZXJ+MzMzZGM1NmRkZmZkOGVhMC92MS8wUEsBAhQDFAAAAAgACmyFXbeHaGgGAAAABAAAAGAAAAAAAAAAAAAAAIABRgEAAHdy"
+        "YXBwZWQvc2F2ZXMvMDAwOTAwMDAwMDAwMDAwMS8wMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEvUGxheWVy"
+        "fjMzM2RjNTZkZGZmZDhlYTAvdjEvMVBLAQIUAxQAAAAIAApshV2DvvOsGgAAACMAAAAcAAAAAAAAAAAAAACAAcoBAAB3cmFw"
+        "cGVkL3N0b3JhZ2Uvc2V0dGluZ3MueG1sUEsBAhQDFAAAAAgACmyFXUO/pqMEAAAAAgAAABUAAAAAAAAAAAAAAIABHgIAAHdy"
+        "YXBwZWQvZ2FtZWluZm8uanNvblBLBQYAAAAABQAFAD4CAABVAgAAAAA=");
+}
+
 QByteArray deflatedVictoryExport()
 {
     return QByteArray::fromBase64(
@@ -89,6 +114,10 @@ private slots:
     void preservesPreviousSlotBeforeImport();
     void doesNotFallBackFromInvalidShareMetadata();
     void rejectsAmbiguousAndUnrecognizedFolders();
+    void carriesStorageIntoVictoryTarget();
+    void carriesWrappedZipStorageIntoVictoryTarget();
+    void keepsExistingStorage();
+    void replacesEmptyStorage();
 };
 
 void TestSaveImport::importsKnownCoreLayout_data()
@@ -147,9 +176,9 @@ void TestSaveImport::importsKnownCoreLayout()
 
     const auto imported = SaveImport::read(input, {}, &error);
     QVERIFY2(imported, qPrintable(error));
-    QCOMPARE(imported->size(), 1);
+    QCOMPARE(imported->snapshots.size(), 1);
     const SaveTransfer::Target core{u"xsemu"_s, work.filePath(u"target/gamesave/PROVIDER"_s), SaveStore::Format::Core};
-    QVERIFY2(SaveTransfer::install(core, imported->first(), work.filePath(u"launcher"_s), {}, &error), qPrintable(error));
+    QVERIFY2(SaveTransfer::install(core, imported->snapshots.first(), work.filePath(u"launcher"_s), {}, &error), qPrintable(error));
     const QMap<QString, QByteArray> expected{
         {u"Player/b/~xclsave.current"_s, "~xclsave.0"},
         {u"Player/b/~xclsave.0/display"_s, display.toUtf8()},
@@ -175,9 +204,10 @@ void TestSaveImport::importsBlobOnlySlotInNativeProvider()
     QString error;
     const auto imported = SaveImport::read(work.path(), {}, &error);
     QVERIFY2(imported, qPrintable(error));
-    QCOMPARE(imported->size(), 1);
-    QCOMPARE(imported->first().name, kPlayer);
-    QCOMPARE(imported->first().blobs.value(u"opaque"_s), kPayloadBytes);
+    QCOMPARE(imported->snapshots.size(), 1);
+    QVERIFY(!imported->storage);
+    QCOMPARE(imported->snapshots.first().name, kPlayer);
+    QCOMPARE(imported->snapshots.first().blobs.value(u"opaque"_s), kPayloadBytes);
 }
 
 void TestSaveImport::preservesPreviousSlotBeforeImport()
@@ -193,15 +223,16 @@ void TestSaveImport::preservesPreviousSlotBeforeImport()
     QVERIFY2(SaveStore::write(target.root, *target.format, previous, &error), qPrintable(error));
     const auto imported = SaveImport::read(archive, {}, &error);
     QVERIFY2(imported, qPrintable(error));
-    QCOMPARE(imported->size(), 1);
+    QCOMPARE(imported->snapshots.size(), 1);
+    QVERIFY(imported->storage);
     const auto unwriteableBackupRoot = work.filePath(u"not-a-directory"_s);
     QVERIFY(put(unwriteableBackupRoot, "blocked"));
-    QVERIFY(!SaveTransfer::install(target, imported->first(), unwriteableBackupRoot, {}, &error));
+    QVERIFY(!SaveTransfer::install(target, imported->snapshots.first(), unwriteableBackupRoot, {}, &error));
     QVERIFY2(error.contains(u"backup"_s), qPrintable(error));
     const auto unchanged = SaveStore::read(target.root, *target.format, kPlayer, &error);
     QVERIFY2(unchanged, qPrintable(error));
     QCOMPARE(unchanged->blobs, previous.blobs);
-    QVERIFY2(SaveTransfer::install(target, imported->first(), appData, {}, &error), qPrintable(error));
+    QVERIFY2(SaveTransfer::install(target, imported->snapshots.first(), appData, {}, &error), qPrintable(error));
     const auto backups = SaveTransfer::backups(target, appData);
     QCOMPARE(backups.size(), 1);
     const auto backup = SaveArchive::read(backups.first().path, {}, &error);
@@ -243,6 +274,112 @@ void TestSaveImport::rejectsAmbiguousAndUnrecognizedFolders()
     QVERIFY(flatCore(work.filePath(u"copies/provider-two/Player"_s)));
     QVERIFY(!SaveImport::read(work.filePath(u"copies"_s), {}, &error));
     QVERIFY2(error.contains(u"multiple providers"_s), qPrintable(error));
+}
+
+void TestSaveImport::carriesStorageIntoVictoryTarget()
+{
+    QTemporaryDir work;
+    QVERIFY(work.isValid());
+    const QString archive = work.filePath(u"runner-export.zip"_s);
+    QVERIFY(put(archive, deflatedVictoryExport()));
+    QString error;
+    const auto imported = SaveImport::read(archive, {}, &error);
+    QVERIFY2(imported, qPrintable(error));
+    QCOMPARE(imported->snapshots.size(), 1);
+    QVERIFY(imported->storage);
+    const SaveTransfer::Target target{u"victory-nvidia"_s,
+        work.filePath(u"runner/data/1A2B3C4D/saves/0009000000000001/00000000-0000-0000-0000-00001a2b3c4d"_s),
+        SaveStore::Format::Victory};
+    QVERIFY2(SaveTransfer::install(target, imported->snapshots.first(), work.filePath(u"launcher"_s), {}, &error),
+             qPrintable(error));
+    QVERIFY2(SaveTransfer::installStorage(target, imported->storage->filePath(u"storage"_s), &error), qPrintable(error));
+
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    QVERIFY2(SaveNativeZip::extract(archive, scratch.path(), {}, &error), qPrintable(error));
+    QFile expected(scratch.filePath(u"storage/settings.xml"_s));
+    QVERIFY(expected.open(QIODevice::ReadOnly));
+    const QString storage = work.filePath(u"runner/data/1A2B3C4D/storage"_s);
+    QFile actual(storage + u"/settings.xml"_s);
+    QVERIFY(actual.open(QIODevice::ReadOnly));
+    QCOMPARE(actual.readAll(), expected.readAll());
+    QVERIFY(!QFileInfo::exists(storage + u"/gameinfo.json"_s));
+    const auto slot = SaveStore::read(target.root, *target.format, kPlayer, &error);
+    QVERIFY2(slot, qPrintable(error));
+    QCOMPARE(slot->blobs.value(kHeader), kHeaderBytes);
+    QCOMPARE(slot->blobs.value(kPayload), kPayloadBytes);
+}
+
+void TestSaveImport::carriesWrappedZipStorageIntoVictoryTarget()
+{
+    QTemporaryDir work;
+    QVERIFY(work.isValid());
+    const QString archive = work.filePath(u"wrapped-export.zip"_s);
+    QVERIFY(put(archive, wrappedVictoryExport()));
+    QString error;
+    const auto imported = SaveImport::read(archive, {}, &error);
+    QVERIFY2(imported, qPrintable(error));
+    QCOMPARE(imported->snapshots.size(), 1);
+    QVERIFY(imported->storage);
+    const SaveTransfer::Target target{u"victory-nvidia"_s,
+        work.filePath(u"runner/data/1A2B3C4D/saves/0009000000000001/00000000-0000-0000-0000-00001a2b3c4d"_s),
+        SaveStore::Format::Victory};
+    QVERIFY2(SaveTransfer::install(target, imported->snapshots.first(), work.filePath(u"launcher"_s), {}, &error),
+             qPrintable(error));
+    QVERIFY2(SaveTransfer::installStorage(target, imported->storage->filePath(u"storage"_s), &error), qPrintable(error));
+    QFile actual(work.filePath(u"runner/data/1A2B3C4D/storage/settings.xml"_s));
+    QVERIFY(actual.open(QIODevice::ReadOnly));
+    QCOMPARE(actual.readAll(), wrappedVictoryStorage());
+    QVERIFY(!QFileInfo::exists(work.filePath(u"runner/data/1A2B3C4D/storage/gameinfo.json"_s)));
+    const auto slot = SaveStore::read(target.root, *target.format, kPlayer, &error);
+    QVERIFY2(slot, qPrintable(error));
+    QCOMPARE(slot->blobs.value(kHeader), kHeaderBytes);
+    QCOMPARE(slot->blobs.value(kPayload), kPayloadBytes);
+}
+
+void TestSaveImport::keepsExistingStorage()
+{
+    QTemporaryDir work;
+    QVERIFY(work.isValid());
+    const QString archive = work.filePath(u"runner-export.zip"_s);
+    QVERIFY(put(archive, deflatedVictoryExport()));
+    QString error;
+    const auto imported = SaveImport::read(archive, {}, &error);
+    QVERIFY2(imported, qPrintable(error));
+    const SaveTransfer::Target target{u"victory-nvidia"_s,
+        work.filePath(u"runner/data/1A2B3C4D/saves/0009000000000001/00000000-0000-0000-0000-00001a2b3c4d"_s),
+        SaveStore::Format::Victory};
+    QVERIFY2(SaveTransfer::install(target, imported->snapshots.first(), work.filePath(u"launcher"_s), {}, &error),
+             qPrintable(error));
+    const QString storage = work.filePath(u"runner/data/1A2B3C4D/storage"_s);
+    QVERIFY(put(storage + u"/keep.bin"_s, "previous"));
+    QVERIFY(!SaveTransfer::installStorage(target, imported->storage->filePath(u"storage"_s), &error));
+    QVERIFY2(error.contains(u"already holds persistent storage"_s), qPrintable(error));
+    QFile kept(storage + u"/keep.bin"_s);
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), QByteArray("previous"));
+    QVERIFY(!QFileInfo::exists(storage + u"/settings.xml"_s));
+}
+
+void TestSaveImport::replacesEmptyStorage()
+{
+    QTemporaryDir work;
+    QVERIFY(work.isValid());
+    const QString archive = work.filePath(u"runner-export.zip"_s);
+    QVERIFY(put(archive, deflatedVictoryExport()));
+    QString error;
+    const auto imported = SaveImport::read(archive, {}, &error);
+    QVERIFY2(imported, qPrintable(error));
+    const SaveTransfer::Target target{u"victory-nvidia"_s,
+        work.filePath(u"runner/data/1A2B3C4D/saves/0009000000000001/00000000-0000-0000-0000-00001a2b3c4d"_s),
+        SaveStore::Format::Victory};
+    QVERIFY2(SaveTransfer::install(target, imported->snapshots.first(), work.filePath(u"launcher"_s), {}, &error),
+             qPrintable(error));
+    const QString storage = work.filePath(u"runner/data/1A2B3C4D/storage"_s);
+    QVERIFY(QDir().mkpath(storage + u"/empty/nested"_s));
+    QVERIFY2(SaveTransfer::installStorage(target, imported->storage->filePath(u"storage"_s), &error), qPrintable(error));
+    QVERIFY(QFileInfo::exists(storage + u"/settings.xml"_s));
+    QVERIFY(!QFileInfo::exists(storage + u"/empty"_s));
 }
 
 QTEST_GUILESS_MAIN(TestSaveImport)
