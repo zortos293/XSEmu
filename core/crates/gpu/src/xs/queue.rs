@@ -374,14 +374,16 @@ impl Drop for Applied<'_> {
     }
 }
 
-/// Remaps `r`'s pages, and the buffers placed over them follow their mapping.
+/// Remaps `r`'s pages, and the buffers placed over them and the pages raw views named follow their mapping.
 fn apply(r: &Remapping) -> Remapped {
     let _remapping = super::resource::remapping();
     match (r.remap)(&r.remaps) {
         Ok(()) => {
+            let device = &r.device.inner;
             for m in &r.remaps {
                 super::resource::remapped_under(m.at, m.pages * PAGE);
-                r.device.inner.bindless.resource_changed(m.at, m.pages * PAGE);
+                device.chunks.follow_raw(&device.gpu.device, &device.bindless, m.at, m.at + m.pages * PAGE);
+                device.bindless.resource_changed(m.at, m.pages * PAGE);
             }
             Remapped::Done
         }

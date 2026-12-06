@@ -1,10 +1,10 @@
-//! The resources the Core makes behind placed raw views (`CreatePlacedRawShaderResourceViewX` and its UAV
+//! The textures the Core makes behind placed raw texture views (`CreatePlacedRawShaderResourceViewX` and its UAV
 //! form), which name title memory with no resource object and so have no lifetime of their own. One is made
 //! per address and description, the first time a view names them. A texture view finds the newest texture
 //! starting at its address (`AddressIndex::find`), so a texture made there before a newer one is out of the reach
 //! of every view mirrored from then on: it is retired. A title streaming textures through a pool places one
-//! texture after another at each slot's address; without this, each stayed for the device's life. Buffers are
-//! found by any address they hold, so an older buffer stays reachable past a newer one's end and is kept.
+//! texture after another at each slot's address; without this, each stayed for the device's life. A raw buffer view
+//! takes no resource: its pages are kept in the address directory (`resource::Chunks::hold_raw`).
 //!
 //! A retired texture goes in three steps. The descriptor sync after its retirement mirrors again every heap slot
 //! that named it ([`RawViews::begin_sync`] then [`RawViews::stamp`]), and the stamp is what every queue had been
@@ -30,35 +30,30 @@ enum Stage<S> {
 pub struct RawViews<T, S> {
     /// The texture made for each address, with its description and the order it was made in.
     textures: HashMap<u64, (Desc, u64, T)>,
-    buffers: HashMap<(u64, Desc), T>,
     retired: Vec<(Stage<S>, T)>,
 }
 
 impl<T, S> Default for RawViews<T, S> {
     fn default() -> Self {
-        RawViews { textures: HashMap::new(), buffers: HashMap::new(), retired: Vec::new() }
+        RawViews { textures: HashMap::new(), retired: Vec::new() }
     }
 }
 
 impl<T, S: Clone> RawViews<T, S> {
     /// Whether a resource for a view at `address` as `desc` describes is already made.
-    pub fn holds(&self, address: u64, desc: &Desc, buffer: bool) -> bool {
-        if buffer { self.buffers.contains_key(&(address, *desc)) } else { self.textures.get(&address).is_some_and(|(d, _, _)| d == desc) }
+    pub fn holds(&self, address: u64, desc: &Desc) -> bool {
+        self.textures.get(&address).is_some_and(|(d, _, _)| d == desc)
     }
 
     /// Whether a texture made after the one made `order`th is kept at `address`: the later one stands, and the earlier
     /// isn't kept.
-    pub fn superseded(&self, address: u64, buffer: bool, order: u64) -> bool {
-        !buffer && self.textures.get(&address).is_some_and(|&(_, o, _)| o > order)
+    pub fn superseded(&self, address: u64, order: u64) -> bool {
+        self.textures.get(&address).is_some_and(|&(_, o, _)| o > order)
     }
 
     /// Keeps `value`, made `order`th for a view at `address` as `desc` describes. A texture retires the one kept at
     /// `address` before it; true when one was.
-    pub fn keep(&mut self, address: u64, desc: Desc, buffer: bool, order: u64, value: T) -> bool {
-        if buffer {
-            self.buffers.insert((address, desc), value);
-            return false;
-        }
+    pub fn keep(&mut self, address: u64, desc: Desc, order: u64, value: T) -> bool {
         let Some((_, _, old)) = self.textures.insert(address, (desc, order, value)) else { return false };
         self.retired.push((Stage::Retired, old));
         true
@@ -98,7 +93,7 @@ impl<T, S: Clone> RawViews<T, S> {
 
     /// Resources made and still reachable, and retired ones not yet released.
     pub fn counts(&self) -> (usize, usize) {
-        (self.textures.len() + self.buffers.len(), self.retired.len())
+        (self.textures.len(), self.retired.len())
     }
 }
 
@@ -112,10 +107,10 @@ mod tests {
     #[test]
     fn a_texture_at_an_address_another_took_is_released_once_a_sync_is_past_it_and_its_work_done() {
         let mut v = RawViews::<_, u64>::default();
-        assert!(!v.keep(0x1000, A, false, 1, "first"));
-        assert!(v.holds(0x1000, &A, false));
-        assert!(v.keep(0x1000, B, false, 2, "second"));
-        assert!(v.holds(0x1000, &B, false) && !v.holds(0x1000, &A, false));
+        assert!(!v.keep(0x1000, A, 1, "first"));
+        assert!(v.holds(0x1000, &A));
+        assert!(v.keep(0x1000, B, 2, "second"));
+        assert!(v.holds(0x1000, &B) && !v.holds(0x1000, &A));
         assert_eq!(v.counts(), (1, 1));
         assert!(v.release(|_| true).is_empty(), "no sync has mirrored its slots again yet");
         v.stamp(7);
@@ -130,10 +125,10 @@ mod tests {
     #[test]
     fn a_texture_retired_while_a_sync_runs_waits_for_the_next() {
         let mut v = RawViews::<_, u64>::default();
-        v.keep(0x1000, A, false, 3, 1);
-        v.keep(0x1000, B, false, 4, 2);
+        v.keep(0x1000, A, 3, 1);
+        v.keep(0x1000, B, 4, 2);
         v.begin_sync();
-        v.keep(0x1000, A, false, 5, 3);
+        v.keep(0x1000, A, 5, 3);
         v.stamp(1);
         assert_eq!(v.release(|_| true), vec![1]);
         v.begin_sync();
@@ -145,9 +140,9 @@ mod tests {
     #[test]
     fn textures_at_other_addresses_stay() {
         let mut v = RawViews::<_, u64>::default();
-        v.keep(0x1000, A, false, 6, 1);
-        v.keep(0x2000, A, false, 7, 2);
-        v.keep(0x3000, B, false, 8, 3);
+        v.keep(0x1000, A, 6, 1);
+        v.keep(0x2000, A, 7, 2);
+        v.keep(0x3000, B, 8, 3);
         v.begin_sync();
         v.stamp(0);
         assert!(v.release(|_| true).is_empty());
@@ -155,25 +150,14 @@ mod tests {
     }
 
     #[test]
-    fn buffers_at_one_address_are_all_kept() {
-        let mut v = RawViews::<_, u64>::default();
-        assert!(!v.keep(0x1000, A, true, 9, 1));
-        assert!(!v.keep(0x1000, B, true, 10, 2));
-        assert!(v.holds(0x1000, &A, true) && v.holds(0x1000, &B, true));
-        assert!(!v.holds(0x1000, &A, false));
-        assert_eq!(v.counts(), (2, 0));
-        assert!(!v.superseded(0x1000, true, 0), "buffers don't retire one another");
-    }
-
-    #[test]
     fn a_texture_kept_after_a_later_made_one_is_superseded_by_it() {
         let mut v = RawViews::<_, u64>::default();
-        assert!(!v.superseded(0x1000, false, 1));
-        v.keep(0x1000, B, false, 2, "made second, kept first");
-        assert!(v.superseded(0x1000, false, 1), "the texture made first is published second: the later one stands");
-        assert!(!v.superseded(0x1000, false, 3));
-        assert!(!v.superseded(0x2000, false, 1));
-        assert!(v.holds(0x1000, &B, false));
+        assert!(!v.superseded(0x1000, 1));
+        v.keep(0x1000, B, 2, "made second, kept first");
+        assert!(v.superseded(0x1000, 1), "the texture made first is published second: the later one stands");
+        assert!(!v.superseded(0x1000, 3));
+        assert!(!v.superseded(0x2000, 1));
+        assert!(v.holds(0x1000, &B));
         assert_eq!(v.counts(), (1, 0));
     }
 }

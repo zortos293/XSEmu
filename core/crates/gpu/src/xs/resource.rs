@@ -306,24 +306,34 @@ impl Held {
         if self.released.swap(true, Ordering::AcqRel) {
             return;
         }
-        let _scope = owner_scope(Owner::GpuObjects);
-        let mut held = self.pages.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut closed = Vec::new();
-        for p in 0..self.count {
-            let page = self.start + p * PAGE64K;
-            if let Some(h) = held.get_mut(&page)
-                && h.bytes == (self.section, self.first + p * PAGE64K)
-            {
-                h.count -= 1;
-                if h.count == 0 {
-                    closed.extend(held.remove(&page));
-                    self.bindless.unmap_pages(page, PAGE64K);
-                }
+        release_pages(&self.pages, &self.bindless, self.section, self.first, self.start, self.count);
+    }
+
+    /// Lets go of the handle while its pages stay held: whoever keeps them gives them back with [`release_pages`].
+    fn keep(self) {
+        self.released.store(true, Ordering::Release);
+    }
+}
+
+/// Gives back `count` directory pages from title address `start`, held as section `section`'s bytes from `first` on.
+fn release_pages(pages: &HeldPages, bindless: &Bindless, section: u64, first: u64, start: u64, count: u64) {
+    let _scope = owner_scope(Owner::GpuObjects);
+    let mut held = pages.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut closed = Vec::new();
+    for p in 0..count {
+        let page = start + p * PAGE64K;
+        if let Some(h) = held.get_mut(&page)
+            && h.bytes == (section, first + p * PAGE64K)
+        {
+            h.count -= 1;
+            if h.count == 0 {
+                closed.extend(held.remove(&page));
+                bindless.unmap_pages(page, PAGE64K);
             }
         }
-        drop(held);
-        drop(closed);
     }
+    drop(held);
+    drop(closed);
 }
 
 // SAFETY: D3D12 heaps are free-threaded.
@@ -356,13 +366,192 @@ pub fn window_grid() -> u64 {
 }
 
 /// Open chunks, shared by the resources placed in them, in order: sections' windows by id and
-/// start, then allocations by base; and the section pages they keep in the directory.
+/// start, then allocations by base; the section pages they keep in the directory; and the pages raw views named.
 #[derive(Default)]
 pub struct Chunks {
     open: Mutex<BTreeMap<Source, Weak<Chunk>>>,
     pages: Arc<HeldPages>,
     /// The largest window opened: a window covering a byte starts less than this before it.
     largest: AtomicU64,
+    raw: Mutex<RawPages>,
+}
+
+/// The 64 KiB title pages placed raw buffer views named, kept in the address directory as whatever is mapped there for
+/// the device's life, as on the console, where a raw view is a descriptor of memory with no object behind it: the
+/// directory is all a translated program reads a buffer view through. A page follows its mapping: the queue's remaps
+/// ([`Chunks::follow_raw`]) and xmem's maps and unmaps ([`Chunks::follow_raw_changes`], before each descriptor sync).
+#[derive(Default)]
+struct RawPages {
+    pages: BTreeMap<u64, RawPage>,
+    /// The allocations raw views named, kept open: an open allocation's pages the GPU may reach are in the directory.
+    allocations: BTreeMap<u64, Arc<Chunk>>,
+    /// xmem's maps and unmaps since the last follow, from the first raw page on.
+    changes: Option<xsemu_memory::sections::Changes>,
+}
+
+/// What a view of title memory with no buffer reaches it through ([`Chunks::target_at`]): its view of the chunk's buffer,
+/// that buffer, which shaders also write, and the chunk, which must stay open while the GPU uses it.
+pub struct MemoryTarget {
+    pub target: Target,
+    pub host: ID3D12Resource,
+    pub chunk: Arc<Chunk>,
+}
+
+/// Where a raw page the directory couldn't take is named.
+pub const RAW_PAGE_SITE: &str = "ID3D12Device::CreatePlacedRaw*ViewX (a raw view's page in the address directory)";
+
+/// What holds a raw page in the directory.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RawPage {
+    /// A count in [`HeldPages`] of the section's bytes from the offset, as mapped there when it was taken.
+    Section(u64, u64),
+    /// An allocation's chunk, kept open in [`RawPages::allocations`].
+    Allocation,
+    /// Nothing is mapped there: it goes in once something is.
+    Unmapped,
+}
+
+impl Chunks {
+    /// Keeps the 64 KiB pages under `[address, address + len)` in the directory for a placed raw buffer view, as
+    /// whatever is mapped there, from now on: no resource is made for it. Pages a raw view named before are left as they
+    /// are, as they follow their mapping on their own, but for those with nothing mapped when last taken, taken again.
+    pub fn hold_raw(&self, device: &ID3D12Device, bindless: &Arc<Bindless>, address: u64, len: u64) {
+        let _scope = owner_scope(Owner::GpuObjects);
+        let end = address.saturating_add(len.max(1));
+        let mut raw = self.raw.lock().unwrap_or_else(|e| e.into_inner());
+        if raw.changes.is_none() {
+            raw.changes = Some(xsemu_memory::sections::Changes::follow());
+        }
+        let mut page = address & !(PAGE64K - 1);
+        while page < end {
+            let was = raw.pages.get(&page).copied();
+            if matches!(was, None | Some(RawPage::Unmapped)) {
+                let now = self.take_raw(device, bindless, &mut raw, page);
+                raw.pages.insert(page, now);
+                if was.is_none() {
+                    super::activity::add(super::activity::Count::RawPages, 1);
+                }
+            }
+            page += PAGE64K;
+        }
+    }
+
+    /// The raw pages in `[start, end)` whose mapping changed (the queue remapped them, or xmem mapped or unmapped
+    /// them) give back what held them and take what is mapped there now.
+    pub fn follow_raw(&self, device: &ID3D12Device, bindless: &Arc<Bindless>, start: u64, end: u64) {
+        let _scope = owner_scope(Owner::GpuObjects);
+        let mut raw = self.raw.lock().unwrap_or_else(|e| e.into_inner());
+        self.follow_locked(device, bindless, &mut raw, start, end);
+    }
+
+    /// [`Chunks::follow_raw`] over every range xmem mapped or unmapped since the last call.
+    pub fn follow_raw_changes(&self, device: &ID3D12Device, bindless: &Arc<Bindless>) {
+        let _scope = owner_scope(Owner::GpuObjects);
+        let mut raw = self.raw.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(changes) = raw.changes.as_ref().map(xsemu_memory::sections::Changes::take) else { return };
+        for (start, end) in changes {
+            self.follow_locked(device, bindless, &mut raw, start, end);
+        }
+    }
+
+    fn follow_locked(&self, device: &ID3D12Device, bindless: &Arc<Bindless>, raw: &mut RawPages, start: u64, end: u64) {
+        let pages: Vec<(u64, RawPage)> = raw.pages.range(start & !(PAGE64K - 1)..end).map(|(&p, &r)| (p, r)).collect();
+        for (page, was) in pages {
+            let now = xsemu_memory::sections::backing(page, PAGE64K).map(|(s, offset)| (s.id, offset));
+            match (was, now) {
+                (RawPage::Section(id, offset), Some(bytes)) if (id, offset) == bytes => continue,
+                (RawPage::Allocation, None) => continue,
+                (RawPage::Section(id, offset), _) => release_pages(&self.pages, bindless, id, offset, page, 1),
+                _ => {}
+            }
+            let taken = self.take_raw(device, bindless, raw, page);
+            raw.pages.insert(page, taken);
+            super::activity::add(super::activity::Count::RawPagesFollowed, 1);
+        }
+    }
+
+    /// What holds raw page `page` in the directory now: a count of the section's bytes mapped there, the allocation
+    /// there kept open, or nothing where nothing is mapped (or the directory refused it, named).
+    fn take_raw(&self, device: &ID3D12Device, bindless: &Arc<Bindless>, raw: &mut RawPages, page: u64) -> RawPage {
+        const SITE: &str = RAW_PAGE_SITE;
+        if let Some((s, offset)) = xsemu_memory::sections::backing(page, PAGE64K) {
+            let held = self
+                .window(device, bindless, s, offset, PAGE64K, xsemu_memory::releases())
+                .and_then(|(c, into)| c.hold(page, PAGE64K, into));
+            return match held {
+                Ok(Some(h)) => {
+                    h.keep();
+                    RawPage::Section(s.id, offset)
+                }
+                Ok(None) => RawPage::Unmapped,
+                Err(e) => {
+                    super::failures::failed_each(e.code().0, SITE, "a section's page", || format!("the page at {page:#x}: {e}"));
+                    RawPage::Unmapped
+                }
+            };
+        }
+        let mut info = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: a query of our own address space.
+        let n = unsafe { VirtualQuery(Some(page as *const c_void), &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) };
+        if n == 0 || info.State != MEM_COMMIT {
+            return RawPage::Unmapped;
+        }
+        match self.open(device, bindless, page, PAGE64K) {
+            Ok((chunk, into)) => {
+                raw.allocations.entry(page - into).or_insert(chunk);
+                RawPage::Allocation
+            }
+            Err(e) => {
+                super::failures::failed_each(e.code().0, SITE, "an allocation's page", || format!("the page at {page:#x}: {e}"));
+                RawPage::Unmapped
+            }
+        }
+    }
+
+    /// The raw pages, and of them those no resource besides the raw views holds in the directory: a section's page with
+    /// one count, an allocation's whose chunk only the raw views keep open.
+    pub fn raw_census(&self) -> (usize, usize) {
+        let raw = self.raw.lock().unwrap_or_else(|e| e.into_inner());
+        let held = self.pages.0.lock().unwrap_or_else(|e| e.into_inner());
+        let alone_allocation = |page: u64| {
+            raw.allocations.range(..=page).next_back().is_some_and(|(&base, c)| page < base + c.size && Arc::strong_count(c) == 1)
+        };
+        let alone = raw
+            .pages
+            .iter()
+            .filter(|&(&page, r)| match r {
+                RawPage::Section(id, offset) => held.get(&page).is_some_and(|h| h.bytes == (*id, *offset) && h.count == 1),
+                RawPage::Allocation => alone_allocation(page),
+                RawPage::Unmapped => false,
+            })
+            .count();
+        (raw.pages.len(), alone)
+    }
+
+    /// The target a view of title memory with no buffer at `address` reaches for `len` bytes (a UAV clear of a raw
+    /// view): the buffer over a chunk holding all of them, a section's window opened over the whole range if none is,
+    /// from the heap offset of `address` to the chunk's end. `None` where no one chunk holds the range (named by the
+    /// clear). The caller holds [`MemoryTarget::chunk`] until the GPU is done with the target.
+    pub fn target_at(&self, device: &ID3D12Device, bindless: &Arc<Bindless>, address: u64, len: u64) -> Option<MemoryTarget> {
+        let (chunk, into) = self.open(device, bindless, address, len.max(1)).ok()?;
+        let host = chunk.raw()?.clone();
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: chunk.size - into,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let target = Target {
+            viewed: viewed_at(&desc, address),
+            offset: into,
+            host_format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN.0 as u32,
+        };
+        Some(MemoryTarget { target, host, chunk })
+    }
 }
 
 impl Chunk {

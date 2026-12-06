@@ -398,7 +398,7 @@ impl Recorder {
         match (r.current.as_ref(), r.allocator.as_ref()) {
             (Some(s), Some(a)) => {
                 f(s.list());
-                a.inner.hold_clear(views.pair, views.resource.clone());
+                a.inner.hold_clear(views.pair, views.resource.clone(), views.chunk.clone());
                 true
             }
             _ => {

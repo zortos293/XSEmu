@@ -81,6 +81,8 @@ pub struct Device {
     pub fills: Fills,
     /// The resources behind placed raw views.
     raw_views: Mutex<RawViews<ComPtr<Resource>, Work>>,
+    /// When the raw-view pages were last counted for `gpu.activity`.
+    raw_census: Mutex<Option<std::time::Instant>>,
     /// Every queue's submits, by which retired raw-view textures are released.
     queues: Mutex<Vec<Arc<Submitted>>>,
     /// The device's DXGI view, made when the title first asks for it.
@@ -159,12 +161,18 @@ impl Device {
         self.dxgi.get_or_init(|| ComPtr::new(DxgiDevice::new(me.clone()))).clone()
     }
 
-    /// Makes sure a resource of the Core's holds `address` as `desc` describes it, for a placed
-    /// raw view of title memory the title made no resource for.
+    /// Makes sure what a placed raw view of title memory reads is there for the GPU. A buffer view's pages are kept in
+    /// the address directory, through which translated programs read buffers, with no resource
+    /// ([`Chunks::hold_raw`](super::resource::Chunks::hold_raw)), as on the console, where a raw view has no object. A
+    /// texture view needs a host texture: a resource of the Core's holds `address` as `desc` describes it.
     fn raw_backing(&self, device: ComPtr<Device>, desc: &D3D12_RESOURCE_DESC, address: u64) {
+        if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
+            let _placing = super::resource::placing();
+            self.chunks.hold_raw(&self.gpu.device, &self.bindless, address, desc.Width);
+            return;
+        }
         let key = desc_key(desc);
-        let buffer = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-        if self.raw_backed(address, &key, buffer, &self.raw_views.lock().unwrap_or_else(|e| e.into_inner())) {
+        if self.raw_backed(address, &key, &self.raw_views.lock().unwrap_or_else(|e| e.into_inner())) {
             return;
         }
         let _scope = owner_scope(Owner::GpuObjects);
@@ -181,25 +189,25 @@ impl Device {
         let mut views = self.raw_views.lock().unwrap_or_else(|e| e.into_inner());
         // Another view backed the address meanwhile, or kept a texture made after `r` there: `r` is dropped once the
         // views are let go, as lookups take the latest made.
-        if self.raw_backed(address, &key, buffer, &views) || views.superseded(address, buffer, r.inner.serial) {
+        if self.raw_backed(address, &key, &views) || views.superseded(address, r.inner.serial) {
             return;
         }
         let order = r.inner.serial;
-        if register(&r) && views.keep(address, key, buffer, order, r) {
+        if register(&r) && views.keep(address, key, order, r) {
             // Loose tables mirrored before view the retired texture: they are mirrored again.
             self.bindless.resource_released();
         }
     }
 
-    /// Whether a view at `address` as `key` describes is backed already: by a texture made there as it describes, the
-    /// title's own or one made for a view before, which the view must see the writes of, so it's used again, after any
-    /// placed over it since; or by a resource made for such a view.
-    fn raw_backed(&self, address: u64, key: &Desc, buffer: bool, views: &RawViews<ComPtr<Resource>, Work>) -> bool {
-        if !buffer && let Some(r) = super::resource::texture_at(address).filter(|r| desc_key(&r.inner.desc) == *key) {
+    /// Whether a texture view at `address` as `key` describes is backed already: by a texture made there as it
+    /// describes, the title's own or one made for a view before, which the view must see the writes of, so it's used
+    /// again, after any placed over it since.
+    fn raw_backed(&self, address: u64, key: &Desc, views: &RawViews<ComPtr<Resource>, Work>) -> bool {
+        if let Some(r) = super::resource::texture_at(address).filter(|r| desc_key(&r.inner.desc) == *key) {
             self.fills.touch(&r.inner);
             return true;
         }
-        views.holds(address, key, buffer)
+        views.holds(address, key)
     }
 
     /// Notes a new queue's submits, which retired raw-view textures wait for.
@@ -220,6 +228,18 @@ impl Device {
     pub fn sync_descriptors(&self) {
         let _scope = owner_scope(Owner::GpuObjects);
         let started = std::time::Instant::now();
+        {
+            let _placing = super::resource::placing();
+            self.chunks.follow_raw_changes(&self.gpu.device, &self.bindless);
+        }
+        if super::activity::on() {
+            let mut last = self.raw_census.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_none_or(|t| t.elapsed() >= super::activity::PERIOD) {
+                *last = Some(started);
+                let (pages, alone) = self.chunks.raw_census();
+                super::activity::raw_pages(pages, alone);
+            }
+        }
         self.small.sweep();
         let _one = super::activity::timed(super::activity::Count::SyncWaitNs, || self.syncing.lock().unwrap_or_else(|e| e.into_inner()));
         self.raw_views.lock().unwrap_or_else(|e| e.into_inner()).begin_sync();
@@ -279,6 +299,7 @@ impl Device {
             syncing: Mutex::new(()),
             fills: Fills::default(),
             raw_views: Mutex::new(RawViews::default()),
+            raw_census: Mutex::new(None),
             queues: Mutex::new(Vec::new()),
             dxgi: OnceLock::new(),
             compute_root: OnceLock::new(),
@@ -1027,10 +1048,10 @@ pub struct PlacedRaw<T> {
 const _: () = assert!(std::mem::offset_of!(PlacedRaw<SrvDesc>, address) == 40);
 const _: () = assert!(std::mem::offset_of!(PlacedRaw<UavDesc>, address) == 40);
 
-/// The resource a placed raw view sees: the title's description at the title's address, backed by
-/// a resource of the Core's at that address (made once per address and description, a texture retired
-/// once another is made at its address and released when the GPU is past it: `rawviews`) so the descriptor mirror finds a host resource there as
-/// for any other view.
+/// The resource a placed raw view sees: the title's description at the title's address. A buffer's pages are kept in
+/// the address directory with no resource; a texture is backed by a texture of the Core's at that address (made once
+/// per address and description, retired once another is made at its address and released when the GPU is past it:
+/// `rawviews`) so the descriptor mirror finds a host texture there as for any other view.
 ///
 /// # Safety
 /// `desc` is null or points to a resource description.

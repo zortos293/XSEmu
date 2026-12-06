@@ -187,6 +187,8 @@ pub struct ClearViews {
     pub pair: u32,
     pub resource: ID3D12Resource,
     desc: D3D12_UNORDERED_ACCESS_VIEW_DESC,
+    /// The chunk of title memory a raw view's clear goes through, kept open with \`pair\`.
+    pub chunk: Option<std::sync::Arc<super::resource::Chunk>>,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the mappings are written under the state lock.
@@ -684,21 +686,33 @@ impl Bindless {
     /// The views a UAV clear of the console slot at `address` takes, from the descriptor `read` gives: a descriptor of
     /// the clear's own from the pool, its GPU view, apart from the slot's pair so no sync rewrites or reuses it before
     /// the clear runs. The caller holds [`ClearViews::pair`] until the GPU is done with the list (its allocator's
-    /// reset) and gives it back with [`Bindless::free_clears`]. `None` when the address is in no shader-visible heap,
+    /// reset) and gives it back with [`Bindless::free_clears`]. A buffer view of title memory no buffer holds (a raw
+    /// view's) clears through `memory`'s target for the bytes the V# names there. `None` when the address is in no shader-visible heap,
     /// `read` gives nothing, the slot names nothing the host can write, or the pool is full (named).
-    pub fn clear_views(&self, address: u64, read: impl FnOnce() -> Option<[u32; 8]>) -> Option<ClearViews> {
+    pub fn clear_views(
+        &self,
+        address: u64,
+        read: impl FnOnce() -> Option<[u32; 8]>,
+        memory: impl Fn(u64, u64) -> Option<super::resource::MemoryTarget>,
+    ) -> Option<ClearViews> {
         if self.resolve(address) == UNRESOLVED {
             return None;
         }
         let words = read()?;
+        let bytes = translate::buffer_bytes(&words);
         let found = RefCell::new(None);
         let twins = translate::slot(&words, |a, buffer| {
             super::activity::add(super::activity::Count::Lookups, 1);
-            let (target, host, write) = super::activity::timed(super::activity::Count::LookupNs, || super::resource::target_at(a, buffer))?;
-            *found.borrow_mut() = Some((host, write));
+            let (target, write, chunk) = super::activity::timed(super::activity::Count::LookupNs, || {
+                super::resource::target_at(a, buffer).map(|(target, _, write)| (target, write, None)).or_else(|| {
+                    let m = memory(a, bytes.filter(|_| buffer)?)?;
+                    Some((m.target, Some(m.host), Some(m.chunk)))
+                })
+            })?;
+            *found.borrow_mut() = Some((write, chunk));
             Some(target)
         });
-        let (_, resource) = found.into_inner()?;
+        let (resource, chunk) = found.into_inner()?;
         let resource = resource.filter(|_| mirror::typed_format(twins.write).is_none_or(|f| self.typed_uav(f)))?;
         let desc = mirror::uav(twins.write)?;
         // SAFETY: a plain query on a live resource.
@@ -716,7 +730,7 @@ impl Bindless {
         };
         // SAFETY: a view inside the live resource the descriptor names; the handle is the clear's own, in our heap.
         unsafe { self.device.CreateUnorderedAccessView(&resource, None, Some(&desc), self.cpu_handle(pair + self.uav_offset)) };
-        Some(ClearViews { gpu: self.gpu_handle(pair + self.uav_offset), pair, resource, desc })
+        Some(ClearViews { gpu: self.gpu_handle(pair + self.uav_offset), pair, resource, desc, chunk })
     }
 
     /// Runs `clear` with the CPU view of `views`, made in the clear descriptor, which no other clear touches until

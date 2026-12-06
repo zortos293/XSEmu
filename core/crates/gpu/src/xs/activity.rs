@@ -136,9 +136,13 @@ pub enum Count {
     SlotsPlain,
     SyncImageNs,
     SyncOtherNs,
+    /// Title pages (64 KiB) placed raw buffer views named for the first time, kept in the address directory with no
+    /// resource; and raw pages that took a new mapping (remapped, or mapped or unmapped by xmem).
+    RawPages,
+    RawPagesFollowed,
 }
 
-const COUNTS: usize = Count::SyncOtherNs as usize + 1;
+const COUNTS: usize = Count::RawPagesFollowed as usize + 1;
 /// The counters kept in microseconds and logged in milliseconds.
 const MICROS: [Count; 11] = [
     Count::FillTakeUs,
@@ -234,6 +238,8 @@ const NAMES: [&str; COUNTS] = [
     "slots rewritten without a T# left alone",
     "ms mirroring T# slots",
     "ms mirroring other slots",
+    "raw-view pages",
+    "raw-view pages remapped",
 ];
 /// How often the counters are logged.
 pub const PERIOD: Duration = Duration::from_secs(10);
@@ -329,6 +335,21 @@ pub fn raw_views(n: i64) {
     }
 }
 
+/// The raw-view pages the device keeps in the directory, and of them those no resource besides the raw views holds:
+/// set by the descriptor sync, once a [`PERIOD`], while counting is on.
+static RAW_PAGES: [AtomicI64; 2] = [const { AtomicI64::new(0) }; 2];
+
+/// The raw-view pages kept, and of them those held by nothing else ([`RAW_PAGES`]).
+pub fn raw_pages(pages: usize, alone: usize) {
+    RAW_PAGES[0].store(pages as i64, Ordering::Relaxed);
+    RAW_PAGES[1].store(alone as i64, Ordering::Relaxed);
+}
+
+/// The raw-view pages' line.
+pub fn raw_pages_line(pages: i64, alone: i64) -> String {
+    format!("raw-view pages: {pages} in the directory, {alone} of them held by no resource")
+}
+
 /// The census line: the host descriptors held, by kind, since counting started.
 pub fn descriptors_line(slots: &[i64; SLOT_KINDS], raw: i64) -> String {
     let kinds: Vec<String> = SLOT_NAMES.iter().zip(slots).map(|(name, n)| format!("{n} {name}")).collect();
@@ -416,6 +437,10 @@ pub fn start() {
             (passed_before, passed_ns_before) = (passed, passed_ns);
             let slots = std::array::from_fn(|k| SLOTS[k].load(Ordering::Relaxed));
             eprintln!("xsemu-core: gpu activity: {}", descriptors_line(&slots, RAW.load(Ordering::Relaxed)));
+            eprintln!(
+                "xsemu-core: gpu activity: {}",
+                raw_pages_line(RAW_PAGES[0].load(Ordering::Relaxed), RAW_PAGES[1].load(Ordering::Relaxed))
+            );
             if let Some(l) = super::call_times::take_line() {
                 eprintln!("xsemu-core: gpu activity: call times: {l}");
             }
@@ -448,6 +473,11 @@ mod tests {
         assert!(written_before(&mut values, &a, 4));
         assert!(written_before(&mut values, &b, 3), "both held");
         assert!(!written_before(&mut values, &a, 2), "past two held, the earlier ones are forgotten");
+    }
+
+    #[test]
+    fn the_raw_pages_line_gives_those_held_by_nothing_else() {
+        assert_eq!(raw_pages_line(131_072, 900), "raw-view pages: 131072 in the directory, 900 of them held by no resource");
     }
 
     #[test]

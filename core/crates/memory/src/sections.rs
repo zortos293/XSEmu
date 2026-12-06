@@ -34,6 +34,59 @@ pub struct View {
 /// Mapped views by start address: their end, section and the section offset of their start.
 static VIEWS: Mutex<BTreeMap<u64, (u64, Section, u64)>> = Mutex::new(BTreeMap::new());
 
+/// Each follower's ranges whose views changed since it last took them ([`Changes`]).
+static CHANGED: Mutex<Vec<(u64, Ranges)>> = Mutex::new(Vec::new());
+
+/// Ranges as `(start, end)`.
+type Ranges = Vec<(u64, u64)>;
+static FOLLOWERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The ranges a follower holds before it holds one range from the lowest start to the highest end in their place.
+pub const CHANGES_HELD: usize = 4096;
+
+/// A follower of the ranges whose views change, mapped or unmapped, from its making on: for a module that keeps something
+/// for title addresses it must bring up to date with what is mapped there.
+pub struct Changes(u64);
+
+impl Changes {
+    pub fn follow() -> Changes {
+        let id = FOLLOWERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _scope = owner_scope(Owner::CoreHeap);
+        CHANGED.lock().unwrap_or_else(|e| e.into_inner()).push((id, Vec::new()));
+        Changes(id)
+    }
+
+    /// The ranges, as `(start, end)`, whose views changed since the last call, cleared.
+    pub fn take(&self) -> Vec<(u64, u64)> {
+        let mut all = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter_mut().find(|(id, _)| *id == self.0).map(|(_, c)| std::mem::take(c)).unwrap_or_default()
+    }
+}
+
+impl Drop for Changes {
+    fn drop(&mut self) {
+        CHANGED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| *id != self.0);
+    }
+}
+
+fn changed(start: u64, end: u64) {
+    let _scope = owner_scope(Owner::CoreHeap);
+    for (_, c) in CHANGED.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+        note(c, start, end);
+    }
+}
+
+/// Adds `[start, end)` to a follower's ranges, which past [`CHANGES_HELD`] become one range over them all.
+fn note(c: &mut Ranges, start: u64, end: u64) {
+    if c.len() < CHANGES_HELD {
+        c.push((start, end));
+    } else {
+        let lo = c.iter().map(|r| r.0).min().unwrap_or(start).min(start);
+        let hi = c.iter().map(|r| r.1).max().unwrap_or(end).max(end);
+        *c = vec![(lo, hi)];
+    }
+}
+
 /// `[address, address + len)` now maps `section` from `offset` on. False, with nothing registered,
 /// for a run past the section's end or over a registered view.
 pub fn insert(address: u64, len: u64, section: Section, offset: u64) -> bool {
@@ -46,6 +99,8 @@ pub fn insert(address: u64, len: u64, section: Section, offset: u64) -> bool {
         return false;
     }
     views.insert(address, (end, section, offset));
+    drop(views);
+    changed(address, end);
     true
 }
 
@@ -65,6 +120,8 @@ pub fn remove(address: u64, len: u64) {
             views.insert(end, (stop, section, offset + (end - start)));
         }
     }
+    drop(views);
+    changed(address, end);
 }
 
 /// The views covering every byte of `[address, address + len)` in address order, each cut to the
@@ -115,6 +172,37 @@ mod tests {
     use super::*;
 
     const M: u64 = 1 << 20;
+
+    #[test]
+    fn a_follower_takes_the_ranges_mapped_and_unmapped_since_it_last_did() {
+        let base = 0x7f00_0000_0000u64;
+        let s = section(0x7f00);
+        let changes = Changes::follow();
+        let mine = |c: &Changes| c.take().into_iter().filter(|&(start, _)| start >= base && start < base + 64 * M).collect::<Vec<_>>();
+        assert!(insert(base, M, s, 0));
+        remove(base, M);
+        assert_eq!(mine(&changes), [(base, base + M), (base, base + M)]);
+        assert!(mine(&changes).is_empty(), "taken once");
+        let later = Changes::follow();
+        assert!(insert(base + M, M, s, M));
+        assert_eq!(mine(&later), [(base + M, base + 2 * M)], "a follower sees what changed from its making on");
+        assert_eq!(mine(&changes), [(base + M, base + 2 * M)], "and each follower sees it");
+        remove(base + M, M);
+        drop(later);
+        assert_eq!(mine(&changes), [(base + M, base + 2 * M)]);
+    }
+
+    #[test]
+    fn past_the_ranges_a_follower_holds_it_holds_one_over_them_all() {
+        let base = 0x7e00_0000_0000u64;
+        let mut all = Vec::new();
+        for i in 0..CHANGES_HELD as u64 {
+            note(&mut all, base + i * M, base + i * M + 1);
+        }
+        assert_eq!(all.len(), CHANGES_HELD, "each range held");
+        note(&mut all, base + CHANGES_HELD as u64 * M, base + CHANGES_HELD as u64 * M + 1);
+        assert_eq!(all, [(base, base + CHANGES_HELD as u64 * M + 1)], "then one range over them all");
+    }
 
     fn section(id: u64) -> Section {
         Section { id, handle: id as isize, size: 256 * M }

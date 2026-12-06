@@ -127,6 +127,15 @@ pub fn slot(words: &[u32; 8], find: impl Fn(u64, bool) -> Option<Target>) -> Twi
     }
 }
 
+/// The bytes a V# in `words` names from its address on, as [`slot`] reads them; `None` for a T# or nothing plausible.
+pub fn buffer_bytes(words: &[u32; 8]) -> Option<u64> {
+    if TextureDescriptor::plausible(words).is_some() {
+        return None;
+    }
+    let v: [u32; 4] = words[..4].try_into().expect("four words");
+    BufferDescriptor::plausible(&v).map(|b| b.size())
+}
+
 fn buffer(b: &BufferDescriptor, target: Option<Target>) -> Twins {
     let Some(r) = target.filter(|r| r.viewed.dimension == DIMENSION_BUFFER) else { return Twins::NULL };
     let into = b.address - r.viewed.address;

@@ -491,9 +491,15 @@ unsafe extern "system" fn clear_rtv(p: *mut Com<GraphicsList>, handle: u64, colo
 /// wrote at `cpu`, read from those bytes. `None`, with the clear named once, when it names nothing the
 /// host can write.
 fn clear_views(p: *mut Com<GraphicsList>, what: &'static str, gpu: u64, cpu: u64) -> Option<super::heaps::ClearViews> {
-    let views = rec(p).device().inner.bindless.clear_views(gpu, || {
+    let device = rec(p).device();
+    let read = || {
         // SAFETY: a readable 32-byte console descriptor.
         super::fill::readable(cpu, 32).then(|| unsafe { std::ptr::read_unaligned(cpu as *const [u32; 8]) })
+    };
+    let inner = &device.inner;
+    let views = inner.bindless.clear_views(gpu, read, |a, bytes| {
+        let _placing = super::resource::placing();
+        inner.chunks.target_at(&inner.gpu.device, &inner.bindless, a, bytes)
     });
     if views.is_none() {
         failures::failed(E_NOTIMPL, what, || format!("view at {gpu:#x} (CPU {cpu:#x}) names nothing the host can write; skipped"));
