@@ -488,7 +488,12 @@ fn main_loop(
                     "frames: {:.1} fps, mean {:.1} ms, p99 {:.1} ms, worst {:.1} ms over the last second",
                     f.fps, f.mean_ms, f.p99_ms, f.worst_ms
                 );
-                s.memory_lines().into_iter().chain([s.sampler_line(), frames]).collect::<Vec<_>>()
+                s.memory_lines()
+                    .into_iter()
+                    .chain([s.sampler_line(), frames])
+                    .chain(sampler::heap_census())
+                    .chain(xsemu_kernel::heapcount::status())
+                    .collect::<Vec<_>>()
             });
             let pipelines = xsemu_gpu::xs::pipeline_stats::progress();
             for line in
@@ -688,7 +693,14 @@ fn crash_notes() {
 fn stop_notes() {
     xsemu_gpu::xs::record::finish(Duration::from_secs(5));
     let memory = xsemu_telemetry::sampler::try_latest()
-        .map(|s| s.memory_lines().into_iter().chain([s.sampler_line()]).collect::<Vec<_>>())
+        .map(|s| {
+            s.memory_lines()
+                .into_iter()
+                .chain([s.sampler_line()])
+                .chain(xsemu_telemetry::sampler::heap_census())
+                .chain(xsemu_kernel::heapcount::status())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     let modules = xsemu_storage::status()
         .into_iter()

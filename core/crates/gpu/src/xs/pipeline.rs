@@ -1071,6 +1071,7 @@ fn with_kept(
     if let Some(blob) = pipeline_cache::load(key) {
         match create(Some(&blob)) {
             Ok(made) => {
+                pipeline_stats::MADE.set((true, blob.len()));
                 pipeline_cache::STATS.taken.fetch_add(1, Relaxed);
                 return Ok(made);
             }
@@ -1089,6 +1090,7 @@ fn with_kept(
         if let Ok(blob) = unsafe { made.GetCachedBlob() } {
             // SAFETY: the blob's bytes, read while it is held.
             let bytes = unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
+            pipeline_stats::MADE.set((false, bytes.len()));
             pipeline_cache::store(key, bytes);
         }
     }
@@ -1304,7 +1306,7 @@ fn compiled(
     compile: impl FnOnce(&ID3D12Device) -> Result<ID3D12PipelineState, Refusal> + Send + 'static,
 ) -> Result<Pending<Result<ID3D12PipelineState, Refusal>>, Refusal> {
     let host = device.inner.gpu.device.clone();
-    let timed = move |host: &ID3D12Device| pipeline_stats::compile(&programs, || compile(host));
+    let timed = move |host: &ID3D12Device| pipeline_stats::compile(&programs, dxil, || compile(host));
     let admit = move || (!key.is_some_and(|k| pipeline_cache::has(&k))).then(|| Gate::admit(dxil));
     if !on_pool {
         compile::job_at(Progress::MemoryGate);

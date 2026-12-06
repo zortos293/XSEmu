@@ -109,3 +109,7 @@ fn read_system() -> SystemMemory {
 pub(crate) fn module_at(_: u64) -> Option<String> {
     None
 }
+
+pub(crate) fn heap_census() -> Option<String> {
+    None
+}

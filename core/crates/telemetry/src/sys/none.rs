@@ -29,3 +29,7 @@ pub(crate) fn duplicate_thread(_: u64) -> u64 {
 pub(crate) fn module_at(_: u64) -> Option<String> {
     None
 }
+
+pub(crate) fn heap_census() -> Option<String> {
+    None
+}

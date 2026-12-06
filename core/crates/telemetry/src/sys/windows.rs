@@ -33,7 +33,8 @@ use windows::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW,
 };
 use windows::Win32::System::Memory::{
-    MEM_COMMIT, MEM_FREE, MEM_IMAGE, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_NOCACHE, PAGE_WRITECOMBINE, VirtualQuery,
+    GetProcessHeap, GetProcessHeaps, HEAP_SUMMARY, HeapSummary, MEM_COMMIT, MEM_FREE, MEM_IMAGE, MEM_PRIVATE, MEMORY_BASIC_INFORMATION,
+    PAGE_NOCACHE, PAGE_WRITECOMBINE, VirtualQuery,
 };
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -373,12 +374,20 @@ fn private_image(protect: u32) -> bool {
 /// data among them), and the plain ones among those: all but the write-combined and uncached, which
 /// the GPU driver takes for the GPU. The process heaps are plain.
 fn read_host() -> (u64, u64) {
-    let spans = crate::ranges::held();
     let (mut outside, mut heaps) = (0, 0);
+    walk_host(|a| {
+        outside += a.private;
+        heaps += a.plain;
+    });
+    (outside, heaps)
+}
+
+/// Each allocation with private bytes that meets none of the Core's ranges, in address order.
+fn walk_host(mut each: impl FnMut(&Allocation)) {
+    let spans = crate::ranges::held();
     let mut close = |a: Allocation| {
         if a.private > 0 && !spans.meet(a.base, a.end) {
-            outside += a.private;
-            heaps += a.plain;
+            each(&a);
         }
     };
     let (mut at, mut allocation) = (0u64, Allocation::default());
@@ -410,7 +419,64 @@ fn read_host() -> (u64, u64) {
         at = end;
     }
     close(allocation);
-    (outside, heaps)
+}
+
+/// The process's heaps and the plain private memory outside the Core's ranges, as one log line, for a diagnostic:
+/// each heap's committed and allocated bytes (`HeapSummary`, which holds the heap's lock while it counts), the
+/// process heap's beside the Core's own blocks in it, and the plain allocations by size.
+pub(crate) fn heap_census() -> Option<String> {
+    const MB: f64 = 1024.0 * 1024.0;
+    let mut handles = vec![HANDLE::default(); 1024];
+    // SAFETY: fills at most the slice's length.
+    let n = unsafe { GetProcessHeaps(&mut handles) } as usize;
+    if n == 0 || n > handles.len() {
+        return None;
+    }
+    // SAFETY: a plain query.
+    let process = unsafe { GetProcessHeap() }.ok();
+    let mut own = (0u64, 0u64);
+    let mut others: Vec<(u64, u64)> = Vec::new();
+    for &h in &handles[..n] {
+        let mut s = HEAP_SUMMARY { cb: size_of::<HEAP_SUMMARY>() as u32, ..Default::default() };
+        // SAFETY: `h` is one of the process's heaps and `s` is sized.
+        if !unsafe { HeapSummary(h, 0, &mut s) }.as_bool() {
+            continue;
+        }
+        let counts = (s.cbCommitted as u64, s.cbAllocated as u64);
+        if Some(h) == process { own = counts } else { others.push(counts) }
+    }
+    others.sort_unstable_by(|a, b| b.cmp(a));
+    let (committed, allocated) = others.iter().fold(own, |(c, a), o| (c + o.0, a + o.1));
+    let largest: Vec<String> = others.iter().take(4).map(|(c, a)| format!("{:.0}/{:.0}", *c as f64 / MB, *a as f64 / MB)).collect();
+    const SIZES: [(u64, &str); 4] =
+        [(1 << 20, "under 1 MiB"), (16 << 20, "under 16 MiB"), (256 << 20, "under 256 MiB"), (u64::MAX, "larger")];
+    let mut by_size = [(0u64, 0u64); 4];
+    walk_host(|a| {
+        if a.plain > 0 {
+            let i = SIZES.iter().position(|&(under, _)| a.end - a.base < under).unwrap_or(3);
+            by_size[i].0 += 1;
+            by_size[i].1 += a.plain;
+        }
+    });
+    let plain: u64 = by_size.iter().map(|b| b.1).sum();
+    let sizes: Vec<String> =
+        SIZES.iter().zip(by_size).map(|((_, name), (count, bytes))| format!("{name} {:.0} MB in {count}", bytes as f64 / MB)).collect();
+    let callers = super::heap_callers::line();
+    Some(
+        format!(
+            "heap census: {} heaps, {:.0} MB committed, {:.0} MB allocated; the process heap {:.0} MB committed, {:.0} MB allocated, the Core's blocks {:.0} MB; the other heaps' largest (committed/allocated MB) {}; plain private outside the Core's ranges {:.0} MB: {}",
+            others.len() + 1,
+            committed as f64 / MB,
+            allocated as f64 / MB,
+            own.0 as f64 / MB,
+            own.1 as f64 / MB,
+            crate::alloc::heap_bytes() as f64 / MB,
+            if largest.is_empty() { "none".into() } else { largest.join(", ") },
+            plain as f64 / MB,
+            sizes.join(", ")
+        ) + "; "
+            + &callers,
+    )
 }
 
 /// One allocation as the walk goes over it: where it starts and ends, and its private bytes, all and plain.
@@ -549,6 +615,20 @@ mod tests {
         done_tx.send(()).unwrap();
         h.join().unwrap();
         assert_eq!(crate::thread::handle_of(tid), 0, "its handle is closed once it ends");
+    }
+
+    #[test]
+    fn the_heap_census_counts_a_large_block_in_the_process_heap() {
+        const MB: usize = 1 << 20;
+        let line = |s: &str| -> f64 {
+            let at = s.find("the process heap ").expect("the process heap's counts") + "the process heap ".len();
+            s[at..].split(' ').next().unwrap().parse().unwrap()
+        };
+        let before = line(&heap_census().expect("a census on Windows"));
+        let block = vec![1u8; 64 * MB];
+        let during = heap_census().unwrap();
+        assert!(line(&during) >= before + 60.0, "{before} -> {during}");
+        drop(block);
     }
 
     #[test]

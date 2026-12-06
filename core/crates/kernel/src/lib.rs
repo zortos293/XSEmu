@@ -26,6 +26,8 @@ pub mod gameruntime;
 #[cfg(windows)]
 mod gamesave;
 #[cfg(windows)]
+pub mod heapcount;
+#[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
 pub mod libloader;
@@ -109,6 +111,7 @@ pub fn core_exports() -> Exports {
         errors::exports(),
         files::exports(),
         gameruntime::exports(),
+        heapcount::exports(),
         libloader::exports(),
         registry::exports(),
         sysinfo::exports(),
