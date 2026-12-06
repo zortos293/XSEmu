@@ -180,6 +180,29 @@ impl HostBarriers {
         }
     }
 
+    /// Every host barrier, in order, and the resources the steps copy between, for `gpu.frame_diag`.
+    pub(super) fn all(&self) -> (Vec<&D3D12_RESOURCE_BARRIER>, Vec<usize>) {
+        let mut barriers = Vec::new();
+        let mut copied = Vec::new();
+        for s in &self.steps {
+            match s {
+                Step::Barriers(run) => barriers.extend(run.iter()),
+                Step::Copy(c) => copied.extend([c.to.as_raw() as usize, c.from.as_raw() as usize]),
+            }
+        }
+        (barriers, copied)
+    }
+
+    /// Records them on `l`, then under `gpu.frame_diag` copies each texture they move out of a write state, for the
+    /// list `rec`.
+    pub(super) fn record_for(&self, l: &ID3D12GraphicsCommandList, rec: &super::list::Recorder) {
+        self.record(l);
+        if super::frame_diag::recording() {
+            let (barriers, copied) = self.all();
+            super::frame_diag::after_barriers(&rec.device().inner.gpu.device, l, rec as *const _ as usize, &barriers, &copied);
+        }
+    }
+
     /// Records them on `l`, in order.
     pub(super) fn record(&self, l: &ID3D12GraphicsCommandList) {
         for step in &self.steps {
@@ -449,7 +472,7 @@ unsafe extern "system" fn resource_barrier<T: List>(p: *mut Com<T>, count: u32, 
     let mut b = barriers(count, list);
     b.for_queue(rec(p).kind);
     if !b.is_empty() {
-        rec(p).record(|l| b.record(l));
+        rec(p).record(|l| b.record_for(l, rec(p)));
         rec(p).transitions(filled_transitions(count, list));
         rec(p).note_buffer_states(buffer_states(rec(p).kind, count, list));
     }
@@ -483,6 +506,7 @@ unsafe extern "system" fn clear_rtv(p: *mut Com<GraphicsList>, handle: u64, colo
         color[3] = 1.0;
     }
     let rects = rects(count, list);
+    super::frame_diag::clear(rec(p) as *const _ as usize, "render target", r.inner.host().as_raw() as usize, color);
     // SAFETY: a live host view.
     rec(p).record(|l| unsafe { l.ClearRenderTargetView(h, &color, (!rects.is_empty()).then_some(rects)) });
 }
@@ -566,7 +590,13 @@ unsafe extern "system" fn clear_dsv(
 ) {
     let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Clear);
     // SAFETY: a depth view descriptor in title memory.
-    let Some((_r, h)) = (unsafe { host_view(handle, DSV) }) else { return unknown_view("ClearDepthStencilView", handle, DSV) };
+    let Some((r, h)) = (unsafe { host_view(handle, DSV) }) else { return unknown_view("ClearDepthStencilView", handle, DSV) };
+    super::frame_diag::clear(
+        rec(p) as *const _ as usize,
+        "depth",
+        r.inner.host().as_raw() as usize,
+        [depth, f32::from(stencil), flags as f32, 0.0],
+    );
     let rects = rects(count, list);
     // SAFETY: a live host view.
     rec(p).record(|l| unsafe {

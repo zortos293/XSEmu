@@ -135,6 +135,7 @@ impl Recorder {
             eprintln!("xsemu-core: d3d12_xs: a {} list was reset while still open; its open work is dropped", self.kind.label());
         }
         *r = Recording::default();
+        super::frame_diag::reset(self as *const _ as usize);
         match Segment::open(&self.device, self.kind, &allocator.inner.host) {
             Ok(s) => {
                 if super::probe::target().is_some() {
@@ -579,7 +580,22 @@ impl Recorder {
     ) -> Result<(), (Hresult, String)> {
         let r = self.dispatch_bound(issue);
         self.note_dropped(super::call_times::Kind::Dispatch, &r);
+        self.diag("dispatch", &r);
         r
+    }
+
+    /// Under `gpu.frame_diag`, a draw or dispatch with its programs and targets and whether it recorded.
+    fn diag(&self, kind: &'static str, r: &Result<(), (Hresult, String)>) {
+        if !super::frame_diag::recording() {
+            return;
+        }
+        let _scope = owner_scope(Owner::Telemetry);
+        let (programs, targets, depth) = {
+            let g = self.lock();
+            let programs = g.pipeline.as_ref().map(|p| p.inner.programs_named().iter().map(|p| p.id).collect()).unwrap_or_default();
+            if kind == "dispatch" { (programs, Vec::new(), None) } else { (programs, g.draw.diag_targets.clone(), g.draw.diag_depth) }
+        };
+        super::frame_diag::call(self as *const _ as usize, kind, r, programs, targets, depth);
     }
 
     /// Under `gpu.time_calls`, a draw or dispatch of the pipeline set that didn't record, by its programs and why.
@@ -664,6 +680,7 @@ impl Recorder {
     ) -> Result<(), (Hresult, String)> {
         let r = self.draw_bound(start_instance, first_vertex, mesh, issue);
         self.note_dropped(if mesh { super::call_times::Kind::Mesh } else { super::call_times::Kind::Draw }, &r);
+        self.diag(if mesh { "mesh draw" } else { "draw" }, &r);
         r
     }
 
@@ -1045,22 +1062,35 @@ unsafe extern "system" fn kickoff<T: List>(p: *mut Com<T>) {
 }
 
 unsafe extern "system" fn set_marker<T: List>(p: *mut Com<T>, metadata: u32, data: *const c_void, size: u32) {
+    diag_pix(rec(p), None, data, size);
     // SAFETY: the title's PIX data of `size` bytes, passed on as is.
     rec(p).record(|l| unsafe { l.SetMarker(metadata, Some(data), size) });
 }
 
 unsafe extern "system" fn begin_event<T: List>(p: *mut Com<T>, metadata: u32, data: *const c_void, size: u32) {
+    diag_pix(rec(p), Some(true), data, size);
     // SAFETY: as above.
     rec(p).record(|l| unsafe { l.BeginEvent(metadata, Some(data), size) });
 }
 
+/// A PIX event or marker for `gpu.frame_diag`.
+fn diag_pix(r: &Recorder, begin: Option<bool>, data: *const c_void, size: u32) {
+    if super::frame_diag::recording() {
+        let payload = if data.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) } };
+        super::frame_diag::pix(r as *const _ as usize, begin, payload);
+    }
+}
+
 unsafe extern "system" fn end_event<T: List>(p: *mut Com<T>) {
+    super::frame_diag::pix(rec(p) as *const _ as usize, Some(false), &[]);
     // SAFETY: a recording host list.
     rec(p).record(|l| unsafe { l.EndEvent() });
 }
 
 /// The console's GPU and timing markers are for its own tools, never commands.
-unsafe extern "system" fn insert_gpu_marker<T: List>(_: *mut Com<T>, _kind: u8, _data: *const c_void, _size: u32) {}
+unsafe extern "system" fn insert_gpu_marker<T: List>(p: *mut Com<T>, _kind: u8, data: *const c_void, size: u32) {
+    diag_pix(rec(p), None, data, size);
+}
 
 unsafe extern "system" fn insert_timing_marker<T: List>(_: *mut Com<T>, _kind: u8) {}
 

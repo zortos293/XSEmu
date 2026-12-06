@@ -36,6 +36,30 @@ pub const SECTION_WINDOW_DEFAULT: usize = 2;
 
 pub const SETTINGS: &[Def] = &[
     Def {
+        id: "gpu.frame_diag_at",
+        group: "GPU",
+        label: "Frame diagnosis at",
+        help: "Diagnostics (0, off, by default): the first frame presented this many seconds into the run is logged call by call (ran, skipped while compiling, skipped with ray tracing off, dropped), and every texture it moves out of a write state and its presented planes are read back, into xsemu-frame-diag in the sandbox.",
+        kind: Kind::Int { min: 0, max: 7200, default: 0, unit: "s" },
+        apply: Apply::Restart,
+    },
+    Def {
+        id: "gpu.frame_diag_every",
+        group: "GPU",
+        label: "Frame diagnosis every",
+        help: "Diagnostics: seconds between the frames gpu.frame_diag_at diagnoses.",
+        kind: Kind::Int { min: 1, max: 3600, default: 60, unit: "s" },
+        apply: Apply::Restart,
+    },
+    Def {
+        id: "gpu.frame_diag_count",
+        group: "GPU",
+        label: "Frames diagnosed",
+        help: "Diagnostics: how many frames gpu.frame_diag_at diagnoses.",
+        kind: Kind::Int { min: 1, max: 16, default: 3, unit: "" },
+        apply: Apply::Restart,
+    },
+    Def {
         id: "gpu.raytracing",
         group: "GPU",
         label: "Ray tracing",

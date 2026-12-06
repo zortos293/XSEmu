@@ -223,6 +223,15 @@ fn main_loop(
                     eprintln!("xsemu-core: gpu.capture_shaders: {e}");
                 }
             }
+            let diag_at = store.get(store.key::<i64>("gpu.frame_diag_at").map_err(invalid)?).max(0) as u64;
+            if diag_at > 0 {
+                let every = store.get(store.key::<i64>("gpu.frame_diag_every").map_err(invalid)?).max(1) as u64;
+                let count = store.get(store.key::<i64>("gpu.frame_diag_count").map_err(invalid)?).max(1) as u32;
+                match std::path::absolute(sandbox.join("xsemu-frame-diag")) {
+                    Ok(f) => xsemu_gpu::xs::frame_diag::set(Some(f), diag_at, every, count),
+                    Err(e) => eprintln!("xsemu-core: gpu.frame_diag: {e}"),
+                }
+            }
             xsemu_gpu::xs::compile::set_async(store.get(store.key::<bool>("gpu.async_pipelines").map_err(invalid)?));
             xsemu_gpu::xs::compile::set_skip(store.get(store.key::<bool>("gpu.skip_compiling").map_err(invalid)?));
             xsemu_gpu::xs::compile::set_lazy(store.get(store.key::<bool>("gpu.lazy_pipelines").map_err(invalid)?));

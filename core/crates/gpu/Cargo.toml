@@ -12,6 +12,7 @@ xsemu-memory.workspace = true
 xsemu-settings.workspace = true
 xsemu-shader.workspace = true
 xsemu-telemetry.workspace = true
+miniz_oxide = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [

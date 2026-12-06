@@ -946,6 +946,7 @@ dependencies = [
 name = "xsemu-gpu"
 version = "0.1.0"
 dependencies = [
+ "miniz_oxide",
  "windows",
  "windows-core",
  "xsemu-memory",

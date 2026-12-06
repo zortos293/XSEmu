@@ -41,6 +41,9 @@ mod fence;
 mod fill;
 #[cfg(windows)]
 mod frame;
+#[cfg(windows)]
+pub mod frame_diag;
+pub mod frame_image;
 pub mod graphics;
 #[cfg(windows)]
 pub mod heaps;

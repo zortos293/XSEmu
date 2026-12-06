@@ -249,7 +249,7 @@ unsafe extern "system" fn barrier(p: *mut Com<GraphicsList>, count: u32, groups:
         }
         let mut host = barriers(legacy.len() as u32, legacy.as_ptr());
         host.for_queue(kind);
-        host.record(l);
+        host.record_for(l, rec);
         buffer_states(kind, legacy.len() as u32, legacy.as_ptr())
     });
     rec.transitions(filled);

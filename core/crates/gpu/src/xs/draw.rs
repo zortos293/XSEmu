@@ -45,6 +45,9 @@ pub struct DrawState {
     pub applied: bool,
     /// The expansion of the pipeline it was applied for, whose draws take the host topology it names.
     pub applied_expansion: Expanded,
+    /// Under `gpu.frame_diag`, the host resources of the render targets and depth target.
+    pub diag_targets: Vec<usize>,
+    pub diag_depth: Option<usize>,
 }
 
 /// D3D12's state for a list that set none: blend factor ones, everything else zero or none.
@@ -63,6 +66,8 @@ impl Default for DrawState {
             vertex_buffers: [[0; 4]; VERTEX_BUFFER_SLOTS as usize],
             applied: false,
             applied_expansion: Expanded::None,
+            diag_targets: Vec::new(),
+            diag_depth: None,
         }
     }
 }
@@ -223,6 +228,7 @@ unsafe extern "system" fn set_render_targets(
             _ => view(SITE, h, RTV),
         })
         .collect();
+    let depth_handle = depth;
     // SAFETY: the title's depth handle, or null; a null depth view is no depth buffer.
     let depth = unsafe { depth.as_ref() }.copied().filter(|&h| !unsafe { ViewRecord::read(h, DSV) }.is_some_and(|r| r.is_null()));
     let depth = depth.map(|h| view(SITE, h, DSV));
@@ -231,7 +237,21 @@ unsafe extern "system" fn set_render_targets(
         (Some(v), Some(Some(d))) => (v, Some(d)),
         _ => (Vec::new(), None),
     };
-    rec(p).draw_state(|s| (s.targets, s.depth) = (targets, depth));
+    let (diag_targets, diag_depth) = if super::frame_diag::armed() {
+        let host = |h: u64, kind: u32| {
+            // SAFETY: a view descriptor in title memory, read once above.
+            unsafe { ViewRecord::read(h, kind) }
+                .filter(|r| !r.is_null())
+                .and_then(|r| super::commands::resource(r.resource as *mut c_void))
+                .map(|r| r.host().as_raw() as usize)
+        };
+        // SAFETY: as above.
+        let d = unsafe { depth_handle.as_ref() }.copied().and_then(|h| host(h, DSV));
+        (handles.iter().filter_map(|&h| host(h, RTV)).collect(), d)
+    } else {
+        (Vec::new(), None)
+    };
+    rec(p).draw_state(|s| (s.targets, s.depth, s.diag_targets, s.diag_depth) = (targets, depth, diag_targets, diag_depth));
 }
 
 /// `D3D12_INDEX_BUFFER_VIEW` as the title gives it: at its console address.
