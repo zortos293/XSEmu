@@ -14,7 +14,7 @@ In a tree where the binary is still `xcl` the exe is `xcl.exe`; the options and 
 
 ```
 XSEmu.exe run [--host-hwnd <hex>] [--control-pipe <name>] [--settings <file.toml>] <game folder | file.exe> [-- game arguments]
-XSEmu.exe warm-up [--full] [--progress-json] [--settings <file.toml>] [<game folder>]
+XSEmu.exe warm-up [--full | --check] [--progress-json] [--settings <file.toml>] [<game folder>]
 ```
 
 - Launcher options sit between `run` and the game folder, so `XSEmu.exe run <folder> a b` still passes
@@ -37,7 +37,10 @@ XSEmu.exe warm-up [--full] [--progress-json] [--settings <file.toml>] [<game fol
 - `warm-up --progress-json`: stdout carries only the JSON lines described under Warm-up; human text goes to
   stderr. Commands arrive on stdin as JSON lines. The XSEmu Core builds the pipelines the game folder's title bound in earlier runs
   (its pipeline record), with the game's Core settings file as `--settings`; with no game folder it reports an empty,
-  complete warm-up.
+  complete warm-up. With `--check` it builds nothing and prints one line, `warmup_check` with `pipelines` (the
+  recorded pipelines) and `unwarmed` (those no warm-up has tried with this Core build and ray-tracing setting on this PC's
+  GPU and driver; a pipeline the GPU or the Core refuses counts as tried, since the next run refuses it too), then exits 0.
+  It makes no device.
 
 ## Framing
 
@@ -167,7 +170,7 @@ Emulator → launcher (stdout):
 | `{"ev":"warmup_start","total":41906,"full":false,"threads":16}` | Once the target list is known. `total`: the kept pipelines this pass builds (after `--full` resume and the stale filter); the giants and compute blobs are found when their phases start. |
 | `{"ev":"warmup_progress","done":27292,"total":41906,"keys_per_s":243.0,"eta_s":60,"ram_free_mb":12288,"giants_compiling":2,"in_flight":5,"failed":0,"phase":"bound","paused_for_ram":false}` | At most once a second, plus at the end. The same numbers as the existing progress window and console line. `done`/`total` count the current `phase` and start again at 0 of the next phase's total; `phase` is, in order, `starting`, `giants`, `bound`, `compute`, `compute_blobs`, `rest`. `keys_per_s` is the phase's average since it started and `eta_s` the rest of the phase at that rate, left out while the rate is 0. `failed` counts all phases so far. `giants_compiling` is the giants (1 MB of DXIL and up) among the `in_flight` driver compiles; there is no fixed number of giants at once, so no maximum is sent: every compile, giants included, starts when its expected peak fits in the RAM available less the peaks of those running and a 1 GB floor, and in the commit headroom (commit limit less commit charge, less the same peaks) with 1 GB kept. `paused_for_ram` is true when, since the last line, a compile was held back by either of those two memory tests; compiles held for other reasons (a bind waiting, the background limit, memory falling fast) do not set it. |
 | `{"ev":"warmup_done","built":41890,"failed":16,"too_big":0,"took_s":812.4,"complete":true,"cancelled":false,"code":0}` | Last line. `complete` false when a budget or cancel stopped it part way. |
-| `{"ev":"warmup_check","pipelines":1909,"unwarmed":12}` | `warm-up --check`'s only line: the game's recorded pipelines, and those no warm-up has built for this PC's GPU and driver. The launcher offers a warm-up at Play while `unwarmed` is above 0. |
+| `{"ev":"warmup_check","pipelines":1909,"unwarmed":12}` | `warm-up --check`'s only line: the game's recorded pipelines, and those no warm-up has tried with this Core build, GPU and driver. The launcher offers a warm-up at Play while `unwarmed` is above 0. |
 | `{"ev":"error","message":"another XCL process is running (xcl.exe 1234)"}` | Refused or failed before starting (exit code 3 for the one-process refusal, 2 for no D3D12 device). |
 
 Launcher → emulator (stdin): `{"cmd":"cancel"}`. The warm-up stops starting new compiles (one still waiting for

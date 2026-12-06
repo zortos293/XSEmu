@@ -18,6 +18,8 @@
 //!                    record held when the run opened it), u8 0 compute (program digest, threads) or 1 graphics (state, u8 serialized, stages and their
 //!                    program digests), then the shape: each program's known words
 //!        3 sampler:  the S#'s 4 words and its sampler heap index
+//!        4 warmed:   a pipeline's digest (its frame's payload past its place) and the digest of the Core build, ray-tracing
+//!                    setting, adapter and driver a warm-up tried it for (built, kept or refused alike)
 //! ```
 
 use std::collections::{HashMap, HashSet};
@@ -44,6 +46,7 @@ const MAGIC: &[u8; 4] = b"XPR4";
 const PROGRAM: u8 = 1;
 const PIPELINE: u8 = 2;
 const SAMPLER: u8 = 3;
+const WARMED: u8 = 4;
 const CHECK: usize = 8;
 /// Others may read the record while a run writes it, and none may write it.
 #[cfg(windows)]
@@ -110,6 +113,11 @@ pub struct Record {
     pub programs: HashMap<Digest, Program>,
     /// In the order their first binds came.
     pub pipelines: Vec<Pipeline>,
+    /// Each pipeline's digest, as `pipelines` holds them.
+    pub keys: Vec<Digest>,
+    /// The pipelines a warm-up built, each by its digest with the digest of the adapter and driver it built them for
+    /// ([`host`]).
+    pub warmed: HashSet<(Digest, Digest)>,
     /// Each static sampler's S# and where it was placed.
     pub samplers: Vec<([u32; 4], u32)>,
     /// Frames whose bytes read whole but whose contents don't (written by another version of the Core).
@@ -412,15 +420,19 @@ impl Record {
                 PIPELINE => payload
                     .split_first_chunk::<8>()
                     .and_then(|(order, rest)| Some((u64::from_le_bytes(*order), rest, read_pipeline(rest)?)))
-                    .map(|(order, rest, p)| seen.insert(md5(rest)).then(|| pipelines.push((order, p))))
+                    .map(|(order, rest, p)| {
+                        let key = md5(rest);
+                        seen.insert(key).then(|| pipelines.push((order, key, p)))
+                    })
                     .is_some(),
                 SAMPLER => read_sampler(payload).map(|s| record.samplers.push(s)).is_some(),
+                WARMED => read_warmed(payload).map(|w| record.warmed.insert(w)).is_some(),
                 _ => false,
             };
             record.unreadable += usize::from(!read);
         }
-        pipelines.sort_by_key(|(order, _)| *order);
-        record.pipelines = pipelines.into_iter().map(|(_, p)| p).collect();
+        pipelines.sort_by_key(|(order, ..)| *order);
+        (record.keys, record.pipelines) = pipelines.into_iter().map(|(_, key, p)| (key, p)).unzip();
         record
     }
 
@@ -625,6 +637,30 @@ pub fn pipeline(order: u64, pipeline: &Pipeline) {
     }
 }
 
+/// The digest of what a warmed mark is good for (a Core build, its ray-tracing setting, an adapter and its driver), as warmed frames name them.
+pub fn host(identity: &[u8]) -> Digest {
+    md5(identity)
+}
+
+impl Record {
+    /// Its pipelines no warm-up has tried for the Core build, adapter and driver `host` names.
+    pub fn unwarmed(&self, host: &Digest) -> usize {
+        self.keys.iter().filter(|k| !self.warmed.contains(&(**k, *host))).count()
+    }
+}
+
+/// Records that a warm-up tried the pipeline of digest `pipeline` (from [`Record::keys`]) for `host`, once a record.
+pub fn warmed(pipeline: &Digest, host: &Digest) {
+    if enabled() {
+        append(WARMED, &[&pipeline[..], &host[..]].concat());
+    }
+}
+
+fn read_warmed(b: &[u8]) -> Option<(Digest, Digest)> {
+    let (pipeline, host) = b.split_first_chunk::<16>()?;
+    Some((*pipeline, host.try_into().ok()?))
+}
+
 /// Records that the static sampler of S# `words` was placed at `index`, once a record.
 pub fn sampler(words: &[u32; 4], index: u32) {
     if enabled() && append(SAMPLER, &sampler_payload(words, index)) {
@@ -786,6 +822,21 @@ mod tests {
         open(None).unwrap();
         later(|| panic!("nothing is noted while no record is open"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_pipeline_counts_as_warmed_only_for_the_adapter_and_driver_a_warm_up_built_it_for() {
+        let mut file = MAGIC.to_vec();
+        for (order, p) in pipelines([1; 16], [2; 16]).iter().enumerate() {
+            file.extend(frame(PIPELINE, &pipeline_payload(order as u64, p)));
+        }
+        let record = Record::parse(&file);
+        let (this, other) = (host(b"adapter, driver 1"), host(b"adapter, driver 2"));
+        assert_eq!(record.keys.len(), 2);
+        assert_eq!(record.unwarmed(&this), 2);
+        file.extend(frame(WARMED, &[&record.keys[0][..], &this[..]].concat()));
+        let record = Record::parse(&file);
+        assert_eq!((record.unwarmed(&this), record.unwarmed(&other), record.unreadable), (1, 2, 0));
     }
 
     #[test]

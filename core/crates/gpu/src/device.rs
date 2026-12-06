@@ -37,14 +37,7 @@ impl Gpu {
     /// What a compiled pipeline is only good for: the adapter's vendor, device, subsystem and revision, and its
     /// driver's version (0 where the adapter doesn't say).
     pub fn driver_identity(&self) -> Vec<u8> {
-        // SAFETY: plain queries on a live adapter.
-        let (desc, version) =
-            unsafe { (self.adapter.GetDesc1().unwrap_or_default(), self.adapter.CheckInterfaceSupport(&IDXGIDevice::IID)) };
-        [desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .chain(version.unwrap_or(0).to_le_bytes())
-            .collect()
+        identity(&self.adapter)
     }
 
     /// The first high-performance hardware adapter that makes a device (feature level 11_0 is all Phase 1 needs; Phase 5 checks what titles need), then any
@@ -52,22 +45,7 @@ impl Gpu {
     pub fn new(warp: bool) -> Result<Arc<Gpu>> {
         // SAFETY: plain factory creation.
         let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))? };
-        let mut adapters = Vec::new();
-        for i in 0.. {
-            // SAFETY: enumeration ends with an error past the last adapter.
-            let Ok(a) = (unsafe { factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }) else {
-                break;
-            };
-            // SAFETY: a valid adapter.
-            let desc = unsafe { a.GetDesc1()? };
-            adapters.push((a, desc));
-        }
-        let software = |d: &DXGI_ADAPTER_DESC1| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-        adapters.sort_by_key(|(_, d)| software(d));
-        let chosen = adapters
-            .into_iter()
-            .filter(|(_, d)| !warp || software(d))
-            .find_map(|(a, desc)| create_device(&a).ok().map(|device| (a, device, desc)));
+        let chosen = candidates(&factory, warp)?.into_iter().find_map(|(a, desc)| create_device(&a).ok().map(|device| (a, device, desc)));
         let (adapter, device, desc) = match chosen {
             Some(c) => c,
             None => {
@@ -112,6 +90,53 @@ impl GpuProbe for Gpu {
     fn memory(&self) -> GpuMemory {
         Gpu::memory(self)
     }
+}
+
+/// [`Gpu::driver_identity`] of the adapter [`Gpu::new`] would take, found as it finds it but asking D3D12 only whether
+/// each could make a device: for a caller that only asks what a pipeline built here is good for.
+pub fn driver_identity(warp: bool) -> Result<Vec<u8>> {
+    // SAFETY: plain factory creation.
+    let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))? };
+    let adapter = match candidates(&factory, warp)?.into_iter().find(|(a, _)| could_create_device(a)) {
+        Some((a, _)) => a,
+        // SAFETY: WARP is always present.
+        None => unsafe { factory.EnumWarpAdapter()? },
+    };
+    Ok(identity(&adapter))
+}
+
+/// The adapters [`Gpu::new`] tries in turn: hardware ones by DXGI's high-performance order, then software ones; with
+/// `warp`, software ones only.
+fn candidates(factory: &IDXGIFactory6, warp: bool) -> Result<Vec<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)>> {
+    let mut adapters = Vec::new();
+    for i in 0.. {
+        // SAFETY: enumeration ends with an error past the last adapter.
+        let Ok(a) = (unsafe { factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }) else {
+            break;
+        };
+        // SAFETY: a valid adapter.
+        let desc = unsafe { a.GetDesc1()? };
+        adapters.push((a, desc));
+    }
+    let software = |d: &DXGI_ADAPTER_DESC1| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
+    adapters.sort_by_key(|(_, d)| software(d));
+    adapters.retain(|(_, d)| !warp || software(d));
+    Ok(adapters)
+}
+
+fn identity(adapter: &IDXGIAdapter1) -> Vec<u8> {
+    // SAFETY: plain queries on a live adapter.
+    let (desc, version) = unsafe { (adapter.GetDesc1().unwrap_or_default(), adapter.CheckInterfaceSupport(&IDXGIDevice::IID)) };
+    [desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .chain(version.unwrap_or(0).to_le_bytes())
+        .collect()
+}
+
+fn could_create_device(adapter: &IDXGIAdapter1) -> bool {
+    // SAFETY: a valid adapter; with no out pointer D3D12 only says whether it would make the device.
+    unsafe { D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, std::ptr::null_mut::<Option<ID3D12Device>>()) }.is_ok()
 }
 
 fn create_device(adapter: &IDXGIAdapter1) -> Result<ID3D12Device> {

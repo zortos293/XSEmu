@@ -28,12 +28,13 @@ Usage:
   xsemu-core shaders <file | folder>...
       The shader census: every shader container in these files (or embedded in them), by form, stage and wave
       size, and the ones that fail to parse by reason. Prints counts only.
-  xsemu-core warm-up [--full] [--progress-json] [--settings <file>] [--sandbox <dir>] [--threads <n>] [--warp] [<game folder>]
+  xsemu-core warm-up [--full | --check] [--progress-json] [--settings <file>] [--sandbox <dir>] [--threads <n>] [--warp] [<game folder>]
       Builds the title's pipelines before it runs: each one its pipeline record (written by every run into
       the sandbox) says a run bound, in the order it first did, translated and compiled into the caches the
       next run reads. One either cache holds costs a lookup, so running it again goes on where it stopped.
       --threads compile threads (default 8). With --progress-json, stdout carries the launcher's warm-up
       lines and stdin takes {\"cmd\":\"cancel\"}. No game folder, or no record yet: an empty, complete warm-up.
+      --check builds nothing: it counts the recorded pipelines no warm-up has tried for this Core build, adapter and driver.
   xsemu-core --version | --help
 
 Options:
@@ -76,6 +77,8 @@ pub struct RunOptions {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WarmUpOptions {
     pub full: bool,
+    /// Only count the recorded pipelines no warm-up has built for this adapter and driver.
+    pub check: bool,
     pub progress_json: bool,
     pub settings: Option<PathBuf>,
     pub sandbox: Option<PathBuf>,
@@ -107,6 +110,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
                 match a.as_str() {
                     "--full" => o.full = true,
+                    "--check" => o.check = true,
                     "--progress-json" => o.progress_json = true,
                     "--warp" => o.warp = true,
                     "--settings" => o.settings = Some(PathBuf::from(value("--settings")?)),
@@ -230,9 +234,10 @@ mod tests {
         let warm = |o: WarmUpOptions| Ok(Command::WarmUp(o));
         assert_eq!(parse(&args(&["warm-up", "--progress-json"])), warm(WarmUpOptions { progress_json: true, ..Default::default() }));
         assert_eq!(
-            parse(&args(&["warm-up", "--full", "--progress-json", "--settings", "s.toml", "--threads", "6", r"D:\Games\T"])),
+            parse(&args(&["warm-up", "--full", "--check", "--progress-json", "--settings", "s.toml", "--threads", "6", r"D:\Games\T"])),
             warm(WarmUpOptions {
                 full: true,
+                check: true,
                 progress_json: true,
                 settings: Some("s.toml".into()),
                 threads: 6,
