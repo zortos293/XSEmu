@@ -25,6 +25,7 @@ pub mod com;
 #[cfg(windows)]
 mod commands;
 pub mod compile;
+pub mod compile_worker;
 pub mod compute;
 #[cfg(windows)]
 mod descriptors;

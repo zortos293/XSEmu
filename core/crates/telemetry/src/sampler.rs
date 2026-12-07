@@ -443,10 +443,11 @@ fn sample(probe: &mut crate::sys::Probe, waits: &mut Waits, places: &mut Places)
     let host = [
         (Owner::HostHeaps, process.heaps.saturating_sub(crate::alloc::heap_bytes())),
         (Owner::HostDriver, process.outside.saturating_sub(process.heaps)),
+        (Owner::CompileWorkers, crate::gpu::compile_workers()),
     ];
     owners.extend(host.into_iter().filter(|(_, b)| *b > 0).map(|(owner, b)| OwnerRow { owner, domain: Domain::Ram, bytes: b as i64 }));
     owners.sort_by_key(|r| std::cmp::Reverse(r.bytes));
-    let named = |domain| owners.iter().filter(|r| r.domain == domain).map(|r| r.bytes).sum::<i64>();
+    let named = |domain| owners.iter().filter(|r| r.domain == domain && !r.owner.outside_process()).map(|r| r.bytes).sum::<i64>();
     let unattributed_ram = process.committed() as i64 - named(Domain::Ram);
     let unattributed_vram = gpu_memory.map_or(0, |m| m.local_usage as i64 - named(Domain::Vram));
 

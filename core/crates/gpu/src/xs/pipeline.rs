@@ -816,11 +816,47 @@ pub fn graphics_root(device: &Device) -> Result<ID3D12RootSignature, Hresult> {
         .graphics_root
         .get_or_init(|| {
             let _scope = owner_scope(Owner::GpuObjects);
-            let mut params: Vec<_> = Stage::ALL.iter().map(|&s| (USER_DATA, visibility(s))).collect();
-            params.push((BINDINGS, D3D12_SHADER_VISIBILITY_ALL));
-            make_root(&device.gpu.device, &params).map_err(|e| e.code().0)
+            make_root(&device.gpu.device, &graphics_params()).map_err(|e| e.code().0)
         })
         .clone()
+}
+
+/// The binding contract's compute and graphics root signatures on a bare `device`: a compile worker's.
+pub(super) fn roots_on(device: &ID3D12Device) -> windows::core::Result<(ID3D12RootSignature, ID3D12RootSignature)> {
+    let compute = make_root(device, &[(USER_DATA, D3D12_SHADER_VISIBILITY_ALL), (BINDINGS, D3D12_SHADER_VISIBILITY_ALL)])?;
+    Ok((compute, make_root(device, &graphics_params())?))
+}
+
+/// The graphics root signature's parameters: a `b0` per stage in `Stage::ALL`'s order, each seen by its stage alone,
+/// then `b1`.
+fn graphics_params() -> Vec<(u32, D3D12_SHADER_VISIBILITY)> {
+    let mut params: Vec<_> = Stage::ALL.iter().map(|&s| (USER_DATA, visibility(s))).collect();
+    params.push((BINDINGS, D3D12_SHADER_VISIBILITY_ALL));
+    params
+}
+
+/// A compile worker's `job` built on `device` against `roots` (compute, graphics), which keeps its compiled form in the
+/// pipeline cache.
+pub(super) fn compile_job(
+    device: &ID3D12Device,
+    roots: &(ID3D12RootSignature, ID3D12RootSignature),
+    job: &super::compile_worker::Job,
+) -> Result<(), Refusal> {
+    use super::compile_worker::Job;
+    match job {
+        Job::Compute { dxil, refusal } => compute_pipeline(device, &roots.0, dxil, refusal)
+            .map(drop)
+            .map_err(|e| (e.code().0, "the host refused the compute pipeline".to_string())),
+        Job::Graphics { g, stages } => {
+            let g = super::record::graphics_from(g).ok_or((E_INVALIDARG, "a graphics state that doesn't read".to_string()))?;
+            let shaders = stages
+                .iter()
+                .map(|(tag, dxil)| super::record::stage_from(*tag).map(|s| (s, dxil.as_slice())))
+                .collect::<Option<Vec<_>>>()
+                .ok_or((E_INVALIDARG, "a stage that doesn't read".to_string()))?;
+            stream_pipeline(device, &roots.1, &g, &shaders).map(drop)
+        }
+    }
 }
 
 /// A root signature of root CBVs, each a register of the contract's space seen by its stages, with both descriptor
@@ -1122,7 +1158,11 @@ fn stream_pipeline(
     let words = graphics::host_stream(g, root.as_raw() as u64, &at, gs);
     let host: ID3D12Device2 = device.cast().map_err(|e| (e.code().0, "the host has no pipeline-state streams".to_string()))?;
     let dxil: usize = shaders.iter().map(|(_, d)| d.len()).sum();
-    with_kept(&key, &key, dxil, compile::memory_ample, |kept| {
+    let remote = || super::compile_worker::Job::Graphics {
+        g: super::record::graphics_bytes(g),
+        stages: shaders.iter().map(|&(s, d)| (super::record::stage_tag(s), d.to_vec())).collect(),
+    };
+    with_kept(&key, &key, dxil, compile::memory_ample, remote, |kept| {
         let mut words = words.clone();
         if let Some(blob) = kept {
             words.extend([CACHED_PSO, blob.as_ptr() as u64, blob.len() as u64]);
@@ -1197,7 +1237,8 @@ fn compute_pipeline(
     refusal: &[u8; 16],
 ) -> windows::core::Result<ID3D12PipelineState> {
     let key = compute_key(dxil);
-    with_kept(&key, refusal, dxil.len(), compile::memory_ample, |kept| {
+    let remote = || super::compile_worker::Job::Compute { dxil: dxil.to_vec(), refusal: *refusal };
+    with_kept(&key, refusal, dxil.len(), compile::memory_ample, remote, |kept| {
         let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
             // SAFETY: a bitwise copy of the interface pointer without AddRef, used while `root` is alive and never dropped.
             pRootSignature: unsafe { std::mem::transmute_copy(root) },
@@ -1258,6 +1299,7 @@ fn with_kept(
     refusal: &[u8; 16],
     dxil: usize,
     ample: fn() -> bool,
+    remote: impl FnOnce() -> super::compile_worker::Job,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1286,7 +1328,29 @@ fn with_kept(
     // A kept form skipped the memory gate in `compiled`; the driver turning it down makes this a full compile.
     let _admitted = turned_down.then(|| Gate::admit(dxil));
     let started = std::time::Instant::now();
-    let made = create(None);
+    let in_worker = super::compile_worker::compile(remote);
+    let mut here = true;
+    let made = match in_worker {
+        Some(Ok(())) => match pipeline_cache::load(key).map(|blob| {
+            let read = std::time::Instant::now();
+            let made = create(Some(&blob));
+            STATS.worker_read_back.add(read.elapsed());
+            made
+        }) {
+            Some(Ok(made)) => {
+                here = false;
+                Ok(made)
+            }
+            Some(Err(e)) => {
+                pipeline_cache::STATS.turned_down.fetch_add(1, Relaxed);
+                pipeline_cache::STATS.turned_down_with.store(e.code().0 as u32, Relaxed);
+                create(None)
+            }
+            None => create(None),
+        },
+        Some(Err(hr)) => Err(windows::core::Error::from_hresult(windows::core::HRESULT(hr))),
+        None => create(None),
+    };
     let took = started.elapsed();
     match &made {
         Ok(_) => STATS.compiled.add(took),
@@ -1297,7 +1361,7 @@ fn with_kept(
             pipeline_cache::store_refusal(refusal);
         }
     })?;
-    if pipeline_cache::enabled() {
+    if pipeline_cache::enabled() && here {
         // SAFETY: a plain query on a live pipeline.
         if let Ok(blob) = unsafe { made.GetCachedBlob() } {
             // SAFETY: the blob's bytes, read while it is held.
@@ -2097,6 +2161,12 @@ pub fn graphics() -> Vec<(&'static str, usize)> {
 mod tests {
     use super::*;
 
+    /// No compile worker runs in tests, so a job is never asked for.
+    #[cfg(windows)]
+    fn no_worker() -> super::super::compile_worker::Job {
+        unreachable!("no compile worker in tests")
+    }
+
     /// A program built for [`PROGRAM_SHAPES`] shapes across pipelines is built for none in a fifth; its shapes so far,
     /// and every other program's, still are, and a shape for none isn't counted.
     #[test]
@@ -2127,6 +2197,7 @@ mod tests {
                     &key,
                     1,
                     || true,
+                    no_worker,
                     |_| {
                         CALLS.fetch_add(1, Ordering::Relaxed);
                         Err(windows::core::Error::from_hresult(windows::core::HRESULT(E_OUTOFMEMORY)))
@@ -2158,12 +2229,12 @@ mod tests {
             Err(windows::core::Error::from_hresult(windows::core::HRESULT(hr)))
         };
         for placed in [&b"samplers placed one way"[..], b"samplers placed another way"] {
-            let e = with_kept(&pipeline_cache::key(&[placed]), &gave_up, 1, || true, |_| refuse(E_OUTOFMEMORY)).unwrap_err();
+            let e = with_kept(&pipeline_cache::key(&[placed]), &gave_up, 1, || true, no_worker, |_| refuse(E_OUTOFMEMORY)).unwrap_err();
             assert_eq!(e.code().0, E_OUTOFMEMORY);
         }
         assert_eq!(calls.get(), 1, "the second compile, its DXIL another run's, is answered by the kept refusal");
         for _ in 0..2 {
-            assert!(with_kept(&refused_otherwise, &refused_otherwise, 1, || true, |_| refuse(E_INVALIDARG)).is_err());
+            assert!(with_kept(&refused_otherwise, &refused_otherwise, 1, || true, no_worker, |_| refuse(E_INVALIDARG)).is_err());
         }
         assert_eq!(calls.get(), 3, "only a compile the driver gave up on is kept as a refusal");
         let native = xsemu_shader::container::NativeProgram {
@@ -2178,16 +2249,16 @@ mod tests {
             code: vec![0xbf81_0000],
         };
         let under = |build: &str| refusal_key(&xsemu_shader::cache::key_built(build, &native, None, &[], &Known::default()));
-        assert!(with_kept(&under("an older build"), &under("an older build"), 1, || true, |_| refuse(E_OUTOFMEMORY)).is_err());
-        assert!(with_kept(&under("a newer build"), &under("a newer build"), 1, || true, |_| refuse(E_OUTOFMEMORY)).is_err());
+        assert!(with_kept(&under("an older build"), &under("an older build"), 1, || true, no_worker, |_| refuse(E_OUTOFMEMORY)).is_err());
+        assert!(with_kept(&under("a newer build"), &under("a newer build"), 1, || true, no_worker, |_| refuse(E_OUTOFMEMORY)).is_err());
         assert_eq!(calls.get(), 5, "a refusal kept under one translator build doesn't answer another's compile");
         let short = pipeline_cache::key(&[b"refused while memory was short"]);
         for _ in 0..2 {
-            assert!(with_kept(&short, &short, 1, || false, |_| refuse(E_OUTOFMEMORY)).is_err());
+            assert!(with_kept(&short, &short, 1, || false, no_worker, |_| refuse(E_OUTOFMEMORY)).is_err());
         }
         assert_eq!(calls.get(), 7, "a refusal while the PC was short of memory isn't kept");
         pipeline_cache::set_folder(None, &[]).unwrap();
-        assert!(with_kept(&gave_up, &gave_up, 1, || true, |_| refuse(E_OUTOFMEMORY)).is_err());
+        assert!(with_kept(&gave_up, &gave_up, 1, || true, no_worker, |_| refuse(E_OUTOFMEMORY)).is_err());
         assert_eq!(calls.get(), 8, "with nothing kept, the driver is asked");
         std::fs::remove_dir_all(dir).unwrap();
     }

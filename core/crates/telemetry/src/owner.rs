@@ -33,6 +33,10 @@ pub enum Owner {
     /// it and no working set, and only what spilled past VRAM took RAM (10 GB of targets on a 10 GB
     /// card: 3.3 GB). The private working set (`ProcessMemory::private_working_set`) says what holds RAM.
     HostDriver,
+    /// Measured, never charged: the private memory of the run's compile worker processes, which
+    /// hold what the GPU driver allocates as it compiles. Outside this process, so not in its
+    /// commit ([`Owner::outside_process`]).
+    CompileWorkers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -53,7 +57,7 @@ impl Domain {
 }
 
 impl Owner {
-    pub const COUNT: usize = 19;
+    pub const COUNT: usize = 20;
 
     pub const ALL: [Owner; Owner::COUNT] = [
         Owner::TitleHeap,
@@ -75,6 +79,7 @@ impl Owner {
         Owner::Harness,
         Owner::HostHeaps,
         Owner::HostDriver,
+        Owner::CompileWorkers,
     ];
 
     pub fn label(self) -> &'static str {
@@ -98,7 +103,13 @@ impl Owner {
             Owner::Harness => "harness",
             Owner::HostHeaps => "host.heaps",
             Owner::HostDriver => "host.driver",
+            Owner::CompileWorkers => "gpu.compile_workers",
         }
+    }
+
+    /// Whether the owner's bytes are another process's, which the process's commit leaves out.
+    pub fn outside_process(self) -> bool {
+        self == Owner::CompileWorkers
     }
 
     pub(crate) fn from_index(i: u8) -> Owner {

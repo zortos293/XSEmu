@@ -44,7 +44,7 @@ use codec::{Reader, Writer};
 use super::binder::{Facts, Sought};
 use super::graphics::{Blend, Bytecode, DepthStencil, Face, Graphics, Rasterizer, Stage, TargetBlend};
 
-mod codec;
+pub(super) mod codec;
 
 const MAGIC: &[u8; 4] = b"XPR4";
 const PROGRAM: u8 = 1;
@@ -337,8 +337,29 @@ fn read_graphics(r: &mut Reader<'_>) -> Option<Graphics> {
     Some(g)
 }
 
-fn stage_tag(s: Stage) -> u8 {
+pub(super) fn stage_tag(s: Stage) -> u8 {
     Stage::ALL.iter().position(|&a| a == s).expect("every stage") as u8
+}
+
+/// `g` as the record writes it, but its root signature's address, for a compile worker ([`super::compile_worker`]).
+#[cfg(any(windows, test))]
+pub(super) fn graphics_bytes(g: &Graphics) -> Vec<u8> {
+    let mut w = Writer::default();
+    graphics(&mut w, g);
+    w.0
+}
+
+/// [`graphics_bytes`] read back, if they are one whole graphics state.
+#[cfg(any(windows, test))]
+pub(super) fn graphics_from(b: &[u8]) -> Option<Graphics> {
+    let mut r = Reader::new(b);
+    read_graphics(&mut r).filter(|_| r.done())
+}
+
+/// A stage's tag in a record or a worker's job, and back.
+#[cfg(any(windows, test))]
+pub(super) fn stage_from(tag: u8) -> Option<Stage> {
+    Stage::ALL.get(usize::from(tag)).copied()
 }
 
 fn pipeline_payload(order: u64, p: &Pipeline) -> Vec<u8> {
@@ -951,6 +972,17 @@ mod tests {
         file.extend(frame(PIPELINE, &pipeline_payload(0, &p)));
         let record = Record::parse(&file);
         assert_eq!((record.pipelines, record.unreadable), (vec![p], 0));
+    }
+
+    #[test]
+    fn a_graphics_state_reads_back_for_a_compile_worker_but_its_root_signature() {
+        let g = a_graphics_state();
+        let mut want = g;
+        want.root_signature = 0;
+        assert_eq!(graphics_from(&graphics_bytes(&g)), Some(want));
+        assert_eq!(graphics_from(&graphics_bytes(&g)[1..]), None);
+        assert!(Stage::ALL.iter().all(|&s| stage_from(stage_tag(s)) == Some(s)));
+        assert_eq!(stage_from(Stage::ALL.len() as u8), None);
     }
 
     #[test]

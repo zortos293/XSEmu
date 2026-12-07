@@ -55,6 +55,17 @@ pub fn compiles() -> Compiles {
     *COMPILES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+static COMPILE_WORKERS: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
+
+/// Sets how the books read the private bytes of the run's compile worker processes (`gpu.compile_workers`).
+pub fn set_compile_workers(probe: fn() -> u64) {
+    let _ = COMPILE_WORKERS.set(probe);
+}
+
+pub fn compile_workers() -> u64 {
+    COMPILE_WORKERS.get().map_or(0, |probe| probe())
+}
+
 pub trait GpuProbe: Send + Sync {
     fn adapter(&self) -> AdapterInfo;
     fn memory(&self) -> GpuMemory;

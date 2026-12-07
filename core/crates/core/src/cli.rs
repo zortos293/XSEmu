@@ -35,6 +35,9 @@ Usage:
       --threads compile threads (default 8). With --progress-json, stdout carries the launcher's warm-up
       lines and stdin takes {\"cmd\":\"cancel\"}. No game folder, or no record yet: an empty, complete warm-up.
       --check builds nothing: it counts the recorded pipelines no warm-up has tried for this Core build, adapter and driver.
+  xsemu-core compile-worker --sandbox <dir> [--warp] [--stack-mb <n>]
+      A run's driver compile, out of its process: pipelines framed on stdin, each compiled into the sandbox's
+      pipeline cache and answered on stdout, until stdin ends. A run starts one for each compile (gpu.compile_workers).
   xsemu-core --version | --help
 
 Options:
@@ -88,11 +91,20 @@ pub struct WarmUpOptions {
     pub game: Option<PathBuf>,
 }
 
+/// `compile-worker`'s options: the run's sandbox, adapter and compile thread stack (0: the default).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorkerOptions {
+    pub sandbox: PathBuf,
+    pub warp: bool,
+    pub stack_mb: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Version,
     Help,
     WarmUp(WarmUpOptions),
+    CompileWorker(WorkerOptions),
     Run(RunOptions),
     Inspect { path: PathBuf, map: bool },
     Shaders { paths: Vec<PathBuf> },
@@ -125,6 +137,25 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 }
             }
             Ok(Command::WarmUp(o))
+        }
+        "compile-worker" => {
+            let mut o = WorkerOptions::default();
+            let mut sandbox = None;
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
+                match a.as_str() {
+                    "--sandbox" => sandbox = Some(PathBuf::from(value("--sandbox")?)),
+                    "--warp" => o.warp = true,
+                    "--stack-mb" => {
+                        let v = value("--stack-mb")?;
+                        o.stack_mb = v.parse().map_err(|_| format!("--stack-mb: {v} isn't a count"))?;
+                    }
+                    s => return Err(format!("compile-worker: unknown option {s}")),
+                }
+            }
+            o.sandbox = sandbox.ok_or("compile-worker needs --sandbox")?;
+            Ok(Command::CompileWorker(o))
         }
         "inspect" => match &args[1..] {
             [path] if !path.starts_with("--") => Ok(Command::Inspect { path: PathBuf::from(path), map: false }),
@@ -248,6 +279,17 @@ mod tests {
         assert!(parse(&args(&["warm-up", "--threads", "0", "T"])).is_err());
         assert!(parse(&args(&["warm-up", "T", "U"])).is_err());
         assert!(parse(&args(&["warm-up", "--bogus"])).is_err());
+    }
+
+    #[test]
+    fn compile_worker_takes_the_runs_sandbox_and_stack() {
+        assert_eq!(
+            parse(&args(&["compile-worker", "--sandbox", r"D:\sb", "--warp", "--stack-mb", "64"])),
+            Ok(Command::CompileWorker(WorkerOptions { sandbox: PathBuf::from(r"D:\sb"), warp: true, stack_mb: 64 }))
+        );
+        assert!(parse(&args(&["compile-worker"])).is_err(), "no sandbox");
+        assert!(parse(&args(&["compile-worker", "--sandbox", "s", "--stack-mb", "lots"])).is_err());
+        assert!(parse(&args(&["compile-worker", "--sandbox", "s", "game"])).is_err());
         assert_eq!(parse(&[]), Ok(Command::Help));
         assert_eq!(parse(&args(&["inspect", "T.exe"])), Ok(Command::Inspect { path: "T.exe".into(), map: false }));
         assert_eq!(parse(&args(&["inspect", "--map", "T"])), Ok(Command::Inspect { path: "T".into(), map: true }));

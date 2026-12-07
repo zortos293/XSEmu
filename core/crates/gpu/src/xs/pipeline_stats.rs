@@ -59,6 +59,8 @@ pub struct Stats {
     /// compiles the driver finished and those it refused; a compile a kept refusal answered makes no driver call.
     pub compiles: Timed,
     pub read_back: Timed,
+    /// Compiled forms a compile worker kept, read back by the run once the worker had exited.
+    pub worker_read_back: Timed,
     pub compiled: Timed,
     pub driver_refused: Timed,
     /// Builds whose host pipeline the device already had, compiled or compiling, under the same key: identical
@@ -98,6 +100,7 @@ pub static STATS: Stats = Stats {
     translations: Timed::new(),
     compiles: Timed::new(),
     read_back: Timed::new(),
+    worker_read_back: Timed::new(),
     compiled: Timed::new(),
     driver_refused: Timed::new(),
     shared: AtomicU64::new(0),
@@ -153,6 +156,11 @@ static SLOW_COMPILE_MS: AtomicU64 = AtomicU64::new(0);
 /// Logs each driver compile that takes at least `secs` seconds from now on, naming its programs; 0 logs none.
 pub fn set_slow_compiles(secs: u64) {
     SLOW_COMPILE_MS.store(secs.saturating_mul(1000), Ordering::Relaxed);
+}
+
+/// The shortest driver compile logged, in milliseconds; 0 logs none.
+pub fn slow_compile_ms() -> u64 {
+    SLOW_COMPILE_MS.load(Ordering::Relaxed)
 }
 
 /// A driver compile of `programs`: `work`'s result, its time added to the driver compiles and logged when slow.
@@ -211,7 +219,7 @@ pub fn compile_kinds() -> String {
 /// The stop notes' lines.
 pub fn status() -> Vec<String> {
     let s = &STATS;
-    vec![
+    let lines = vec![
         format!(
             "pipelines: {} made, {} bound, {} refused; creation calls {}",
             s.made.load(Ordering::Relaxed),
@@ -246,7 +254,17 @@ pub fn status() -> Vec<String> {
         format!("pipelines: translation cache {}", xsemu_shader::cache::describe()),
         format!("pipelines: compiled-pipeline cache {}", super::pipeline_cache::describe()),
         format!("pipelines: record {}", super::record::describe()),
-    ]
+    ];
+    #[cfg(windows)]
+    let lines = {
+        let mut lines = lines;
+        lines.extend(
+            super::compile_worker::describe()
+                .map(|w| format!("pipelines: compile workers {w}; read back after them {}", STATS.worker_read_back.describe())),
+        );
+        lines
+    };
+    lines
 }
 
 /// Where driver compiles run, how long draws and dispatches waited for them, and how many the host refused late.

@@ -149,6 +149,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::WarmUp(opts)) => warm_up(&opts),
+        Ok(Command::CompileWorker(opts)) => compile_worker(&opts),
         Ok(Command::Run(opts)) => run(opts),
         Ok(Command::Inspect { path, map }) => match inspect::run(&path, map) {
             Ok(report) => {
@@ -193,6 +194,37 @@ fn warm_up(opts: &cli::WarmUpOptions) -> ExitCode {
         eprintln!("xsemu-core: the warm-up builds on Windows only.");
     }
     ExitCode::SUCCESS
+}
+
+/// A run's compile worker ([`xsemu_gpu::xs::compile_worker`]): it returns from `main` once its input ends, so the
+/// driver keeps what it compiled.
+#[cfg(windows)]
+fn compile_worker(opts: &cli::WorkerOptions) -> ExitCode {
+    let gpu = match xsemu_gpu::device::Gpu::new(opts.warp) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("xsemu-core: compile worker: the GPU: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let folder = std::path::absolute(opts.sandbox.join("xsemu-pipeline-cache"));
+    if let Err(e) = folder.and_then(|f| xsemu_gpu::xs::pipeline_cache::set_folder(Some(f), &gpu.driver_identity())) {
+        eprintln!("xsemu-core: compile worker: the pipeline cache: {e}");
+        return ExitCode::FAILURE;
+    }
+    if opts.stack_mb > 0 {
+        xsemu_gpu::xs::compile::set_stack_mb(opts.stack_mb);
+    }
+    match xsemu_gpu::xs::compile_worker::serve(gpu) {
+        0 => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(not(windows))]
+fn compile_worker(_opts: &cli::WorkerOptions) -> ExitCode {
+    eprintln!("xsemu-core: compile workers run on Windows only.");
+    ExitCode::from(2)
 }
 
 #[cfg(windows)]

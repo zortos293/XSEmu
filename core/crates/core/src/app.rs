@@ -273,8 +273,21 @@ fn main_loop(
                     eprintln!("xsemu-core: gpu.shader_cache: {e}");
                 }
                 let folder = std::path::absolute(sandbox.join("xsemu-pipeline-cache"));
-                if let Err(e) = folder.and_then(|f| xsemu_gpu::xs::pipeline_cache::set_folder(Some(f), &gpu.driver_identity())) {
-                    eprintln!("xsemu-core: gpu.shader_cache: {e}");
+                match folder.and_then(|f| xsemu_gpu::xs::pipeline_cache::set_folder(Some(f), &gpu.driver_identity())) {
+                    Err(e) => eprintln!("xsemu-core: gpu.shader_cache: {e}"),
+                    Ok(()) if store.get(store.key::<bool>("gpu.compile_workers").map_err(invalid)?) => match std::env::current_exe() {
+                        Ok(exe) => {
+                            let mut args: Vec<std::ffi::OsString> = vec!["--sandbox".into(), sandbox.clone().into()];
+                            if opts.warp {
+                                args.push("--warp".into());
+                            }
+                            let stack = store.get(store.key::<i64>("gpu.compile_stack_mb").map_err(invalid)?).max(0);
+                            args.extend(["--stack-mb".into(), stack.to_string().into()]);
+                            xsemu_gpu::xs::compile_worker::enable(exe, args);
+                        }
+                        Err(e) => eprintln!("xsemu-core: gpu.compile_workers: {e}"),
+                    },
+                    Ok(()) => {}
                 }
             }
             let window: Key<u32> = store.key("gpu.section_window").map_err(invalid)?;
