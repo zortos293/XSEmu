@@ -49,6 +49,30 @@ fn the_reference_starts_partial_waves_without_the_missing_threads() {
     }
 }
 
+/// Compute cases cut into two and three parts: most have places to cut, and each part passes the validator where one is
+/// set up.
+#[test]
+fn compute_cases_cut_into_parts_that_validate() {
+    let (mut cut, mut uncut) = (0, 0);
+    for case in suite().into_iter().filter(|c| c.pixel.is_none()) {
+        for pieces in [2, 3] {
+            let Ok(split) = case.translate_split(pieces) else {
+                uncut += 1;
+                continue;
+            };
+            cut += 1;
+            assert_eq!(split.parts.len(), pieces, "{}", case.name);
+            for (i, part) in split.parts.iter().enumerate() {
+                if let Some(verdict) = dxv(&format!("{}-part{i}of{pieces}", case.name), &part.container) {
+                    assert_eq!(verdict, Ok(()), "{} part {i} of {pieces}", case.name);
+                }
+            }
+        }
+    }
+    eprintln!("{cut} cut, {uncut} with too few places");
+    assert!(cut > uncut, "{cut} cut, {uncut} with too few places");
+}
+
 #[test]
 fn the_reference_runs_a_whole_wave_section_in_the_lanes_past_the_group() {
     for case in cases().into_iter().filter(|c| c.name.starts_with("section-partial")) {
