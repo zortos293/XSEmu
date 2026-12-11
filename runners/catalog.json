@@ -2493,10 +2493,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.6.5",
-      "assetName": "Clancy-1.6.5.zip",
-      "assetSha256": "401ef1ad2a4dc265b3f84dbd5612f1887b8bf0a5c684f39c5dbcab007c6c7cde",
-      "fileSha256": {"bin/clancy.exe": "49f06aed5999ff4ae2956979e885522815bffd4113b362211ff83012ffb4f901"},
+      "releaseTag": "v1.7.5",
+      "assetName": "Clancy-1.7.5.zip",
+      "assetSha256": "9577c90a5d683fa9e12dbfce07d8e799d3afef7d8b1b80e25d7e9955d2912fcb",
+      "fileSha256": {"bin/clancy.exe": "757d428ba4e3797a811463d82b133c3b56a263052915584b77a315b21e76f0c2"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -3319,10 +3319,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v0.4.15",
+      "releaseTag": "v0.5.5",
       "assetName": "vodka-win64.zip",
-      "assetSha256": "d28c5b079406cd8a0d933fdbe1c2e3a8fa865bc2c17d693f932375cec6dd6ac0",
-      "fileSha256": {"vodka.exe": "a8a1f0da9b8dd0e2e44bb72bb2b5b562d692992c4e0491850eff575f3f78b78c"},
+      "assetSha256": "a7d809ff99f24631cb1c5fc1fb583a1cd3e889ec0c46d1b867d0f00262e7e1f8",
+      "fileSha256": {"vodka.exe": "19043e468089703b21f64eff8963138685ce194f60ef6ed1f82b6b791fe1e037"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -4125,10 +4125,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.09.3",
-      "assetName": "jaxe-v2026.12.09.3.zip",
-      "assetSha256": "8e09a9cc3e57c66ee82a21096bbc1b4986b733f636b7cf16a19ef16c689b19f5",
-      "fileSha256": {"bin/jaxe.exe": "b8b46fce60bb3a092725aae53a17d3e5cfd7d788a1dac9fe061c504ebb15c5f9"},
+      "releaseTag": "v2026.12.10.2",
+      "assetName": "jaxe-v2026.12.10.2.zip",
+      "assetSha256": "89645b2af27d6b6fd1db9d0665f9928f149eba91cd7ec8c6333fda615eb127f9",
+      "fileSha256": {"bin/jaxe.exe": "cb3875295b918189b44113ab0e945c4047e05668fa81727cc511785535c5b49a"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -5068,9 +5068,9 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.04.01",
+      "releaseTag": "v2026.12.10.05",
       "assetName": "darner.exe",
-      "assetSha256": "21882f3e20f6462fb3d7ebfad295f9defde65593789289eb0adaaf88ff026669",
+      "assetSha256": "35da4fd34f69c887f06f90761b33bb1f1f202c4b035e585341f2506259beb26e",
       "executable": "darner.exe",
       "launchArgs": [
         "play",
