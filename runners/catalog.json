@@ -225,6 +225,7 @@
         {
           "key": "streamBudget",
           "label": "Lower stream budget (2000 MB)",
+          "category": "performance",
           "description": "--stream-budget 2000: the title's budget for streamed textures and geometry, for a card whose memory fills (the VRAM row of the F9 panel). The title's own is 6236 MB as a Series X and 3977 MB as a Series S; it drops texture detail to fit.",
           "on": false,
           "arguments": ["--stream-budget", "2000"]
@@ -232,6 +233,7 @@
         {
           "key": "keyboard",
           "label": "Mouse and keyboard",
+          "category": "controls",
           "description": "LARP_MNK_BINDINGS: plays with the mouse and keyboard as well as pads, with the keys in the package's bindings.ini: WASD moves, the mouse aims 1:1, and on the title's menus and map the cursor clicks. Off: pads only.",
           "on": true,
           "environment": ["LARP_MNK_BINDINGS={installDir}\\bindings.ini"]
@@ -239,6 +241,7 @@
         {
           "key": "skipIntro",
           "label": "Skip intro videos",
+          "category": "gameplay",
           "description": "Starts at the title's first interactive screen (its own -skipToIIS argument), as larp's own launch script does unless asked to keep the intro.",
           "on": true,
           "arguments": ["--", "-skipToIIS"]
@@ -248,6 +251,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate",
+          "category": "performance",
           "description": "LARP_FRAME_RATE: the frames a second the title aims for (its own is 30). It wins over the frame-rate cap in larp's F10 menu.",
           "choices": [
             {"label": "Default (60)", "value": ""},
@@ -260,6 +264,7 @@
         {
           "key": "resolution",
           "label": "Output size",
+          "category": "graphics",
           "description": "LARP_RESOLUTION: the size the title renders at, taken only at its start. By default the size the title's own settings hold; a smaller size costs the graphics card less.",
           "choices": [
             {"label": "Default (the title's own)", "value": ""},
@@ -274,6 +279,7 @@
         {
           "key": "cardBudget",
           "label": "Card memory budget",
+          "category": "performance",
           "description": "--card-budget: the video memory larp goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Default: the card's own.",
           "choices": [
             {"label": "Default (the card's)", "value": ""},
@@ -890,6 +896,7 @@
         {
           "key": "streamBudget",
           "label": "Lower stream budget (2000 MB)",
+          "category": "performance",
           "description": "--stream-budget 2000: the title's budget for streamed textures and geometry, for a card whose memory fills (the VRAM row of the F9 panel). The title's own is 6236 MB as a Series X and 3977 MB as a Series S; it drops texture detail to fit.",
           "on": false,
           "arguments": ["--stream-budget", "2000"]
@@ -897,6 +904,7 @@
         {
           "key": "keyboard",
           "label": "Mouse and keyboard",
+          "category": "controls",
           "description": "LARP_MNK_BINDINGS: plays with the mouse and keyboard as well as a controller, with the keys in the package's bin\\bindings.ini (KEYBOARD.txt lists them). F2 frees the mouse pointer. Off leaves the mouse alone.",
           "on": true,
           "environment": ["LARP_MNK_BINDINGS={installDir}\\Gimzzy-Larp1\\bin\\bindings.ini"]
@@ -904,6 +912,7 @@
         {
           "key": "skipShaderWait",
           "label": "Play without waiting for pipelines",
+          "category": "performance",
           "description": "LARP_PIPELINE_WAIT=0: starts at once instead of holding the title at its menu until every pipeline is compiled; expect stutter until they are.",
           "on": false,
           "environment": ["LARP_PIPELINE_WAIT=0"]
@@ -911,6 +920,7 @@
         {
           "key": "ultraGraphics",
           "label": "Ultra graphics",
+          "category": "graphics",
           "description": "LARP_GRAPHICS=ultra: every quality setting of the title that has an ultra level at ultra, ray-traced shadows included. Costs a lot of frame rate.",
           "on": false,
           "environment": ["LARP_GRAPHICS=ultra"]
@@ -918,6 +928,7 @@
         {
           "key": "skipIntro",
           "label": "Skip intro videos",
+          "category": "gameplay",
           "description": "Starts at the title's first interactive screen (its own -skipToIIS argument), as the package's own launch script does unless asked to keep the intro. F10 > Intro video, once turned on there, keeps it.",
           "on": true,
           "arguments": ["--", "-skipToIIS"]
@@ -925,6 +936,7 @@
         {
           "key": "hdr10",
           "label": "HDR10",
+          "category": "graphics",
           "description": "LARP_HDR=1: HDR output, on an HDR display with Windows' HDR on. Takes effect at the start; F10's HDR10 row, once changed there, wins.",
           "on": false,
           "environment": ["LARP_HDR=1"]
@@ -932,6 +944,7 @@
         {
           "key": "firstPerson",
           "label": "First-person view",
+          "category": "controls",
           "description": "LARP_FIRST_PERSON=on: starts in the view from the character's eyes, on foot and driving. F6 switches it in play either way; off leaves it to F10.",
           "on": false,
           "environment": ["LARP_FIRST_PERSON=on"]
@@ -939,6 +952,7 @@
         {
           "key": "mfgUnlocker",
           "label": "MFG Unlocker",
+          "category": "graphics",
           "description": "LARP_MFG_UNLOCKER=on: loads the package's MFG Unlocker (bin\\mfg, dashdogy's mod, MIT), which brings DLSS multi frame generation to RTX 40 cards and frame generation to RTX 30 and 20 through the F10 menu's frame generation (generator: DLSS); F7 opens its own menu. Off, it is not loaded, and F10's own DLSS multi frame generation unlock for RTX 40 works instead. NVIDIA does not support what it does.",
           "on": false,
           "environment": ["LARP_MFG_UNLOCKER=on"]
@@ -948,6 +962,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate",
+          "category": "performance",
           "description": "LARP_FRAME_RATE: the frames a second the title aims for (its own is 30). It wins over the frame-rate cap in the F10 menu. Its author calls above 60 untested.",
           "choices": [
             {"label": "Default (60)", "value": ""},
@@ -963,6 +978,7 @@
         {
           "key": "resolution",
           "label": "Resolution",
+          "category": "graphics",
           "description": "LARP_RESOLUTION: the size the title renders at. The 21:9, 32:9 and 16:10 sizes keep the HUD and menus at 16:9, centred; the sizes 2160 high need 16 GB of video memory or more.",
           "choices": [
             {"label": "Default (1920x1080)", "value": ""},
@@ -984,6 +1000,7 @@
         {
           "key": "rayTracing",
           "label": "Ray tracing",
+          "category": "graphics",
           "description": "LARP_RAY_TRACING: reduced turns the title's ray-traced shadows to their lowest (more frame rate, softer and blockier shadows); off turns every ray-traced switch off.",
           "choices": [
             {"label": "Default (full)", "value": ""},
@@ -995,6 +1012,7 @@
         {
           "key": "recordingThreads",
           "label": "Recording threads",
+          "category": "performance",
           "description": "LARP_SUBRENDER_WORKERS: the threads the title records its drawing on. By default larp's 8, which patches the title and turns its async compute off; 5 is the title's own setup, for a game that freezes for seconds in busy places. Its author's own script picks 5 on an Intel Core Ultra CPU, after reports of freezes there.",
           "choices": [
             {"label": "Default (8)", "value": ""},
@@ -1008,6 +1026,7 @@
         {
           "key": "cardBudget",
           "label": "Card memory budget",
+          "category": "performance",
           "description": "--card-budget: the video memory larp goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Default: the card's own.",
           "choices": [
             {"label": "Default (the card's)", "value": ""},
@@ -1022,6 +1041,7 @@
         {
           "key": "weatherFix",
           "label": "Weather fix",
+          "category": "gameplay",
           "description": "LARP_WEATHER_FIX: larp.exe's weather fix, on by default: it releases stuck weather and keeps the seasons in step with the story, and can move a save's season forward. Back up your saves before playing with it. F10's Weather fix row, once changed there, wins.",
           "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_WEATHER_FIX"
@@ -1029,6 +1049,7 @@
         {
           "key": "dlssModel",
           "label": "DLSS model",
+          "category": "graphics",
           "description": "LARP_DLSS_PRESET: which DLSS model upscales; try another if thin wires glow or smear. F10's DLSS model row, once changed there, wins.",
           "choices": [
             {"label": "Default (M)", "value": ""},
@@ -1475,6 +1496,7 @@
         {
           "key": "streamBudget",
           "label": "Lower stream budget (2000 MB)",
+          "category": "performance",
           "description": "--stream-budget 2000: the title's budget for streamed textures and geometry, for a card whose memory fills (the VRAM row of the F9 panel). The title's own is 6236 MB as a Series X and 3977 MB as a Series S; it drops texture detail to fit. Off, this fork lowers it by itself on cards with less than 10 GB.",
           "on": false,
           "arguments": ["--stream-budget", "2000"]
@@ -1482,6 +1504,7 @@
         {
           "key": "hdr",
           "label": "HDR10",
+          "category": "graphics",
           "description": "LARP_HDR=1: HDR10 output while Windows HDR is on (the package's launch script has it commented out).",
           "on": false,
           "environment": ["LARP_HDR=1"]
@@ -1489,6 +1512,7 @@
         {
           "key": "mfgUnlocker",
           "label": "Multi frame generation unlocker",
+          "category": "graphics",
           "description": "LARP_MFG_UNLOCKER=1: larp's own unlocker for DLSS multi frame generation (2x to 6x on RTX 40 and 50 cards), the same as the MFG Unlocker toggle in the F10 menu, which also loads an unlocker DLL from an mfg\\ folder when one is there.",
           "on": false,
           "environment": ["LARP_MFG_UNLOCKER=1"]
@@ -1496,6 +1520,7 @@
         {
           "key": "skipIntro",
           "label": "Skip intro videos",
+          "category": "gameplay",
           "description": "Starts at the title's first interactive screen (its own -skipToIIS argument), as the package's launch script does unless asked to keep the intro.",
           "on": true,
           "arguments": ["--", "-skipToIIS"]
@@ -1505,6 +1530,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate",
+          "category": "performance",
           "description": "LARP_FRAME_RATE: the frames a second the title aims for (its own is 30). It wins over the frame-rate cap in larp's F10 menu.",
           "choices": [
             {"label": "Default (60)", "value": ""},
@@ -1517,6 +1543,7 @@
         {
           "key": "resolution",
           "label": "Resolution",
+          "category": "graphics",
           "description": "LARP_RESOLUTION: the size the title renders at, chosen at its start; unset, it keeps the size its own settings hold. Below 3840x2160 a Series X needs less video memory.",
           "choices": [
             {"label": "Default", "value": ""},
@@ -1890,6 +1917,7 @@
         {
           "key": "streamBudget",
           "label": "Lower stream budget (2000 MB)",
+          "category": "performance",
           "description": "--stream-budget 2000: the title's budget for streamed textures and geometry, for a card whose memory fills (the VRAM row of the F9 panel). The title's own is 6236 MB as a Series X and 3977 MB as a Series S; it drops texture detail to fit. Off, this fork lowers it by itself on cards with less than 10 GB.",
           "on": false,
           "arguments": ["--stream-budget", "2000"]
@@ -1897,6 +1925,7 @@
         {
           "key": "hdr",
           "label": "HDR10",
+          "category": "graphics",
           "description": "LARP_HDR=1: HDR10 output while Windows HDR is on (the package's launch script has it commented out).",
           "on": false,
           "environment": ["LARP_HDR=1"]
@@ -1904,6 +1933,7 @@
         {
           "key": "skipIntro",
           "label": "Skip intro videos",
+          "category": "gameplay",
           "description": "Starts at the title's first interactive screen (its own -skipToIIS argument), as the package's launch script does unless asked to keep the intro.",
           "on": true,
           "arguments": ["--", "-skipToIIS"]
@@ -1913,6 +1943,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate",
+          "category": "performance",
           "description": "LARP_FRAME_RATE: the frames a second the title aims for (its own is 30). It wins over the frame-rate cap in larp's F10 menu.",
           "choices": [
             {"label": "Default (60)", "value": ""},
@@ -1925,6 +1956,7 @@
         {
           "key": "resolution",
           "label": "Resolution",
+          "category": "graphics",
           "description": "LARP_RESOLUTION: the size the title renders at, chosen at its start; unset, it keeps the size its own settings hold. Below 3840x2160 a Series X needs less video memory.",
           "choices": [
             {"label": "Default", "value": ""},
@@ -1939,6 +1971,7 @@
         {
           "key": "fsrFgVersion",
           "label": "FSR frame generation version",
+          "category": "graphics",
           "description": "LARP_FSR_FG_VERSION: by default the newest the driver offers; 3.1 for an RX 9000 card whose frame generation loses the card or misbehaves. A version the driver does not offer falls back to the newest.",
           "choices": [{"label": "Default", "value": ""}, {"label": "3.1", "value": "3.1"}],
           "variable": "LARP_FSR_FG_VERSION"
@@ -2236,6 +2269,7 @@
         {
           "key": "streamBudget",
           "label": "Lower stream budget (2000 MB)",
+          "category": "performance",
           "description": "--stream-budget 2000: the title's budget for streamed textures and geometry, for a card whose memory fills (the VRAM row of the F9 panel). The title's own is 6236 MB as a Series X and 3977 MB as a Series S; it drops texture detail to fit.",
           "on": false,
           "arguments": ["--stream-budget", "2000"]
@@ -2243,6 +2277,7 @@
         {
           "key": "darnerMouse",
           "label": "Mouse and keyboard (Darner)",
+          "category": "controls",
           "description": "LARP_MNK=1: the mouse turns the camera 1:1 instead of standing in for the right stick. Click into the window to capture the mouse; F6 lets it go; [ and ] change the sensitivity.",
           "on": false,
           "environment": ["LARP_MNK=1"]
@@ -2250,6 +2285,7 @@
         {
           "key": "fgHudless",
           "label": "Frame generation without the HUD",
+          "category": "graphics",
           "description": "LARP_FG_HUDLESS=1: the HUD is left out of generated frames, so it no longer ghosts. Off by default, as in the package: one report of a crash at a cutscene with it on an RX 9000.",
           "on": false,
           "environment": ["LARP_FG_HUDLESS=1"]
@@ -2257,6 +2293,7 @@
         {
           "key": "pipelineHold",
           "label": "Faster to the menu",
+          "category": "performance",
           "description": "LARP_PIPELINE_HOLD=drawn: the first screen waits only for the shaders drawn in earlier sessions, not every one the game made; the rest are built while you play.",
           "on": false,
           "environment": ["LARP_PIPELINE_HOLD=drawn"]
@@ -2264,6 +2301,7 @@
         {
           "key": "keepGameTaa",
           "label": "Keep the game's anti-aliasing",
+          "category": "graphics",
           "description": "LARP_KEEP_GAME_TAA=1: the game's own TAA stays on while FSR or DLSS upscales (by default the upscaler does it). Try it when lights or shadows flicker.",
           "on": false,
           "environment": ["LARP_KEEP_GAME_TAA=1"]
@@ -2271,6 +2309,7 @@
         {
           "key": "gpuDebug",
           "label": "GPU crash data",
+          "category": "other",
           "description": "LARP_D3D12_DRED=1: Direct3D's device-removed data, so a crash (device removed or hung) names the shaders it stopped in, in larp's log. On by default since 4.5, as in the package, whose notes measure no fps cost.",
           "on": true,
           "environment": ["LARP_D3D12_DRED=1"]
@@ -2278,6 +2317,7 @@
         {
           "key": "skipIntro",
           "label": "Skip intro videos",
+          "category": "gameplay",
           "description": "Starts at the title's first interactive screen (its own -skipToIIS argument), as the package's own launch script does unless asked to keep the intro.",
           "on": true,
           "arguments": ["--", "-skipToIIS"]
@@ -2287,6 +2327,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate",
+          "category": "performance",
           "description": "LARP_FRAME_RATE: the frames a second the title aims for (its own is 30). Unset, the frame-rate cap in larp's F10 menu or the game's settings decides; set, it wins over F10.",
           "choices": [
             {"label": "Default (F10's cap)", "value": ""},
@@ -2299,6 +2340,7 @@
         {
           "key": "heapFirstLane",
           "label": "AMD crash fix",
+          "category": "other",
           "description": "LARP_HEAP_FIRST_LANE: descriptor heap indices read as one value for the wave. By default on for an RX 6000 (RDNA 2), whose driver otherwise crashes (device removed) soon after the world loads, and off elsewhere; turn it on for an RX 7000 or 9000 that crashes while playing. A change translates every shader again.",
           "choices": [
             {"label": "Default (RX 6000 only)", "value": ""},
@@ -2310,6 +2352,7 @@
         {
           "key": "waveLanes",
           "label": "Shader wave width",
+          "category": "other",
           "description": "LARP_HOST_MAX_WAVE: the wave width shaders are translated for. By default the widest the card runs; 32 translates as on NVIDIA, worth a try on an RX 9000 whose picture stays black. A change translates every shader again.",
           "choices": [{"label": "Default", "value": ""}, {"label": "32", "value": "32"}, {"label": "64", "value": "64"}],
           "variable": "LARP_HOST_MAX_WAVE"
@@ -2317,6 +2360,7 @@
         {
           "key": "fsrFgVersion",
           "label": "FSR frame generation version",
+          "category": "graphics",
           "description": "LARP_FSR_FG_VERSION: by default the newest the card offers; 3.1 for an RX 9000 whose picture with frame generation stays black.",
           "choices": [
             {"label": "Default", "value": ""},
@@ -2328,6 +2372,7 @@
         {
           "key": "cpuCores",
           "label": "CPU cores",
+          "category": "performance",
           "description": "LARP_CORES: which CPU cores the game runs on. By default the faster cores (or those with the larger cache); Free lets Windows place the threads, worth a try against stutter on CPUs with E-cores.",
           "choices": [
             {"label": "Default (fast)", "value": ""},
@@ -2339,6 +2384,7 @@
         {
           "key": "compileThreads",
           "label": "Shader build threads",
+          "category": "performance",
           "description": "LARP_PRELOAD_THREADS: how many CPU threads build the shaders at the first start and after an update. By default three quarters of them; Max uses all, faster but the PC is fully busy meanwhile.",
           "choices": [
             {"label": "Default (3/4)", "value": ""},
@@ -2351,6 +2397,7 @@
         {
           "key": "antiLag2",
           "label": "Anti-Lag 2",
+          "category": "performance",
           "description": "LARP_ANTILAG2: AMD Radeon Anti-Lag 2, lower input lag (it pauses while frame generation runs). By default the F10 menu's entry decides; On or Off fixes it for the run.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
@@ -2918,6 +2965,7 @@
         {
           "key": "skipIntro",
           "label": "Skip the intro movie",
+          "category": "gameplay",
           "description": "CLANCY_SKIP_INTRO=1: the first movie at the start is skipped, straight to the menu; no later movie is. Off by default, as in Clancy's own launcher.",
           "on": false,
           "environment": ["CLANCY_SKIP_INTRO=1"]
@@ -2925,6 +2973,7 @@
         {
           "key": "screenSize",
           "label": "Picture at the screen's size",
+          "category": "display",
           "description": "CLANCY_DISPLAY_SIZE=host: the game draws at the monitor's resolution instead of the console's 4K, so a 1440p or 1080p screen shows it 1:1 and sharp. On by default, as in Clancy's own launcher.",
           "on": true,
           "environment": ["CLANCY_DISPLAY_SIZE=host"]
@@ -2932,6 +2981,7 @@
         {
           "key": "weatherFix",
           "label": "Weather fix (experimental)",
+          "category": "gameplay",
           "description": "CLANCY_WEATHER_FIX=1: clears weather the game leaves stuck and sets the season of the story chapter reached, which can move a save's season forward. Off: the F10 menu's weather_fix row decides.",
           "on": false,
           "environment": ["CLANCY_WEATHER_FIX=1"]
@@ -2939,6 +2989,7 @@
         {
           "key": "evenPacing",
           "label": "Even frame pacing",
+          "category": "performance",
           "description": "CLANCY_EVEN_PACING=1: a frame never begins early to catch up after a late one, against judder with frame generation. Not yet measured by its author.",
           "on": false,
           "environment": ["CLANCY_EVEN_PACING=1"]
@@ -2946,6 +2997,7 @@
         {
           "key": "pipelinesAll",
           "label": "Build every pipeline at the start",
+          "category": "performance",
           "description": "CLANCY_PIPELINES_ALL=1: every graphics pipeline of earlier runs is made while the game waits at its menu, for fewer hitches later; about a minute longer at the menu, about 1 GB more video memory and 5.6 GB more committed memory.",
           "on": false,
           "environment": ["CLANCY_PIPELINES_ALL=1"]
@@ -2953,6 +3005,7 @@
         {
           "key": "invertY",
           "label": "Invert mouse Y",
+          "category": "controls",
           "description": "CLANCY_MOUSE_INVERT_Y=1: vertical mouse look inverted.",
           "on": false,
           "environment": ["CLANCY_MOUSE_INVERT_Y=1"]
@@ -2960,6 +3013,7 @@
         {
           "key": "mfgUnlocker",
           "label": "Multi frame generation unlocker",
+          "category": "graphics",
           "description": "CLANCY_MFG_UNLOCKER=1: Clancy's own unlocker for DLSS multi frame generation (2x to 6x on RTX 40 and 50 cards), the same as the F10 menu's MFG Unlocker toggle; it also loads an unlocker DLL from an mfg\\ folder when one is there.",
           "on": false,
           "environment": ["CLANCY_MFG_UNLOCKER=1"]
@@ -2967,6 +3021,7 @@
         {
           "key": "gpuDebug",
           "label": "GPU crash data",
+          "category": "other",
           "description": "CLANCY_D3D12_DRED=1: Direct3D's device-removed data, so a crash names the command it stopped at in Clancy's log. Small CPU cost.",
           "on": false,
           "environment": ["CLANCY_D3D12_DRED=1"]
@@ -2976,6 +3031,7 @@
         {
           "key": "mouseKeyboard",
           "label": "Mouse and keyboard (Darner)",
+          "category": "controls",
           "description": "CLANCY_MNK: the mouse turns the camera 1:1 instead of standing in for the right stick. By default the F10 menu's switch decides (on in Clancy's own launcher).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
@@ -2987,6 +3043,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate cap",
+          "category": "performance",
           "description": "CLANCY_FRAME_RATE: the frame rate the game aims for, over the F10 menu's. Default: the F10 menu's (60 in Clancy's own launcher).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
@@ -3001,6 +3058,7 @@
         {
           "key": "fsrVersion",
           "label": "FSR version",
+          "category": "graphics",
           "description": "CLANCY_FSR_VERSION: by default the newest the card offers; 3.1 where FSR 4 misbehaves.",
           "choices": [{"label": "Default (newest)", "value": ""}, {"label": "3.1", "value": "3"}],
           "variable": "CLANCY_FSR_VERSION"
@@ -3008,6 +3066,7 @@
         {
           "key": "xessFrameGeneration",
           "label": "XeSS frame generation",
+          "category": "graphics",
           "description": "CLANCY_XESS_FG: Intel's XeSS frame generation at that multiplier, on any card, with XeLL latency reduction; the game's own frame generation stays off while it runs.",
           "choices": [
             {"label": "Off", "value": ""},
@@ -3020,6 +3079,7 @@
         {
           "key": "streamBudget",
           "label": "Stream budget",
+          "category": "performance",
           "description": "--stream-budget: the game's budget for streamed textures and geometry, for a card whose memory fills; it drops texture detail to fit. Clancy refuses less than 2000 MB, which starves the game's own streaming.",
           "choices": [
             {"label": "Default (automatic)", "value": ""},
@@ -3032,6 +3092,7 @@
         {
           "key": "cardBudget",
           "label": "Card memory budget",
+          "category": "performance",
           "description": "--card-budget: the video memory Clancy goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Default: the card's own.",
           "choices": [
             {"label": "Default (the card's)", "value": ""},
@@ -3046,6 +3107,7 @@
         {
           "key": "pipelineWait",
           "label": "Pipeline wait",
+          "category": "performance",
           "description": "CLANCY_PIPELINE_WAIT_MS: how long a frame may wait for a pipeline being built, against hitches while driving. Off by default.",
           "choices": [
             {"label": "Off", "value": ""},
@@ -3058,6 +3120,7 @@
         {
           "key": "audioLock",
           "label": "Audio memory lock",
+          "category": "performance",
           "description": "CLANCY_AUDIO_LOCK: keeps the sound's memory in RAM, against crackling sound in long sessions. By default on with 24 GB of RAM or more.",
           "choices": [
             {"label": "Default (by RAM)", "value": ""},
@@ -3069,6 +3132,7 @@
         {
           "key": "cpuCores",
           "label": "CPU cores",
+          "category": "performance",
           "description": "CLANCY_CORES: which CPU cores the game runs on. By default the faster cores (or the larger-cache CCD of an X3D part); Free lets Windows place the threads.",
           "choices": [
             {"label": "Default (fast)", "value": ""},
@@ -3081,6 +3145,7 @@
         {
           "key": "compileThreads",
           "label": "Shader build threads",
+          "category": "performance",
           "description": "CLANCY_PRELOAD_THREADS: how many CPU threads build the pipelines. By default three quarters of them, capped by memory; Max uses all.",
           "choices": [
             {"label": "Default", "value": ""},
@@ -3093,6 +3158,7 @@
         {
           "key": "antiLag2",
           "label": "Anti-Lag 2",
+          "category": "performance",
           "description": "CLANCY_ANTILAG2: AMD Radeon Anti-Lag 2, lower input lag (off while frame generation runs). By default the F10 menu's entry decides.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
@@ -3577,6 +3643,7 @@
         {
           "key": "skipIntro",
           "label": "Skip the intro movies",
+          "category": "gameplay",
           "description": "-skipToIIS, the game's own argument: it starts at its first interactive screen. On by default, as in VODKA's own launcher.",
           "on": true,
           "arguments": ["--", "-skipToIIS"]
@@ -3584,6 +3651,7 @@
         {
           "key": "mfgUnlocker",
           "label": "MFG Unlocker",
+          "category": "graphics",
           "description": "LARP_MFG_UNLOCKER: loads MFG Unlocker (by dashdogy, in mfg\\) for DLSS frame generation through Streamline on GeForce RTX 20, 30 and 40 cards. VODKA's own launcher turns it on by default and closes the unlocker's own first-start menu; here it is off by default, and that menu opens over the game once. With DLSS INT8 on, the INT8 package does frame generation and the unlocker is not loaded.",
           "on": false,
           "environment": ["LARP_MFG_UNLOCKER={installDir}\\mfg\\MFGUnlocker.dll"]
@@ -3591,6 +3659,7 @@
         {
           "key": "ultrawide",
           "label": "Ultrawide",
+          "category": "display",
           "description": "LARP_ULTRAWIDE=1: the ultrawide mod by outcome built into vodka.exe draws at the monitor's own shape (21:9, 32:9) with the HUD and menus fitted to it; its options are in ultrawide\\uw-options.ini in the install, made at its first start. Off by default.",
           "on": false,
           "environment": ["LARP_ULTRAWIDE=1"]
@@ -3598,6 +3667,7 @@
         {
           "key": "perfOverlay",
           "label": "Performance panel at the start",
+          "category": "display",
           "description": "LARP_PERF_OVERLAY=1: the F9 panel (frame rate, frame time, video memory) is open from the start; F9 opens and closes it either way.",
           "on": false,
           "environment": ["LARP_PERF_OVERLAY=1"]
@@ -3605,6 +3675,7 @@
         {
           "key": "rtOff",
           "label": "Ray tracing off",
+          "category": "graphics",
           "description": "LARP_RT=off: rays trace against an empty scene, only for a card without DXR. The game lights its world with ray tracing, so its lighting breaks and bloom washes out. Off by default (hardware ray tracing).",
           "on": false,
           "environment": ["LARP_RT=off"]
@@ -3612,6 +3683,7 @@
         {
           "key": "gpuDebug",
           "label": "GPU crash data",
+          "category": "other",
           "description": "LARP_D3D12_DRED=1: Direct3D's device-removed data, so a crash names the command it stopped at in VODKA's log. Small CPU cost.",
           "on": false,
           "environment": ["LARP_D3D12_DRED=1"]
@@ -3621,6 +3693,7 @@
         {
           "key": "resolution",
           "label": "Resolution",
+          "category": "graphics",
           "description": "LARP_RESOLUTION: the size the game makes its window and back buffers at, once at the start. Default: the game's settings file (F10).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
@@ -3635,6 +3708,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate cap",
+          "category": "performance",
           "description": "LARP_FRAME_RATE: the frame rate the game aims for, over the game's settings file. Default: the settings file's (F10).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
@@ -3647,6 +3721,7 @@
         {
           "key": "dlssPreset",
           "label": "DLSS preset",
+          "category": "graphics",
           "description": "LARP_DLSS_PRESET: DLSS's render preset (transformer M, L, K or J; CNN E and older). Default: K.",
           "choices": [
             {"label": "Default (K)", "value": ""},
@@ -3665,6 +3740,7 @@
         {
           "key": "dlssInt8",
           "label": "DLSS INT8 (RTX 20 and 30)",
+          "category": "graphics",
           "description": "LARP_DLSS_INT8: the DLSS INT8 accelerator (sdli1995's dlssg_for_sm86, in dlss-int8\\) runs DLSS upscaling and ray reconstruction on the tensor cores' INT8 path on GeForce RTX 20 and 30 cards, and does DLSS frame generation itself there. Auto takes INT8 for ray reconstruction and the Performance modes; Preset M or L takes it for every quality mode. Default: off.",
           "choices": [
             {"label": "Off", "value": ""},
@@ -3680,6 +3756,7 @@
         {
           "key": "streamBudget",
           "label": "Stream budget",
+          "category": "performance",
           "description": "--stream-budget: the game's budget for streamed textures and geometry, for a card whose memory fills; it drops texture detail to fit. Default: the game's own.",
           "choices": [
             {"label": "Default (the game's)", "value": ""},
@@ -3693,6 +3770,7 @@
         {
           "key": "cardBudget",
           "label": "Card memory budget",
+          "category": "performance",
           "description": "--card-budget: the video memory VODKA goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Default: the card's own.",
           "choices": [
             {"label": "Default (the card's)", "value": ""},
@@ -3707,6 +3785,7 @@
         {
           "key": "dsTriggers",
           "label": "DualSense adaptive triggers",
+          "category": "controls",
           "description": "LARP_DS_TRIGGERS: the game's own trigger effects on a DualSense's L2 and R2, with its rumble and light bar. By default on while a DualSense is connected.",
           "choices": [{"label": "Default (on with a DualSense)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_DS_TRIGGERS"
@@ -3714,6 +3793,7 @@
         {
           "key": "dsTriggerStrength",
           "label": "DualSense trigger strength",
+          "category": "controls",
           "description": "LARP_DS_TRIGGER_STRENGTH: how stiff the adaptive triggers feel. Default: strong, as on the console.",
           "choices": [
             {"label": "Default (strong)", "value": ""},
@@ -3726,6 +3806,7 @@
         {
           "key": "dsHaptics",
           "label": "DualSense haptics",
+          "category": "controls",
           "description": "LARP_DS_HAPTICS: the game's own haptic effects on a DualSense's actuators, over USB only. By default on while a DualSense is connected by cable.",
           "choices": [{"label": "Default (on over USB)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_DS_HAPTICS"
@@ -4463,6 +4544,7 @@
         {
           "key": "smoothCompile",
           "label": "Smooth shader compiles",
+          "category": "performance",
           "on": true,
           "environment": ["JAXE_PIPELINE_SMOOTH=1"],
           "description": "JAXE_PIPELINE_SMOOTH=1: a shader met for the first time while playing never holds a frame longer than the frame's budget; what is not ready yet is left out for that frame and pops in late. Off: the game waits for each one, nothing missing but stutters until all are built. On by default, as in jaxe's own launcher."
@@ -4470,6 +4552,7 @@
         {
           "key": "fsrFrameGeneration",
           "label": "FSR frame generation",
+          "category": "graphics",
           "on": false,
           "environment": ["JAXE_FRAME_GENERATION=2x", "JAXE_FRAME_GENERATOR=fsr", "JAXE_EVEN_PACING=1"],
           "description": "JAXE_FRAME_GENERATION=2x with JAXE_FRAME_GENERATOR=fsr: AMD's frame generation, one generated frame between two of the game's, from about 40 real frames a second up, with even frame pacing as jaxe's own launcher pairs it. It needs an upscaler of jaxe's (FSR or XeSS below). Off: the F10 menu's frame generation decides."
@@ -4477,6 +4560,7 @@
         {
           "key": "evenPacing",
           "label": "Even frame pacing",
+          "category": "performance",
           "on": false,
           "environment": ["JAXE_EVEN_PACING=1"],
           "description": "JAXE_EVEN_PACING=1: a frame never begins early to catch up after a late one, against judder with frame generation. jaxe's own launcher turns it on whenever frame generation is."
@@ -4484,6 +4568,7 @@
         {
           "key": "antiLag2",
           "label": "Anti-Lag 2",
+          "category": "performance",
           "on": false,
           "environment": ["JAXE_ANTILAG2=1"],
           "description": "JAXE_ANTILAG2=1: AMD Radeon Anti-Lag 2, less delay between input and picture, on AMD cards with a 2024 or newer driver. It works with frame generation off or FSR 2x, not with XeSS frame generation."
@@ -4491,6 +4576,7 @@
         {
           "key": "crashFixAll",
           "label": "AMD crash fix on every AMD card",
+          "category": "other",
           "on": false,
           "environment": ["JAXE_HEAP_FIRST_LANE=1", "JAXE_MESH_COUNTS=exact"],
           "description": "JAXE_HEAP_FIRST_LANE=1 and JAXE_MESH_COUNTS=exact: shader changes against crashes with the graphics device removed seconds into the world, on any AMD card. Off: jaxe.exe applies the first one on RX 6000 cards by itself. It can make some shadows flicker on RX 9000; the first start after a change builds shaders again."
@@ -4498,6 +4584,7 @@
         {
           "key": "hdr",
           "label": "HDR10",
+          "category": "graphics",
           "on": false,
           "environment": ["JAXE_HDR=1", "JAXE_HDR_PAPER_WHITE=200"],
           "description": "JAXE_HDR=1: an HDR10 picture on an HDR monitor, with menus and HUD at 200 nits (JAXE_HDR_PAPER_WHITE). Turn HDR on in Windows first, else the picture stays SDR."
@@ -4505,6 +4592,7 @@
         {
           "key": "firstPerson",
           "label": "Start in first person",
+          "category": "controls",
           "on": false,
           "environment": ["JAXE_FIRST_PERSON=on"],
           "description": "JAXE_FIRST_PERSON=on: the camera starts at the character's eyes. V or the F10 menu switches it in the game."
@@ -4512,6 +4600,7 @@
         {
           "key": "vignette",
           "label": "Darkened screen edges",
+          "category": "graphics",
           "on": false,
           "environment": ["JAXE_VIGNETTE=on"],
           "description": "JAXE_VIGNETTE=on: the game's own darkened screen edges, which jaxe leaves out by default."
@@ -4519,6 +4608,7 @@
         {
           "key": "depthOfField",
           "label": "Depth of field",
+          "category": "graphics",
           "on": false,
           "environment": ["JAXE_DOF=on"],
           "description": "JAXE_DOF=on: the game's own depth of field (what is out of focus blurred). Off by default, everything sharp; a change rebuilds a few shaders once."
@@ -4526,6 +4616,7 @@
         {
           "key": "perfOverlay",
           "label": "Performance panel at the start",
+          "category": "display",
           "on": false,
           "environment": ["JAXE_PERF_OVERLAY=1"],
           "description": "JAXE_PERF_OVERLAY=1: the F3 performance panel (frame rate, upscaler, frame generation, memory) shows from the start; F3 switches it either way."
@@ -4533,6 +4624,7 @@
         {
           "key": "gpuDebug",
           "label": "GPU crash data",
+          "category": "other",
           "on": false,
           "environment": ["JAXE_D3D12_DRED=1"],
           "description": "JAXE_D3D12_DRED=1: Direct3D's device-removed data, so a crash names the shader it stopped at in jaxe's log. A little slower."
@@ -4540,6 +4632,7 @@
         {
           "key": "skipIntro",
           "label": "Skip the intro movies",
+          "category": "gameplay",
           "on": true,
           "arguments": ["--", "-skipToIIS"],
           "description": "-skipToIIS, the game's own argument: it starts at its first interactive screen. On by default, as in jaxe's own launcher."
@@ -4549,6 +4642,7 @@
         {
           "key": "resolution",
           "label": "Resolution",
+          "category": "graphics",
           "variable": "JAXE_RESOLUTION",
           "description": "JAXE_RESOLUTION: the output size the game renders at, over the F10 menu's. Default: the F10 menu's, 4K until it is changed there (jaxe's own launcher picks 1080p, or the monitor's height).",
           "choices": [
@@ -4563,6 +4657,7 @@
         {
           "key": "frameRate",
           "label": "Frame rate cap",
+          "category": "performance",
           "variable": "JAXE_FRAME_RATE",
           "description": "JAXE_FRAME_RATE: the frame rate the game aims for, over the F10 menu's. Uncapped paces by the display.",
           "choices": [
@@ -4580,6 +4675,7 @@
         {
           "key": "upscaler",
           "label": "Upscaler",
+          "category": "graphics",
           "variable": "JAXE_UPSCALER",
           "description": "JAXE_UPSCALER: FSR (FSR 4 on RX 9000, else FSR 3.1), Intel XeSS on any card, or Off: none of jaxe's, the game's own at two thirds of the output size. Default: the F10 menu's.",
           "choices": [
@@ -4592,6 +4688,7 @@
         {
           "key": "upscaleQuality",
           "label": "Upscale quality",
+          "category": "graphics",
           "variable": "JAXE_UPSCALER_SCALE",
           "description": "JAXE_UPSCALER_SCALE: the render size while FSR or XeSS upscales, each side as a part of the output's. Native is anti-aliasing only.",
           "choices": [
@@ -4607,6 +4704,7 @@
         {
           "key": "fsrVersion",
           "label": "FSR version",
+          "category": "graphics",
           "variable": "JAXE_FSR_VERSION",
           "description": "JAXE_FSR_VERSION: the FSR the upscaler uses. By default the newest the driver offers (FSR 4 on RX 9000); 3.1 is lighter there.",
           "choices": [
@@ -4619,6 +4717,7 @@
         {
           "key": "fsrFgVersion",
           "label": "FSR frame generation version",
+          "category": "graphics",
           "variable": "JAXE_FSR_FG_VERSION",
           "description": "JAXE_FSR_FG_VERSION: FSR 4's frame generation runs on RX 9000 only, though a driver may offer it to an RX 7000 and then make no frames; jaxe's own launcher picks 3.1 on every card before RX 9000.",
           "choices": [{"label": "Default (newest)", "value": ""}, {"label": "3.1", "value": "3.1"}]
@@ -4626,6 +4725,7 @@
         {
           "key": "xessFrameGeneration",
           "label": "XeSS frame generation",
+          "category": "graphics",
           "variable": "JAXE_XESS_FG",
           "description": "JAXE_XESS_FG: Intel's XeSS frame generation with XeLL latency reduction, on any card (3x and 4x on Intel Arc only, else 2x); the game's own frame generation stays off while it runs.",
           "choices": [
@@ -4638,6 +4738,7 @@
         {
           "key": "controls",
           "label": "Controls",
+          "category": "controls",
           "variable": "JAXE_CONTROLS",
           "description": "JAXE_CONTROLS: Auto mixes pad, mouse and keyboard; Mouse and keyboard turns the camera with the mouse 1:1; Controller only reads pads.",
           "choices": [
@@ -4649,6 +4750,7 @@
         {
           "key": "buttonIcons",
           "label": "Button icons",
+          "category": "controls",
           "variable": "JAXE_PROMPTS",
           "description": "JAXE_PROMPTS: the button icons the game shows. By default PlayStation symbols with a DualSense or DualShock connected, else the game's own.",
           "choices": [
@@ -4661,6 +4763,7 @@
         {
           "key": "loadReset",
           "label": "Frame reset after loads",
+          "category": "other",
           "variable": "JAXE_LOAD_RESET",
           "description": "JAXE_LOAD_RESET: after a load jaxe makes the renderer's resources again, against flicker. jaxe's own launcher turns it off on cards under 12 GB, where testers saw the frame rate fall after it.",
           "choices": [{"label": "On", "value": ""}, {"label": "Off", "value": "0"}]
@@ -4668,6 +4771,7 @@
         {
           "key": "compileThreads",
           "label": "Shader build threads",
+          "category": "performance",
           "variable": "JAXE_PRELOAD_THREADS",
           "description": "JAXE_PRELOAD_THREADS: how many CPU threads build the shaders. By default three quarters of them; fewer for a crash while the shaders are built (amdxc64 in the log).",
           "choices": [
@@ -4680,6 +4784,7 @@
         {
           "key": "streamBudget",
           "label": "Stream budget",
+          "category": "performance",
           "runnerArguments": ["--stream-budget", "{value}"],
           "description": "--stream-budget: the game's budget for streamed textures and geometry in MB, for a card whose memory fills: it drops texture detail to fit. Default: the game's own pool (6236 MB as Series X, 3977 MB as Series S). Blurry or missing ground and walls: pick more.",
           "choices": [
@@ -4694,6 +4799,7 @@
         {
           "key": "cardBudget",
           "label": "Card memory budget",
+          "category": "performance",
           "runnerArguments": ["--card-budget", "{value}"],
           "description": "--card-budget: the video memory jaxe goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Default: the card's own.",
           "choices": [
@@ -4847,6 +4953,7 @@
         {
           "key": "fullscreen",
           "label": "Borderless fullscreen",
+          "category": "display",
           "description": "A borderless window that covers the screen (VICTORY_FULLSCREEN). Off: what its F1 menu chose. Alt+Enter switches it in the game.",
           "on": false,
           "arguments": ["--set", "VICTORY_FULLSCREEN=1"]
@@ -4854,6 +4961,7 @@
         {
           "key": "fpsLine",
           "label": "FPS at the top",
+          "category": "display",
           "description": "The frame rate and frame time line at the top of the picture (VICTORY_FPS_LINE). On: what its F1 menu chose.",
           "on": true,
           "offArguments": ["--set", "VICTORY_FPS_LINE=0"]
@@ -4861,6 +4969,7 @@
         {
           "key": "reflections",
           "label": "Reflection estimate",
+          "category": "graphics",
           "description": "A stand-in for what reflections would show, instead of only the sky (VICTORY_AMBIENT_SPECULAR). It can take odd colours. Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "VICTORY_AMBIENT_SPECULAR=1"]
@@ -4868,6 +4977,7 @@
         {
           "key": "mouseKeyboard",
           "label": "Mouse and keyboard",
+          "category": "controls",
           "description": "Plays with the mouse and keyboard in place of a pad (VICTORY_MNK); keys are in bindings.ini in the runner's folder. Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "VICTORY_MNK=1"]
@@ -4875,6 +4985,7 @@
         {
           "key": "mouseCapture",
           "label": "Lock cursor to window",
+          "category": "controls",
           "description": "Keeps the mouse cursor inside the game window (VICTORY_MOUSE_CAPTURE); F9 switches it in the game. Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "VICTORY_MOUSE_CAPTURE=1"]
@@ -4882,6 +4993,7 @@
         {
           "key": "englishKeys",
           "label": "Force English keyboard layout",
+          "category": "controls",
           "description": "Types with the English layout whatever the Windows input language is (VICTORY_IME_ENGLISH). Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "VICTORY_IME_ENGLISH=1"]
@@ -4891,6 +5003,7 @@
         {
           "key": "fps",
           "label": "Frame rate cap",
+          "category": "performance",
           "description": "VICTORY_FRAME_INTERVAL_US: the most frames a second, over the F1 menu's FRAME RATE CAP. 30 is the console's own rate.",
           "choices": [
             {"label": "Default (the F1 menu's)", "value": ""},
@@ -4903,6 +5016,7 @@
         {
           "key": "vram",
           "label": "Video memory limit",
+          "category": "performance",
           "description": "VICTORY_VRAM_BUDGET_MB: the most video memory the game aims to use. Auto is what Windows says the card can give; set it below the card's size if other programs need room.",
           "choices": [
             {"label": "Default (Auto)", "value": ""},
@@ -4917,6 +5031,7 @@
         {
           "key": "dlssPreset",
           "label": "DLSS model",
+          "category": "graphics",
           "description": "VICTORY_DLSS_PRESET: which DLSS model upscales while DLSS is on in the F1 menu. Default is the one the game ships with; Auto picks NVIDIA's choice for the mode.",
           "choices": [
             {"label": "Default (the game's)", "value": ""},
@@ -4931,6 +5046,7 @@
         {
           "key": "ambient",
           "label": "Light estimate",
+          "category": "graphics",
           "description": "VICTORY_AMBIENT: light for places the game lights with ray tracing, made without it. Higher is brighter indoors and in shade; off leaves them much darker.",
           "choices": [
             {"label": "Default (0.8)", "value": ""},
@@ -4943,6 +5059,7 @@
         {
           "key": "fog",
           "label": "Fog cap",
+          "category": "graphics",
           "description": "VICTORY_AMBIENT_AIR: how bright fog and haze may get with the light estimate. None leaves fog as the game makes it.",
           "choices": [
             {"label": "Default (1)", "value": ""},
@@ -4955,6 +5072,7 @@
         {
           "key": "shadowLift",
           "label": "Gray shadow lift",
+          "category": "graphics",
           "description": "VICTORY_SHADOW_LIFT: brightens the darkest pixels before the HUD is drawn, for scenes that look too dark on your screen.",
           "choices": [
             {"label": "Default (off)", "value": ""},
@@ -4967,6 +5085,7 @@
         {
           "key": "leaveOut",
           "label": "Decal defrag and heat haze",
+          "category": "graphics",
           "description": "VICTORY_LEAVE_OUT: two passes of the game it can skip. Leave the heat haze out if characters smear with DLSS or frame generation.",
           "choices": [
             {"label": "Default (run both)", "value": ""},
@@ -4978,6 +5097,7 @@
         {
           "key": "controls",
           "label": "Controls",
+          "category": "controls",
           "description": "VICTORY_CONTROLS: Auto mixes pad and keyboard; Keyboard emulates a pad with keys; Gamepad reads Xbox pads (Sony pads without one); DualSense reads a DualSense directly.",
           "choices": [
             {"label": "Default (Auto)", "value": ""},
@@ -5104,6 +5224,7 @@
         {
           "key": "fullscreen",
           "label": "Borderless fullscreen",
+          "category": "display",
           "description": "A borderless window that covers the screen (DARNER_FULLSCREEN). Off: what its F1 menu chose. Alt+Enter switches it in the game.",
           "on": false,
           "arguments": ["--set", "DARNER_FULLSCREEN=1"]
@@ -5111,6 +5232,7 @@
         {
           "key": "fpsLine",
           "label": "FPS at the top",
+          "category": "display",
           "description": "The frame rate and frame time line at the top of the picture (DARNER_FPS_LINE). On: what its F1 menu chose.",
           "on": true,
           "offArguments": ["--set", "DARNER_FPS_LINE=0"]
@@ -5118,6 +5240,7 @@
         {
           "key": "reflections",
           "label": "Reflection estimate",
+          "category": "graphics",
           "description": "A stand-in for what reflections would show, instead of only the sky (DARNER_AMBIENT_SPECULAR). It can take odd colours. Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "DARNER_AMBIENT_SPECULAR=1"]
@@ -5125,6 +5248,7 @@
         {
           "key": "mouseKeyboard",
           "label": "Mouse and keyboard",
+          "category": "controls",
           "description": "Plays with the mouse and keyboard in place of a pad (DARNER_MNK); keys are in bindings.ini in the runner's folder. Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "DARNER_MNK=1"]
@@ -5132,6 +5256,7 @@
         {
           "key": "mouseCapture",
           "label": "Lock cursor to window",
+          "category": "controls",
           "description": "Keeps the mouse cursor inside the game window (DARNER_MOUSE_CAPTURE). Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "DARNER_MOUSE_CAPTURE=1"]
@@ -5139,6 +5264,7 @@
         {
           "key": "englishKeys",
           "label": "Force English keyboard layout",
+          "category": "controls",
           "description": "Types with the English layout whatever the Windows input language is (DARNER_IME_ENGLISH). Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "DARNER_IME_ENGLISH=1"]
@@ -5146,6 +5272,7 @@
         {
           "key": "vehicleCenter",
           "label": "Vehicle camera auto-centre",
+          "category": "controls",
           "description": "Turns the camera back behind a vehicle after mouse look (DARNER_VEHICLE_AUTO_CENTER). Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "DARNER_VEHICLE_AUTO_CENTER=1"]
@@ -5155,6 +5282,7 @@
         {
           "key": "fps",
           "label": "Frame rate cap",
+          "category": "performance",
           "description": "DARNER_FRAME_INTERVAL_US: the rate frames begin at, over whatever the F1 menu saved. 30 is the title's own rate.",
           "choices": [
             {"label": "Default (the F1 menu's)", "value": ""},
@@ -5167,6 +5295,7 @@
         {
           "key": "textureQuality",
           "label": "Texture quality",
+          "category": "graphics",
           "description": "DARNER_TEXTURE_QUALITY: smaller copies of large textures to save video memory, blurrier up close.",
           "choices": [
             {"label": "Default (full)", "value": ""},
@@ -5180,6 +5309,7 @@
         {
           "key": "vram",
           "label": "Video memory limit",
+          "category": "performance",
           "description": "DARNER_VRAM_BUDGET_MB: the most video memory the game aims to use. Auto is what Windows says the card can give; set it below the card's size if other programs need room.",
           "choices": [
             {"label": "Default (Auto)", "value": ""},
@@ -5194,6 +5324,7 @@
         {
           "key": "dlssPreset",
           "label": "DLSS model",
+          "category": "graphics",
           "description": "DARNER_DLSS_PRESET: which DLSS model upscales while DLSS is on in the F1 menu. Default is the one the game ships with; Auto picks NVIDIA's choice for the mode.",
           "choices": [
             {"label": "Default (the game's)", "value": ""},
@@ -5208,6 +5339,7 @@
         {
           "key": "sharpen",
           "label": "Sharpening (NIS)",
+          "category": "graphics",
           "description": "DARNER_SHARPEN: NVIDIA image sharpening after DLSS. It does nothing while DLSS is off.",
           "choices": [
             {"label": "Default (off)", "value": ""},
@@ -5222,6 +5354,7 @@
         {
           "key": "ambient",
           "label": "Light estimate",
+          "category": "graphics",
           "description": "DARNER_AMBIENT: light for places the game lights with ray tracing, made without it. Higher is brighter indoors and in shade; off leaves them much darker.",
           "choices": [
             {"label": "Default (0.8)", "value": ""},
@@ -5234,6 +5367,7 @@
         {
           "key": "fog",
           "label": "Fog cap",
+          "category": "graphics",
           "description": "DARNER_AMBIENT_AIR: how bright fog and haze may get with the light estimate. None leaves fog as the game makes it.",
           "choices": [
             {"label": "Default (1)", "value": ""},
@@ -5246,6 +5380,7 @@
         {
           "key": "shadowLift",
           "label": "Gray shadow lift",
+          "category": "graphics",
           "description": "DARNER_SHADOW_LIFT: brightens the darkest pixels before the HUD is drawn, for scenes that look too dark on your screen.",
           "choices": [
             {"label": "Default (off)", "value": ""},
@@ -5258,6 +5393,7 @@
         {
           "key": "controls",
           "label": "Controls",
+          "category": "controls",
           "description": "DARNER_CONTROLS: Auto mixes pad and keyboard; Keyboard emulates a pad with keys; Gamepad reads Xbox pads; DualSense reads a DualSense directly.",
           "choices": [
             {"label": "Default (Auto)", "value": ""},
@@ -5470,6 +5606,7 @@
         {
           "key": "panel",
           "label": "Performance HUD (F3)",
+          "category": "display",
           "description": "Frame rate, frame times and memory over the picture (VICTORY_PANEL=1), on as its own launcher starts it; F3 hides and shows it in the game.",
           "on": true,
           "environment": ["VICTORY_PANEL=1"]
@@ -5477,6 +5614,7 @@
         {
           "key": "ram8gb",
           "label": "8 GB RAM profile",
+          "category": "performance",
           "description": "Its launcher's ultra-low memory profile for 8 GB PCs (Play-4GB-VRAM.cmd 8gb): fewer slots, smaller staging and card buffers and card windows, a 256-pixel world texture cap and shorter idle times. Also needs a 32 to 40 GB page file on an SSD.",
           "on": false,
           "environment": [
@@ -5495,6 +5633,7 @@
         {
           "key": "renderScale",
           "label": "Render scale",
+          "category": "graphics",
           "description": "VICTORY_RENDER_SCALE: how much of the picture the 3D world is drawn at (0.2 to 1.0); menus and loading screens stay at the display size. Sharper and slower as it grows.",
           "choices": [
             {"label": "Default (0.5)", "value": ""},
@@ -5507,6 +5646,7 @@
         {
           "key": "displayMode",
           "label": "Display size",
+          "category": "display",
           "description": "VICTORY_DISPLAY_MODE: the screen size the game reports to the title. 1920x1080 keeps its menus and HUD at 1080p while the world draws at the render scale.",
           "choices": [
             {"label": "Default (1920x1080)", "value": ""},
@@ -5518,6 +5658,7 @@
         {
           "key": "textureMaxDim",
           "label": "World texture cap",
+          "category": "graphics",
           "description": "VICTORY_TEXTURE_MAX_DIM: the largest edge a BC world texture keeps, in pixels; 512 is its 4 GB default. Off loads them full size.",
           "choices": [
             {"label": "Default (512)", "value": ""},
@@ -5530,6 +5671,7 @@
         {
           "key": "texturePressure",
           "label": "VRAM pressure cap",
+          "category": "performance",
           "description": "VICTORY_TEXTURE_PRESSURE_CAP: at 90% of VRAM the world texture cap halves for a moment instead of a scene stall. On by default.",
           "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "VICTORY_TEXTURE_PRESSURE_CAP"
@@ -5537,6 +5679,7 @@
         {
           "key": "sharpen",
           "label": "Sharpening",
+          "category": "graphics",
           "description": "VICTORY_SHARPEN: contrast-adaptive sharpening on the 3D scene only; menus stay untouched.",
           "choices": [
             {"label": "Default (0.55)", "value": ""},
@@ -5549,6 +5692,7 @@
         {
           "key": "aniso",
           "label": "Texture filtering",
+          "category": "graphics",
           "description": "VICTORY_MAX_ANISO: the most anisotropic filtering the title's samplers get. 4 is its 4 GB default; 16 is sharper at an angle and a little slower.",
           "choices": [
             {"label": "Default (4x)", "value": ""},
@@ -5560,6 +5704,7 @@
         {
           "key": "ambient",
           "label": "Dark areas",
+          "category": "graphics",
           "description": "VICTORY_AMBIENT: the share of the indirect-light estimate that stands in for ray tracing. Higher lifts dark rooms, and nights with them.",
           "choices": [
             {"label": "Default (1.0)", "value": ""},
@@ -5571,6 +5716,7 @@
         {
           "key": "mouseSens",
           "label": "Mouse sensitivity",
+          "category": "controls",
           "description": "VICTORY_MOUSE_SENS: how far the camera turns for a mouse movement, with its keyboard and mouse controls.",
           "choices": [
             {"label": "Default (1.0)", "value": ""},
@@ -5583,6 +5729,7 @@
         {
           "key": "invertY",
           "label": "Invert mouse Y",
+          "category": "controls",
           "description": "VICTORY_MOUSE_INVERT_Y: moving the mouse forward looks down, with its keyboard and mouse controls.",
           "choices": [{"label": "Default (off)", "value": ""}, {"label": "On", "value": "1"}],
           "variable": "VICTORY_MOUSE_INVERT_Y"
@@ -5590,6 +5737,7 @@
         {
           "key": "windowMax",
           "label": "Window size limit",
+          "category": "display",
           "description": "VICTORY_WINDOW_MAX: the largest size the game's window opens at; the picture keeps the size the title renders at.",
           "choices": [
             {"label": "Default (fits the screen)", "value": ""},
