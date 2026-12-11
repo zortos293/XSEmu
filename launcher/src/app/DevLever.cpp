@@ -24,6 +24,7 @@
 #include "pages/FirstLaunchPage.h"
 #include "pages/FoundInstalls.h"
 #include "pages/GameDetailsPage.h"
+#include "pages/GameSettingsPage.h"
 #include "pages/ModsPage.h"
 #include "pages/ImportSettingsDialog.h"
 #include "pages/ShareSettingsDialog.h"
@@ -660,6 +661,8 @@ QStringList DevLever::states()
         QStringLiteral("warmup-runner"), QStringLiteral("warmup-runner-behind-pin"), QStringLiteral("warmup-custom-runner"), QStringLiteral("warmup-unsupported"), QStringLiteral("details-precache-unsupported"), QStringLiteral("library-runner-own-window"), QStringLiteral("library-runner-floating-bar"),
         QStringLiteral("warmup-runner-picker"),
         QStringLiteral("details-overrides-runner"), QStringLiteral("details-overrides-core"), QStringLiteral("details-overrides-core-first"),
+        QStringLiteral("details-settings-summary"), QStringLiteral("game-settings"), QStringLiteral("game-settings-modified"),
+        QStringLiteral("game-settings-switched"),
         QStringLiteral("share-settings"), QStringLiteral("share-defaults"), QStringLiteral("import-preview"), QStringLiteral("import-error"),
     };
 #ifdef Q_OS_LINUX
@@ -941,6 +944,35 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
             }
         }
         w.showGameDetails(coast);
+    } else if (st == QLatin1String("details-settings-summary") || st == QLatin1String("game-settings") || st == QLatin1String("game-settings-modified")) {
+        // larp (GIMZZY) with three settings changed for the game: a resolution, reduced ray tracing and
+        // HDR10 on over the Runners page's off; the summary card on Game details, the Graphics category,
+        // and Modified only with Reset all's question
+        const QString gimzzy = QStringLiteral("larp-gimzzy");
+        s.settings.setGameOverride(coast.titleId(), QStringLiteral("runner"), gimzzy);
+        s.settings.setGameOverride(coast.titleId(), QStringLiteral("resolution"), QStringLiteral("2560x1440"));
+        s.settings.setGameOverride(coast.titleId(), QStringLiteral("rayTracing"), QStringLiteral("reduced"));
+        s.settings.setGameOverride(coast.titleId(), AppSettings::gameOptionKey(gimzzy, QStringLiteral("hdr10")), true);
+        if (st == QLatin1String("details-settings-summary")) {
+            w.showGameDetails(coast);
+        } else {
+            w.showGameSettings(coast);
+            if (st == QLatin1String("game-settings-modified")) {
+                w.gameSettingsPage()->setModifiedOnly(true);
+                w.gameSettingsPage()->askResetAll();
+            }
+        }
+    } else if (st == QLatin1String("game-settings-switched")) {
+        // the game ran with larp (GIMZZY) at 40 fps with HDR10 on, and Runs with moves it to Clancy: the
+        // frame rate carries over, HDR10 stays saved for larp (GIMZZY)
+        const QString gimzzy = QStringLiteral("larp-gimzzy");
+        s.settings.setGameOverride(coast.titleId(), QStringLiteral("runner"), gimzzy);
+        s.settings.setGameOverride(coast.titleId(), QStringLiteral("frameRate"), QStringLiteral("40"));
+        s.settings.setGameOverride(coast.titleId(), AppSettings::gameOptionKey(gimzzy, QStringLiteral("hdr10")), true);
+        w.showGameSettings(coast);
+        s.settings.setGameOverride(coast.titleId(), QStringLiteral("runner"), QStringLiteral("clancy"));
+        QApplication::processEvents();
+        w.gameSettingsPage()->showCategory(SettingCategory::Performance);
     } else if (st.startsWith(QLatin1String("details-overrides-core"))) {
         // the XSEmu Core's settings for one game: ray tracing on and a 60 fps cap in its settings file;
         // the first state is before the Core has sent its schema, so only ray tracing is offered

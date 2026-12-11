@@ -11,7 +11,6 @@
 #include "core/EmulatorBuild.h"
 #include "core/Format.h"
 #include "core/GameOverrides.h"
-#include "core/GraphicsPreset.h"
 #include "core/LaunchConfig.h"
 #include "core/Paths.h"
 #include "core/ShaderCacheInfo.h"
@@ -23,7 +22,7 @@
 #include "widgets/Shell.h"
 #include "widgets/CoverThumb.h"
 #include "widgets/Icon.h"
-#include "widgets/SegmentedControl.h"
+#include "widgets/InfoNote.h"
 #include "widgets/Text.h"
 #include "widgets/Toggle.h"
 
@@ -32,9 +31,7 @@
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QLineEdit>
 #include <QLinearGradient>
-#include <QLocale>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -491,8 +488,10 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
     , m_runCard(new InfoCard(QStringLiteral("Last run"), QStringLiteral("clock")))
     , m_artCard(new ArtworkCard(services))
     , m_mods(new ModsCard(services, false))
-    , m_overrides(new InfoCard(QStringLiteral("Per-game overrides"), QStringLiteral("gear")))
-    , m_overridesNote(new Label({}, Label::Style::Caption, Theme::Role::Text3))
+    , m_overrides(new InfoCard(QStringLiteral("Game settings"), QStringLiteral("gear")))
+    , m_settingsSummary(new Label({}, Label::Style::BodyMedium))
+    , m_settingsChanged(new Label({}, Label::Style::Small, Theme::Role::Text3))
+    , m_settingsNotice(new InfoNote({}, Theme::Tone::Accent))
     , m_profileCard(new InfoCard(QStringLiteral("Run profile"), QStringLiteral("runner")))
     , m_ownProfile(new Toggle)
     , m_profileEditor(new RunProfileEditor(12))
@@ -562,10 +561,26 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
     right->addWidget(m_cacheCard);
     m_cacheCard->setTrailing({new Label(QStringLiteral("Shared by all games"), Label::Style::Caption, Theme::Role::Text3)});
     m_overrides->setObjectName(QStringLiteral("overridesCard"));
+    auto* summary = new QWidget;
+    auto* sv = new QVBoxLayout(summary);
+    sv->setContentsMargins(18, 14, 18, 16);
+    sv->setSpacing(4);
+    m_settingsSummary->setObjectName(QStringLiteral("settingsSummary"));
+    m_settingsSummary->setWordWrap(true);
+    sv->addWidget(m_settingsSummary);
+    m_settingsChanged->setWordWrap(true);
+    sv->addWidget(m_settingsChanged);
+    m_settingsNotice->setObjectName(QStringLiteral("runnerSwitchNotice"));
+    m_settingsNotice->hide();
+    sv->addSpacing(8);
+    sv->addWidget(m_settingsNotice);
+    auto* open = new Button(QStringLiteral("Open game settings"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("gear"));
+    open->setObjectName(QStringLiteral("openGameSettings"));
+    sv->addSpacing(6);
+    sv->addWidget(open, 0, Qt::AlignLeft);
+    m_overrides->body()->addWidget(summary);
+    connect(open, &Button::clicked, this, [this] { emit openSettings(m_game); });
     right->addWidget(m_overrides);
-    m_overridesNote->setWordWrap(true);
-    m_overridesNote->setContentsMargins(4, 0, 4, 0);
-    right->addWidget(m_overridesNote);
     auto* own = new QWidget;
     auto* oh = new QHBoxLayout(own);
     oh->setContentsMargins(0, 0, 0, 0);
@@ -646,7 +661,7 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
     connect(&m_s.emulator, &EmulatorController::exited, this, &GameDetailsPage::onExit);
     connect(&m_s.emulator, &EmulatorController::coreSettingsChanged, this, [this] {
         if (m_game.isValid() && m_s.emulator.game().titleId() == m_game.titleId())
-            refreshOverrides();
+            refreshSettingsSummary();
     });
     connect(&m_s.covers, &CoverArtService::artChanged, this, [this](const QString& id) {
         if (id == m_game.titleId())
@@ -661,7 +676,7 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
             refresh();
         else if (key == QLatin1String(AppSettings::Key::DefaultDeviceType) || key == QLatin1String(AppSettings::Key::OverlayDefault)
                  || key == QLatin1String(AppSettings::Key::RunnerOptions) || key == QLatin1String(AppSettings::Key::CoreSettingsSchema))
-            refreshOverrides();
+            refreshSettingsSummary();
     });
     connect(m_ownProfile, &Toggle::toggled, this, [this](bool on) {
         if (on)
@@ -679,7 +694,8 @@ void GameDetailsPage::setGame(const Game& game)
 {
     if (game.titleId() != m_game.titleId()) {
         m_scroll->verticalScrollBar()->setValue(0);
-        m_overrideError.clear();
+        m_summaryRunnerId.clear();
+        m_settingsNotice->hide();
     }
     m_game = game;
     m_runsWith->setGame(game);
@@ -988,7 +1004,7 @@ void GameDetailsPage::refresh()
     }
     m_runCard->end();
 
-    refreshOverrides();
+    refreshSettingsSummary();
     refreshRunProfile();
 }
 
@@ -1040,193 +1056,37 @@ void GameDetailsPage::refreshRunProfile()
     m_profileNote->setText(runner && runner->speaksCoreProtocol() ? applies : applies + QStringLiteral(" Runners keep their own environment, so it does not apply to them."));
 }
 
-namespace {
-
-QString overrideObjectName(const GameOverrides::Row& row)
-{
-    switch (row.kind) {
-    case GameOverrides::Kind::RunnerSetting: return QStringLiteral("runnerSetting-") + row.key;
-    case GameOverrides::Kind::RunnerOption: return QStringLiteral("runnerOption-") + row.key.section(QLatin1Char('/'), 2);
-    case GameOverrides::Kind::Core: return QStringLiteral("coreSetting-") + row.key;
-    case GameOverrides::Kind::Console:
-    case GameOverrides::Kind::Launcher: break;
-    }
-    return QStringLiteral("override-") + row.key;
-}
-
-QString numberText(const QVariant& value, bool integer)
-{
-    if (!value.isValid())
-        return {};
-    return integer ? QString::number(value.toLongLong()) : QString::number(value.toDouble());
-}
-
-}
-
-// The card's rows come from GameOverrides::rows for the game's runner; a refresh sets each control's
-// labels and choice.
-void GameDetailsPage::refreshOverrides()
+// The Game settings card: how many settings this game changed, the runner, the names of the changed
+// ones, and after a Runs with change the note on what carried over. Its button opens Game settings.
+void GameDetailsPage::refreshSettingsSummary()
 {
     if (!m_game.isValid())
         return;
-    using GameOverrides::Kind;
     const QString id = m_game.titleId();
     const RunnerSpec* runner = m_s.emulator.runnerFor(m_game);
-    const QList<GameOverrides::Row> rows = GameOverrides::rows(m_s.settings, id, runner);
-
-    // rows are kept while they stay the same from the top (InfoCard::reuse); from the first one that
-    // changed on, they are built again
-    Label* const consoleNote = m_consoleNote;
-    Label* const presetNote = m_presetNote;
-    m_consoleNote = nullptr;
-    m_presetNote = nullptr;
-    QList<QWidget*> controls;
-    m_overrides->begin();
-    QString group;
-    for (int i = 0; i < rows.size(); ++i) {
-        const GameOverrides::Row& row = rows[i];
-        if (!row.group.isEmpty() && row.group != group && !m_overrides->reuse(row.group, QStringLiteral("#heading")))
-            m_overrides->addHeading(row.group);
-        group = row.group;
-        const QString rowKey = row.key + (row.isNumber ? QStringLiteral("#number") : QString());
-        const bool isConsole = row.kind == Kind::Console;
-        const bool isPreset = row.key == QLatin1String("qualityPreset");
-        if (i < m_overrideControls.size() && m_overrides->reuse(row.label, rowKey)) {
-            controls << m_overrideControls[i];
-            if (isConsole)
-                m_consoleNote = consoleNote;
-            if (isPreset)
-                m_presetNote = presetNote;
-            continue;
-        }
-        QWidget* control = nullptr;
-        if (row.isNumber) {
-            auto* field = new QLineEdit;
-            field->setProperty("framed", true);
-            field->setFixedWidth(170);
-            connect(field, &QLineEdit::editingFinished, this, [this, i, field] {
-                const QString text = field->text().trimmed();
-                bool ok = true;
-                const double n = QLocale::c().toDouble(text, &ok);
-                if (text.isEmpty())
-                    chooseOverride(i, {});
-                else if (ok)
-                    chooseOverride(i, n);
-                else
-                    QTimer::singleShot(0, this, &GameDetailsPage::refreshOverrides);
-            });
-            control = field;
-        } else {
-            auto* seg = new SegmentedControl(row.labels);
-            connect(seg, &SegmentedControl::currentChanged, this, [this, i](int index) {
-                if (i < m_overrideRows.size() && index >= 0 && index < m_overrideRows[i].values.size())
-                    chooseOverride(i, QVariant(m_overrideRows[i].values[index]));
-            });
-            control = seg;
-        }
-        control->setObjectName(overrideObjectName(row));
-        control->setToolTip(row.help);
-        Label* note = nullptr;
-        if (isConsole || isPreset) {
-            note = new Label({}, Label::Style::Caption, Theme::Role::Text3);
-            note->setWordWrap(true);
-            (isConsole ? m_consoleNote : m_presetNote) = note;
-        }
-        m_overrides->addRow(row.label, control, note, rowKey, Qt::AlignLeft)->setToolTip(row.help);
-        controls << control;
+    const QString runnerId = runner ? runner->id : QString();
+    if (!m_summaryRunnerId.isEmpty() && runner && runnerId != m_summaryRunnerId) {
+        const RunnerSpec* before = m_s.runners.spec(m_summaryRunnerId);
+        const QString body = before ? GameOverrides::switchNotice(GameOverrides::runnerSwitch(m_s.settings, id, before, runner), before->name, runner->name)
+                                    : QString();
+        m_settingsNotice->setText(QStringLiteral("Switched to %1. %2").arg(runner->name, body));
+        m_settingsNotice->setVisible(!body.isEmpty());
     }
-    m_overrides->end();
-    m_overrideControls = controls;
-    m_overrideRows = rows;
+    m_summaryRunnerId = runnerId;
 
-    int count = 0;
-    for (int i = 0; i < rows.size() && i < m_overrideControls.size(); ++i) {
-        const GameOverrides::Row& row = rows[i];
-        count += row.overridden() ? 1 : 0;
-        if (auto* field = qobject_cast<QLineEdit*>(m_overrideControls[i])) {
-            field->setPlaceholderText(row.numberDefault);
-            if (!field->hasFocus())
-                field->setText(numberText(row.number, row.integer));
-            continue;
-        }
-        auto* seg = static_cast<SegmentedControl*>(m_overrideControls[i]);
-        const QSignalBlocker quiet(seg);
-        if (seg->items() != row.labels)
-            seg->setItems(row.labels);
-        seg->setCurrentIndex(row.current);
-        seg->setEnabled(row.enabled);
-        if (row.kind == Kind::Console) {
-            const bool pinned = runner && runner->pinsConsole();
-            const int pinnedIndex = pinned ? int(row.values.indexOf(QVariant(runner->consoleOnly))) : -1;
-            for (int v = 0; v < row.values.size(); ++v)
-                seg->setItemEnabled(v, !pinned || v == pinnedIndex);
-            if (pinned && pinnedIndex > 0)
-                seg->setCurrentIndex(pinnedIndex);
-            m_consoleNote->setText(pinned ? QStringLiteral("%1 supports %2 only, so this game always starts as %2.")
-                                                .arg(runner->name, LaunchConfig::consoleLabel(runner->consoleOnly))
-                                          : QString());
-            m_consoleNote->setVisible(pinned);
-        }
+    QStringList changed;
+    for (const GameOverrides::Row& row : GameOverrides::rows(m_s.settings, id, runner)) {
+        if (row.overridden())
+            changed << row.label;
     }
-
-    if (m_presetNote && !GraphicsPreset::supported()) {
-        m_presetNote->setText(QStringLiteral("Not in this XSEmu Core build yet"));
-    } else if (m_presetNote) {
-        if (const GraphicsPreset::Preset* preset = GraphicsPreset::find(m_s.settings.gameOverrides(id).value(QStringLiteral("qualityPreset")).toString()))
-            m_presetNote->setText(QStringLiteral("XCL_UPSCALER=dlss · XCL_DLSS_MODE=%1 · title memory %2 MB").arg(preset->dlssMode).arg(preset->titleMemoryMb));
-        else
-            m_presetNote->setText(QStringLiteral("XCL_UPSCALER and XCL_DLSS_MODE unset"));
-    }
-
-    if (!m_overrideCount) {
-        m_overrideCount = new Label({}, Label::Style::Caption, Theme::Role::Text3);
-        m_overrideReset = new Button(QStringLiteral("Use defaults"), Button::Variant::Link, Button::Size::Tiny);
-        connect(m_overrideReset, &Button::clicked, this, [this] {
-            // a choice stored refreshes the card, which replaces m_overrideRows: walk a copy
-            const QList<GameOverrides::Row> shown = m_overrideRows;
-            QStringList failed;
-            for (const GameOverrides::Row& row : shown) {
-                if (row.overridden() && !GameOverrides::choose(m_s.settings, m_game.titleId(), row, {}))
-                    failed << row.label;
-            }
-            m_overrideError = failed.isEmpty() ? QString()
-                                               : QStringLiteral("Could not reset %1 in %2.")
-                                                     .arg(failed.join(QStringLiteral(", ")), QDir::toNativeSeparators(Paths::coreSettingsToml(m_game.titleId())));
-            QTimer::singleShot(0, this, &GameDetailsPage::refreshOverrides);
-        });
-        m_overrides->setTrailing({m_overrideCount, m_overrideReset});
-    }
-    m_overrideCount->setText(count == 0 ? QStringLiteral("None") : count == 1 ? QStringLiteral("1 override") : QStringLiteral("%1 overrides").arg(count));
-    m_overrideReset->setVisible(count > 0);
-
-    const bool playingThis = m_s.emulator.isActive() && m_s.emulator.game().titleId() == id;
-    QString note;
-    if (playingThis)
-        note = QStringLiteral("Changes apply the next time %1 starts.").arg(m_game.title());
-    else if (runner && runner->speaksCoreProtocol())
-        note = QStringLiteral("These choices apply when the game starts. The XSEmu Core reads its settings from %1, where changes made in F3 land too; Default leaves a setting at the Core's own value. The console goes there as console.profile.%2")
-                   .arg(QDir::toNativeSeparators(Paths::coreSettingsToml(id)),
-                        m_s.settings.coreSettingsSchema().isEmpty() ? QStringLiteral(" The Core's other settings show here once it has started a game.") : QString());
-    else if (runner && (!runner->options.isEmpty() || !runner->settings.isEmpty()))
-        note = QStringLiteral("%1 gets the console and these choices when the game starts. Default is %1's own value, or for a switch its setting on the Runners page.").arg(runner->name);
-    else if (runner)
-        note = QStringLiteral("%1 gets the console when the game starts; it has no other choices to make per game.").arg(runner->name);
+    const QString count = changed.isEmpty() ? QStringLiteral("No changes") : QStringLiteral("%1 changed").arg(changed.size());
+    m_settingsSummary->setText(runner ? QStringLiteral("%1 \u00B7 Runs with %2").arg(count, runner->name) : QStringLiteral("%1 \u00B7 No runner picked").arg(count));
+    QString names;
+    if (changed.size() > 4)
+        names = QStringLiteral("%1 and %2 more").arg(changed.mid(0, 3).join(QStringLiteral(", "))).arg(changed.size() - 3);
+    else if (changed.size() > 1)
+        names = QStringLiteral("%1 and %2").arg(changed.mid(0, changed.size() - 1).join(QStringLiteral(", ")), changed.last());
     else
-        note = QStringLiteral("Pick a runner for this game to start it; the runner gets the console when the game starts.");
-    m_overridesNote->setText(m_overrideError.isEmpty() ? note : m_overrideError + QLatin1Char(' ') + note);
-}
-
-void GameDetailsPage::chooseOverride(int index, const QVariant& value)
-{
-    if (index < 0 || index >= m_overrideRows.size() || !m_game.isValid())
-        return;
-    const GameOverrides::Row row = m_overrideRows[index]; // storing it refreshes the card
-    if (GameOverrides::choose(m_s.settings, m_game.titleId(), row, value)) {
-        m_overrideError.clear();
-    } else {
-        m_overrideError = QStringLiteral("Could not save %1 to %2.").arg(row.label, QDir::toNativeSeparators(Paths::coreSettingsToml(m_game.titleId())));
-        if (index < m_overrideControls.size())
-            m_overrideControls[index]->clearFocus(); // so the refresh puts the stored value back in a field
-    }
-    QTimer::singleShot(0, this, &GameDetailsPage::refreshOverrides);
+        names = changed.value(0);
+    m_settingsChanged->setText(changed.isEmpty() ? QStringLiteral("Every setting is at its default for this game.") : names);
 }

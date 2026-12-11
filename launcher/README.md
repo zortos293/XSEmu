@@ -90,14 +90,21 @@ settings and every change to them (from its F3 overlay or the launcher); the lau
 changed value per game in `%LOCALAPPDATA%\XCL\<title>\core-settings.toml` and starts the next run with
 `--settings` pointing at it.
 
-Game details' **Per-game overrides** card (`src/core/GameOverrides`) shows what the game's runner
-takes, each row labelled, with Default meaning "don't override". Every runner gets the console. A
-runner from the catalog adds its switches (`options`; Default is the switch as set on the Runners
-page, which stays the default for every game; a game's own choice is kept in its overrides under
-`option/<runner>/<key>`) and its per-game `settings`. The protocol Core adds the overlay at start, the
-quality preset, and the settings it declared in the last schema it sent (kept in the launcher's
-settings; until a Core has sent one, Ray tracing, `gpu.raytracing`), written to the game's
-`core-settings.toml`, where F3 changes land too. The console setting and the synthetic title's
+Game details' **Game settings** card sums up what the game changed ("3 changed · Runs with larp
+(GIMZZY)") and opens the **Game settings** page (`src/pages/GameSettingsPage`), which shows what the
+game's runner takes (`src/core/GameOverrides`). Its rail groups the rows by category (each switch and
+choice's `category` in the catalog; the console is Console), the search matches a row's name and its
+launch variable or switch (Ctrl+F), and **Modified only** lists the game's changes as a table with
+**Reset all**, which asks first. Each row says where its default comes from: the runner's own value,
+the switch on the Runners page, or the launcher's Settings page. Reset takes the game's choice away.
+After **Runs with** changes, a note says which changed settings carried over (a choice the new runner
+takes under the same key, with that value) and which stay saved for the other runner. Every runner
+gets the console. A runner from the catalog adds its switches (`options`; the default is the switch as
+set on the Runners page, which stays the default for every game; a game's own choice is kept in its
+overrides under `option/<runner>/<key>`) and its per-game `settings`. The protocol Core adds the
+overlay at start, the quality preset, and the settings it declared in the last schema it sent (kept in
+the launcher's settings; until a Core has sent one, Ray tracing, `gpu.raytracing`), written to the
+game's `core-settings.toml`, where F3 changes land too. The console setting and the synthetic title's
 `harness.*` settings are left out.
 
 `fake-xsemu` (`tools/fake-xsemu`) stands in for a protocol Core in tests and the screenshot lever.
@@ -239,6 +246,11 @@ the download mirror, `terms` that name the runner's own licence first and list w
 (`scripts/runner_catalog.py`, two-space indents). Run it yourself with `jsonschema` installed
 (`python3 -m venv .venv && .venv/bin/pip install jsonschema==4.23.0 && .venv/bin/python scripts/check_runner_catalog.py`).
 Never rename an `id`: settings, install folders and each game's **Runs with** choice name it.
+
+Every switch (`options`) and per-game choice (`settings`) names its `category` on Game settings:
+`graphics`, `performance`, `display`, `controls`, `gameplay`, `console` or `other`. The check refuses a
+row without one or with another word. A launcher from before the field ignores it, and one that meets a
+category it does not know shows the row under Other.
 
 The pins move by themselves: `.github/workflows/pin-runners.yml` runs `scripts/pin_runners.py` daily,
 which moves a release runner's `releaseTag`, `assetName`, `assetSha256` and `fileSha256` to the
