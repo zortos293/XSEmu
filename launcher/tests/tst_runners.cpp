@@ -654,36 +654,43 @@ void TestRunners::larpAmdLaunchesAsItsRelease()
     qputenv("LARP_SHADER_REPLACE", "0");
     const QProcessEnvironment defaults = l->processEnvironment(lockhart, {}, false);
     const QProcessEnvironment chosen = l->processEnvironment(lockhart,
-                                                             {{QStringLiteral("darnerMouse"), true}, {QStringLiteral("gpuDebug"), false}, {QStringLiteral("fgHudless"), true},
-                                                              {QStringLiteral("pipelineHold"), true}, {QStringLiteral("keepGameTaa"), true}},
+                                                             {{QStringLiteral("darnerMouse"), true}, {QStringLiteral("gpuDebug"), false}, {QStringLiteral("fgHudInFrames"), true},
+                                                              {QStringLiteral("pipelineHold"), true}, {QStringLiteral("keepGameTaa"), true}, {QStringLiteral("bindingsOnly"), true}},
                                                              false,
                                                              {{QStringLiteral("heapFirstLane"), QStringLiteral("0")}, {QStringLiteral("waveLanes"), QStringLiteral("64")},
                                                               {QStringLiteral("fsrFgVersion"), QStringLiteral("3.1")}, {QStringLiteral("frameRate"), QStringLiteral("40")},
-                                                              {QStringLiteral("cpuCores"), QStringLiteral("free")}, {QStringLiteral("compileThreads"), QStringLiteral("max")},
-                                                              {QStringLiteral("antiLag2"), QStringLiteral("0")}});
+                                                              {QStringLiteral("cpuCores"), QStringLiteral("free")}, {QStringLiteral("compileThreads"), QStringLiteral("8")},
+                                                              {QStringLiteral("antiLag2"), QStringLiteral("0")}, {QStringLiteral("prompts"), QStringLiteral("keys")}});
     qunsetenv("LARP_HEAP_FIRST_LANE");
     qunsetenv("LARP_HOST_MAX_WAVE");
     qunsetenv("LARP_SHADER_REPLACE");
-    // 4.5.1's launch.ps1: GPU crash data on and HUD-less frame generation off by default, and no frame-rate cap unless one is chosen
+    // 4.6.1's launch.ps1: GPU crash data on and every CPU thread building the shaders by default, HUD-less
+    // frame generation left to larp.exe (on unless LARP_FG_HUDLESS=0), and no frame-rate cap unless one is chosen
     QCOMPARE(larpNames(defaults), (QStringList{QStringLiteral("LARP_CACHE_DIR"), QStringLiteral("LARP_D3D12_DRED"), QStringLiteral("LARP_DATA_DIR"), QStringLiteral("LARP_DLSS_PATH"),
-                                               QStringLiteral("LARP_FG_HUDLESS"), QStringLiteral("LARP_FSR_PATH")}));
+                                               QStringLiteral("LARP_FSR_PATH"), QStringLiteral("LARP_PRELOAD_THREADS")}));
     QCOMPARE(defaults.value(QStringLiteral("LARP_D3D12_DRED")), QStringLiteral("1"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_FG_HUDLESS")), QStringLiteral("0"));
-    QCOMPARE(larpNames(chosen), (QStringList{QStringLiteral("LARP_ANTILAG2"), QStringLiteral("LARP_CACHE_DIR"), QStringLiteral("LARP_CORES"), QStringLiteral("LARP_DATA_DIR"),
-                                             QStringLiteral("LARP_DLSS_PATH"), QStringLiteral("LARP_FG_HUDLESS"), QStringLiteral("LARP_FRAME_RATE"), QStringLiteral("LARP_FSR_FG_VERSION"),
-                                             QStringLiteral("LARP_FSR_PATH"), QStringLiteral("LARP_HEAP_FIRST_LANE"), QStringLiteral("LARP_HOST_MAX_WAVE"), QStringLiteral("LARP_KEEP_GAME_TAA"),
-                                             QStringLiteral("LARP_MNK"), QStringLiteral("LARP_PIPELINE_HOLD"), QStringLiteral("LARP_PRELOAD_THREADS")}));
+    QCOMPARE(defaults.value(QStringLiteral("LARP_PRELOAD_THREADS")), QStringLiteral("max"));
+    QCOMPARE(larpNames(chosen), (QStringList{QStringLiteral("LARP_ANTILAG2"), QStringLiteral("LARP_BINDINGS_ONLY"), QStringLiteral("LARP_CACHE_DIR"), QStringLiteral("LARP_CORES"),
+                                             QStringLiteral("LARP_DATA_DIR"), QStringLiteral("LARP_DLSS_PATH"), QStringLiteral("LARP_FG_HUDLESS"), QStringLiteral("LARP_FRAME_RATE"),
+                                             QStringLiteral("LARP_FSR_FG_VERSION"), QStringLiteral("LARP_FSR_PATH"), QStringLiteral("LARP_HEAP_FIRST_LANE"), QStringLiteral("LARP_HOST_MAX_WAVE"),
+                                             QStringLiteral("LARP_KEEP_GAME_TAA"), QStringLiteral("LARP_MNK"), QStringLiteral("LARP_PIPELINE_HOLD"), QStringLiteral("LARP_PRELOAD_THREADS"),
+                                             QStringLiteral("LARP_PROMPTS")}));
     QCOMPARE(chosen.value(QStringLiteral("LARP_HEAP_FIRST_LANE")), QStringLiteral("0"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_HOST_MAX_WAVE")), QStringLiteral("64"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_FSR_FG_VERSION")), QStringLiteral("3.1"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_FRAME_RATE")), QStringLiteral("40"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_MNK")), QStringLiteral("1"));
-    QCOMPARE(chosen.value(QStringLiteral("LARP_FG_HUDLESS")), QStringLiteral("1"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_BINDINGS_ONLY")), QStringLiteral("1"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_FG_HUDLESS")), QStringLiteral("0"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_PIPELINE_HOLD")), QStringLiteral("drawn"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_KEEP_GAME_TAA")), QStringLiteral("1"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_CORES")), QStringLiteral("free"));
-    QCOMPARE(chosen.value(QStringLiteral("LARP_PRELOAD_THREADS")), QStringLiteral("max"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_PRELOAD_THREADS")), QStringLiteral("8"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_ANTILAG2")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_PROMPTS")), QStringLiteral("keys"));
+    // its tags were dated until 4.5.1 and sort above amd-4.6.1, so a copy at one is offered the pin
+    QVERIFY(!l->isSupersededVersion(l->releaseTag));
+    QVERIFY(l->isSupersededVersion(QStringLiteral("v2026.12.06-amd-4.5.1")));
 }
 
 // larp (GIMZZY) starts the way its package's bin/launch.ps1 does, from inside the package's one

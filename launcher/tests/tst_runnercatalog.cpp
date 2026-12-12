@@ -120,6 +120,7 @@ private slots:
     void aRefusedOrFailedFetchKeepsTheList();
     void aPinMovedInTheCatalogIsOfferedWithoutALauncherRelease();
     void aBrokenInstalledVersionIsOfferedThePinAndNeverRepaired();
+    void aSupersededInstalledVersionIsOfferedThePinAndStillPlays();
     void aVersionChangeEmptiesOnlyTheDeclaredFoldersAndNeverFollowsALink();
     void aFetchedListThatLeavesRunnersOutKeepsThem();
     void aRedirectIsHeldToTheSameRule();
@@ -230,6 +231,9 @@ void TestRunnerCatalog::anEntryThatBreaksARuleIsLeftOutByName()
         {with(releaseRunner(QStringLiteral("cache-out")), QStringLiteral("cacheDir"), QStringLiteral("{gameDir}/cache")), QStringLiteral("cacheDir")},
         {with(releaseRunner(QStringLiteral("broken-pin")), QStringLiteral("brokenVersions"), QJsonArray{QStringLiteral("V1.0.0")}), QStringLiteral("brokenVersions names the pinned")},
         {with(releaseRunner(QStringLiteral("broken-empty")), QStringLiteral("brokenVersions"), QJsonArray{QString()}), QStringLiteral("brokenVersions")},
+        {with(releaseRunner(QStringLiteral("superseded-pin")), QStringLiteral("supersededVersions"), QJsonArray{QStringLiteral("V1.0.0")}),
+         QStringLiteral("supersededVersions names the pinned")},
+        {with(releaseRunner(QStringLiteral("superseded-empty")), QStringLiteral("supersededVersions"), QJsonArray{QString()}), QStringLiteral("supersededVersions")},
         {with(releaseRunner(QStringLiteral("clear-out")), QStringLiteral("clearOnVersionChange"), QJsonArray{QStringLiteral("{runnerDir}/../NVIDIA/DXCache")}),
          QStringLiteral("clearOnVersionChange")},
         {with(releaseRunner(QStringLiteral("clear-abs")), QStringLiteral("clearOnVersionChange"), QJsonArray{QStringLiteral("C:/Users/x/AppData/Local/larp")}),
@@ -572,6 +576,43 @@ void TestRunnerCatalog::aBrokenInstalledVersionIsOfferedThePinAndNeverRepaired()
     QCOMPARE(offered.state, RunnerManager::State::UpdateAvailable);
     QCOMPARE(offered.updateVersion, QStringLiteral("v1.3.0"));
     QVERIFY(offered.updateFromUpstream);
+}
+
+// A repository that changes its tag scheme (v2026.12.06-amd-4.5.1, then amd-4.6.1) leaves its old tags
+// sorting above the new pin: supersededVersions lists them, so a copy at one is offered the pin as an
+// update, while it still plays; a version newer than the pin that is not listed is kept.
+void TestRunnerCatalog::aSupersededInstalledVersionIsOfferedThePinAndStillPlays()
+{
+    AppSettings settings(m_dir.filePath(QStringLiteral("superseded.ini")));
+    settings.setRunnerCatalogUrl(m_server.url().toString());
+    RunnerManager manager;
+    manager.setSettings(&settings);
+    m_server.body = document({with(releaseRunner(QStringLiteral("renamed"), QStringLiteral("amd-4.6.1")), QStringLiteral("supersededVersions"),
+                                   QJsonArray{QStringLiteral("v2026.12.06-amd-4.5.1")})});
+    QSignalSpy done(&manager.catalogFetch(), &RunnerCatalogFetch::finished);
+    QVERIFY(manager.refreshCatalog());
+    QVERIFY(done.wait(10000));
+    const RunnerSpec* spec = manager.spec(QStringLiteral("renamed"));
+    QVERIFY(spec);
+    QCOMPARE(spec->supersededVersions, QStringList{QStringLiteral("v2026.12.06-amd-4.5.1")});
+    writeFile(QDir(spec->installDir()).filePath(spec->executable), "installed build\n");
+    const auto record = [&](const QString& version) {
+        writeFile(QDir(Paths::runnerDir(spec->id)).filePath(QStringLiteral("runner.json")),
+                  QJsonDocument(QJsonObject{{QStringLiteral("id"), spec->id}, {QStringLiteral("version"), version}, {QStringLiteral("executable"), spec->executable}})
+                      .toJson());
+        return manager.status(spec->id);
+    };
+    QVERIFY(RunnerUpdate::isNewerTag(QStringLiteral("v2026.12.06-amd-4.5.1"), QStringLiteral("amd-4.6.1")));
+    const RunnerManager::Status old = record(QStringLiteral("V2026.12.06-AMD-4.5.1"));
+    QCOMPARE(old.state, RunnerManager::State::UpdateAvailable);
+    QCOMPARE(old.updateVersion, QStringLiteral("amd-4.6.1"));
+    QVERIFY(!old.updateFromUpstream);
+    QVERIFY(!old.mustUpdate);
+    const RunnerManager::Status pinned = record(QStringLiteral("amd-4.6.1"));
+    QCOMPARE(pinned.state, RunnerManager::State::Installed);
+    const RunnerManager::Status unlisted = record(QStringLiteral("v2026.12.07-amd-9"));
+    QCOMPARE(unlisted.state, RunnerManager::State::Installed);
+    QVERIFY(unlisted.updateVersion.isEmpty());
 }
 
 // clearOnVersionChange is emptied once per installed version, before its first run, and only what it

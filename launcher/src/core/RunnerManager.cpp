@@ -736,9 +736,9 @@ RunnerManager::Target RunnerManager::target(const RunnerSpec& spec, const QStrin
     if (spec.shipsWithLauncher() || !spec.isPinned() || !spec.replacedBy.isEmpty())
         return want; // nothing on this PC to install: no update can be offered either
     const QString pin = spec.pinnedVersion();
-    if (installed.isEmpty() || spec.isBrokenVersion(installed) || installed == QLatin1String(Runners::kCustomVersion)) {
+    if (installed.isEmpty() || spec.isBrokenVersion(installed) || spec.isSupersededVersion(installed) || installed == QLatin1String(Runners::kCustomVersion)) {
         // a record without a version (an old or hand-edited install), or a version the catalog lists as
-        // broken: the pin is what to install
+        // broken or as older than the pin though its tag sorts above it: the pin is what to install
         want.version = pin;
         return want;
     }

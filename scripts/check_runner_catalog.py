@@ -17,7 +17,8 @@ schema cannot say:
     or url names XSEmu's download mirror (the R2 bucket, or any host the runner's files are downloaded
     from other than its forge): a file XSEmu hosts is named by where it was shared,
   * brokenVersions never names the pin (the launcher would refuse to run the version it installs), and
-    is not set on a replaced runner (it has no update to offer),
+    is not set on a replaced runner (it has no update to offer); supersededVersions never names the pin
+    (the launcher would offer the version it installs as its own update),
   * a "linux" block pins releaseTag, assetName and assetSha256 together or not at all, only for a
     release runner, with a repo, a mirror's repo or an assetUrl to download it from; says why in a note unless the
     runner is supported there; is recommended only when supported; keeps its executable, fileSha256
@@ -241,6 +242,15 @@ def problems(path: Path, validator) -> list[str]:
             out.append(f"{runner.get('id')}: brokenVersions names the pinned version {pin!r}")
         if runner.get("replacedBy") is not None:
             out.append(f"{runner.get('id')}: brokenVersions is set on a replaced runner, which has no update to offer")
+
+    for runner in runners:
+        superseded = runner.get("supersededVersions")
+        if not isinstance(superseded, list) or not superseded:
+            continue
+        tag, commit = runner.get("releaseTag"), runner.get("commit")
+        pin = commit[:7] if runner.get("install") == "source" and isinstance(commit, str) and commit else tag if isinstance(tag, str) else ""
+        if pin and any(isinstance(v, str) and v.lower() == pin.lower() for v in superseded):
+            out.append(f"{runner.get('id')}: supersededVersions names the pinned version {pin!r}")
 
     for runner in runners:
         out += terms_problems(runner)
