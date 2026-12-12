@@ -130,6 +130,22 @@ class Check(unittest.TestCase):
         self.assertRefused(first_fetch(to="../../Startup/x.dll"), "clancy", "fetches/0/to")
         self.assertRefused(first_fetch(url="http://example.org/x.nupkg"), "clancy", "fetches/0/url")
 
+    def test_fetch_lists_name_pinned_files_of_a_runner_with_fetches(self):
+        def lists(*paths):
+            return edited(lambda c: runner(c, "vodka-rdna").update(fetchLists=list(paths)))
+
+        code, out = run(lists("scripts/get-runtimes.ps1"))
+        self.assertEqual(code, 0, out)
+        self.assertRefused(lists("scripts/other.txt"), "vodka-rdna", "fileSha256 does not pin")
+        self.assertRefused(lists(), "vodka-rdna", "fetchLists")
+
+        def no_fetches(c):
+            r = runner(c, "vodka-rdna")
+            del r["fetches"]
+            r["terms"] = [t for t in r["terms"] if t["from"] != "fetch"]
+            del r["linux"]["wine"]["prefixFiles"]
+        self.assertRefused(edited(no_fetches), "vodka-rdna", "fetches nothing")
+
     def test_every_runner_lists_the_terms_it_comes_under(self):
         def terms(runner_id, change):
             return edited(lambda c: change(runner(c, runner_id)["terms"]))

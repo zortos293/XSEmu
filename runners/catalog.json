@@ -4206,6 +4206,2165 @@
       ]
     },
     {
+      "id": "vodka-rdna",
+      "source": {"kind": "github", "label": "GitHub", "url": "https://github.com/VGLALALA/vodka-rdna"},
+      "name": "vodka-rdna",
+      "author": "VGLALALA",
+      "repo": "VGLALALA/vodka-rdna",
+      "comments": [
+        "vodka-rdna (VGLALALA/vodka-rdna, public since 2026-12-11, not a GitHub fork) is VODKA (skuza-oss/vodka) made to run on AMD Radeon cards, GPL-3.0-or-later as VODKA is (its LICENSE and Cargo workspace licence): VODKA crashed AMD's shader compiler at every start, and this fork brings back the workarounds larp's AMD builds carry (fences before the ray tracing structure builder's atomics, uniform descriptor indices from the first lane, coherent views across group barriers, killed pixels leaving at the kill, plain integer forms, 32-lane forms, at most 8 pipeline workers), each switched on by vodka.exe itself when the card is AMD's and changing nothing on an NVIDIA card. It is based on VODKA v0.6.1, keeps larp's LARP_* variables and save layout, and its author tests it on an RX 7900 XTX (RDNA 3); it needs hardware ray tracing and Shader Model 6.6, so RX 6000 (RDNA 2) and newer. Its releases are its author's packages built by scripts/build-release.ps1; the launcher installs v1.2.2 (2026-12-12, vodka-rdna-win64.zip, 12,460,247 bytes; GitHub's SHA-256 digest and the release's SHA256SUMS.txt agree, checked by downloading it). The asset keeps its name in every release. Its one pre-release (v0.5.5-rdna.1) came before v1.0.0; scripts/pin_runners.py never moves the pin to a pre-release.",
+        "the zip separates folders with forward slashes. At its root: vodka.exe (the program), vodka-launcher.exe (VODKA's Tauri launcher built from launcher/, GPL like the rest, set to update from this fork's releases), play.ps1 (its command-line start), scripts\\get-runtimes.ps1 and scripts\\shader-pack.sha256 (the runtimes and replacement shaders its launcher and play.ps1 download, each with its SHA-256), licenses\\ (D3D12 Memory Allocator's MIT licence and notices, compiled into vodka.exe, and a credits note for outcome's ultrawide mod, also compiled in), LICENSE, README.md, README.zh-CN.md and CHANGELOG.md. No replacement shader and no third-party DLL is in it. XSEmu Launcher runs neither its launcher nor its scripts; it starts vodka.exe as that launcher does (launcher/src-tauri/src/process.rs at the tag).",
+        "fetches: its launcher's runtimes page (launcher/src-tauri/src/runtimes.rs at the tag) and scripts\\get-runtimes.ps1 download, each checked by SHA-256: VODKA's 163 replacement shader files out of VODKA's own v0.6.1 release zip (vodka-win64.zip, SHA-256 c8ad9fe9…, its shader-replace\\ folder, each file as shader-pack.sha256 lists it) into shader-replace\\, beside vodka.exe, where vodka.exe looks for them; Microsoft's Agility SDK 1.620.2 D3D12Core.dll into D3D12\\ (vodka.exe's D3D12SDKPath names that folder, and without it Windows makes no device); SDL3 3.4.20's SDL3.dll beside vodka.exe; AMD FidelityFX SDK 2.4.0's signed loader, upscaler and frame generation into fsr\\. Its Install all takes those four; Intel XeSS 3.0.2 (libxess, libxess_fg and libxell into xess\\, for XeSS upscaling and frame generation, 2x on an AMD card), and NVIDIA's DLSS 310.9.16 with ray reconstruction, the DLSS INT8 accelerator 0.4.3-bugfix2, Streamline 2.14.16 and MFG Unlocker 1.7.3 (into dlss\\, dlss-int8\\, streamline\\ and mfg\\, as VODKA's entry fetches them) are single installs there. XSEmu Launcher fetches all of them at the same versions, SHA-256s and addresses when it installs vodka-rdna, so the runner is complete on any card without its own launcher, each licence beside its files as get-runtimes.ps1 names them (and Intel's third-party-programs.txt, and the INT8 package's LICENSE.md and MFG Unlocker's LICENSE and NOTICE.md, as VODKA's entry adds); the COPYING files of libdeflate 1.27 (MIT) and Opus 1.5.2 (BSD), which vodka.exe compiles in and whose licences the package leaves in the source only, go into licenses\\ from the tag's commit e13d2fa. That is about 720 MB of downloads the first time (Streamline's SDK zip alone is 276 MB, XeSS's 77 MB), most of it NVIDIA's parts, which do nothing on an AMD card; an update copies each file whose SHA-256 still matches from the installed copy.",
+        "fetchLists: shader-pack.sha256 and get-runtimes.ps1 name the shaders' VODKA release and every runtime's version and SHA-256. scripts/pin_runners.py moves the pin to a newer release only while both hash the same inside its zip (fileSha256); a release that changes either (a new VODKA base brings a new shader pack) is left for a person, who moves these fetches with the pin.",
+        "the launch is the one its launcher starts: every LARP_* variable it inherited cleared (clearEnvironment: every LARP_* name in vodka-rdna's source at v1.2.2 but those set here), then LARP_CACHE_DIR and LARP_DATA_DIR (the runner's own folder here; its launcher keeps them in its app data folder), LARP_MNK_BINDINGS (bindings.ini in the runner's folder, so an update keeps the mouse and keyboard bindings; its launcher keeps it in the game folder, which XSEmu does not write to), LARP_FSR_PATH, LARP_XESS_PATH, LARP_DLSS_PATH, LARP_STREAMLINE_DIR and LARP_DLSS_INT8_DIR (the fetched folders; the last is read only with LARP_DLSS_INT8 set), and run <exe> --execute --console series-x|series-s, with --stream-budget and --card-budget when chosen and -- -skipToIIS (with LARP_SKIP_INTRO=1, which skips the intro movie too) when the intro is skipped. vodka.exe finds shader-replace\\ beside itself. Offered are the switches and variables its launcher passes, each left unset at vodka.exe's default: skip intro (on, its launcher's default), the weather fix, ultrawide, the performance panel, ray tracing off, MFG Unlocker, resolution, the frame-rate cap, AMD Anti-Lag 2, the stream and card budgets, DLSS preset, DLSS INT8 and the DualSense triggers, trigger strength and haptics, plus GPU crash data from its variable list. Left to F10 and the game's settings file: upscaler and mode, frame generation and its generator, sharpening, HDR, texture detail, screen effects, first person and the controls. Not offered: its launcher's colour theme for the overlays, the pipeline banner switch, the game's language, tearing and vsync, async compute, the DualSense light bar, mip bias, kept mips, recording threads, lazy pipelines and the DirectStorage cache cap, each left at vodka.exe's default; and its launcher's Prepare Shaders before the first Play, which vodka.exe does in the game's first start instead (10 to 25 minutes at the start screen once).",
+        "add-ons: LARP_OWNED (crates/larp-hle/src/modules/xstore.rs) names the add-ons whose licences the store answers as valid; unset, it answers none (the game's own licence valid, every add-on licence invalid, an empty list of entitled products). Its launcher sets it only from two add-on switches of its own, both off by default. XSEmu clears it with every other LARP_* name and never sets it, so no add-on is claimed whatever the launcher's own environment holds.",
+        "saves: data\\<title id>\\saves\\<XUID 0009000000000001>\\<SCID>\\, larp's container layout, under LARP_DATA_DIR; SaveTransfer reads it from that variable, as for every larp build. A standalone install keeps its saves where its launcher and play.ps1 point LARP_DATA_DIR: data\\ in its launcher's app data folder (%APPDATA%\\app.vglalala.vodka-rdna, whose launcher-config.json names the game folder as paths.gameDir), or data\\ beside the launcher when its launcher-config.json is there (a portable install); play.ps1 keeps the game's path in play.txt beside vodka.exe. RunnerDetect finds a package by vodka-launcher.exe and play.ps1 beside vodka.exe (VODKA's package has no play.ps1), reads the game folder from either file and lists those save folders.",
+        "cache: translated shaders are keyed by the translator's own sources and settings, so a new version translates again only what changed; no clearOnVersionChange.",
+        "mods: before the game starts vodka.exe loads every .dll and .asi in mods\\ beside it (and in LARP_MODS_DIR; LARP_NO_MODS=1 turns it off; apps/larp/src/mods.rs), so plugins go flat into {installDir}/mods; it reads the game only from the folder it is given, so game-file mods play from the linked folder.",
+        "setup: vodka.exe nvprofile is larp's own command (crates/larp-gpu/src/nvprofile.rs; exit 0 set, 1 failed, 2 needs administrator rights, 3 nothing to do here). Its launcher runs it before each Play on an NVIDIA card only, and once more as administrator when it answers 2, as this step does (gpu nvidia, elevate needsAdmin, checkEveryPlay).",
+        "linux: its author ships only a Windows build. Experimental, with VODKA's Wine prefix recipe (larp-amd's, as Clancy's); nvprofile has nothing to do under Wine, so the step is skipped there, and vkd3d-proton reads no D3D12SDKPath export, so D3D12\\ is unused there.",
+        "recommendFor is left out: it is early, and tested by its author on one card; the AMD Radeon badge says what it is for, and every vendor's recommendation order stays as it is."
+      ],
+      "summary": "VODKA made to run on AMD Radeon cards (RX 6000 and newer, tested on an RX 7900 XTX): the AMD workarounds of larp's AMD builds, FSR upscaling and frame generation, XeSS frame generation, Anti-Lag 2, and VODKA's DualSense triggers and haptics, built-in ultrawide and mouse and keyboard with an in-game controls editor (F10), with frequent releases.",
+      "badge": "AMD Radeon",
+      "licence": "GPL-3.0-or-later",
+      "terms": [
+        {
+          "name": "vodka-rdna",
+          "licence": "GPL-3.0-or-later",
+          "url": "https://github.com/VGLALALA/vodka-rdna/blob/v1.2.2/LICENSE",
+          "from": "runner",
+          "note": "A fork of VODKA under the same licence. Its package also carries VODKA's launcher, built from its source, and play.ps1; XSEmu runs neither."
+        },
+        {
+          "name": "Replacement shaders made from game files",
+          "licence": "unknown",
+          "from": "fetch",
+          "note": "From VODKA's v0.6.1 release, as its own launcher takes them; compiled from a game's own shader programs, they carry no licence of their own."
+        },
+        {
+          "name": "D3D12 Memory Allocator",
+          "licence": "MIT",
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator/blob/master/LICENSE.txt",
+          "from": "package",
+          "note": "Built into vodka.exe; its licence is in the package's licenses folder."
+        },
+        {
+          "name": "libdeflate 1.27",
+          "licence": "MIT",
+          "url": "https://github.com/VGLALALA/vodka-rdna/blob/e13d2fa43a160fb4c7fd09c6838835ea248a7d3b/third-party/libdeflate-1.27/COPYING",
+          "from": "package",
+          "note": "Built into vodka.exe."
+        },
+        {
+          "name": "Opus 1.5.2",
+          "licence": "BSD-3-Clause",
+          "url": "https://github.com/VGLALALA/vodka-rdna/blob/e13d2fa43a160fb4c7fd09c6838835ea248a7d3b/third-party/opus-1.5.2/COPYING",
+          "from": "package",
+          "note": "Built into vodka.exe."
+        },
+        {
+          "name": "Ultrawide mod",
+          "licence": "unknown",
+          "from": "package",
+          "note": "Built into vodka.exe; its repository carries no licence."
+        },
+        {
+          "name": "Rust crates built into vodka.exe",
+          "licence": "Each crate's own licence, not recorded per crate",
+          "url": "https://github.com/VGLALALA/vodka-rdna/blob/v1.2.2/Cargo.lock",
+          "from": "package",
+          "note": "Its Cargo.lock lists them."
+        },
+        {
+          "name": "Microsoft DirectX 12 Agility SDK 1.620.2",
+          "licence": "Microsoft Software License Terms (DirectX), with MIT for its code",
+          "url": "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2/License",
+          "from": "fetch"
+        },
+        {
+          "name": "SDL3 3.4.20",
+          "licence": "Zlib",
+          "url": "https://github.com/libsdl-org/SDL/blob/release-3.4.20/LICENSE.txt",
+          "from": "fetch"
+        },
+        {
+          "name": "AMD FidelityFX SDK 2.4.0",
+          "licence": "AMD FidelityFX SDK License (binary redistribution)",
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md",
+          "from": "fetch"
+        },
+        {
+          "name": "Intel XeSS SDK 3.0.2",
+          "licence": "Intel Simplified Software License",
+          "url": "https://github.com/intel/xess/blob/v3.0.2/LICENSE.txt",
+          "from": "fetch",
+          "note": "Upscaling and frame generation, with XeLL."
+        },
+        {
+          "name": "NVIDIA DLSS 310.9.16",
+          "licence": "NVIDIA RTX SDKs License",
+          "url": "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt",
+          "from": "fetch",
+          "note": "Super resolution and ray reconstruction."
+        },
+        {
+          "name": "NVIDIA Streamline 2.14.16",
+          "licence": "MIT (Streamline's licence)",
+          "url": "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt",
+          "from": "fetch"
+        },
+        {
+          "name": "NVIDIA DLSS frame generation runtime",
+          "licence": "NVIDIA RTX SDKs License",
+          "url": "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt",
+          "from": "fetch",
+          "note": "From Streamline 2.14.16."
+        },
+        {
+          "name": "NVIDIA Reflex",
+          "licence": "NVIDIA Reflex SDK License",
+          "url": "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/external/reflex-sdk-vk/reflex.license.txt",
+          "from": "fetch"
+        },
+        {
+          "name": "DLSS INT8 accelerator 0.4.3-bugfix2",
+          "licence": "MIT",
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/tag/0.4.3-bugfix2",
+          "from": "fetch",
+          "note": "Its own code; its LICENSE.md comes in the release archive and is put beside it."
+        },
+        {
+          "name": "NVIDIA DLSS runtimes in the DLSS INT8 accelerator",
+          "licence": "NVIDIA RTX SDKs License",
+          "url": "https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt",
+          "from": "fetch",
+          "note": "Unmodified NVIDIA runtimes it carries."
+        },
+        {
+          "name": "Kernel images derived from NVIDIA's in the DLSS INT8 accelerator",
+          "licence": "unknown",
+          "from": "fetch",
+          "note": "Its THIRD_PARTY_NOTICES.txt does not settle their terms."
+        },
+        {
+          "name": "MFG Unlocker 1.7.3",
+          "licence": "MIT",
+          "url": "https://github.com/dashdogy/MFG-Unlocker/blob/v1.7.3/LICENSE",
+          "from": "fetch"
+        },
+        {
+          "name": "Intel XeSS frame generation program data in MFG Unlocker",
+          "licence": "Intel's XeSS SDK terms",
+          "url": "https://github.com/dashdogy/MFG-Unlocker/blob/v1.7.3/NOTICE.md",
+          "from": "fetch"
+        },
+        {
+          "name": "Dear ImGui, MinHook and Ultimate ASI Loader in MFG Unlocker",
+          "licence": "Their own licences, which its NOTICE.md names",
+          "url": "https://github.com/dashdogy/MFG-Unlocker/blob/v1.7.3/NOTICE.md",
+          "from": "fetch"
+        },
+        {
+          "name": "Microsoft D3DCompiler 47",
+          "licence": "Microsoft Windows SDK License Terms",
+          "url": "https://learn.microsoft.com/en-us/legal/windows-sdk/license",
+          "from": "fetch",
+          "note": "On Linux only: put into the runner's Wine prefix from Microsoft's Windows SDK."
+        }
+      ],
+      "note": "Its author's release package from GitHub, unchanged. The package carries no replacement shaders and no third-party DLL: its own launcher downloads VODKA's replacement shaders from VODKA's own release, Microsoft's Direct3D 12 Agility SDK (which it needs to start), SDL3, AMD's FSR, Intel's XeSS and, for NVIDIA cards, NVIDIA's DLSS and Streamline, the DLSS INT8 accelerator and MFG Unlocker. XSEmu Launcher fetches the same files, at the versions and SHA-256s that launcher pins, from their publishers when it installs vodka-rdna, each under its own licence, with the licence files beside them: about 720 MB the first time, most of it NVIDIA's parts. The shaders are compiled replacement shaders made from game files. It is early and its author tests it on one card, an RX 7900 XTX; it needs hardware ray tracing. The first start compiles shaders and pipelines at the start screen: 10 to 25 minutes once. For NVIDIA cards, use VODKA.",
+      "linux": {
+        "support": "experimental",
+        "note": "Experimental on Linux: its author ships only a Windows build, tested on an AMD card under Windows, which runs through Proton here, and nobody has reported it playing there yet.",
+        "wine": {
+          "winetricks": ["d3dcompiler_47"],
+          "prefixFiles": [
+            {
+              "url": "https://download.microsoft.com/download/38ab8f6d-3676-4860-ae84-3361308b9d7f/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/61d57a7a82309cd161a854a6f4619e52.cab",
+              "sha256": "3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914",
+              "cabMember": "fil3585cb2ea5db13cc0838f8d06b5c9679",
+              "to": "windows/system32/d3dcompiler_47.dll",
+              "replaces": ["e994847e01a6f1e4cbdc5a864616ac262f67ee4f14db194984661a8d927ab7f4"]
+            }
+          ],
+          "environment": ["VKD3D_CONFIG=pipeline_library_app_cache"],
+          "nvidiaEnvironment": [
+            "PROTON_FORCE_NVAPI=1",
+            "VKD3D_FILTER_DEVICE_NAME=NVIDIA",
+            "DXVK_FILTER_DEVICE_NAME=NVIDIA",
+            "__GL_SHADER_DISK_CACHE=1",
+            "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1",
+            "__GL_SHADER_DISK_CACHE_PATH={runnerDir}/cache/gl-shader-cache"
+          ],
+          "amdEnvironment": ["AMD_VULKAN_ICD=RADV", "PROTON_FSR4_UPGRADE=1"],
+          "skipSetup": ["nvidiaProfile"]
+        }
+      },
+      "install": "release",
+      "releaseTag": "v1.2.2",
+      "assetName": "vodka-rdna-win64.zip",
+      "assetSha256": "56f425e6e8796fa3ae2cf3b34ebe6d90a2b6fd9df64a081e03f0baaf44653ddf",
+      "fileSha256": {
+        "vodka.exe": "0df36de071b472660734d8bf29501d911e14c893a06ceedce3660aa9bc127a40",
+        "scripts/shader-pack.sha256": "6fca732b2f95b5e7dbe658a06a7ff675f8a18f37dede535ba53423cbbdbc9e5a",
+        "scripts/get-runtimes.ps1": "0cc2ca8514000df905e5c92c937d3987d9265fb4092952ea71361505224c9710"
+      },
+      "fetchLists": ["scripts/shader-pack.sha256", "scripts/get-runtimes.ps1"],
+      "fetches": [
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "23fbfd33f35e4e2831007471bdef178b8e01d23c39f322fc49fd3d4847f3fecc",
+          "to": "shader-replace/002e93a6cc2aa355.compute.dxil",
+          "member": "shader-replace/002e93a6cc2aa355.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "1d48092f7ddacfac7162f30d7f12e4801a52840c5072d732af0931e748c80908",
+          "to": "shader-replace/002e93a6cc2aa355.compute.interface",
+          "member": "shader-replace/002e93a6cc2aa355.compute.interface",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "7126f85a9f064e7dccc50e3bb2ebbce23331ecee544da7cb6b2c5ff1f0e739bb",
+          "to": "shader-replace/002e93a6cc2aa355.compute.views",
+          "member": "shader-replace/002e93a6cc2aa355.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "717704957ce5bc1260ed5b0d7a2d6759f1e7cf2a24d8ce981349a2aa1f86dc41",
+          "to": "shader-replace/02737aba304c298a.compute.dxil",
+          "member": "shader-replace/02737aba304c298a.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "877c95c95cdf63b96a6f7a9369f70e439598fe886a46930c163bd4e344c05c1c",
+          "to": "shader-replace/02737aba304c298a.compute.views",
+          "member": "shader-replace/02737aba304c298a.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "ec73513fd40d29b9fe082f28e0b9669c7bdd379f7a8d7f9108ab5658dafe3a47",
+          "to": "shader-replace/07c93bfb77fecebb.compute.dxil",
+          "member": "shader-replace/07c93bfb77fecebb.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "f075e8bae00fd0f80d636bb15bf5c68c0ea430870de2efdfc5ce2fcf6fff67c3",
+          "to": "shader-replace/07c93bfb77fecebb.compute.interface",
+          "member": "shader-replace/07c93bfb77fecebb.compute.interface",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "73129455323847d38a3d3d6e7b79b5e841417beaf42933924bacb4298f336391",
+          "to": "shader-replace/07c93bfb77fecebb.compute.views",
+          "member": "shader-replace/07c93bfb77fecebb.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "ce0cdabf5cfdb9036cdb796ea97632234d589e599a437350a10da375bc6807a4",
+          "to": "shader-replace/07fb4c723c4241ed.compute.dxil",
+          "member": "shader-replace/07fb4c723c4241ed.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "6462618b21f85cad930e2ff9f0f09151acfda0134322ca9c59eb88abe49a23fb",
+          "to": "shader-replace/0873f80dd84a3c5c.compute.dxil",
+          "member": "shader-replace/0873f80dd84a3c5c.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "3d6eeba8a1ab25a37a93877f12d2abe8bf2e5465a24ad2bb7d787597a8197656",
+          "to": "shader-replace/0873f80dd84a3c5c.compute.views",
+          "member": "shader-replace/0873f80dd84a3c5c.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "8f998b4220066541b686538048877f5cb968e414c1466b12f989b01950eab25f",
+          "to": "shader-replace/08e50a381bf0a55d.compute.dxil",
+          "member": "shader-replace/08e50a381bf0a55d.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "bffc79f1ff487e6dc688aed8c5eec8148b18389bd6a3385b14e075730956fb8a",
+          "to": "shader-replace/08e50a381bf0a55d.compute.views",
+          "member": "shader-replace/08e50a381bf0a55d.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "8c2fe4dac7ff3d25ea021ff9180e9f3995ee96ece42853d78d69cee33deb16f6",
+          "to": "shader-replace/0908c3a85098c08c.compute.dxil",
+          "member": "shader-replace/0908c3a85098c08c.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "8d8dbb6054b0c1bd6bf24dc61b0238c6473378940078171561db17171416dc94",
+          "to": "shader-replace/0e64f14fae060d04.compute.dxil",
+          "member": "shader-replace/0e64f14fae060d04.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "6c1730e02e084751a8e948605ee01fc74906234b8651b189ded108857b2e9f09",
+          "to": "shader-replace/0e64f14fae060d04.compute.interface",
+          "member": "shader-replace/0e64f14fae060d04.compute.interface",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "5312edea3305fcc21165bee3dec7f9f8ace21897573f022766e16e78ec945c15",
+          "to": "shader-replace/0e64f14fae060d04.compute.views",
+          "member": "shader-replace/0e64f14fae060d04.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "463a908c4d4b0e6a6eea9ba3d712b6b8d1ee53a08922b0a215e6f5b6a7b5d9dc",
+          "to": "shader-replace/0f9382de73901605.compute.dxil",
+          "member": "shader-replace/0f9382de73901605.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "fc87b032423b103b21b45605e9016f95818075f9f88d8a8988c86debd7abd273",
+          "to": "shader-replace/0f9382de73901605.compute.views",
+          "member": "shader-replace/0f9382de73901605.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c77225f506c4b292e47f38247af3e15bbd54c1c45434a49c2207a41f891de676",
+          "to": "shader-replace/0fa0a1fcb90a8d21.compute.dxil",
+          "member": "shader-replace/0fa0a1fcb90a8d21.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b53ca1d46d93935af99bc2546eb26e808c3d7d531e00f7fda4f7da682762cdfb",
+          "to": "shader-replace/0fa0a1fcb90a8d21.compute.views",
+          "member": "shader-replace/0fa0a1fcb90a8d21.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "1f3ccd52ec2410d679d327a257cc652f4adbe89b1ad9ca2585eaf2d323234198",
+          "to": "shader-replace/1250dc0656b3c091.compute.dxil",
+          "member": "shader-replace/1250dc0656b3c091.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "2f3cfc3457fca89e447a4d5699b0f5c7e7948cc7f3088dea93697047c05056fd",
+          "to": "shader-replace/1250dc0656b3c091.compute.views",
+          "member": "shader-replace/1250dc0656b3c091.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "8f2e21a8c094e5fb2a80f25f538eded5e589eb4e798fa453226d5fcac74d69dd",
+          "to": "shader-replace/136986812880cead.compute.dxil",
+          "member": "shader-replace/136986812880cead.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b55732c13a2772c315a1decba02280781c14af5360dac84f93b36d71ef6c0526",
+          "to": "shader-replace/17829ac71aab4e8d.compute.dxil",
+          "member": "shader-replace/17829ac71aab4e8d.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "7bb487730bb950575d38746ffb8f4e572831a30d0ed40f514c53f6cac51c47b3",
+          "to": "shader-replace/17829ac71aab4e8d.compute.views",
+          "member": "shader-replace/17829ac71aab4e8d.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "5929cabe0adde76808773ae1e41e738d75b1cfb5bbf00722bdc54437e5e64ec7",
+          "to": "shader-replace/191ecaed66eea3b1.compute.dxil",
+          "member": "shader-replace/191ecaed66eea3b1.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "390ffec10220d516bfd2aa332ad335ef0f5f6582a26103cc7ea283abb41088c7",
+          "to": "shader-replace/1aa247ed3653b616.compute.dxil",
+          "member": "shader-replace/1aa247ed3653b616.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "a2ac4f6301fcc7590c01706e127de36e83e2cbe91638c5fa0552542bca62bef4",
+          "to": "shader-replace/1f1fbd86759b3da2.compute.dxil",
+          "member": "shader-replace/1f1fbd86759b3da2.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "4f354d92a23c340425ea2bb92f013ed7783b382e183f2cb3b1280eec5463ff5a",
+          "to": "shader-replace/221925bf9ed4e06e.compute.dxil",
+          "member": "shader-replace/221925bf9ed4e06e.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "2a0ecaa86cd4df8c4137b1324b4a79e250f4e1b2e5676fff6e16de41ccbbac05",
+          "to": "shader-replace/221925bf9ed4e06e.compute.views",
+          "member": "shader-replace/221925bf9ed4e06e.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "1932d4a3e215764cdea167b6aace90d490259f2ac6ad24c52234749e97fd663a",
+          "to": "shader-replace/22f3f0f74693bff9.compute.dxil",
+          "member": "shader-replace/22f3f0f74693bff9.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "e45bc155913b06ad959604772748922894ed611a430f1bec46feeef4ca81eccf",
+          "to": "shader-replace/22f3f0f74693bff9.compute.views",
+          "member": "shader-replace/22f3f0f74693bff9.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "e23b8ceb1be7337e717ebf50f3f2eb07f9244efb3b44743f1d5f82c56124b25d",
+          "to": "shader-replace/2561af9577c47289.compute.dxil",
+          "member": "shader-replace/2561af9577c47289.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "0950fdaf68617d025dce8febb4541fa497a45734b2e2919add9a8cb63c1a3c1b",
+          "to": "shader-replace/2dc364df5d3278b8.compute.dxil",
+          "member": "shader-replace/2dc364df5d3278b8.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "0c82b7069ea017570aafcdb133781da43967e9e67d902d64a79b47d63249bd6f",
+          "to": "shader-replace/306e8053bb5c7b83.compute.dxil",
+          "member": "shader-replace/306e8053bb5c7b83.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "f3ad218639a6aad1a8110a4f27006ce13f083bad981818e0b0377a8d49ab2b23",
+          "to": "shader-replace/306e8053bb5c7b83.compute.views",
+          "member": "shader-replace/306e8053bb5c7b83.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "a0b703a22cffc14320370c9734d17ebc6bd09a63d04b7aab3e5c9a555c6b1da5",
+          "to": "shader-replace/32ed072b9f845048.compute.dxil",
+          "member": "shader-replace/32ed072b9f845048.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d913c2d182243a86697638bccffd4e40758be4360444768a9152bdd06361fd06",
+          "to": "shader-replace/32ed072b9f845048.compute.views",
+          "member": "shader-replace/32ed072b9f845048.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c9b8a4587c45e341e9c50fce9b7f8622f8fa3d421b9f19b278c8572d0075adfa",
+          "to": "shader-replace/34fb51b8a0312e82.compute.dxil",
+          "member": "shader-replace/34fb51b8a0312e82.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "f6d72e98040e0fa45ea754fc439b18a67acb16de01cd9a1f2ac68b0bc1dcadc5",
+          "to": "shader-replace/3592426e3e9142d8.compute.dxil",
+          "member": "shader-replace/3592426e3e9142d8.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "ef51106a7e4d434224cbc6ca94d441c1a76a22c0bbd2acdf470e68788b80bc46",
+          "to": "shader-replace/3592426e3e9142d8.compute.views",
+          "member": "shader-replace/3592426e3e9142d8.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c736ba9c4a07a444f31d66ee1eef915db85974f967c52d8f26464551b8a6c1ca",
+          "to": "shader-replace/36f04a4ed0ad1d9b.compute.dxil",
+          "member": "shader-replace/36f04a4ed0ad1d9b.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "7d23429092f44a34548ea7896c60b10db63a38acf41884b1f19c1b79c105e2cf",
+          "to": "shader-replace/36f04a4ed0ad1d9b.compute.views",
+          "member": "shader-replace/36f04a4ed0ad1d9b.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "18c54b305de26cb61f5d0f6ad90b4f7b87e56a5069affeba2efa68d27997c4de",
+          "to": "shader-replace/381ef16494cc782d.compute.dxil",
+          "member": "shader-replace/381ef16494cc782d.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "e0587003be55432308f06ff4043d1c93174446c5938a08c7932a9a1da9b3e260",
+          "to": "shader-replace/381ef16494cc782d.compute.views",
+          "member": "shader-replace/381ef16494cc782d.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "91353e5e908c91aacfc5e3f549bb5acaba181cc7597daa1ae7f1a006984f0b8d",
+          "to": "shader-replace/3adb6fc86da11a5b.compute.dxil",
+          "member": "shader-replace/3adb6fc86da11a5b.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "38ea977e8549d83e71b7aabacd7689a621fb180e33ca112d311fd536112090b3",
+          "to": "shader-replace/3adb6fc86da11a5b.compute.views",
+          "member": "shader-replace/3adb6fc86da11a5b.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "3d713b94d23a4e83375c10d204f12f693a1c3dba7ce3436bd15f76102fbe8f6b",
+          "to": "shader-replace/3d121c93c7f9a057.compute.dxil",
+          "member": "shader-replace/3d121c93c7f9a057.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "39b1371c4493b018e14ecbbd2ff75e078da5656bcf1cf88e771899b534ea5d15",
+          "to": "shader-replace/3d121c93c7f9a057.compute.views",
+          "member": "shader-replace/3d121c93c7f9a057.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "f98d8561d3397c4bbfb7d9d00cad14a2a9e01cd9f98f45a61ab99e086d99899e",
+          "to": "shader-replace/41d9434155880e8a.compute.dxil",
+          "member": "shader-replace/41d9434155880e8a.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c759c0fa0ba6fc056f8573176b3271844c9d38b0799d40627e921e394a871bda",
+          "to": "shader-replace/41d9434155880e8a.compute.views",
+          "member": "shader-replace/41d9434155880e8a.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "7bef9f9abbad6c360ab2fc66542b2c207d7bf9c137a39464f79cb523e568eb92",
+          "to": "shader-replace/43ce3255529b200a.compute.dxil",
+          "member": "shader-replace/43ce3255529b200a.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "e16d4b6d9b6f933e4adc3e728f59c208b6e1a345410972dd846021292d2ca3c5",
+          "to": "shader-replace/43ce3255529b200a.compute.views",
+          "member": "shader-replace/43ce3255529b200a.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "434a458e49263db7e86b6ba61664b58ecaa36e5e7737f5e51d35f6326953e020",
+          "to": "shader-replace/47c46db387f30d7e.compute.dxil",
+          "member": "shader-replace/47c46db387f30d7e.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "8a89cb407d20fccec866b7b1df8ff997a4498619b8cf363cdcfa4e2e435b7c09",
+          "to": "shader-replace/47c46db387f30d7e.compute.views",
+          "member": "shader-replace/47c46db387f30d7e.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c232d4ad6225e4bcb44b192019a98d8cc4bd3d850b1badd0279170d49dfd0cbb",
+          "to": "shader-replace/4e816e1ef600ddcf.compute.dxil",
+          "member": "shader-replace/4e816e1ef600ddcf.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "6395f1a1c9fdeb8ee5bb9c76e8d90a10f74b9d63c0360a5978ed3a53b11d8c28",
+          "to": "shader-replace/4e816e1ef600ddcf.compute.views",
+          "member": "shader-replace/4e816e1ef600ddcf.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "417a8048eb6cabe2d8e92e0544d983fdf44e3dc42aceb685a08bffeee6bbcb10",
+          "to": "shader-replace/51ada146938b49a2.compute.dxil",
+          "member": "shader-replace/51ada146938b49a2.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "3d6eeba8a1ab25a37a93877f12d2abe8bf2e5465a24ad2bb7d787597a8197656",
+          "to": "shader-replace/51ada146938b49a2.compute.views",
+          "member": "shader-replace/51ada146938b49a2.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "257ce4368e3c14ef627f3742fc84da3d2b3bc5dce503ea719f2ccb868111f055",
+          "to": "shader-replace/534b3645dd344ab2.compute.dxil",
+          "member": "shader-replace/534b3645dd344ab2.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d3d8acbaff7af277f5d0b1bae6ae85a88b1fa298cee556bc839ee96e7387ccc3",
+          "to": "shader-replace/534b3645dd344ab2.compute.views",
+          "member": "shader-replace/534b3645dd344ab2.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "75031b21f5d03fb243218d467af4f40dd5c0825dd76ce45a764391e08fdaa180",
+          "to": "shader-replace/559d9f0184e15fe3.compute.dxil",
+          "member": "shader-replace/559d9f0184e15fe3.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "db10a48d6a086b51257543c7d3d2da86e28c138125ab7ceb1859ca92b31fb7b6",
+          "to": "shader-replace/559d9f0184e15fe3.compute.views",
+          "member": "shader-replace/559d9f0184e15fe3.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "cf45aa5ce4682cc6d060b6293a07d569138f4712c827fe27b2059049eb9ec6fa",
+          "to": "shader-replace/5f13c9550dc4ab39.compute.dxil",
+          "member": "shader-replace/5f13c9550dc4ab39.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "f1903fdc38e9a6facfbe02204bc8f6924651508acbf4b20beeb786a6a24b726e",
+          "to": "shader-replace/5f13c9550dc4ab39.compute.views",
+          "member": "shader-replace/5f13c9550dc4ab39.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "6fc0aaabcf05bd0b8e3e74ee529b12492f44dcab8792424dee293efee417f42d",
+          "to": "shader-replace/645f920002a6a43f.compute.dxil",
+          "member": "shader-replace/645f920002a6a43f.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "1f85d50d059838331326db437973151d08f2c38c06f85f00938ef58c51c0970d",
+          "to": "shader-replace/645f920002a6a43f.compute.views",
+          "member": "shader-replace/645f920002a6a43f.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "f8413fd5efafc3055aba1c6f06e315f3e8ec3d240523239729d18e6cb66129f8",
+          "to": "shader-replace/6871d6e4b3ac9a10.compute.dxil",
+          "member": "shader-replace/6871d6e4b3ac9a10.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b2af581eab02508304eabc62a4c6bec7fe66b8edcdeff373d18f0fc84768ebba",
+          "to": "shader-replace/693d1d787d4a22eb.compute.dxil",
+          "member": "shader-replace/693d1d787d4a22eb.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "682e4e34d150c0028d266860a2f601e2c487b8598e93676371ccc8ec6546fd96",
+          "to": "shader-replace/693d1d787d4a22eb.compute.views",
+          "member": "shader-replace/693d1d787d4a22eb.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d0305be8ead7c4813b31f897ba68a8594c5b0b6cc293130a592129c20d152b22",
+          "to": "shader-replace/6d7fe7745ab9c6d8.compute.dxil",
+          "member": "shader-replace/6d7fe7745ab9c6d8.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "ac1d543e36c1e554482959087b2e367f8136394d2b7c2c1e0b35d5b323d24ad7",
+          "to": "shader-replace/6d7fe7745ab9c6d8.compute.views",
+          "member": "shader-replace/6d7fe7745ab9c6d8.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "91efa433d6c6d4f8dfdc64f6d43cd6a56503f08f5541b543999d259eb94216af",
+          "to": "shader-replace/7c1419b5888b6d38.compute.dxil",
+          "member": "shader-replace/7c1419b5888b6d38.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c341207ffe65247deaa85313a78d1cf6e4488c2266a4f272d92c9baf75942cf5",
+          "to": "shader-replace/7c649c422f6208e4.pixel.dxil",
+          "member": "shader-replace/7c649c422f6208e4.pixel.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "61bd3a8fbd572d082781e20b4ed1093b86ae7437498a90fa2b0ea1354e81b639",
+          "to": "shader-replace/7ec122fc9eedf367.compute.dxil",
+          "member": "shader-replace/7ec122fc9eedf367.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "57617723f910e011eba98652829bc17e23253fce4e69a800bcd22895841fc27b",
+          "to": "shader-replace/7ec122fc9eedf367.compute.views",
+          "member": "shader-replace/7ec122fc9eedf367.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "60d1e1e67aa65197fbd30007ff79299b9f996550fec408926cbe9de6e517f681",
+          "to": "shader-replace/813783478ebb80e6.compute.dxil",
+          "member": "shader-replace/813783478ebb80e6.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d81c1849900a9777cb9f8caebf042117d74818e1e19153d63e834d98acc1ca68",
+          "to": "shader-replace/813783478ebb80e6.compute.views",
+          "member": "shader-replace/813783478ebb80e6.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "28b3a972307fcbd4504158fcc49348081aae9f6594797a7d996897f04ac16434",
+          "to": "shader-replace/881646f629ed5b13.compute.dxil",
+          "member": "shader-replace/881646f629ed5b13.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "5427b56c951ebe9845073ddd634de502a206257fed4aefb63c590e8769adab5b",
+          "to": "shader-replace/881646f629ed5b13.compute.views",
+          "member": "shader-replace/881646f629ed5b13.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "9ef1160a9353bcc4bd8361133ae15e136371944ea23b13082bc5b5077b540c1c",
+          "to": "shader-replace/8e5d070d8d4793ea.compute.dxil",
+          "member": "shader-replace/8e5d070d8d4793ea.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "e015b0b586be0d04af7dc5b7ca47a604dda085d17eebb0e0d463b54efbbc4a77",
+          "to": "shader-replace/8e5d070d8d4793ea.compute.views",
+          "member": "shader-replace/8e5d070d8d4793ea.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d867a1c8bc04ab99a2eeafd1fd5eeb189460da7b20a8ab70b676d085edd412fa",
+          "to": "shader-replace/926c46bab3b86bd6.compute.dxil",
+          "member": "shader-replace/926c46bab3b86bd6.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c69c882bd153dfada6482f4b996d18926021a4b8096e166e1bbef52e9a425b0c",
+          "to": "shader-replace/940c2635dc1312f4.compute.dxil",
+          "member": "shader-replace/940c2635dc1312f4.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "77c24ff3097a4dfc1da6fee4f47e3c2fb3a44527103545d913e920aa2c5b4414",
+          "to": "shader-replace/96ccb14ef981fd85.compute.dxil",
+          "member": "shader-replace/96ccb14ef981fd85.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "9149dad9066035885aa97213f3d0e42ce5d48ee798a0b89686e8ae928f9842b6",
+          "to": "shader-replace/96ccb14ef981fd85.compute.interface",
+          "member": "shader-replace/96ccb14ef981fd85.compute.interface",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "02ce8ca6372d63d428ff9e2c26f447514c62137041c8e04a74a7b89f24681280",
+          "to": "shader-replace/96ccb14ef981fd85.compute.views",
+          "member": "shader-replace/96ccb14ef981fd85.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "ccc82dd424d382343186a16d0d402db886e93ebe1f836740213e3f0205ef2eea",
+          "to": "shader-replace/9701445db7a7e2f9.compute.dxil",
+          "member": "shader-replace/9701445db7a7e2f9.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "9294c3485e21560c4508dea3087131c787e67404b244c06a5b22f47a2e2c266e",
+          "to": "shader-replace/9701445db7a7e2f9.compute.views",
+          "member": "shader-replace/9701445db7a7e2f9.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "65e21f14bab9a34635c3f00d5db98caa3c53e04bc52c904470490776a3eeb327",
+          "to": "shader-replace/9ac4b1d124bf5473.compute.dxil",
+          "member": "shader-replace/9ac4b1d124bf5473.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "a1d61aee22cdf8252290c2ff1b55ef5fa7d313065f90048641194412848888f3",
+          "to": "shader-replace/9ac4b1d124bf5473.compute.views",
+          "member": "shader-replace/9ac4b1d124bf5473.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "75fc0dcc67f7359b4157f0f79e91fc8b3a7e03ac52ee87949a9e9c577dbbd51a",
+          "to": "shader-replace/9ad3577822ed8af2.compute.dxil",
+          "member": "shader-replace/9ad3577822ed8af2.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "a5b50ae1e3c75ac7b9b39d26b3af426399300f4b3cb539b5d2d0cfc5dda9de51",
+          "to": "shader-replace/9ad3577822ed8af2.compute.views",
+          "member": "shader-replace/9ad3577822ed8af2.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b8f5f9bcf479824b1c1b5048e3c82e74fd054e95841475d6ecc51b676f0a406b",
+          "to": "shader-replace/a10179ab7eda0dc3.compute.dxil",
+          "member": "shader-replace/a10179ab7eda0dc3.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "2450640c3e8a6a7ff27ff53f2c3a15fdcb5592ee3950d38729d71ef6b7c92db2",
+          "to": "shader-replace/a1b20bc47e3c9597.compute.dxil",
+          "member": "shader-replace/a1b20bc47e3c9597.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "da9e937f22ae0d36e37f3c0269be7a1b117fc06308eb9a8ca7c96c852d722842",
+          "to": "shader-replace/a1b20bc47e3c9597.compute.views",
+          "member": "shader-replace/a1b20bc47e3c9597.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "27a395fe3ddcc7129e8ae51d14346f27636036ddba2c831e1a11e196d44423d5",
+          "to": "shader-replace/a1bf269d5b19f025.compute.dxil",
+          "member": "shader-replace/a1bf269d5b19f025.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "eac80916daf5f2e219aba86bd6ffd70c66c7a930180b407d244274b8c6a05214",
+          "to": "shader-replace/a25ed0e3d4d521ba.compute.dxil",
+          "member": "shader-replace/a25ed0e3d4d521ba.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "271293723b9e8c9fca3ccc4c9deff310c46afba681a5559ec92290cf234d0af5",
+          "to": "shader-replace/a41f0b553a07e79d.compute.dxil",
+          "member": "shader-replace/a41f0b553a07e79d.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b89462b632de3dfdbd2ce1eaf51ec9c988575c5ef64745a1d6b38cfdbbcecb87",
+          "to": "shader-replace/a41f0b553a07e79d.compute.views",
+          "member": "shader-replace/a41f0b553a07e79d.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "cd7d38a8e34344b0d5eb39b8710e958b5d8e975937551463b54d3427918ccc0f",
+          "to": "shader-replace/a74a0746279f960d.compute.dxil",
+          "member": "shader-replace/a74a0746279f960d.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "bcb0bcdc4b73fb4cfd9268c1a4de907394b922de990cf7bafa27958d8b8115fb",
+          "to": "shader-replace/a74a0746279f960d.compute.views",
+          "member": "shader-replace/a74a0746279f960d.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "6b3f6fa9dfc887f741f67ed20c82da71b95457631602878171e8424922f4fedd",
+          "to": "shader-replace/a96bb7e19625fc8d.compute.dxil",
+          "member": "shader-replace/a96bb7e19625fc8d.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d978574555e3679ccebc4ad9a757836aa928804ee483191085be7b8ec2065361",
+          "to": "shader-replace/a96bb7e19625fc8d.compute.views",
+          "member": "shader-replace/a96bb7e19625fc8d.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "4f8f8c4ebef1f79dea2a24a715febdeaee031a052a1a3d18fa55f6d944465aea",
+          "to": "shader-replace/aeb93e0888250bd3.compute.dxil",
+          "member": "shader-replace/aeb93e0888250bd3.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "bcb0bcdc4b73fb4cfd9268c1a4de907394b922de990cf7bafa27958d8b8115fb",
+          "to": "shader-replace/aeb93e0888250bd3.compute.views",
+          "member": "shader-replace/aeb93e0888250bd3.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "19ed5fd53c318692e1fc7bc121892e03ef598590310980cacbe477b866ec0448",
+          "to": "shader-replace/afeea48bbb9913ad.compute.dxil",
+          "member": "shader-replace/afeea48bbb9913ad.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b21b165b9ca974373b70c08573c38ce8457925dccc9e2b7d36a4f23a2dbba610",
+          "to": "shader-replace/afeea48bbb9913ad.compute.views",
+          "member": "shader-replace/afeea48bbb9913ad.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "bf722c645a4da8f8ec00c86320d6bab66c0abede9e68201f785efa34a41b61e4",
+          "to": "shader-replace/b0f711280e298008.compute.dxil",
+          "member": "shader-replace/b0f711280e298008.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "eafd915b372154891e8a8972b04dd6ad5ade03ee151a2ce4d497f86f660d15cb",
+          "to": "shader-replace/b0f711280e298008.compute.views",
+          "member": "shader-replace/b0f711280e298008.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "0aa7f0d41606b890fbffff0aab3ec777b89dc6228468d9c2601b32fa1553a8e3",
+          "to": "shader-replace/b1317a69b11072be.compute.dxil",
+          "member": "shader-replace/b1317a69b11072be.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c037f432833e5b56213caa3a5fa0e89e3aeee68d1915068bac708c524b473137",
+          "to": "shader-replace/b1e1f8b58b12a8bb.compute.dxil",
+          "member": "shader-replace/b1e1f8b58b12a8bb.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "75620c505692974a7fe088f78f4034db307c7ccb823477555afd0804a35258d6",
+          "to": "shader-replace/b1e1f8b58b12a8bb.compute.views",
+          "member": "shader-replace/b1e1f8b58b12a8bb.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "6ef6a2abfaaa9de4b3ab5044cc8d1fdc6829ebaee6ecfd4d8349aedd02a19bce",
+          "to": "shader-replace/b1eb5db361c10621.compute.dxil",
+          "member": "shader-replace/b1eb5db361c10621.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "8e30f415df2283d1e7761b907550ae9ff6db27ef09cb12a4aad8d222076cd84d",
+          "to": "shader-replace/b58eb3ca6ee46427.compute.dxil",
+          "member": "shader-replace/b58eb3ca6ee46427.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "ef51106a7e4d434224cbc6ca94d441c1a76a22c0bbd2acdf470e68788b80bc46",
+          "to": "shader-replace/b58eb3ca6ee46427.compute.views",
+          "member": "shader-replace/b58eb3ca6ee46427.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "bb6a0c16ec509927230f369ec1357d452dab06bb41c6f2221254439ea72e460e",
+          "to": "shader-replace/b8f3f7979d6bbc50.compute.dxil",
+          "member": "shader-replace/b8f3f7979d6bbc50.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "58850d35d2d38b9f68b32cb3b11980fe99ef53e8dc4c7febd587661ae5c2232d",
+          "to": "shader-replace/b96880482a17f632.compute.dxil",
+          "member": "shader-replace/b96880482a17f632.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "cb9696c6a4683016dda166f310db8d77f9bd485ee01c882a39ebc3e8cd67eadd",
+          "to": "shader-replace/be1e7049f0bd75d0.compute.dxil",
+          "member": "shader-replace/be1e7049f0bd75d0.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "a7ba78180833b496085a59299d7b3cc6f94ac833f6e0676cba60761ab9b0f0a4",
+          "to": "shader-replace/be1e7049f0bd75d0.compute.views",
+          "member": "shader-replace/be1e7049f0bd75d0.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "cd0cc7d7eebf60a5990b0966e780fe29f64f210f43bb459f7beafe2c60c772b5",
+          "to": "shader-replace/be59cd593738e557.compute.dxil",
+          "member": "shader-replace/be59cd593738e557.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "a6f86a0caa0f06a5f343daaf510f43aaa47d851f916d8b4c769691174ccdc96a",
+          "to": "shader-replace/be59cd593738e557.compute.views",
+          "member": "shader-replace/be59cd593738e557.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "9e4006284143382922b2644586b248e4b363850713c71a898aefed09db4c6b62",
+          "to": "shader-replace/c07823591d4c66c0.compute.dxil",
+          "member": "shader-replace/c07823591d4c66c0.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "5769812c79dfe6013b068bf9ce721003e9d3082a7cebb731a7c766b1d0f1ff35",
+          "to": "shader-replace/c2d3fdeffa839418.compute.dxil",
+          "member": "shader-replace/c2d3fdeffa839418.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "88de9a33971c12d67111e4393dc358d1195a679b488dc97f37f0bbd1c95dbfc3",
+          "to": "shader-replace/c2d3fdeffa839418.compute.views",
+          "member": "shader-replace/c2d3fdeffa839418.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "1294af1fc5f21c6b7b3a36aa3f425ce86584d916d1f83138b42573c843471200",
+          "to": "shader-replace/c3f65a5eb6b8cbb3.pixel.dxil",
+          "member": "shader-replace/c3f65a5eb6b8cbb3.pixel.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d6f6892321191e78974422f41c4eba557357043705aa8772b293c51b3a4ea3fb",
+          "to": "shader-replace/c4183d3cbee28e8e.compute.dxil",
+          "member": "shader-replace/c4183d3cbee28e8e.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "cb9696c6a4683016dda166f310db8d77f9bd485ee01c882a39ebc3e8cd67eadd",
+          "to": "shader-replace/c44697c4f620d86e.compute.dxil",
+          "member": "shader-replace/c44697c4f620d86e.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "a7ba78180833b496085a59299d7b3cc6f94ac833f6e0676cba60761ab9b0f0a4",
+          "to": "shader-replace/c44697c4f620d86e.compute.views",
+          "member": "shader-replace/c44697c4f620d86e.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b7b10ce45f054ac86f7d5e4c524d55e67a01d48d0c2b350028c74867930dc70e",
+          "to": "shader-replace/ca91c1392fd098a4.compute.dxil",
+          "member": "shader-replace/ca91c1392fd098a4.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "46791609a63699e676c3c0321528cfdd95d622ed2a736a83b06aac08afa58bde",
+          "to": "shader-replace/ca91c1392fd098a4.compute.views",
+          "member": "shader-replace/ca91c1392fd098a4.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "feed89dd705e4d041f46e688c748a56a0597a36de34e21262eaf180f7eecc93c",
+          "to": "shader-replace/caf96a3229145fa6.compute.dxil",
+          "member": "shader-replace/caf96a3229145fa6.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "090d63a6dcd101bfc55981abd0f462f12aa185a3f38498c21fdeae2e723f83c3",
+          "to": "shader-replace/caf96a3229145fa6.compute.views",
+          "member": "shader-replace/caf96a3229145fa6.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b196ea9da16d79f8669f2d38a8e82a7369ba243d256c89c695481e771c6cc09a",
+          "to": "shader-replace/d3c330847c597f3c.compute.dxil",
+          "member": "shader-replace/d3c330847c597f3c.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "04b49cb90ad78491be59d04952abc188f7d3899f99829cb695341975ce7f9d73",
+          "to": "shader-replace/d50c03da6d935d87.compute.dxil",
+          "member": "shader-replace/d50c03da6d935d87.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "501409ad5b1e97399fdf86c1b163e9cfd5fd8c057c6bcae949a1ae6108e5b6ee",
+          "to": "shader-replace/d50c03da6d935d87.compute.views",
+          "member": "shader-replace/d50c03da6d935d87.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "b7b10ce45f054ac86f7d5e4c524d55e67a01d48d0c2b350028c74867930dc70e",
+          "to": "shader-replace/d5f6125b52723fc9.compute.dxil",
+          "member": "shader-replace/d5f6125b52723fc9.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "fca72df707d143ab68051297672ab981236d9b47b4ecd957cb1e6ed585835d76",
+          "to": "shader-replace/d5f6125b52723fc9.compute.views",
+          "member": "shader-replace/d5f6125b52723fc9.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "52f924e575a9c07d64eca5cab66ee4a07c3cdfc62a974258465fa3fff1c154d0",
+          "to": "shader-replace/d72397c79be4bd1a.compute.dxil",
+          "member": "shader-replace/d72397c79be4bd1a.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "5650e45cd1b3ffff4622750c93c10238ee3fc56b8591cbb5708e957a92b60c0d",
+          "to": "shader-replace/dbdbf36298727135.compute.dxil",
+          "member": "shader-replace/dbdbf36298727135.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d2a68657eb4e9b034a15b8ee5a6249cd0091ae5d1397d9613e65cc39f8b919e8",
+          "to": "shader-replace/dbdbf36298727135.compute.interface",
+          "member": "shader-replace/dbdbf36298727135.compute.interface",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "8fc2be7d727c1305401f3636e2af3d63c8bbddba60f74ee2bd6022b780596d08",
+          "to": "shader-replace/dbdbf36298727135.compute.views",
+          "member": "shader-replace/dbdbf36298727135.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "f5f1da0eba05718141facfaf45ea900fcc1a233f7d27169cb8c7ed8250454bc0",
+          "to": "shader-replace/e4a9f58e3acfcf7b.compute.dxil",
+          "member": "shader-replace/e4a9f58e3acfcf7b.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "d2d694b92bf77319c8734300411f64f600607a62417b23c36378da911ba40614",
+          "to": "shader-replace/e8c962358d862e3f.compute.dxil",
+          "member": "shader-replace/e8c962358d862e3f.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "35c0ff6f8ec48a7eb8fa82281441a835a5da5e3095049ff4802b1bd0411a3c0f",
+          "to": "shader-replace/e8c962358d862e3f.compute.views",
+          "member": "shader-replace/e8c962358d862e3f.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "5a201898bf3d7eb68e2be76c56797e6fab17ed4376b09de23faef0e2085fee8e",
+          "to": "shader-replace/e9c39e7efe3c508d.compute.dxil",
+          "member": "shader-replace/e9c39e7efe3c508d.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c30c2ad58a1892e8745c9b3f8c02b47004a3c4ed7c2d766a2a948559c3a151b7",
+          "to": "shader-replace/e9c39e7efe3c508d.compute.views",
+          "member": "shader-replace/e9c39e7efe3c508d.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "28e2d8de7f754012c678d2fb01d4f98197f3b2a2f2e17742bb7fdf10d6e709ca",
+          "to": "shader-replace/eae3498e6553afa8.compute.dxil",
+          "member": "shader-replace/eae3498e6553afa8.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "9a06085f1f4e6d55e6c842eb594b0e81b4fed132f7b750e991399568f7235f94",
+          "to": "shader-replace/ecbdc68c0c21db6f.compute.dxil",
+          "member": "shader-replace/ecbdc68c0c21db6f.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "6551bc0526c8edd503e5f71a92dbb5bd49fca7dbd0237f37bcbccd2d6542fbe8",
+          "to": "shader-replace/f0c91b4d2578f5bf.compute.dxil",
+          "member": "shader-replace/f0c91b4d2578f5bf.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "38b6eb31bd119d232c5a5d9784ce0356c1688d5fa49c76e2196a9aec76e05a56",
+          "to": "shader-replace/f22a76fcb967ee59.compute.dxil",
+          "member": "shader-replace/f22a76fcb967ee59.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "1565712af5fdb73179514b98d63cd0c099867ed5b3f7ba0074bb244fef00bc7f",
+          "to": "shader-replace/f22a76fcb967ee59.compute.views",
+          "member": "shader-replace/f22a76fcb967ee59.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c855f6afe093ed3f5d86126af72669027e672f0624c27cfcc92e3ba13f0b7f83",
+          "to": "shader-replace/f607780aa8e502d0.compute.dxil",
+          "member": "shader-replace/f607780aa8e502d0.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "9ced871622a18c9f3ea08c9330a322e39c6338052072515118bb25d2cbbc5022",
+          "to": "shader-replace/f607780aa8e502d0.compute.views",
+          "member": "shader-replace/f607780aa8e502d0.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "53a4d46ab8162aff49fe1757f93365a8859cccaf1d0c42d1a2aa3f9af6306757",
+          "to": "shader-replace/f656e96a62bb116b.compute.dxil",
+          "member": "shader-replace/f656e96a62bb116b.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "4b3bd30493f945082e3d939a41cbc48df9bb8498baca0d91b9f010b3fbe33645",
+          "to": "shader-replace/f656e96a62bb116b.compute.views",
+          "member": "shader-replace/f656e96a62bb116b.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "463a908c4d4b0e6a6eea9ba3d712b6b8d1ee53a08922b0a215e6f5b6a7b5d9dc",
+          "to": "shader-replace/f76abe011ea678b3.compute.dxil",
+          "member": "shader-replace/f76abe011ea678b3.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "26b560e741df596114dc81cf5b8374f3226443172b716a143579ac6824868618",
+          "to": "shader-replace/f76abe011ea678b3.compute.views",
+          "member": "shader-replace/f76abe011ea678b3.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "616afe7303eae7f4fdf6b73c4507589872d2e9a5c46b8225644ec79195a578c6",
+          "to": "shader-replace/fb515ca95d694c18.compute.dxil",
+          "member": "shader-replace/fb515ca95d694c18.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "e25e31d21f0e1432138beb36c2fafd4605bbf469c2bfb2d85e0fae2eb1c5e25d",
+          "to": "shader-replace/fb515ca95d694c18.compute.views",
+          "member": "shader-replace/fb515ca95d694c18.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "709660f7e5ae36dd14028c3a200ecf4ff57af608eb63eebdfa9775f5e19b1fe3",
+          "to": "shader-replace/ffd9788ba9fec033.compute.dxil",
+          "member": "shader-replace/ffd9788ba9fec033.compute.dxil",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+          "sha256": "c0ef0cc6c2cfc7f986b51f9eb8686889e66981e27eb6959a2fd0b0cc732f6488",
+          "to": "shader-replace/ffd9788ba9fec033.compute.views",
+          "member": "shader-replace/ffd9788ba9fec033.compute.views",
+          "archiveSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"
+        },
+        {
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+          "sha256": "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0",
+          "to": "D3D12/D3D12Core.dll",
+          "member": "build/native/bin/x64/D3D12Core.dll",
+          "archiveSha256": "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc"
+        },
+        {
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+          "sha256": "c30b054818f141f016901bbb6260069bed3bdb0ee30bbad52f389258ec1a50af",
+          "to": "D3D12/LICENSE.txt",
+          "member": "LICENSE.txt",
+          "archiveSha256": "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc"
+        },
+        {
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+          "sha256": "903df5512f7d02609fed0c780a9b704f5a3eeb6e4d84ebe42a29845c81899a3c",
+          "to": "D3D12/LICENSE-CODE.txt",
+          "member": "LICENSE-CODE.txt",
+          "archiveSha256": "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc"
+        },
+        {
+          "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip",
+          "sha256": "66844f10251cc1c10619ed5d8e4e3224f564900ee6d69ba87d63de782addae40",
+          "to": "SDL3.dll",
+          "member": "SDL3.dll",
+          "archiveSha256": "368bed8b24e44ad9ea372990814f2343fcfb9e468abb7f8f4a3bc146c7304752"
+        },
+        {
+          "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip",
+          "sha256": "1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd",
+          "to": "sdl3-license.txt",
+          "member": "LICENSE.txt",
+          "archiveSha256": "368bed8b24e44ad9ea372990814f2343fcfb9e468abb7f8f4a3bc146c7304752"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+          "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+          "to": "dlss/nvngx_dlss.dll"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlssd.dll",
+          "sha256": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
+          "to": "dlss/nvngx_dlssd.dll"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt",
+          "sha256": "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0",
+          "to": "dlss/LICENSE.txt"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "898190fe1521027cd6b3a2a881a2558a993be7dbf9c94ec90c6128e36f634a56",
+          "to": "dlss-int8/dlssg_sm86.dll",
+          "member": "version.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "2e73ff16db16cf75bd9aecfdbe918520c112db4595572602bab0be311e472fdb",
+          "to": "dlss-int8/dlssg_sm86/backend/sm86_backend.dll",
+          "member": "dlssg_sm86/backend/sm86_backend.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "1b98a185873edefbfac0fbc2874b1da85289b84c963d340f87c7cc5e7eaff7b3",
+          "to": "dlss-int8/dlssg_sm86/kernels/fg_kernels.dll",
+          "member": "dlssg_sm86/kernels/fg_kernels.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "cadee1aa6db3907babdc3285da2aebc4553d92b89c38ba3eae8abd8bba1bea72",
+          "to": "dlss-int8/dlssg_sm86/runtime/nvngx_dlssg.dll",
+          "member": "dlssg_sm86/runtime/nvngx_dlssg.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2",
+          "to": "dlss-int8/dlssg_sm86/sr/nvngx_dlss.dll",
+          "member": "dlssg_sm86/sr/nvngx_dlss.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "da77fb2ee39137145545511b68a179c85942b32615ddc615dcc4807a9c48801c",
+          "to": "dlss-int8/dlssg_sm86/sr/sr_kernels.dll",
+          "member": "dlssg_sm86/sr/sr_kernels.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "8be37e0da7a04852a84e45315f7d231ca59a3c3c71f6b4ea9680e883966b3cbf",
+          "to": "dlss-int8/dlssg_sm86/rr/nvngx_dlssd.dll",
+          "member": "dlssg_sm86/rr/nvngx_dlssd.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "66450c1e516c8341323adb95eb4b872b8165ee6bec0edc0c7919368c94d4cc7a",
+          "to": "dlss-int8/dlssg_sm86/rr/rr_kernels.dll",
+          "member": "dlssg_sm86/rr/rr_kernels.dll",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "7537220f50c6430d953eda8bff01f0817014e604cb3607f3b62c786d070d8570",
+          "to": "dlss-int8/LICENSE.md",
+          "member": "LICENSE.md",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+          "sha256": "4963071aad4988b4b2323a35eb36ae0fbb23faba3d50be03cf0d85313f5206b9",
+          "to": "dlss-int8/THIRD_PARTY_NOTICES.txt",
+          "member": "THIRD_PARTY_NOTICES.txt",
+          "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+          "to": "streamline/sl.interposer.dll",
+          "member": "bin/x64/sl.interposer.dll",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+          "to": "streamline/sl.common.dll",
+          "member": "bin/x64/sl.common.dll",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f",
+          "to": "streamline/sl.dlss_g.dll",
+          "member": "bin/x64/sl.dlss_g.dll",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122",
+          "to": "streamline/sl.reflex.dll",
+          "member": "bin/x64/sl.reflex.dll",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770",
+          "to": "streamline/sl.pcl.dll",
+          "member": "bin/x64/sl.pcl.dll",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+          "to": "streamline/nvngx_dlssg.dll",
+          "member": "bin/x64/nvngx_dlssg.dll",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d",
+          "to": "streamline/license.txt",
+          "member": "license.txt",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "cb251639994465f31d2178c16acedf1ff4f9cef1c370a09782ed36d4c86c1dca",
+          "to": "streamline/3rd-party-licenses.md",
+          "member": "3rd-party-licenses.md",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294",
+          "to": "streamline/nvngx_dlss.license.txt",
+          "member": "bin/x64/nvngx_dlss.license.txt",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+          "sha256": "ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe",
+          "to": "streamline/reflex.license.txt",
+          "member": "bin/x64/reflex.license.txt",
+          "archiveSha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+        },
+        {
+          "url": "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip",
+          "sha256": "ae31d1d40ad47c017e7a61c94b40ee828475ebc544bf4a84711c70b7fa46db7c",
+          "to": "mfg/MFGUnlocker.dll",
+          "member": "MFGUnlocker.dll",
+          "archiveSha256": "004a22747fd00aa0ea906b5d9a6f2f7ef35578631b7f3849da73cba811cd1222"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/dashdogy/MFG-Unlocker/753953773d4925bece82f92f191d0747b9973105/LICENSE",
+          "sha256": "433da96087fd9b91afd44c6350ca92da53167c9636a0a71e428f71036d8c372f",
+          "to": "mfg/LICENSE"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/dashdogy/MFG-Unlocker/753953773d4925bece82f92f191d0747b9973105/NOTICE.md",
+          "sha256": "5e62fd8b80e448996c61db08e8cfaa623b2152c39172056fede57556ecb6ec8f",
+          "to": "mfg/NOTICE.md"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll",
+          "sha256": "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+          "to": "fsr/amd_fidelityfx_loader_dx12.dll"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll",
+          "sha256": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+          "to": "fsr/amd_fidelityfx_upscaler_dx12.dll"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll",
+          "sha256": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6",
+          "to": "fsr/amd_fidelityfx_framegeneration_dx12.dll"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/docs/license.md",
+          "sha256": "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb",
+          "to": "fsr/LICENSE.md"
+        },
+        {
+          "url": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+          "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+          "to": "xess/libxess.dll",
+          "member": "bin/libxess.dll",
+          "archiveSha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990"
+        },
+        {
+          "url": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+          "sha256": "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27",
+          "to": "xess/libxess_fg.dll",
+          "member": "bin/libxess_fg.dll",
+          "archiveSha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990"
+        },
+        {
+          "url": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+          "sha256": "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7",
+          "to": "xess/libxell.dll",
+          "member": "bin/libxell.dll",
+          "archiveSha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990"
+        },
+        {
+          "url": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+          "sha256": "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df",
+          "to": "xess/LICENSE.txt",
+          "member": "LICENSE.txt",
+          "archiveSha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990"
+        },
+        {
+          "url": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+          "sha256": "e8d8899dbfc4de0e8ca25560be9358e03c1405d7c956d20a1838c3c709b9b51c",
+          "to": "xess/third-party-programs.txt",
+          "member": "third-party-programs.txt",
+          "archiveSha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/VGLALALA/vodka-rdna/e13d2fa43a160fb4c7fd09c6838835ea248a7d3b/third-party/libdeflate-1.27/COPYING",
+          "sha256": "4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a",
+          "to": "licenses/libdeflate-COPYING.txt"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/VGLALALA/vodka-rdna/e13d2fa43a160fb4c7fd09c6838835ea248a7d3b/third-party/opus-1.5.2/COPYING",
+          "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+          "to": "licenses/opus-COPYING.txt"
+        }
+      ],
+      "executable": "vodka.exe",
+      "launchArgs": ["run", "{gameExe}", "--execute", "--console", "{console}"],
+      "environment": [
+        "LARP_CACHE_DIR={runnerDir}/cache",
+        "LARP_DATA_DIR={runnerDir}/data",
+        "LARP_MNK_BINDINGS={runnerDir}/bindings.ini",
+        "LARP_FSR_PATH={installDir}\\fsr",
+        "LARP_XESS_PATH={installDir}\\xess",
+        "LARP_DLSS_PATH={installDir}\\dlss",
+        "LARP_STREAMLINE_DIR={installDir}\\streamline",
+        "LARP_DLSS_INT8_DIR={installDir}\\dlss-int8"
+      ],
+      "options": [
+        {
+          "key": "skipIntro",
+          "label": "Skip the intro movies",
+          "category": "gameplay",
+          "description": "-skipToIIS, the game's own argument, which starts at its first interactive screen, and LARP_SKIP_INTRO=1, which skips the intro movie too. On by default, as in vodka-rdna's own launcher.",
+          "on": true,
+          "environment": ["LARP_SKIP_INTRO=1"],
+          "arguments": ["--", "-skipToIIS"]
+        },
+        {
+          "key": "weatherFix",
+          "label": "Weather fix",
+          "category": "gameplay",
+          "description": "LARP_WEATHER_FIX=1: sov87's fix for weather that stays stuck and seasons that do not move on, built into vodka.exe. Off by default, as in its own launcher.",
+          "on": false,
+          "environment": ["LARP_WEATHER_FIX=1"]
+        },
+        {
+          "key": "ultrawide",
+          "label": "Ultrawide",
+          "category": "display",
+          "description": "LARP_ULTRAWIDE=1: the ultrawide mod by outcome built into vodka.exe draws at the monitor's own shape (21:9, 32:9) with the HUD and menus fitted to it; its options are in ultrawide\\uw-options.ini in the install, made at its first start. Off by default.",
+          "on": false,
+          "environment": ["LARP_ULTRAWIDE=1"]
+        },
+        {
+          "key": "perfOverlay",
+          "label": "Performance panel at the start",
+          "category": "display",
+          "description": "LARP_PERF_OVERLAY=1: the F9 panel (frame rate, frame time, video memory) is open from the start; F9 opens and closes it either way.",
+          "on": false,
+          "environment": ["LARP_PERF_OVERLAY=1"]
+        },
+        {
+          "key": "rtOff",
+          "label": "Ray tracing off",
+          "category": "graphics",
+          "description": "LARP_RT=off: rays trace against an empty scene, only for a card without DXR. The game lights its world with ray tracing, so its lighting breaks and bloom washes out. Off by default (hardware ray tracing).",
+          "on": false,
+          "environment": ["LARP_RT=off"]
+        },
+        {
+          "key": "mfgUnlocker",
+          "label": "MFG Unlocker (NVIDIA)",
+          "category": "graphics",
+          "description": "LARP_MFG_UNLOCKER: loads MFG Unlocker (by dashdogy, in mfg\\) for DLSS frame generation through Streamline on GeForce RTX 20, 30 and 40 cards; nothing on an AMD card. Off by default, as in vodka-rdna's own launcher; once on, the unlocker's own menu opens over the game at its first start.",
+          "on": false,
+          "environment": ["LARP_MFG_UNLOCKER={installDir}\\mfg\\MFGUnlocker.dll"]
+        },
+        {
+          "key": "gpuDebug",
+          "label": "GPU crash data",
+          "category": "other",
+          "description": "LARP_D3D12_DRED=1: Direct3D's device-removed data, so a crash names the command it stopped at in its log. Small CPU cost.",
+          "on": false,
+          "environment": ["LARP_D3D12_DRED=1"]
+        }
+      ],
+      "settings": [
+        {
+          "key": "resolution",
+          "label": "Resolution",
+          "category": "graphics",
+          "description": "LARP_RESOLUTION: the size the game makes its window and back buffers at, once at the start. Default: the game's settings file (F10).",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "3840x2160", "value": "3840x2160"},
+            {"label": "2560x1440", "value": "2560x1440"},
+            {"label": "1920x1080", "value": "1920x1080"},
+            {"label": "1664x936", "value": "1664x936"},
+            {"label": "1280x720", "value": "1280x720"}
+          ],
+          "variable": "LARP_RESOLUTION"
+        },
+        {
+          "key": "frameRate",
+          "label": "Frame rate cap",
+          "category": "performance",
+          "description": "LARP_FRAME_RATE: the frame rate the game aims for, over the game's settings file. Default: the settings file's (F10).",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "20", "value": "20"},
+            {"label": "30", "value": "30"},
+            {"label": "40", "value": "40"},
+            {"label": "60", "value": "60"}
+          ],
+          "variable": "LARP_FRAME_RATE"
+        },
+        {
+          "key": "antiLag",
+          "label": "AMD Anti-Lag 2",
+          "category": "performance",
+          "description": "LARP_ANTI_LAG: the Radeon driver starts each game tick as late as the card can take its frame, so input shows sooner. Radeon cards with Adrenalin 24 or newer. Default: the game's settings file (F10).",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_ANTI_LAG"
+        },
+        {
+          "key": "streamBudget",
+          "label": "Stream budget",
+          "category": "performance",
+          "description": "--stream-budget: the game's budget for streamed textures and geometry, for a card whose memory fills; it drops texture detail to fit. Default: the game's own.",
+          "choices": [
+            {"label": "Default (the game's)", "value": ""},
+            {"label": "2000 MB", "value": "2000"},
+            {"label": "2500 MB", "value": "2500"},
+            {"label": "3000 MB", "value": "3000"},
+            {"label": "4000 MB", "value": "4000"}
+          ],
+          "runnerArguments": ["--stream-budget", "{value}"]
+        },
+        {
+          "key": "cardBudget",
+          "label": "Card memory budget",
+          "category": "performance",
+          "description": "--card-budget: the video memory vodka.exe goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Default: the card's own.",
+          "choices": [
+            {"label": "Default (the card's)", "value": ""},
+            {"label": "4 GB", "value": "4096"},
+            {"label": "6 GB", "value": "6144"},
+            {"label": "8 GB", "value": "8192"},
+            {"label": "10 GB", "value": "10240"},
+            {"label": "12 GB", "value": "12288"}
+          ],
+          "runnerArguments": ["--card-budget", "{value}"]
+        },
+        {
+          "key": "dlssPreset",
+          "label": "DLSS preset (NVIDIA)",
+          "category": "graphics",
+          "description": "LARP_DLSS_PRESET: DLSS's render preset (transformer M, L, K or J; CNN E and older). Default: K.",
+          "choices": [
+            {"label": "Default (K)", "value": ""},
+            {"label": "M", "value": "M"},
+            {"label": "L", "value": "L"},
+            {"label": "K", "value": "K"},
+            {"label": "J", "value": "J"},
+            {"label": "E", "value": "E"},
+            {"label": "D", "value": "D"},
+            {"label": "C", "value": "C"},
+            {"label": "B", "value": "B"},
+            {"label": "A", "value": "A"}
+          ],
+          "variable": "LARP_DLSS_PRESET"
+        },
+        {
+          "key": "dlssInt8",
+          "label": "DLSS INT8 (RTX 20 and 30)",
+          "category": "graphics",
+          "description": "LARP_DLSS_INT8: the DLSS INT8 accelerator (sdli1995's dlssg_for_sm86, in dlss-int8\\) runs DLSS upscaling and ray reconstruction on the tensor cores' INT8 path on GeForce RTX 20 and 30 cards, and does DLSS frame generation itself there. Auto takes INT8 for ray reconstruction and the Performance modes; Preset M or L takes it for every quality mode. Default: off.",
+          "choices": [
+            {"label": "Off", "value": ""},
+            {"label": "Auto, precision", "value": "auto-precision"},
+            {"label": "Auto, performance", "value": "auto-performance"},
+            {"label": "Preset M, precision", "value": "m-int8"},
+            {"label": "Preset M, performance", "value": "m-perf"},
+            {"label": "Preset L, precision", "value": "l-int8"},
+            {"label": "Preset L, performance", "value": "l-perf"}
+          ],
+          "variable": "LARP_DLSS_INT8"
+        },
+        {
+          "key": "dsTriggers",
+          "label": "DualSense adaptive triggers",
+          "category": "controls",
+          "description": "LARP_DS_TRIGGERS: the game's own trigger effects on a DualSense's L2 and R2, with its rumble and light bar. By default on while a DualSense is connected.",
+          "choices": [{"label": "Default (on with a DualSense)", "value": ""}, {"label": "Off", "value": "0"}],
+          "variable": "LARP_DS_TRIGGERS"
+        },
+        {
+          "key": "dsTriggerStrength",
+          "label": "DualSense trigger strength",
+          "category": "controls",
+          "description": "LARP_DS_TRIGGER_STRENGTH: how stiff the adaptive triggers feel. Default: strong, as on the console.",
+          "choices": [
+            {"label": "Default (strong)", "value": ""},
+            {"label": "Medium", "value": "medium"},
+            {"label": "Weak", "value": "weak"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_DS_TRIGGER_STRENGTH"
+        },
+        {
+          "key": "dsHaptics",
+          "label": "DualSense haptics",
+          "category": "controls",
+          "description": "LARP_DS_HAPTICS: the game's own haptic effects on a DualSense's actuators, over USB only. By default on while a DualSense is connected by cable.",
+          "choices": [{"label": "Default (on over USB)", "value": ""}, {"label": "Off", "value": "0"}],
+          "variable": "LARP_DS_HAPTICS"
+        }
+      ],
+      "setup": [
+        {
+          "key": "nvidiaProfile",
+          "label": "NVIDIA driver profile",
+          "description": "On an NVIDIA card only: the driver setting against crashes with the graphics device removed (0x887A0005): 0x001ABC0F with bit 0x40000000, a larger heap for shaders, in the driver's profile for vodka.exe. vodka.exe nvprofile puts it there, which only an administrator can write; it stays with the driver. vodka-rdna's own launcher runs it before each Play on an NVIDIA card, as this step does; on an AMD card it is skipped.",
+          "action": "Set NVIDIA driver profile",
+          "gpu": "nvidia",
+          "apply": {
+            "args": ["nvprofile"],
+            "exitCodes": {"0": "done", "1": "failed", "2": "needsAdmin", "3": "notApplicable"}
+          },
+          "elevate": "needsAdmin",
+          "checkEveryPlay": true
+        }
+      ],
+      "keys": [
+        {
+          "keys": "F10",
+          "action": "vodka-rdna's settings menu: picture, upscaler, frame generation, Anti-Lag, screen effects and a live controls editor, kept for the next start; it also lets the mouse go"
+        },
+        {"keys": "F9", "action": "The performance panel: off, simple, full (frame rate, frame time, video memory, CPU)"}
+      ],
+      "cacheDir": "{runnerDir}/cache",
+      "mods": {"gameFiles": "linkedFolder", "plugins": {"into": "{installDir}/mods", "extensions": ["dll", "asi"]}},
+      "stop": "sysCommandClose",
+      "stopGraceMs": 10000,
+      "embed": "docked",
+      "clearEnvironment": [
+        "LARP_4K_UI_PLANE",
+        "LARP_AFTERMATH",
+        "LARP_AFTERMATH_PATH",
+        "LARP_AIM_VIGNETTE",
+        "LARP_ALIAS_DIRECT",
+        "LARP_ALIAS_OVERLAP_LIMIT",
+        "LARP_ALIAS_POOL_DUMP",
+        "LARP_ALIAS_SHARE",
+        "LARP_ALIAS_TILED",
+        "LARP_AMD_GLASS_PREPASS",
+        "LARP_ANISOTROPY",
+        "LARP_ANTILAG_WITH_FG",
+        "LARP_ANTI_LAG",
+        "LARP_ARENA_KEEP",
+        "LARP_ASK_WHY",
+        "LARP_ASYNC_COMPUTE",
+        "LARP_ASYNC_RESIDENT",
+        "LARP_AUDIO_ASYNC",
+        "LARP_AUDIO_BUFFER_MS",
+        "LARP_AUDIO_PRIORITY",
+        "LARP_AUDIT_DIR",
+        "LARP_AUDIT_MAX_WAVE",
+        "LARP_AUDIT_OUT",
+        "LARP_BARRIER_MERGE",
+        "LARP_BCPACK_OLD_BC7",
+        "LARP_BG_ECORES",
+        "LARP_BORDERLESS_COMPOSED",
+        "LARP_BORDERLESS_EXACT",
+        "LARP_BORDERLESS_STRETCH",
+        "LARP_BURY_LAG",
+        "LARP_BVH_FENCES",
+        "LARP_CAPTURE",
+        "LARP_CAPTURE_FRAMES",
+        "LARP_CAPTURE_FULLRES",
+        "LARP_CAPTURE_SCENE",
+        "LARP_CAPTURE_WORLD",
+        "LARP_CAPTURE_WORLD_EVERY",
+        "LARP_CARD_TIMES",
+        "LARP_CARD_WAIT",
+        "LARP_CARD_WAIT_BOUND_S",
+        "LARP_CLASSIFIER_UINT",
+        "LARP_CLZERO_STATS",
+        "LARP_COALESCE_SENDS",
+        "LARP_COHERENT_VIEWS",
+        "LARP_COLD_SKIP",
+        "LARP_COMPACT_TEXTURES",
+        "LARP_COMPILER_GUARD",
+        "LARP_CONTROLS",
+        "LARP_CORES",
+        "LARP_CROWD_DENSITY",
+        "LARP_CULL_FIRST",
+        "LARP_D3D12_DEBUG",
+        "LARP_D3D12_DRED",
+        "LARP_D3D12_GBV",
+        "LARP_DARK_EDGES",
+        "LARP_DEFER_LISTS",
+        "LARP_DEFER_UPSCALER_RESET",
+        "LARP_DEFLATE_SRC",
+        "LARP_DENORMALS",
+        "LARP_DEPTH_OF_FIELD",
+        "LARP_DIRTY_4K",
+        "LARP_DISPLAY_MODE",
+        "LARP_DLSS_INT8",
+        "LARP_DLSS_INT8_FG",
+        "LARP_DLSS_JITTER",
+        "LARP_DLSS_KEEP_SR",
+        "LARP_DLSS_LOG",
+        "LARP_DLSS_PRESET",
+        "LARP_DRAW_SCALE",
+        "LARP_DRIVER_CACHE_TRIM",
+        "LARP_DROP_UNBUILT_RT",
+        "LARP_DSTORAGE_CACHE_CHECK",
+        "LARP_DSTORAGE_CACHE_GB",
+        "LARP_DSTORAGE_WORKERS",
+        "LARP_DS_HAPTICS",
+        "LARP_DS_LIGHTBAR",
+        "LARP_DS_SDL",
+        "LARP_DS_TOUCHPAD",
+        "LARP_DS_TRIGGERS",
+        "LARP_DS_TRIGGER_RUMBLE",
+        "LARP_DS_TRIGGER_STRENGTH",
+        "LARP_DUALSENSE",
+        "LARP_DUMP_DRAW_BYTES",
+        "LARP_DUMP_TARGETS",
+        "LARP_DXIL",
+        "LARP_EMIT_DUMP",
+        "LARP_EPOCH_SHIFT",
+        "LARP_EVEN_PACING",
+        "LARP_F16_NATIVE",
+        "LARP_FG_PACE_MADE",
+        "LARP_FILLED_LEVELS",
+        "LARP_FIRST_PERSON",
+        "LARP_FRAMETIMES",
+        "LARP_FRAME_GENERATION",
+        "LARP_FRAME_GENERATOR",
+        "LARP_FRAME_RATE",
+        "LARP_FRAME_WARP",
+        "LARP_FRAME_WARP_INPUT_DELAY_MS",
+        "LARP_FRAME_WARP_MAX_DEG",
+        "LARP_FRAME_WARP_TRACE",
+        "LARP_FRAME_WARP_WITH_FG",
+        "LARP_FSR_FG_VERSION",
+        "LARP_GAME_DIR",
+        "LARP_GAME_LANGUAGE",
+        "LARP_GPU_DETILE",
+        "LARP_GPU_TIMING",
+        "LARP_GUARD_HOT",
+        "LARP_GUARD_RT_DISPATCH",
+        "LARP_HAPTICS_GAIN_DB",
+        "LARP_HAPTICS_LOG",
+        "LARP_HDR",
+        "LARP_HDR_MAX_NITS",
+        "LARP_HDR_PAPER_WHITE",
+        "LARP_HEAP_CHECK",
+        "LARP_HEAP_COALESCE",
+        "LARP_HEAP_DIRECT",
+        "LARP_HEAP_FIRST_LANE",
+        "LARP_HEAP_GAP",
+        "LARP_HEAP_GROW_ONE",
+        "LARP_HEAP_SCATTER",
+        "LARP_HEAT_HAZE",
+        "LARP_HIDE_PIPELINE_BANNER",
+        "LARP_HITCH_MS",
+        "LARP_HOST_FLOAT",
+        "LARP_HOST_MAX_WAVE",
+        "LARP_HOST_NVIDIA",
+        "LARP_HOST_WAVE",
+        "LARP_INFLATE",
+        "LARP_INPUT_SCRIPT",
+        "LARP_INTERP_HIGH_HALF",
+        "LARP_IN_WORLD_PIPELINE_WORKERS",
+        "LARP_KEEP_DRAWN_PIPELINES",
+        "LARP_KEEP_GRAPHICS_PIPELINES",
+        "LARP_KEEP_WORLD_LOAD",
+        "LARP_KEPT_CHECK",
+        "LARP_KEPT_MIPS_MB",
+        "LARP_KILLS_GO_ON",
+        "LARP_LATEWARP_PATH",
+        "LARP_LAZY_PIPELINES",
+        "LARP_LEAVE_OUT",
+        "LARP_LIGHT_REFRESH",
+        "LARP_LOG",
+        "LARP_LOG_FILE",
+        "LARP_LOOP_REPORT",
+        "LARP_MEM_LOG",
+        "LARP_MESH_EDGE_FLAGS",
+        "LARP_MESH_EXACT",
+        "LARP_MFG_STREAMLINE_MOST",
+        "LARP_MFG_UNLOCKER",
+        "LARP_MIPS_READ_POOL",
+        "LARP_MIP_BIAS",
+        "LARP_MMCSS_RELAY",
+        "LARP_MNK",
+        "LARP_MODS_DIR",
+        "LARP_MOUSE_RAW_THREAD",
+        "LARP_NAME_OBJECTS",
+        "LARP_NOTE_BUFFERS",
+        "LARP_NO_LIVE_QUADS",
+        "LARP_NO_MODS",
+        "LARP_NO_TEARING",
+        "LARP_NV_COMPILER_PRIO",
+        "LARP_OBJECT_DIRECT",
+        "LARP_ONE_QUEUE",
+        "LARP_OPT_FEED_UNLOCKED",
+        "LARP_OPT_FENCE_WAIT",
+        "LARP_OPT_RELEASE_HELD",
+        "LARP_OPT_VIEW_MIRROR",
+        "LARP_OPUS",
+        "LARP_OPUS_SRC",
+        "LARP_OVERLAY_THEME",
+        "LARP_OWNED",
+        "LARP_PAD_EFFECTS_LOG",
+        "LARP_PAD_SECONDS",
+        "LARP_PATCH_CLZERO",
+        "LARP_PERF_OVERLAY",
+        "LARP_PIPELINE_BANNER",
+        "LARP_PIPELINE_BLOBS",
+        "LARP_PIPELINE_BLOBS_MEMORY_MB",
+        "LARP_PIPELINE_HOLD_PRIORITY",
+        "LARP_PIPELINE_TRACE",
+        "LARP_PIPELINE_WAIT_MS",
+        "LARP_PIPELINE_WORKERS",
+        "LARP_PIX",
+        "LARP_PLACE_MOVE",
+        "LARP_PLAIN_INTS",
+        "LARP_PRELOAD",
+        "LARP_PRELOADX",
+        "LARP_PRELOAD_CPU",
+        "LARP_PRELOAD_FLUSH_S",
+        "LARP_PRELOAD_NO_DEPTH",
+        "LARP_PRELOAD_THREADS",
+        "LARP_PREPARE_ONLY",
+        "LARP_PREPARE_SAVE",
+        "LARP_PRIORITY_BOOST",
+        "LARP_PROMPTS",
+        "LARP_QUAD_PREWARM",
+        "LARP_QUAD_VARIANT_WAIT",
+        "LARP_RECORD",
+        "LARP_RECORD_BACKLOG_MB",
+        "LARP_RECORD_CHUNK_MB",
+        "LARP_RECORD_CONSTANTS",
+        "LARP_RECORD_COPIES",
+        "LARP_RECORD_CROP",
+        "LARP_RECORD_DEPTH",
+        "LARP_RECORD_FIRST",
+        "LARP_RECORD_FLASH",
+        "LARP_RECORD_POOL_MB",
+        "LARP_RECORD_RING_MB",
+        "LARP_RECORD_TOGGLE_GB",
+        "LARP_REFLEX",
+        "LARP_REFLEX_WITH_XEFG",
+        "LARP_RELAUNCHED_FROM",
+        "LARP_RESIDENCY_ALIAS_POOL",
+        "LARP_RESOLUTION",
+        "LARP_RR",
+        "LARP_RR_CAMERA",
+        "LARP_RR_GBUFFER",
+        "LARP_RR_HIT",
+        "LARP_RR_PRESET",
+        "LARP_RR_PREWARM_SR",
+        "LARP_RR_PROBE",
+        "LARP_RR_PROBE_DIR",
+        "LARP_RR_TRANSLATION",
+        "LARP_RT",
+        "LARP_RT_FAST_TRACE",
+        "LARP_RT_HOLD_FRAMES",
+        "LARP_RT_POSITIONS_MB",
+        "LARP_RT_WHOLE",
+        "LARP_SDL_PATH",
+        "LARP_SECONDARY_BIAS",
+        "LARP_SEND_AS_PREPARED",
+        "LARP_SEND_AS_PREPARED_MIN_WEIGHT",
+        "LARP_SEND_AS_PREPARED_PARTS",
+        "LARP_SHADER_LOOP_LIMIT",
+        "LARP_SHADER_NAMES",
+        "LARP_SHADER_OPT",
+        "LARP_SHADER_REPLACE",
+        "LARP_SHADER_SAVE",
+        "LARP_SHARPENER",
+        "LARP_SHARPENING",
+        "LARP_SHED_DXIL",
+        "LARP_SKIP_BINK",
+        "LARP_SKIP_INTRO",
+        "LARP_SKIP_PIPELINES",
+        "LARP_SLFG_NO_CAMERA",
+        "LARP_SL_BUFFERS",
+        "LARP_STACKS",
+        "LARP_STACKS_AT_KILL",
+        "LARP_STALL_S",
+        "LARP_STREAMED_FINAL_CHECK",
+        "LARP_SUBMIT_AHEAD",
+        "LARP_SUBRENDER_WORKERS",
+        "LARP_SWAP_BUFFERS",
+        "LARP_SWEEP",
+        "LARP_TEARING",
+        "LARP_TEST",
+        "LARP_TEST_HEATHAZE_DIR",
+        "LARP_TEST_NO_SITES",
+        "LARP_TEXHEAP_FAST_SEARCH",
+        "LARP_TEXTURE_ALLOC_INFO_CACHE",
+        "LARP_TEXTURE_DETAIL",
+        "LARP_TEX_BLOCK_MB",
+        "LARP_THIN_CORES",
+        "LARP_THIN_PRIORITY",
+        "LARP_THIN_THREADS",
+        "LARP_THROTTLE_NV_COMPILER",
+        "LARP_TILES_AFTER_COPIES",
+        "LARP_TITLE_DENOISERS",
+        "LARP_TITLE_PRIORITY_MAX",
+        "LARP_TITLE_WATCHDOG",
+        "LARP_TRACY_FINE",
+        "LARP_TRACY_WAIT",
+        "LARP_TRAFFIC_DENSITY",
+        "LARP_TURN_LIMIT",
+        "LARP_ULTRAWIDE",
+        "LARP_UNCAPPED_VIEWS",
+        "LARP_UPLOAD_ARENA_AHEAD",
+        "LARP_UPLOAD_ARENA_SHARED",
+        "LARP_UPLOAD_HEAP_RETAIN",
+        "LARP_UPSCALER",
+        "LARP_UPSCALER_SCALE",
+        "LARP_VIEW_LIMIT",
+        "LARP_VIEW_SHAPES",
+        "LARP_VIEW_SHAPES_FRAMES",
+        "LARP_VIEW_STRIPES",
+        "LARP_VIGNETTE",
+        "LARP_VSYNC",
+        "LARP_WAIT_PIPELINES",
+        "LARP_WARM_MANIFEST",
+        "LARP_WARP",
+        "LARP_WATCH_PICKS",
+        "LARP_WCHEAP_FINAL_CHECK",
+        "LARP_WEATHER_FIX",
+        "LARP_WORKER_STACK_MB",
+        "LARP_WRITERS",
+        "LARP_X",
+        "LARP_X1",
+        "LARP_XESS_FG",
+        "LARP_XESS_JITTER",
+        "LARP_XMA_HOLD_MS",
+        "LARP_XMA_REFILL"
+      ]
+    },
+    {
       "id": "jaxe",
       "source": {"kind": "website", "label": "the community mirror", "url": "https://git.gtahub.st/MrEikka/jaxe"},
       "name": "jaxe",

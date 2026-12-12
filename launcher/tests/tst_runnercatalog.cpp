@@ -137,6 +137,7 @@ private slots:
     void termsAreReadAndABrokenOneLeavesTheEntryOut();
     void everyBuiltInRunnerListsTheTermsItsFilesComeUnder();
     void vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFetches();
+    void vodkaRdnaIsItsAuthorsGitHubPackageWithEveryFileItsLauncherFetches();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
     void everyBuiltInSwitchAndChoiceNamesAKnownCategory();
@@ -1162,7 +1163,7 @@ void TestRunnerCatalog::theLinuxBlockIsReadAndForLinuxAppliesIt()
     QCOMPARE(twice.assetName, onLinux.assetName);
     QCOMPARE(twice.disclaimer, onLinux.disclaimer);
 
-    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "jaxe", "sandbar", "darner"}) {
+    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "jaxe", "sandbar", "darner"}) {
         const RunnerSpec r = byId(id);
         QCOMPARE(r.linuxBuild.support, S::Experimental);
         const RunnerSpec l = r.forLinux();
@@ -1538,6 +1539,80 @@ void TestRunnerCatalog::vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFet
     QCOMPARE(vodka.setup.size(), 1);
     QCOMPARE(vodka.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
     QCOMPARE(vodka.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
+}
+
+// vodka-rdna's release zip carries neither VODKA's replacement shaders nor any third-party DLL: the catalog
+// fetches what its launcher and get-runtimes.ps1 download, the shaders out of VODKA's own release zip and the
+// runtimes from their publishers, each licence beside its files. Its pin moves only while the files inside its
+// zip that list those fetches stay the same, and it is AMD's without being recommended for any card.
+void TestRunnerCatalog::vodkaRdnaIsItsAuthorsGitHubPackageWithEveryFileItsLauncherFetches()
+{
+    const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("vodka-rdna"); });
+    QVERIFY(it != c.runners.end());
+    const RunnerSpec& rdna = *it;
+    QCOMPARE(rdna.repo, QStringLiteral("VGLALALA/vodka-rdna"));
+    QVERIFY(rdna.fromGitHub() && rdna.assetUrl.isEmpty());
+    QCOMPARE(rdna.source.url, QStringLiteral("https://github.com/VGLALALA/vodka-rdna"));
+    QCOMPARE(rdna.licence, QStringLiteral("GPL-3.0-or-later"));
+    QCOMPARE(rdna.assetName, QStringLiteral("vodka-rdna-win64.zip"));
+    QCOMPARE(rdna.badge, QStringLiteral("AMD Radeon"));
+    QVERIFY(rdna.summary.contains(QStringLiteral("VODKA")) && rdna.summary.contains(QStringLiteral("AMD Radeon")));
+    QCOMPARE(rdna.recommendFor, RunnerSpec::Vendor::Any);
+    QCOMPARE(rdna.executable, QStringLiteral("vodka.exe"));
+    QVERIFY(std::any_of(rdna.fileSha256.cbegin(), rdna.fileSha256.cend(), [&rdna](const auto& file) { return file.first == rdna.executable; }));
+    for (const char* list : {"scripts/shader-pack.sha256", "scripts/get-runtimes.ps1"})
+        QVERIFY2(std::any_of(rdna.fileSha256.cbegin(), rdna.fileSha256.cend(), [list](const auto& file) { return file.first == QLatin1String(list); }), list);
+
+    QSet<QString> places;
+    int shaders = 0;
+    for (const RunnerSpec::Fetch& f : rdna.fetches) {
+        QVERIFY2(f.url.startsWith(QLatin1String("https://")), qPrintable(f.url));
+        QVERIFY2(!places.contains(f.to), qPrintable(f.to));
+        places.insert(f.to);
+        QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
+        if (f.to.startsWith(QLatin1String("shader-replace/"))) {
+            ++shaders;
+            QVERIFY2(f.url.startsWith(QLatin1String("https://github.com/skuza-oss/vodka/releases/download/")), qPrintable(f.url));
+            QCOMPARE(f.member, f.to);
+        }
+    }
+    QVERIFY(shaders > 0);
+    // what runtimes.rs installs, in the folders process.rs points vodka.exe at
+    for (const char* dll : {"D3D12/D3D12Core.dll", "SDL3.dll", "fsr/amd_fidelityfx_loader_dx12.dll", "fsr/amd_fidelityfx_upscaler_dx12.dll",
+                            "fsr/amd_fidelityfx_framegeneration_dx12.dll", "xess/libxess.dll", "xess/libxess_fg.dll", "xess/libxell.dll",
+                            "dlss/nvngx_dlss.dll", "dlss/nvngx_dlssd.dll", "dlss-int8/dlssg_sm86.dll", "streamline/sl.interposer.dll",
+                            "mfg/MFGUnlocker.dll"})
+        QVERIFY2(places.contains(QString::fromLatin1(dll)), dll);
+    for (const char* folder : {"D3D12/", "fsr/", "xess/", "dlss/", "dlss-int8/", "streamline/", "mfg/", "sdl3-", "licenses/libdeflate", "licenses/opus"}) {
+        QVERIFY2(std::any_of(places.cbegin(), places.cend(), [folder](const QString& to) {
+                     return to.startsWith(QLatin1String(folder)) && (to.contains(QLatin1String("icense"), Qt::CaseInsensitive) || to.contains(QLatin1String("COPYING")));
+                 }),
+                 folder);
+    }
+    QCOMPARE(rdna.terms.first().name, QStringLiteral("vodka-rdna"));
+    QVERIFY(std::any_of(rdna.terms.cbegin(), rdna.terms.cend(), [](const RunnerSpec::Term& t) {
+        return t.from == RunnerSpec::Term::From::Fetch && t.name.contains(QStringLiteral("shaders")) && t.unknown();
+    }));
+
+    QStringList set;
+    for (const auto& [name, value] : rdna.environment)
+        set << name;
+    for (const RunnerSpec::Option& o : rdna.options) {
+        for (const auto& [name, value] : o.environment)
+            set << name;
+    }
+    for (const RunnerSpec::Setting& s : rdna.settings)
+        set << s.variable;
+    for (const char* name : {"LARP_CACHE_DIR", "LARP_DATA_DIR", "LARP_FSR_PATH", "LARP_XESS_PATH", "LARP_ANTI_LAG"})
+        QVERIFY2(set.contains(QString::fromLatin1(name)), name);
+    QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
+    QVERIFY(rdna.clearEnvironment.contains(QStringLiteral("LARP_OWNED")));
+    for (const QString& name : rdna.clearEnvironment)
+        QVERIFY2(name.startsWith(QLatin1String("LARP_")), qPrintable(name));
+    QCOMPARE(rdna.setup.size(), 1);
+    QCOMPARE(rdna.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
+    QCOMPARE(rdna.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
 }
 
 // jaxe's package carries its third-party DLLs but not their licences, and leaves XeSS to its own
