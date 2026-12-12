@@ -152,6 +152,7 @@ private slots:
     void uninstallDeletesOffTheUiThread();
     void uninstallRefusedWhileInUse();
     void fetchFallsBackAndChecksIds();
+    void fetchAcceptsAnAnnotatedTagOfThePin();
 
 private:
     void ensureBuilt(RunnerManager& m, const QString& id);
@@ -215,9 +216,13 @@ void TestRunners::initTestCase()
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write("runner source\n");
         f.close();
+        QFile named(QDir(repo).filePath(QStringLiteral("HEAD")));
+        QVERIFY(named.open(QIODevice::WriteOnly));
+        named.write("a file named like a revision\n");
+        named.close();
         const QStringList id = {QStringLiteral("-c"), QStringLiteral("user.name=t"), QStringLiteral("-c"), QStringLiteral("user.email=t@t")};
         QVERIFY(run(QStringLiteral("git"), {QStringLiteral("init"), QStringLiteral("-q")}, repo));
-        QVERIFY(run(QStringLiteral("git"), {QStringLiteral("add"), QStringLiteral("README")}, repo));
+        QVERIFY(run(QStringLiteral("git"), {QStringLiteral("add"), QStringLiteral("README"), QStringLiteral("HEAD")}, repo));
         QVERIFY(run(QStringLiteral("git"), id + QStringList{QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("one")}, repo));
         QProcess p;
         p.setWorkingDirectory(repo);
@@ -244,6 +249,25 @@ void TestRunners::initTestCase()
         QVERIFY(run(QStringLiteral("git"), id + QStringList{QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("fork")}, other));
         QVERIFY(run(QStringLiteral("git"), {QStringLiteral("clone"), QStringLiteral("-q"), QStringLiteral("--bare"), other, m_dir.filePath(QStringLiteral("remote-fork.git"))}, m_dir.path()));
         QVERIFY(run(QStringLiteral("git"), {QStringLiteral("clone"), QStringLiteral("-q"), QStringLiteral("--bare"), repo, m_dir.filePath(QStringLiteral("remote-pin.git"))}, m_dir.path()));
+        const QString tagged = m_dir.filePath(QStringLiteral("remote-tag.git"));
+        QVERIFY(run(QStringLiteral("git"), {QStringLiteral("clone"), QStringLiteral("-q"), QStringLiteral("--bare"), repo, tagged}, m_dir.path()));
+        QVERIFY(run(QStringLiteral("git"), id + QStringList{QStringLiteral("tag"), QStringLiteral("-a"), QStringLiteral("pin"), QStringLiteral("-m"), QStringLiteral("pin"), m_commit}, tagged));
+        const auto output = [&tagged](const QStringList& args) {
+            QProcess git;
+            git.setWorkingDirectory(tagged);
+            git.start(QStringLiteral("git"), args);
+            return git.waitForFinished() && git.exitCode() == 0 ? QString::fromLatin1(git.readAllStandardOutput()).trimmed() : QString();
+        };
+        const QString branch = output({QStringLiteral("symbolic-ref"), QStringLiteral("HEAD")});
+        const QString later = output(id + QStringList{QStringLiteral("commit-tree"), QStringLiteral("-p"), m_commit, QStringLiteral("-m"), QStringLiteral("two"), m_tree});
+        QVERIFY(!branch.isEmpty() && !later.isEmpty());
+        QVERIFY(run(QStringLiteral("git"), {QStringLiteral("update-ref"), branch, later}, tagged));
+        const QString tag = output({QStringLiteral("rev-parse"), QStringLiteral("refs/tags/pin")});
+        QVERIFY(!tag.isEmpty());
+        QFile head(QDir(tagged).filePath(QStringLiteral("HEAD")));
+        QVERIFY(head.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        head.write(tag.toLatin1() + '\n');
+        head.close();
     }
 
     // The install tests' own runners: copies of catalog entries under ids of their own, in a saved runner
@@ -2298,6 +2322,34 @@ void TestRunners::fetchFallsBackAndChecksIds()
     QVERIFY2(why.startsWith(QStringLiteral("No source had Remotes fixture %1").arg(m_commit.left(7))), qPrintable(why));
     QVERIFY2(why.contains(QStringLiteral("has tree %1, not %2").arg(m_tree, wrongTree.tree)), qPrintable(why));
     QVERIFY(!QFileInfo::exists(wrongTree.installDir()));
+}
+
+void TestRunners::fetchAcceptsAnAnnotatedTagOfThePin()
+{
+    if (!m_haveGit)
+        QSKIP("git is not installed");
+    resetLocations();
+    RunnerSpec spec = *Runners::find(QStringLiteral("coolfox"));
+    spec.id = QStringLiteral("coolfox-tag-head");
+    spec.remotes = {QUrl::fromLocalFile(m_dir.filePath(QStringLiteral("remote-tag.git"))).toString()};
+    spec.mirrors.clear();
+    qputenv("GIT_CONFIG_COUNT", "1");
+    qputenv("GIT_CONFIG_KEY_0", "protocol.version");
+    qputenv("GIT_CONFIG_VALUE_0", "0");
+    const auto unset = qScopeGuard([] {
+        qunsetenv("GIT_CONFIG_COUNT");
+        qunsetenv("GIT_CONFIG_KEY_0");
+        qunsetenv("GIT_CONFIG_VALUE_0");
+    });
+    RunnerInstall install(spec);
+    QSignalSpy finished(&install, &RunnerInstall::finished);
+    install.start();
+    QVERIFY(finished.wait(60000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QFile log(RunnerInstall::logPath(spec.id));
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(log.readAll());
+    QVERIFY2(text.contains(QStringLiteral("fetching its HEAD to check")), qPrintable(text));
 }
 
 QTEST_GUILESS_MAIN(TestRunners)
