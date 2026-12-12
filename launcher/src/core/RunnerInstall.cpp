@@ -900,19 +900,23 @@ void RunnerInstall::fetchNugetRuntime(const QString& stagingDir)
 
 // The release's fetches, one after another, into the unpacked package: a file the package carries is
 // its author's and is kept; one the installed copy has at the pinned SHA-256 is copied rather than
-// fetched again, so an update downloads only what changed.
+// fetched again, so an update downloads only what changed. An archive is hashed once per run however
+// many members are taken from it, and each file is the event loop's next turn, so a cancel lands between them.
 void RunnerInstall::fetchReleaseFiles(const QString& stagingDir, int index)
 {
+    if (m_done || m_cancelled)
+        return;
     const QString cache = QDir(m_dir).filePath(QStringLiteral("download/fetches"));
     if (index >= m_spec.fetches.size()) {
         QDir(cache).removeRecursively();
+        m_checkedArchives.clear();
         next();
         return;
     }
     const RunnerSpec::Fetch fetch = m_spec.fetches.at(index);
     const QString root = packageRoot(stagingDir, m_spec.executable);
     const QString target = QDir(root).filePath(fetch.to);
-    const auto then = [this, stagingDir, index] { fetchReleaseFiles(stagingDir, index + 1); };
+    const auto then = [this, stagingDir, index] { QTimer::singleShot(0, this, [this, stagingDir, index] { fetchReleaseFiles(stagingDir, index + 1); }); };
     if (QFileInfo::exists(target)) {
         log(QStringLiteral("%1 is in the package; it is kept.").arg(fetch.to));
         then();
@@ -947,15 +951,18 @@ void RunnerInstall::fetchReleaseFiles(const QString& stagingDir, int index)
         log(QStringLiteral("%1 taken from %2.").arg(fetch.to, QUrl(fetch.url).fileName()));
         then();
     };
-    if (fileSha256(archive) == fetch.archiveSha256) {
+    if (m_checkedArchives.contains(archive) || fileSha256(archive) == fetch.archiveSha256) {
+        m_checkedArchives.insert(archive);
         extract();
         return;
     }
-    download(fetch.url, archive, fetch.archiveSha256, 0, false, [this, extract](bool ok) {
-        if (ok)
-            extract();
-        else
+    download(fetch.url, archive, fetch.archiveSha256, 0, false, [this, extract, archive](bool ok) {
+        if (!ok) {
             fail(m_downloadError);
+            return;
+        }
+        m_checkedArchives.insert(archive);
+        extract();
     });
 }
 
