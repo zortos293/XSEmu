@@ -115,8 +115,8 @@ public:
         m_editSummary = new Button(QStringLiteral("Edit description"), Button::Variant::Link, Button::Size::Tiny);
         m_editSummary->setObjectName(QStringLiteral("edit-") + spec.id);
         m_editSummary->setToolTip(QStringLiteral("Change the line under %1's name. Only runners added from a local folder have an editable description.").arg(spec.name));
-        m_editSummary->setVisible(spec.isLocal());
         summaryLayout->addWidget(m_editSummary, 0, Qt::AlignTop);
+        m_editSummary->setVisible(spec.isLocal());
         about->addWidget(summaryRow);
         auto* capabilities = new FlowLayout(8, 6);
         if (Badge* b = RunnerUi::vendorBadge(spec))
@@ -1121,8 +1121,8 @@ void RunnersPage::reorder()
         // its card)
         c->show();
     }
-    m_availableHead->setVisible(!available.isEmpty());
     m_list->addWidget(m_availableHead);
+    m_availableHead->setVisible(!available.isEmpty());
     for (RunnerCard* c : std::as_const(available)) {
         m_list->addWidget(c);
         c->show();

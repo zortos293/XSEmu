@@ -3,6 +3,7 @@
 #include "core/DevFixtures.h"
 #include "core/Paths.h"
 #include "pages/FirstLaunchPage.h"
+#include "shell/MainWindow.h"
 #include "widgets/Badge.h"
 #include "widgets/Button.h"
 
@@ -52,6 +53,7 @@ class TestQuickStart : public QObject {
 
 private slots:
     void initTestCase();
+    void startupShowsOnlyTheMainWindow();
     void installOnlyAfterConfirmationAndSaveOnlyToChosenGame();
     void aFailureInsideTheStartDoesNotStrandTheRunnerStep();
     void canFinishWithoutAGame();
@@ -99,6 +101,28 @@ void TestQuickStart::initTestCase()
     }).toJson());
     feed.close();
     qputenv("XSEMU_RUNNER_FEED", feed.fileName().toUtf8());
+}
+
+void TestQuickStart::startupShowsOnlyTheMainWindow()
+{
+    class WindowShows : public QObject {
+    public:
+        QStringList names;
+        bool eventFilter(QObject* object, QEvent* event) override
+        {
+            if (event->type() == QEvent::Show) {
+                auto* widget = qobject_cast<QWidget*>(object);
+                if (widget && widget->isWindow())
+                    names << QString::fromLatin1(widget->metaObject()->className());
+            }
+            return false;
+        }
+    } shown;
+    qApp->installEventFilter(&shown);
+    Services services;
+    MainWindow window(services);
+    window.show();
+    QCOMPARE(shown.names.join(QLatin1Char(',')), QStringLiteral("MainWindow"));
 }
 
 void TestQuickStart::installOnlyAfterConfirmationAndSaveOnlyToChosenGame()

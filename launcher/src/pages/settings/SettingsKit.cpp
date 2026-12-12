@@ -25,7 +25,7 @@ QString notInBuild()
 Row::Row(const QString& label, const QString& help, QWidget* parent)
     : QWidget(parent)
     , m_row(new QHBoxLayout(this))
-    , m_help(new Label(help, Label::Style::Small, Theme::Role::Text2))
+    , m_help(new Label(help, Label::Style::Small, Theme::Role::Text2, this))
     , m_why(new Label({}, Label::Style::Caption, Theme::Role::Text3))
 {
     m_row->setContentsMargins(20, 14, 20, 14);
