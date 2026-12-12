@@ -47,6 +47,11 @@ stays when the asset is not a zip or a tar.gz, lacks the executable, a pinned fi
 runner copies (copyFiles), names a member outside the archive or the same member twice, or would take
 more than MAX_MEMBER_BYTES per file or MAX_ARCHIVE_MEMBERS members to read.
 
+A runner whose `fetchLists` names some of those files (its own download script or list, which say
+what its `fetches` must be: a shader pack's files, a runtime's version and SHA-256) moves only to a
+release in which each of them hashes the same. A release that changes one is reported and left: its
+fetches have to move with the pin, and that is a person's change.
+
 A runner's `mirrors` (other homes of the same repository, such as its copy on the community mirror) are
 asked in order when its own forge fails: an HTTP error (a DMCA block's 451, a 404, a 5xx), no answer,
 or an answer that is not a release. The first home that answers with a release is the answer, under
@@ -131,6 +136,7 @@ class Pin:
     via: str = ""  # the mirror whose answer the last look used; empty: its own forge
     broken: tuple[str, ...] = ()  # brokenVersions, lowercased: never a pin
     part: str = ""  # the catalog block the pin is in: "" the runner's own (Windows), "linux" its linux block
+    fetch_lists: tuple[str, ...] = ()  # fetchLists: fileSha256 paths that must hash the same for the pin to move
 
     def label(self) -> str:
         return f"{self.runner_id} ({self.part})" if self.part else self.runner_id
@@ -247,6 +253,7 @@ def read_pins(catalog: dict) -> list[Pin]:
                     copy_from=_copy_from(values.get("copyFiles")),
                     mirrors=_mirrors(values.get("mirrors")),
                     broken=tuple(v.lower() for v in values.get("brokenVersions") or [] if isinstance(v, str)),
+                    fetch_lists=tuple(p for p in values.get("fetchLists") or [] if isinstance(p, str)),
                 )
             )
         if linux:
@@ -676,6 +683,12 @@ def moved_inner_files(pin: Pin, asset: dict, sha: str) -> dict[str, str] | str:
         return inner_hashes(archive, str(asset.get("name", "")), pin.executable, list(pin.inner_files), pin.copy_from or ())
 
 
+def changed_fetch_lists(pin: Pin, inner: dict[str, str]) -> list[str]:
+    """The files of the pin's fetchLists that the new asset changes, or lacks a hash of: while there is
+    one, the pin stays, because its fetches would no longer be what the new release downloads."""
+    return [path for path in pin.fetch_lists if not inner.get(path) or inner[path] != pin.inner_files.get(path)]
+
+
 def rewrite(catalog: dict, moves: list[tuple]) -> dict:
     """A copy of the catalog with each pin's tag and digest moved, its asset name when a move names
     another, and the SHA-256s of its fileSha256 entries when a move carries them ((pin, tag, sha),
@@ -733,6 +746,8 @@ def _pins_narrow(before: dict, after: dict, broken: list) -> bool:
             return False
         if not all(isinstance(sha, str) and SHA256.fullmatch(sha) for sha in files.values()):
             return False
+        if any(files.get(path) != was.get(path) for path in after.get("fetchLists") or [] if isinstance(path, str)):
+            return False
     return True
 
 
@@ -744,8 +759,8 @@ def _tag_numbers(tag: str) -> tuple[int, ...]:
 def change_is_pins(old_text: str, new_text: str) -> bool:
     """True when both catalogs parse, list the same runners in the same order, and differ only in the
     values of releaseTag, assetSha256, assetName and fileSha256 (the same paths), a runner's or its
-    linux block's, each changed value a plain tag, asset name or SHA-256, and no tag moved to an older
-    one or (a runner's own) to one in brokenVersions."""
+    linux block's, each changed value a plain tag, asset name or SHA-256, no tag moved to an older
+    one or (a runner's own) to one in brokenVersions, and no file of a runner's fetchLists changed."""
     try:
         old = json.loads(old_text, object_pairs_hook=_refuse_duplicates)
         new = json.loads(new_text, object_pairs_hook=_refuse_duplicates)
@@ -937,6 +952,10 @@ def main(argv: list[str]) -> int:
                 print(f"skip {pin.label()}: {tag} is newer, but {hashed}")
                 continue
             inner = hashed
+        if changed := changed_fetch_lists(pin, inner):
+            print(f"skip {pin.label()}: {tag} is newer, but it changes {' and '.join(changed)}, which "
+                  f"{'says' if len(changed) == 1 else 'say'} what its fetches are, so a person moves its fetches with the pin")
+            continue
         print(f"bump {pin.label()}: {pin.tag} -> {tag} ({why}{'; ' + asset if asset != pin.asset else ''}"
               f"{'; from the mirror ' + pin.via if pin.via else ''}"
               f"{''.join(f'; {path} {digest}' for path, digest in inner.items())})")

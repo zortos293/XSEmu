@@ -24,6 +24,8 @@ schema cannot say:
     runner is supported there; is recommended only when supported; keeps its executable, fileSha256
     paths and prefix files inside their folders; leaves the variables the launcher sets for the
     prefix (WINEPREFIX, STEAM_COMPAT_DATA_PATH, ...) alone; and skips only setup steps the runner has,
+  * fetchLists names only fileSha256 paths, of a runner that has fetches (scripts/pin_runners.py
+    holds the pin while one of those files changes, so it must be pinned to be compared),
   * a switch that passes "--" (what follows is the game's) is the last to pass arguments: the launcher
     passes each switch's arguments in order and then each setting's, so any that came later would
     reach the game,
@@ -180,6 +182,13 @@ def problems(path: Path, validator) -> list[str]:
             out.append(f"{runner_id}: a release runner that is not replaced must name a repo or an assetUrl holding {{tag}}, "
                        "or nothing can look for a newer release")
         out += source_problems(runner)
+        if "fetchLists" in runner:
+            pinned_files = runner.get("fileSha256") if isinstance(runner.get("fileSha256"), dict) else {}
+            if not as_list(runner.get("fetches")):
+                out.append(f"{runner_id}: fetchLists is set, but the launcher fetches nothing for it")
+            for path in as_list(runner.get("fetchLists")):
+                if isinstance(path, str) and path not in pinned_files:
+                    out.append(f"{runner_id}: fetchLists names {path!r}, which fileSha256 does not pin")
         listed = lambda value: [item for item in as_list(value) if isinstance(item, dict)]  # noqa: E731
         passing = [(o.get("key"), as_list(o.get("arguments")) + as_list(o.get("offArguments"))) for o in listed(runner.get("options"))]
         passing += [(s.get("key"), as_list(s.get("arguments"))) for s in listed(runner.get("settings"))]
