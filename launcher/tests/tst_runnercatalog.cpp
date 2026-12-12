@@ -613,6 +613,35 @@ void TestRunnerCatalog::aSupersededInstalledVersionIsOfferedThePinAndStillPlays(
     const RunnerManager::Status unlisted = record(QStringLiteral("v2026.12.07-amd-9"));
     QCOMPARE(unlisted.state, RunnerManager::State::Installed);
     QVERIFY(unlisted.updateVersion.isEmpty());
+
+    // an upstream answer cached before the new tag scheme names the superseded tag: it is never offered
+    // over the pin, and a copy at it is updated to the pin, never repaired at its own version
+    FakeServer github;
+    const QByteArray api = qgetenv("XSEMU_GITHUB_API");
+    qputenv("XSEMU_GITHUB_API", github.url().adjusted(QUrl::RemovePath).toString().toUtf8());
+    const auto restore = qScopeGuard([api] { api.isEmpty() ? qunsetenv("XSEMU_GITHUB_API") : qputenv("XSEMU_GITHUB_API", api); });
+    const QString stale = QStringLiteral("v2026.12.06-amd-4.5.1");
+    github.body = QJsonDocument(QJsonObject{{QStringLiteral("tag_name"), stale},
+                                            {QStringLiteral("published_at"), QStringLiteral("2026-12-06T22:13:37Z")},
+                                            {QStringLiteral("assets"), QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("renamed.zip")},
+                                                                                              {QStringLiteral("browser_download_url"), QStringLiteral("https://example.com/renamed.zip")},
+                                                                                              {QStringLiteral("state"), QStringLiteral("uploaded")},
+                                                                                              {QStringLiteral("digest"), QStringLiteral("sha256:") + QString(64, QLatin1Char('b'))}}}}})
+                      .toJson();
+    record(QStringLiteral("amd-4.6.1"));
+    QSignalSpy checked(&manager.updates(), &RunnerUpdate::finished);
+    QVERIFY(manager.checkForUpdates());
+    QVERIFY(checked.wait(10000));
+    QCOMPARE(manager.updates().entry(spec->id).version(), stale);
+    const RunnerManager::Status current = record(QStringLiteral("amd-4.6.1"));
+    QCOMPARE(current.state, RunnerManager::State::Installed);
+    QVERIFY(current.updateVersion.isEmpty());
+    QVERIFY(current.repairVersion.isEmpty());
+    const RunnerManager::Status cached = record(stale);
+    QCOMPARE(cached.state, RunnerManager::State::UpdateAvailable);
+    QCOMPARE(cached.updateVersion, QStringLiteral("amd-4.6.1"));
+    QVERIFY(!cached.updateFromUpstream);
+    QVERIFY(cached.repairVersion.isEmpty());
 }
 
 // clearOnVersionChange is emptied once per installed version, before its first run, and only what it

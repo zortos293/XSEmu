@@ -768,7 +768,9 @@ RunnerManager::Target RunnerManager::target(const RunnerSpec& spec, const QStrin
         return want;
     }
     const QString upstream = entry.version();
-    const bool upstreamNewer = !upstream.isEmpty() && !spec.isBrokenVersion(upstream) && RunnerUpdate::isNewerTag(upstream, installed);
+    // a superseded tag sorts above the pin but is older: an answer cached before the new tag scheme is never an update
+    const bool upstreamNewer = !upstream.isEmpty() && !spec.isBrokenVersion(upstream) && !spec.isSupersededVersion(upstream)
+                               && RunnerUpdate::isNewerTag(upstream, installed);
     const bool pinNewer = RunnerUpdate::isNewerTag(pin, installed);
     if (upstreamNewer && (!pinNewer || RunnerUpdate::isNewerTag(upstream, pin))) {
         want.upstream = true;
@@ -934,8 +936,8 @@ bool RunnerManager::hasInstall(const QString& id) const { return !installRecord(
 
 bool RunnerManager::isKnownVersion(const RunnerSpec& spec, const QString& version) const
 {
-    if (version.isEmpty() || spec.isBrokenVersion(version))
-        return false; // a repair never puts a broken version back
+    if (version.isEmpty() || spec.isBrokenVersion(version) || spec.isSupersededVersion(version))
+        return false; // a repair never puts a broken or superseded version back
     if (spec.pinnedVersion().compare(version, Qt::CaseInsensitive) == 0)
         return true;
     // A custom runner only ever installs the commit it was imported at: an answer an earlier launcher
