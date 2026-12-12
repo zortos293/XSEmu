@@ -1025,6 +1025,16 @@ class VodkaRdna(unittest.TestCase):
             self.assertEqual(pin_runners.changed_fetch_lists(self.pin, dict(same, **{path: "12" * 32})), [path])
             self.assertEqual(pin_runners.changed_fetch_lists(self.pin, {k: v for k, v in same.items() if k != path}), [path])
 
+    def test_a_malformed_fetch_list_holds_the_pin(self):
+        for value in (1, "scripts/get-runtimes.ps1", [1], ["../x"]):
+            broken = copy.deepcopy(self.catalog)
+            entry(broken, "vodka-rdna")["fetchLists"] = value
+            pin = next(p for p in pin_runners.read_pins(broken) if p.runner_id == "vodka-rdna")
+            self.assertTrue(pin_runners.changed_fetch_lists(pin, dict(pin.inner_files)), value)
+            moved = pin_runners.rewrite(broken, [(pin, self.next_tag, "ab" * 32, pin.asset, {"vodka.exe": "ef" * 32})])
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                self.assertFalse(pin_runners.change_is_pins(text(broken), text(moved)), value)
+
     def test_a_rewrite_changes_its_program_but_never_a_file_listing_its_fetches(self):
         program = pin_runners.rewrite(self.catalog, [(self.pin, self.next_tag, "ab" * 32, self.pin.asset, {"vodka.exe": "ef" * 32})])
         self.assertTrue(pin_runners.change_is_pins(text(self.catalog), text(program)))

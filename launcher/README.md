@@ -261,7 +261,8 @@ moved. A Gitea or Forgejo forge publishes no digest: there the release's checksu
 downloaded and hashed; a mirror's release without a checksum file is left to a person. A runner whose
 `fetchLists` names files in its asset that say what its `fetches` are (vodka-rdna's shader list and
 download script) moves only to a release in which they hash the same; a release that changes them is left
-to a person, who moves the fetches with the pin. A runner with no Git home, whose release asset or source archive comes from an `assetUrl`
+to a person, who moves the fetches with the pin (a runner pinned from a mirror's `index.json` has no asset to
+read them from, so its pin then moves by hand). A runner with no Git home, whose release asset or source archive comes from an `assetUrl`
 holding `{tag}`, moves the same way, from the `index.json` beside its `{tag}` folders. A source
 build's commit moves by hand.
 

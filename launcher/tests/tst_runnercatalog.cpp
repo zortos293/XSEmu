@@ -1590,6 +1590,7 @@ void TestRunnerCatalog::vodkaRdnaIsItsAuthorsGitHubPackageWithEveryFileItsLaunch
                  }),
                  folder);
     }
+    QVERIFY(!rdna.terms.isEmpty());
     QCOMPARE(rdna.terms.first().name, QStringLiteral("vodka-rdna"));
     QVERIFY(std::any_of(rdna.terms.cbegin(), rdna.terms.cend(), [](const RunnerSpec::Term& t) {
         return t.from == RunnerSpec::Term::From::Fetch && t.name.contains(QStringLiteral("shaders")) && t.unknown();

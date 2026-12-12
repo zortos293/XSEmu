@@ -191,6 +191,15 @@ def _inner_files(value) -> dict[str, str]:
     return dict(value)
 
 
+def _fetch_lists(value) -> tuple[str, ...]:
+    """A fetchLists list's paths; one no asset holds when it is not a list of plain paths, so the pin stays."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(path, str) and INNER_PATH.fullmatch(path) for path in value):
+        return ("fetchLists (not a list of plain paths)",)
+    return tuple(value)
+
+
 def mirror_index(values: dict) -> str:
     """The index.json beside the {tag} folders of a runner with no Git home (a source archive with no
     commit, or a release asset with no repo, its assetUrl holding {tag}); empty for any other runner."""
@@ -253,7 +262,7 @@ def read_pins(catalog: dict) -> list[Pin]:
                     copy_from=_copy_from(values.get("copyFiles")),
                     mirrors=_mirrors(values.get("mirrors")),
                     broken=tuple(v.lower() for v in values.get("brokenVersions") or [] if isinstance(v, str)),
-                    fetch_lists=tuple(p for p in values.get("fetchLists") or [] if isinstance(p, str)),
+                    fetch_lists=_fetch_lists(values.get("fetchLists")),
                 )
             )
         if linux:
@@ -597,7 +606,7 @@ def inner_hashes(archive: Path, asset_name: str, executable: str, files: list[st
                     elif m.name:
                         listed.append((m.name, False, 0, None))  # a link or device: present, never hashed
                 return _hash_listed(listed, asset_name, executable, files, copy_from, t.extractfile)
-    except (OSError, EOFError, zipfile.BadZipFile, tarfile.TarError) as error:
+    except (OSError, EOFError, RuntimeError, zipfile.BadZipFile, tarfile.TarError) as error:
         return f"{asset_name} could not be opened ({error})"
     return f"{asset_name} is not a zip or a tar.gz, so the files it pins inside cannot be hashed"
 
@@ -746,7 +755,10 @@ def _pins_narrow(before: dict, after: dict, broken: list) -> bool:
             return False
         if not all(isinstance(sha, str) and SHA256.fullmatch(sha) for sha in files.values()):
             return False
-        if any(files.get(path) != was.get(path) for path in after.get("fetchLists") or [] if isinstance(path, str)):
+        held = after.get("fetchLists", [])
+        if not isinstance(held, list) or not all(isinstance(path, str) for path in held):
+            return False
+        if any(files.get(path) != was.get(path) for path in held):
             return False
     return True
 
