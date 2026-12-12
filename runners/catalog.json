@@ -1188,10 +1188,10 @@
       "linux": {
         "support": "supported",
         "note": "Runs through Proton with the Linux package its maintainers publish in each release, beside the Windows ones. Known in v1.3.0: blocky sun shadows on NVIDIA cards; on AMD cards FSR frame generation may not start, as the launcher does not set up the Windows 11 report the package's own script adds to its prefix.",
-        "releaseTag": "v1.3.0",
-        "assetName": "larp-v1.3.0-linux-linux-FULL.zip",
-        "assetSha256": "42d5b11d2e86e531f76470e1449bd21944e72e65a7ecc9f38112c673b10b13fd",
-        "fileSha256": {"Larp/bin/larp.exe": "dae9523d791a8c30c191e04e3de927996c8227f96490fe0e62d5a2287f041e9d"},
+        "releaseTag": "v1.3.1",
+        "assetName": "larp-v1.3.1-linux-linux-FULL.zip",
+        "assetSha256": "f290cb841ea9287383e3ba559795ff3d44477ae27f0ca99d64f7c9e738be999e",
+        "fileSha256": {"Larp/bin/larp.exe": "d3ca942e2c0905c43d046448eab7c949ab3c6d0372744a6db6a99087bf6b7a55"},
         "recommendFor": ["nvidia", "amd"],
         "wine": {
           "winetricks": ["d3dcompiler_47"],
@@ -1218,10 +1218,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.3.0",
-      "assetName": "larp-v1.3.0-windows-FULL.zip",
-      "assetSha256": "4b8e5aa91feb90ff199679624efef402dc9864d11773533fc7d075d734873be7",
-      "fileSha256": {"Larp/bin/larp.exe": "486050ec3b81a4688138f298db549116249ffe67e558eeb55b51638903c4115c"},
+      "releaseTag": "v1.3.1",
+      "assetName": "larp-v1.3.1-windows-FULL.zip",
+      "assetSha256": "646510d49837cad8b7efc6adb5b48a7e1abcad36da95a07bee05cde66e6dd7a8",
+      "fileSha256": {"Larp/bin/larp.exe": "8e0461e4868939d031b71e47aa9490d1a5b1c22535f41941280db9664ea2da96"},
       "executable": "Larp/bin/larp.exe",
       "launchArgs": ["run", "{gameExe}", "--execute", "--console", "{console}"],
       "environment": [
@@ -1639,10 +1639,10 @@
         "note": "Not on Linux as a package of its own: there larp (Community) installs its Linux package, which runs on AMD cards too."
       },
       "install": "release",
-      "releaseTag": "v1.3.0",
-      "assetName": "larp-v1.3.0-amd-windows-amd-FULL.zip",
-      "assetSha256": "e767d83f171e1fbbe5526382f6fc766b973d24fcb01e4c45d59fa1bdea256f73",
-      "fileSha256": {"Larp/bin/larp.exe": "31dc46a7a7c46732b7b8bca0a7e2efe91008fc9c763eca566b15e85564d41e4b"},
+      "releaseTag": "v1.3.1",
+      "assetName": "larp-v1.3.1-amd-windows-amd-FULL.zip",
+      "assetSha256": "cc0a6fc2a5e7551d432a38a36b60c4f24f2aca9f9630ce2b7064aab55f50fa50",
+      "fileSha256": {"Larp/bin/larp.exe": "a50d13ed91163236030e2c72ccb65831ed09431790933973930877d6afb95b96"},
       "executable": "Larp/bin/larp.exe",
       "launchArgs": ["run", "{gameExe}", "--execute", "--console", "{console}"],
       "environment": [
@@ -2540,10 +2540,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.7.5",
-      "assetName": "Clancy-1.7.5.zip",
-      "assetSha256": "9577c90a5d683fa9e12dbfce07d8e799d3afef7d8b1b80e25d7e9955d2912fcb",
-      "fileSha256": {"bin/clancy.exe": "757d428ba4e3797a811463d82b133c3b56a263052915584b77a315b21e76f0c2"},
+      "releaseTag": "v1.7.8",
+      "assetName": "Clancy-1.7.8.zip",
+      "assetSha256": "07e873e1e1d3fdbd2681dad89952ff040b38588bf687b9254a001ac2f93cbad0",
+      "fileSha256": {"bin/clancy.exe": "8f237ed8c8f3fa16009362d76c68f00962fea961f26a1d91d77d3502524f8850"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -3385,10 +3385,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v0.5.5",
+      "releaseTag": "v0.6.1",
       "assetName": "vodka-win64.zip",
-      "assetSha256": "a7d809ff99f24631cb1c5fc1fb583a1cd3e889ec0c46d1b867d0f00262e7e1f8",
-      "fileSha256": {"vodka.exe": "19043e468089703b21f64eff8963138685ce194f60ef6ed1f82b6b791fe1e037"},
+      "assetSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4",
+      "fileSha256": {"vodka.exe": "7f25f3f1fc25d7f36df1dca9ac84735dd730d526a247ae1a7b4a742479cb4524"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -4206,10 +4206,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.10.2",
-      "assetName": "jaxe-v2026.12.10.2.zip",
-      "assetSha256": "89645b2af27d6b6fd1db9d0665f9928f149eba91cd7ec8c6333fda615eb127f9",
-      "fileSha256": {"bin/jaxe.exe": "cb3875295b918189b44113ab0e945c4047e05668fa81727cc511785535c5b49a"},
+      "releaseTag": "v2026.12.12.2",
+      "assetName": "jaxe-v2026.12.12.2.zip",
+      "assetSha256": "41bd0f641b2a997d000b90e40e0b9e85dd25e864bdd4019fb978e2e50fbe49e9",
+      "fileSha256": {"bin/jaxe.exe": "ff4c1c6741747c794b32d2aa4ab551f59467d766bee9c34af754db5337b1d233"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -5188,9 +5188,9 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.10.05",
+      "releaseTag": "v2026.12.11.02",
       "assetName": "darner.exe",
-      "assetSha256": "35da4fd34f69c887f06f90761b33bb1f1f202c4b035e585341f2506259beb26e",
+      "assetSha256": "a4c412888760d0855c73a72faed0ab6830afd368de0d8b3e838c2e92694b2803",
       "executable": "darner.exe",
       "launchArgs": [
         "play",
