@@ -804,8 +804,8 @@ void TestRunnerUpdate::eachCardSaysWhereItsRunnerComesFromAndOnlyAForgeIsAskedFo
     QWidget* shared = w.findChild<QWidget*>(QStringLiteral("runner-larp-gimzzy"));
     QVERIFY(shared);
     auto* sharedFrom = shared->findChild<QAbstractButton*>(QStringLiteral("runnerFrom-larp-gimzzy"));
-    QVERIFY2(sharedFrom && sharedFrom->isVisibleTo(shared), "a Fluxer runner says so");
-    QCOMPARE(sharedFrom->text(), QStringLiteral("From Fluxer"));
+    QVERIFY2(sharedFrom && sharedFrom->isVisibleTo(shared), "a runner XSEmu hosts says where its author shares it");
+    QCOMPARE(sharedFrom->text(), QStringLiteral("From the community mirror"));
     QCOMPARE(sharedFrom->toolTip(), gimzzy->source.url);
     QVERIFY(QUrl(gimzzy->source.url).host() != QUrl(gimzzy->assetUrl).host());
     auto* sharedVersions = shared->findChild<QAbstractButton*>(QStringLiteral("versions-larp-gimzzy"));
