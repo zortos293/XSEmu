@@ -108,7 +108,7 @@ fn pipelines() -> Section {
     let s = &xsemu_gpu::xs::pipeline_stats::STATS;
     let (made, refused) = (get(&s.made), get(&s.refused));
     let summary = format!("{} made, {refused} refused, {} in creation calls", made, ms(get(&s.calls.ns)));
-    let rows = vec![
+    let mut rows = vec![
         Row::new("creation calls", s.calls.describe()),
         Row::new("translations", s.translations.describe()),
         Row::new("driver compiles", s.compiles.describe()),
@@ -120,7 +120,18 @@ fn pipelines() -> Section {
         rays_off(),
         flagged("refused", count(refused, "pipeline"), refused > 0),
     ];
+    rows.extend(shader_heap(xsemu_gpu::nvprofile::started()));
     section("Pipelines", summary, rows)
+}
+
+/// NVIDIA's shader heap for this executable, as the run read it at its start: an alert at the driver's default.
+fn shader_heap(heap: Option<&xsemu_gpu::nvprofile::Heap>) -> Option<Row> {
+    let heap = heap?;
+    Some(if heap.raised() {
+        Row::new("driver shader heap", heap.describe())
+    } else {
+        Row::alert("driver shader heap", format!("{}; xsemu-core nvprofile raises it", heap.describe()))
+    })
 }
 
 /// Pipelines a draw or dispatch has bound, and when pipelines are built.
@@ -455,6 +466,21 @@ mod tests {
 
     fn find<'a>(sections: &'a [Section], name: &str) -> &'a Section {
         sections.iter().find(|s| s.name == name).unwrap()
+    }
+
+    #[test]
+    fn the_shader_heap_is_an_alert_at_the_drivers_default() {
+        use xsemu_gpu::nvprofile::{Heap, Holder};
+        assert!(shader_heap(None).is_none());
+        let at = |value| shader_heap(Some(&Heap { holder: Holder::None, value, global: false })).unwrap();
+        assert_eq!(
+            at(None),
+            Row::alert(
+                "driver shader heap",
+                "512 MiB from the driver's default (the executable is in no profile); xsemu-core nvprofile raises it"
+            )
+        );
+        assert_eq!(at(Some(0x8000_0000)), Row::new("driver shader heap", "2048 MiB from a profile (the executable is in no profile)"));
     }
 
     #[test]
