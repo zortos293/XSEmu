@@ -22,7 +22,7 @@ each runner a support level:
 
 Today larp (Community) is `supported`, with the Linux package its maintainers publish
 in each release beside the Windows ones (`v1.3.0`, `larp-v1.3.0-linux-linux-FULL.zip`); larp, larp (AMD),
-larp (GIMZZY), Clancy, VODKA, jaxe, SandBar and Darner are `experimental` with their Windows packages; victory-lite and
+larp (GIMZZY), Clancy, VODKA, vodka-rdna, jaxe, SandBar and Darner are `experimental` with their Windows packages; victory-lite and
 larp (Community, AMD) are `none` (the first builds from source with Visual Studio's C++ tools; on
 Linux larp (Community)'s own Linux package serves AMD cards). Custom runners are `none`.
 

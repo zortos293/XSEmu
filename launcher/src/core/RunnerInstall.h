@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QProcessEnvironment>
+#include <QSet>
 
 #include <functional>
 
@@ -127,6 +128,7 @@ private:
     QString m_git = QStringLiteral("git");
     QString m_downloadError; // why the last download failed
     QString m_source;        // who served the pinned asset or commit (RunnerSpec::labelFor), for the install record
+    QSet<QString> m_checkedArchives; // fetch archives this run already held to their archiveSha256
     bool m_cancelled = false;
     bool m_done = false;
 };

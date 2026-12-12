@@ -208,6 +208,13 @@
           "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "description": "Files inside the unpacked asset that must hash to these."
         },
+        "fetchLists": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[0-9A-Za-z._+/-]+$"},
+          "description": "fileSha256 paths of files in the asset that list what fetches brings in (the runner's own download script, its list of files to download). scripts/pin_runners.py moves the pin only to a release in which each hashes the same; a release that changes one is left for a person, who moves fetches with the pin. The launcher ignores it."
+        },
         "copyFiles": {
           "type": "array",
           "items": {
