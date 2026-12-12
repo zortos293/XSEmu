@@ -35,6 +35,7 @@ use xsemu_telemetry::{Charge, Domain, Owner, charge};
 
 use super::abi::Iface;
 use super::bindless::AddressIndex;
+use super::casting::Maker;
 use super::com::{Class, Com, ComPtr, E_INVALIDARG, Hresult, S_OK, Unknown};
 use super::descriptors::HostView;
 use super::device::{Device, Queues, Work, finished};
@@ -623,6 +624,7 @@ impl Chunks {
             viewed: viewed_at(&desc, address),
             offset: into,
             host_format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN.0 as u32,
+            castable: dxgi::Casts::NONE,
         };
         Some(MemoryTarget { target, host, chunk })
     }
@@ -1259,6 +1261,8 @@ pub struct Resource {
     /// For a depth target shaders also write ([`Resource::depth_shadowed`]), the texture its writes go to, made the
     /// first time the title moves it into unordered access.
     shadow: OnceLock<Option<Shadow>>,
+    /// For a texture, the formats beyond its typeless family its host resource was made castable to.
+    casts: dxgi::Casts,
     _charge: Option<Charge>,
     pub device: ComPtr<Device>,
 }
@@ -1474,7 +1478,9 @@ impl Resource {
     /// as the console's d3d12 takes its memory. A buffer's, and a texture's when the allocator
     /// gives none, is an address range of the Core's own: a buffer's address is its entry in the
     /// GPU address directory, which title memory opened for the GPU as one allocation maps whole,
-    /// so a buffer inside one would lose its entry.
+    /// so a buffer inside one would lose its entry. A texture's host resource is made castable to the title's
+    /// `castable` formats (DXGI) and the reinterpretations its shaders make ([`super::casting`]).
+    #[allow(clippy::too_many_arguments)]
     pub fn committed(
         device: ComPtr<Device>,
         heap: D3D12_HEAP_PROPERTIES,
@@ -1482,6 +1488,7 @@ impl Resource {
         desc: D3D12_RESOURCE_DESC,
         state: u32,
         clear: Option<&D3D12_CLEAR_VALUE>,
+        castable: &[u32],
         in_title_memory: impl FnOnce() -> (u64, u64),
     ) -> windows::core::Result<Resource> {
         let host_desc = host_desc(&desc, !cpu_visible(&heap), |f| device.inner.bindless.typed_uav(f));
@@ -1514,21 +1521,10 @@ impl Resource {
                 state,
             ));
         }
-        let mut r: Option<ID3D12Resource> = None;
         let default = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-        // SAFETY: valid descriptions and out pointer.
-        unsafe {
-            let clear = host_clear(clear, &desc, &host_desc);
-            gpu.CreateCommittedResource(
-                &default,
-                D3D12_HEAP_FLAG_NONE,
-                &host_desc,
-                host_state,
-                clear.as_ref().map(|c| c as *const _),
-                &mut r,
-            )?
-        };
-        let host = r.ok_or_else(|| invalid("no resource"))?;
+        let clear = host_clear(clear, &desc, &host_desc);
+        let maker = Maker::new(gpu, device.inner.casting.as_ref(), &host_desc, castable);
+        let (host, casts) = maker.committed(&default, D3D12_HEAP_FLAG_NONE, &host_desc, host_state, clear.as_ref())?;
         // SAFETY: a valid device and description.
         let size = unsafe { gpu.GetResourceAllocationInfo(0, &[host_desc]) }.SizeInBytes;
         let block = (!is_buffer(&desc))
@@ -1555,17 +1551,19 @@ impl Resource {
             }
         };
         let vram = charge(vram_owner(&desc), Domain::Vram, size);
-        let r = Self::make(device, host, desc, address, false, heap, heap_flags, backing, Some(vram), state);
+        let mut r = Self::make(device, host, desc, address, false, heap, heap_flags, backing, Some(vram), state);
+        r.casts = casts;
         Ok(r)
     }
 
-    /// `CreatePlacedResourceX`: a resource at a title address.
+    /// `CreatePlacedResourceX`: a resource at a title address, a texture castable as [`Resource::committed`]'s.
     pub fn placed_at(
         device: ComPtr<Device>,
         address: u64,
         desc: D3D12_RESOURCE_DESC,
         state: u32,
         clear: Option<&D3D12_CLEAR_VALUE>,
+        castable: &[u32],
     ) -> windows::core::Result<Resource> {
         let host_desc = host_desc(&desc, true, |f| device.inner.bindless.typed_uav(f));
         depth_without_writes(&desc, &host_desc);
@@ -1621,37 +1619,34 @@ impl Resource {
             r.offset = offset;
             return Ok(r);
         }
-        let mut r = match device.inner.small.place(gpu, &host_desc, host_state) {
+        let maker = Maker::new(gpu, device.inner.casting.as_ref(), &host_desc, castable);
+        let small = if maker.casts(host_state) { None } else { device.inner.small.place(gpu, &host_desc, host_state) };
+        let (mut r, casts) = match small {
             Some(placed) => {
                 let (host, block) = placed?;
-                Self::make(device, host, desc, address, false, heap, D3D12_HEAP_FLAG_NONE, Backing::Small { _block: block }, None, state)
+                let backing = Backing::Small { _block: block };
+                (
+                    Self::make(device.clone(), host, desc, address, false, heap, D3D12_HEAP_FLAG_NONE, backing, None, state),
+                    dxgi::Casts::NONE,
+                )
             }
-            None if let Some((host, reserved)) =
-                fill::fillable(&desc).then(|| device.inner.fills.tiles.reserve(gpu, &host_desc, host_state)).flatten() =>
+            None if let Some(((host, casts), reserved)) =
+                fill::fillable(&desc).then(|| device.inner.fills.tiles.reserve(&maker, &host_desc, host_state)).flatten() =>
             {
-                Self::make(device, host, desc, address, false, heap, D3D12_HEAP_FLAG_NONE, Backing::Reserved(reserved), None, state)
+                let backing = Backing::Reserved(reserved);
+                (Self::make(device.clone(), host, desc, address, false, heap, D3D12_HEAP_FLAG_NONE, backing, None, state), casts)
             }
             None => {
-                let mut r: Option<ID3D12Resource> = None;
                 let clear = host_clear(clear, &desc, &host_desc);
-                // SAFETY: valid descriptions and out pointer.
-                unsafe {
-                    gpu.CreateCommittedResource(
-                        &heap,
-                        D3D12_HEAP_FLAG_NONE,
-                        &host_desc,
-                        host_state,
-                        clear.as_ref().map(|c| c as *const _),
-                        &mut r,
-                    )?
-                };
-                let host = r.ok_or_else(|| invalid("no resource"))?;
+                let (host, casts) = maker.committed(&heap, D3D12_HEAP_FLAG_NONE, &host_desc, host_state, clear.as_ref())?;
                 // SAFETY: a valid device and description.
                 let size = unsafe { gpu.GetResourceAllocationInfo(0, &[host_desc]) }.SizeInBytes;
                 let vram = charge(vram_owner(&desc), Domain::Vram, size);
-                Self::make(device, host, desc, address, false, heap, D3D12_HEAP_FLAG_NONE, Backing::TitleRange, Some(vram), state)
+                let backing = Backing::TitleRange;
+                (Self::make(device.clone(), host, desc, address, false, heap, D3D12_HEAP_FLAG_NONE, backing, Some(vram), state), casts)
             }
         };
+        r.casts = casts;
         // SAFETY: a valid resource.
         let subresources = u32::from(unsafe { r.host().GetDesc() }.MipLevels) * u32::from(desc.DepthOrArraySize);
         r.fill = fill::Tracked::new(&desc, address, subresources, host_state);
@@ -1691,6 +1686,7 @@ impl Resource {
             fill: None,
             states,
             shadow: OnceLock::new(),
+            casts: dxgi::Casts::NONE,
             _charge: charge,
             device,
         }
@@ -2010,7 +2006,8 @@ pub fn target_at(address: u64, buffer: bool) -> Option<(Target, ID3D12Resource, 
         // SAFETY: a valid resource.
         let h = unsafe { host.GetDesc() };
         let desc = D3D12_RESOURCE_DESC { Width: res.desc.Width - at, ..res.desc };
-        let target = Target { viewed: viewed_at(&desc, res.address + at), offset, host_format: h.Format.0 as u32 };
+        let target =
+            Target { viewed: viewed_at(&desc, res.address + at), offset, host_format: h.Format.0 as u32, castable: dxgi::Casts::NONE };
         let write = h.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS).then(|| host.clone());
         return Some((target, host, write));
     }
@@ -2020,19 +2017,28 @@ pub fn target_at(address: u64, buffer: bool) -> Option<(Target, ID3D12Resource, 
         // The rest of the console buffer from the run on, so a view running past the run keeps its
         // size and the mirror refuses it rather than cutting it short.
         let desc = D3D12_RESOURCE_DESC { Width: res.desc.Width - run.at, ..res.desc };
-        let target = Target { viewed: viewed_at(&desc, res.address + run.at), offset: run.offset, host_format: host.Format.0 as u32 };
+        let target = Target {
+            viewed: viewed_at(&desc, res.address + run.at),
+            offset: run.offset,
+            host_format: host.Format.0 as u32,
+            castable: dxgi::Casts::NONE,
+        };
         let write = host.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS).then(|| run.host.clone());
         return Some((target, run.host.clone(), write));
     }
     if let Some((raw, at)) = res.shared() {
-        let target =
-            Target { viewed: res.viewed(), offset: at, host_format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN.0 as u32 };
+        let target = Target {
+            viewed: res.viewed(),
+            offset: at,
+            host_format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN.0 as u32,
+            castable: dxgi::Casts::NONE,
+        };
         return Some((target, raw.clone(), res.takes_uav().then(|| raw.clone())));
     }
     let host = res.host();
     // SAFETY: a valid resource.
     let desc = unsafe { host.GetDesc() };
-    let target = Target { viewed: res.viewed(), offset: res.offset, host_format: desc.Format.0 as u32 };
+    let target = Target { viewed: res.viewed(), offset: res.offset, host_format: desc.Format.0 as u32, castable: res.casts };
     let write =
         if desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) { Some(host.clone()) } else { res.make_shadow().cloned() };
     Some((target, host.clone(), write))

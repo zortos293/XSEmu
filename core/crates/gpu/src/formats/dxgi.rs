@@ -321,6 +321,74 @@ pub fn view_format(gfx10: u32, resource: u32) -> Option<u32> {
     member.or_else(|| stored_depth_view(gfx10, resource))
 }
 
+/// The formats a host texture was made castable to (its castable list), as a set of DXGI formats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Casts(u128);
+
+impl Casts {
+    pub const NONE: Casts = Casts(0);
+
+    /// Whether the list holds `dxgi`.
+    pub fn contains(self, dxgi: u32) -> bool {
+        dxgi < 128 && self.0 & (1 << dxgi) != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The list's formats, lowest first.
+    pub fn formats(self) -> impl Iterator<Item = u32> {
+        (0..128).filter(move |&f| self.contains(f))
+    }
+
+    fn with(self, dxgi: u32) -> Casts {
+        Casts(self.0 | 1 << dxgi)
+    }
+}
+
+/// Same-size reinterpretations the host can view a texture as only through a castable list, not through its typeless
+/// family: by host format, the formats it is read as. The console reads a 32-bit integer texture its shaders wrote
+/// through an `R9G9B9E5_SHAREDEXP` T# (packed lighting).
+const CASTS: &[(u32, &[u32])] = &[(39, &[R9G9B9E5_SHAREDEXP]), (42, &[R9G9B9E5_SHAREDEXP]), (43, &[R9G9B9E5_SHAREDEXP])];
+
+const R9G9B9E5_SHAREDEXP: u32 = 67;
+
+/// The formats [`CASTS`] reads a host texture made in `host` as; none for every other format.
+pub fn casts_for(host: u32) -> &'static [u32] {
+    CASTS.iter().find(|&&(h, _)| h == host).map_or(&[], |&(_, to)| to)
+}
+
+/// Whether a host texture made in `host` can list `view` among the formats it is cast to: a different format of the
+/// same element size, neither block compressed nor depth or stencil (planar), and a typed one, since only those name
+/// a view.
+pub fn castable(host: u32, view: u32) -> bool {
+    let plain = |f: &Format| f.flags == 0;
+    match (format(host), format(view)) {
+        (Some(h), Some(v)) => host != view && plain(h) && plain(v) && h.bytes == v.bytes && family_members(view).is_none(),
+        _ => false,
+    }
+}
+
+/// The castable list of a host texture made in `host`: those of the title's own list (`title`, DXGI formats) the host
+/// can cast it to, and with `reinterpreted` (a single-sample colour texture shaders write) the [`casts_for`] pairs.
+/// A list that isn't empty also holds the typed members of `host`'s typeless family, which [`view_format`] names: a
+/// texture with a list is viewed only in its own format and the list's.
+pub fn host_casts(host: u32, title: &[u32], reinterpreted: bool) -> Casts {
+    let pairs = if reinterpreted { casts_for(host) } else { &[] };
+    let listed = title.iter().chain(pairs).filter(|&&v| castable(host, v)).fold(Casts::NONE, |c, &v| c.with(v));
+    if listed.is_empty() {
+        return listed;
+    }
+    family_members(host).unwrap_or_default().iter().filter(|&&v| castable(host, v)).fold(listed, |c, &v| c.with(v))
+}
+
+/// [`view_format`], or when that finds none, the format in the resource's castable list (`casts`) that reads as
+/// `gfx10`.
+pub fn view_format_cast(gfx10: u32, resource: u32, casts: Casts) -> Option<u32> {
+    view_format(gfx10, resource).or_else(|| casts.formats().find(|&v| reads_as(v, gfx10) && !depth_target_only(v)))
+}
+
 /// The typed members of typeless family `head`, which its views name; none for a typed format.
 pub fn family_members(head: u32) -> Option<&'static [u32]> {
     FAMILIES.iter().find(|&&(h, _)| h == head).map(|f| f.1)
@@ -470,6 +538,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_shared_exponent_view_of_a_32_bit_integer_texture_takes_its_castable_list() {
+        const R32_TYPELESS: u32 = 39;
+        const R32_UINT: u32 = 42;
+        const R32_SINT: u32 = 43;
+        let shared_exponent = u32::from(format(R9G9B9E5_SHAREDEXP).unwrap().gfx10);
+        for host in [R32_TYPELESS, R32_UINT, R32_SINT] {
+            let casts = host_casts(host, &[], true);
+            assert!(casts.contains(R9G9B9E5_SHAREDEXP), "{host}");
+            assert_eq!(view_format_cast(shared_exponent, host, casts), Some(R9G9B9E5_SHAREDEXP), "{host} with its list");
+            assert_eq!(view_format_cast(shared_exponent, host, Casts::NONE), None, "{host} without one");
+            assert_eq!(view_format(shared_exponent, host), None, "{host}: no typeless family holds it");
+            assert!(host_casts(host, &[], false).is_empty(), "{host}: the pairs only for textures shaders write");
+        }
+        assert_eq!(view_format_cast(20, R32_TYPELESS, host_casts(R32_TYPELESS, &[], true)), Some(R32_UINT), "family casts first");
+        let typeless: Vec<u32> = host_casts(R32_TYPELESS, &[], true).formats().collect();
+        assert_eq!(typeless, [R32_FLOAT, R32_UINT, R32_SINT, R9G9B9E5_SHAREDEXP], "with the family's typed members, not its depth");
+        assert_eq!(host_casts(R32_UINT, &[], true).formats().collect::<Vec<_>>(), [R9G9B9E5_SHAREDEXP]);
+        assert_eq!(view_format_cast(20, R32_UINT, host_casts(R32_UINT, &[], true)), Some(R32_UINT));
+        assert!(host_casts(R32_FLOAT, &[], true).is_empty(), "no pairs for a float texture");
+    }
+
+    #[test]
+    fn a_titles_castable_list_keeps_only_formats_the_host_can_cast_to() {
+        const R32_UINT: u32 = 42;
+        let casts = host_casts(R32_UINT, &[R32_FLOAT, R8G8B8A8_UNORM, R16G16B16A16_FLOAT, BC1_UNORM, D32_FLOAT, 39, R32_UINT, 500], false);
+        assert_eq!(casts.formats().collect::<Vec<_>>(), [R8G8B8A8_UNORM, R32_FLOAT], "same size, typed, not depth or itself");
+        assert_eq!(view_format_cast(22, R32_UINT, casts), Some(R32_FLOAT));
+        assert_eq!(view_format_cast(56, R32_UINT, casts), Some(R8G8B8A8_UNORM));
+        assert_eq!(view_format_cast(77, R32_UINT, casts), None, "a format of another size");
+        assert!(!castable(BC1_UNORM, 12), "block compressed");
+        assert!(!castable(44, 42), "a depth family");
+        assert!(Casts::NONE.formats().next().is_none());
     }
 
     #[test]
