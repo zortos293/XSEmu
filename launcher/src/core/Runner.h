@@ -305,6 +305,9 @@ struct RunnerSpec {
     // Versions known not to run games as meant (a package that shipped without its files): a copy at one
     // is offered the pin as an update, and Play and Warm-up refuse it until it is updated.
     QStringList brokenVersions;
+    // Versions older than the pin whose tags sort above it, as when a repository changes its tag scheme:
+    // a copy at one is offered the pin as an update, and unlike a broken version it still plays.
+    QStringList supersededVersions;
     // Folders holding what one installed version made, inside {runnerDir}/ or {installDir}/: emptied
     // before a run or pre-cache when the installed version is not the one that last ran.
     QStringList clearOnVersionChange;
@@ -383,6 +386,7 @@ struct RunnerSpec {
     // the Linux note (experimental or supported) put first in its disclaimer. Applying it twice changes nothing more.
     RunnerSpec forLinux() const;
     bool isBrokenVersion(const QString& version) const { return !version.isEmpty() && brokenVersions.contains(version, Qt::CaseInsensitive); }
+    bool isSupersededVersion(const QString& version) const { return !version.isEmpty() && supersededVersions.contains(version, Qt::CaseInsensitive); }
     QString repoUrl() const;     // the repository's web page: https://github.com/<repo>, or <forge>/<repo>
     QString forgeName() const;   // who answers for the repository, for people: "GitHub", a named forge's name, or the forge's host
     QString downloadUrl() const; // the asset or source archive: assetUrl, else the forge's release download URL

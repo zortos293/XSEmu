@@ -158,6 +158,13 @@ class Decide(unittest.TestCase):
         older = dict(RELEASE, tag_name="v2026.11.27.09")
         self.assertIsNone(pin_runners.decide(self.pin, same))
         self.assertIsNone(pin_runners.decide(self.pin, older))
+        self.assertIsNone(pin_runners.refusal(self.pin, same))
+
+    def test_a_newest_release_that_sorts_below_the_pin_is_reported_not_called_current(self):
+        renamed = dict(RELEASE, tag_name="amd-4.6.1")
+        self.assertIsNone(pin_runners.decide(self.pin, renamed))
+        self.assertIn("does not sort above the pin", pin_runners.refusal(self.pin, renamed))
+        self.assertIsNone(pin_runners.refusal(self.pin, dict(renamed, prerelease=True)))
 
 
 class Order(unittest.TestCase):

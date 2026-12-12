@@ -156,6 +156,8 @@ class Check(unittest.TestCase):
 
     def test_broken_versions_never_name_the_pin_and_caches_to_clear_stay_in_the_runners_folders(self):
         self.assertRefused(edited(lambda c: runner(c, "larp")["brokenVersions"].append(runner(c, "larp")["releaseTag"])), "larp", "pinned version")
+        self.assertRefused(edited(lambda c: runner(c, "larp-amd")["supersededVersions"].append(runner(c, "larp-amd")["releaseTag"].upper())),
+                           "larp-amd", "supersededVersions names the pinned version")
         self.assertRefused(edited(lambda c: runner(c, "larp").update(brokenVersions=[""])), "larp", "brokenVersions")
         self.assertRefused(edited(lambda c: runner(c, "larp")["clearOnVersionChange"].append("{runnerDir}/../NVIDIA/DXCache")),
                            "larp", "clearOnVersionChange")
@@ -218,7 +220,8 @@ class Check(unittest.TestCase):
                            "darner", "only a runner whose repo is on GitHub")
         self.assertRefused(edited(lambda c: runner(c, "sandbar")["source"].update(label="Github")), "sandbar", "'GitHub'")
         self.assertRefused(edited(lambda c: runner(c, "larp")["source"].update(label="the larp server")), "larp", "'Fluxer'")
-        self.assertRefused(edited(lambda c: runner(c, "larp-gimzzy")["source"].update(label="GIMZZY's server")), "larp-gimzzy", "'Fluxer'")
+        self.assertRefused(edited(lambda c: runner(c, "larp-gimzzy").update(source={"kind": "fluxer", "label": "GIMZZY's server"})),
+                           "larp-gimzzy", "'Fluxer'")
         self.assertRefused(edited(lambda c: runner(c, "larp-gimzzy").update(source={"kind": "discord", "label": "GIMZZY's server"})),
                            "larp-gimzzy", "'Discord'")
         self.assertRefused(edited(lambda c: runner(c, "larp-gimzzy").update(source={"kind": "github", "label": "GitHub"})),

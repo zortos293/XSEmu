@@ -637,6 +637,11 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
         r.failField(QStringLiteral("brokenVersions"), QStringLiteral("names the pinned version"));
     else if (!s.brokenVersions.isEmpty() && !s.replacedBy.isEmpty())
         r.failField(QStringLiteral("brokenVersions"), QStringLiteral("is set on a replaced runner, which has no update to offer"));
+    s.supersededVersions = r.list("supersededVersions");
+    if (s.supersededVersions.contains(QString()))
+        r.failField(QStringLiteral("supersededVersions"), QStringLiteral("has an empty version"));
+    else if (s.isSupersededVersion(s.pinnedVersion()))
+        r.failField(QStringLiteral("supersededVersions"), QStringLiteral("names the pinned version"));
     s.clearOnVersionChange = r.list("clearOnVersionChange");
     for (const QString& folder : s.clearOnVersionChange) {
         // a folder below the runner's own or its install, every name plain (RunnerSpec::isPlainFolder):

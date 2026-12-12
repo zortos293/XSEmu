@@ -20,7 +20,9 @@ moves the pin to it when, and only when, nothing else has to change:
     any other renamed asset is a layout change to review,
   * when the release also publishes a checksum file for the asset (`<asset stem>.sha256`), it names
     the same SHA-256 as the digest,
-  * the newest release is newer than the pin by version order,
+  * the newest release is newer than the pin by version order (a newest release that is not the pin
+    and does not sort above it, as when a repository changes its tag scheme, is reported for a person
+    to check rather than called current),
   * the newest release is not a pre-release, neither by the forge's flag nor by its tag (a part of the
     tag after the version such as rc.1, beta2 or test1: v1.3.1-rc.1 published without the flag), and
     is not a version the runner lists in brokenVersions (a release its author withdrew, or a test build).
@@ -521,8 +523,13 @@ def refusal(pin: Pin, release: dict | None) -> str | None:
         host = urllib.parse.urlsplit(pin.forge).hostname if pin.forge else "GitHub"
         return f"{host} did not answer with a release{', and neither did its mirrors' if pin.mirrors else ''}"
     tag = str(release.get("tag_name", "")).strip()
-    if not tag or not is_newer(tag, pin.tag):
+    if not tag or tag.lower() == pin.tag.lower():
         return None
+    if not is_newer(tag, pin.tag):
+        if release.get("draft") or release.get("prerelease") or prerelease_word(tag) or tag.lower() in pin.broken:
+            return None
+        return (f"the newest release is {tag}, not {pin.tag}, but it does not sort above the pin by version order "
+                "(a new tag scheme?), so a person checks it")
     if not TAG.fullmatch(tag):
         return f"{tag!r} is not a plain version tag, so it is never written into the catalog"
     if release.get("prerelease"):

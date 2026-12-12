@@ -109,6 +109,7 @@ RunnerSpec RunnerSpec::forLinux() const
             s.executable = l.executable;
         s.fileSha256 = l.fileSha256;
         s.brokenVersions.clear();
+        s.supersededVersions.clear();
         for (Mirror& m : s.mirrors)
             m.assetUrl.clear();
         s.mirrors.erase(std::remove_if(s.mirrors.begin(), s.mirrors.end(), [](const Mirror& m) { return m.repo.isEmpty(); }), s.mirrors.end());

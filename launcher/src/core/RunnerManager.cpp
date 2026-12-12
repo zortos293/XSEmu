@@ -736,9 +736,9 @@ RunnerManager::Target RunnerManager::target(const RunnerSpec& spec, const QStrin
     if (spec.shipsWithLauncher() || !spec.isPinned() || !spec.replacedBy.isEmpty())
         return want; // nothing on this PC to install: no update can be offered either
     const QString pin = spec.pinnedVersion();
-    if (installed.isEmpty() || spec.isBrokenVersion(installed) || installed == QLatin1String(Runners::kCustomVersion)) {
+    if (installed.isEmpty() || spec.isBrokenVersion(installed) || spec.isSupersededVersion(installed) || installed == QLatin1String(Runners::kCustomVersion)) {
         // a record without a version (an old or hand-edited install), or a version the catalog lists as
-        // broken: the pin is what to install
+        // broken or as older than the pin though its tag sorts above it: the pin is what to install
         want.version = pin;
         return want;
     }
@@ -768,7 +768,9 @@ RunnerManager::Target RunnerManager::target(const RunnerSpec& spec, const QStrin
         return want;
     }
     const QString upstream = entry.version();
-    const bool upstreamNewer = !upstream.isEmpty() && !spec.isBrokenVersion(upstream) && RunnerUpdate::isNewerTag(upstream, installed);
+    // a superseded tag sorts above the pin but is older: an answer cached before the new tag scheme is never an update
+    const bool upstreamNewer = !upstream.isEmpty() && !spec.isBrokenVersion(upstream) && !spec.isSupersededVersion(upstream)
+                               && RunnerUpdate::isNewerTag(upstream, installed);
     const bool pinNewer = RunnerUpdate::isNewerTag(pin, installed);
     if (upstreamNewer && (!pinNewer || RunnerUpdate::isNewerTag(upstream, pin))) {
         want.upstream = true;
@@ -934,8 +936,8 @@ bool RunnerManager::hasInstall(const QString& id) const { return !installRecord(
 
 bool RunnerManager::isKnownVersion(const RunnerSpec& spec, const QString& version) const
 {
-    if (version.isEmpty() || spec.isBrokenVersion(version))
-        return false; // a repair never puts a broken version back
+    if (version.isEmpty() || spec.isBrokenVersion(version) || spec.isSupersededVersion(version))
+        return false; // a repair never puts a broken or superseded version back
     if (spec.pinnedVersion().compare(version, Qt::CaseInsensitive) == 0)
         return true;
     // A custom runner only ever installs the commit it was imported at: an answer an earlier launcher
