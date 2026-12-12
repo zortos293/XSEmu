@@ -131,6 +131,17 @@ fn sources(inst: &Inst) -> Vec<Operand> {
     }
 }
 
+/// What a 64-lane program run as halves that exchange needs at one instruction for its two host waves to agree on the
+/// whole wave: the mask pairs (by first slot) it reads as data, made whole before it; whether the SCC it reads is a
+/// whole-mask test, which each half holds only for its own lanes; and the mask pair (by first slot) a mask operation
+/// writes, whose SCC is to be taken from the half's own lanes alone (the other half's dword may be stale).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Site {
+    pub whole: Vec<usize>,
+    pub scc: bool,
+    pub own_scc: Option<usize>,
+}
+
 /// Which scalar slots may hold a lane mask, and which whole-mask test SCC may hold.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct State {
@@ -153,6 +164,28 @@ impl State {
         self.scc = self.scc.max(other.scc);
     }
 
+    /// What the instruction needs from the other half, run as halves that exchange, before this state steps over it.
+    fn site(&self, inst: &Inst, e: &crate::ir::Effects) -> Site {
+        let op = inst.op;
+        let name = op.name();
+        let salu = matches!(op.format(), Format::Sop1 | Format::Sop2 | Format::Sopc | Format::Sopk);
+        let reads: Vec<usize> = data_reads(inst, e).into_iter().filter(|&s| self.mask.get(s).copied().unwrap_or(false)).collect();
+        let lane_op = matches!(name, "v_readfirstlane_b32" | "v_readlane_b32" | "v_writelane_b32");
+        let logic = salu && mask_logic(op);
+        let mut whole: Vec<usize> = if logic || lane_op { Vec::new() } else { reads.iter().map(|&s| s & !1).collect() };
+        whole.sort_unstable();
+        whole.dedup();
+        let writes_mask = logic && (!reads.is_empty() || name.ends_with("_saveexec_b64"));
+        let own_scc = (writes_mask && e.writes.contains(&Reg::Scc))
+            .then(|| match &inst.fields {
+                _ if name.ends_with("_saveexec_b64") || name.ends_with("_wrexec_b64") => Some(usize::from(EXEC)),
+                Fields::Sop1 { sdst, .. } | Fields::Sop2 { sdst, .. } => slot(*sdst),
+                _ => None,
+            })
+            .flatten();
+        Site { whole, scc: self.scc.is_some() && e.reads.contains(&Reg::Scc), own_scc }
+    }
+
     /// Steps over one instruction, adding the cross-half operations it uses to `out`.
     fn step(&mut self, inst: &Inst, e: &crate::ir::Effects, out: &mut BTreeSet<Cross>) {
         let op = inst.op;
@@ -167,7 +200,7 @@ impl State {
         {
             out.insert(test);
         }
-        let reads_mask = data_reads(inst, e).into_iter().any(|s| self.mask[s]);
+        let reads_mask = data_reads(inst, e).into_iter().any(|s| self.mask.get(s).copied().unwrap_or(false));
         let mut writes_mask = false;
         match &inst.fields {
             Fields::Valu(_) => match name {
@@ -248,6 +281,33 @@ fn data_reads(inst: &Inst, e: &crate::ir::Effects) -> Vec<usize> {
 /// The cross-half operations of a 64-lane program. A slot may hold a mask at an instruction when it does on any path
 /// there, found by iterating over the blocks until nothing changes.
 pub fn cross_half(program: &Program) -> BTreeSet<Cross> {
+    let mut out = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    walk(program, |b, _, s, inst, e| {
+        seen.insert(b);
+        let mut s = *s;
+        s.step(inst, e, &mut out);
+    });
+    out.extend(seen.into_iter().filter_map(|b| exec_branch(program, b as BlockId)));
+    out
+}
+
+/// Each instruction (block, index) of a 64-lane program that needs something from the other half when it runs as
+/// halves that exchange ([`Site`]), with the same dataflow as [`cross_half`].
+pub fn sites(program: &Program) -> std::collections::HashMap<(usize, usize), Site> {
+    let mut out = std::collections::HashMap::new();
+    walk(program, |b, i, s, inst, e| {
+        let site = s.site(inst, e);
+        if site != Site::default() {
+            out.insert((b, i), site);
+        }
+    });
+    out
+}
+
+/// Calls `each` with every reachable instruction (block, index), in reverse postorder of the blocks, and the state
+/// before it once the states have stopped changing.
+fn walk(program: &Program, mut each: impl FnMut(usize, usize, &State, &Inst, &crate::ir::Effects)) {
     let n = program.blocks.len();
     let mut exit: Vec<Option<State>> = vec![None; n];
     let order = program.rpo();
@@ -282,18 +342,14 @@ pub fn cross_half(program: &Program) -> BTreeSet<Cross> {
             break;
         }
     }
-    let mut out = BTreeSet::new();
     for &b in &order {
         let b = b as usize;
         let Some(mut s) = entry_of(&exit, b) else { continue };
-        for (inst, e) in program.blocks[b].insts.iter().zip(&effects[b]) {
-            s.step(inst, e, &mut out);
-        }
-        if let Some(c) = exec_branch(program, b as BlockId) {
-            out.insert(c);
+        for (i, (inst, e)) in program.blocks[b].insts.iter().zip(&effects[b]).enumerate() {
+            each(b, i, &s, inst, e);
+            s.step(inst, e, &mut scratch);
         }
     }
-    out
 }
 
 /// How a block's branch on EXEC reaches across the halves: [`Cross::ExecSkip`], [`Cross::ExecLoop`], or a

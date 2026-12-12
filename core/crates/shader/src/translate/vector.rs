@@ -1353,6 +1353,20 @@ fn lanes(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<bool> {
                 let (f0, f1) = (first_lane(cx, e0), first_lane(cx, e1));
                 let (r0, r1) = (read_lane(cx, x0, f0), read_lane(cx, x1, f1));
                 cx.b.select(high, r1, r0)
+            } else if cx.exchanging() {
+                // Each half offers whether it has a lane on and its first one's value, the lower half's taken as in
+                // pairs.
+                let x = int(cx, v, 0)?;
+                let exec = cx.own_mask(EXEC);
+                let first = first_lane(cx, exec);
+                let r = read_lane(cx, x, first);
+                let w = cx.exchange(&[exec, r]);
+                let ((e0, e1), (r0, r1)) = (w[0], w[1]);
+                let zero = cx.i32(0);
+                let none_low = cx.b.cmp(Pred::IEq, e0, zero);
+                let some_high = cx.b.cmp(Pred::INe, e1, zero);
+                let high = cx.b.bin(BinOp::And, none_low, some_high);
+                cx.b.select(high, r1, r0)
             } else {
                 let x = int(cx, v, 0)?;
                 let exec = cx.get(EXEC);
@@ -1382,6 +1396,15 @@ fn lanes(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<bool> {
                 let bit = cx.b.bin(BinOp::And, lane, k);
                 let high = cx.b.cmp(Pred::INe, bit, zero);
                 cx.b.select(high, zero, r)
+            } else if cx.exchanging() {
+                // Each half offers its lane of that number; the half the lane is in gives it.
+                let x = int(cx, v, 0)?;
+                let r = read_lane(cx, x, low);
+                let (r0, r1) = cx.exchange(&[r])[0];
+                let (k, zero) = (cx.i32(32), cx.i32(0));
+                let bit = cx.b.bin(BinOp::And, lane, k);
+                let high = cx.b.cmp(Pred::INe, bit, zero);
+                cx.b.select(high, r1, r0)
             } else {
                 let x = int(cx, v, 0)?;
                 read_lane(cx, x, low)
@@ -1404,6 +1427,14 @@ fn lanes(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<bool> {
                 let low_half = cx.b.cmp(Pred::IEq, bit, zero);
                 mine = cx.b.bin(BinOp::And, mine, low_half);
             }
+            if let (Layout::Halves, Some(half)) = (cx.layout(), cx.half()) {
+                // Only the half the lane is in holds it.
+                let (k, zero) = (cx.i32(32), cx.i32(0));
+                let bit = cx.b.bin(BinOp::And, lane, k);
+                let high = cx.b.cmp(Pred::INe, bit, zero);
+                let here = cx.b.cmp(Pred::IEq, high, half);
+                mine = cx.b.bin(BinOp::And, mine, here);
+            }
             let subs: &[u8] = if cx.layout() == Layout::Pairs { &[0, 1] } else { &[0] };
             for &sub in subs {
                 let mine = if cx.layout() == Layout::Pairs {
@@ -1425,20 +1456,32 @@ fn lanes(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<bool> {
             // The bits of the mask's half below this console lane: all of the low half for a lane above it, none of
             // the high half for a lane below it.
             let (m, add) = (int(cx, v, 0)?, int(cx, v, 1)?);
-            let upper = cx.layout() == Layout::Pairs && cx.sub() == 1;
             let lo = name == "v_mbcnt_lo_u32_b32";
-            let r = if lo && upper {
-                let n = bits_op(cx, 31, m);
-                cx.b.bin(BinOp::Add, n, add)
-            } else if lo || upper {
-                let bit = cx.lane_bit();
-                let one = cx.i32(1);
-                let below = cx.b.bin(BinOp::Sub, bit, one);
-                let x = cx.b.bin(BinOp::And, m, below);
-                let n = bits_op(cx, 31, x);
-                cx.b.bin(BinOp::Add, n, add)
-            } else {
-                add
+            let count = |cx: &mut Ctx<'_, '_>, upper: bool| {
+                if lo && upper {
+                    let n = bits_op(cx, 31, m);
+                    cx.b.bin(BinOp::Add, n, add)
+                } else if lo || upper {
+                    let bit = cx.lane_bit();
+                    let one = cx.i32(1);
+                    let below = cx.b.bin(BinOp::Sub, bit, one);
+                    let x = cx.b.bin(BinOp::And, m, below);
+                    let n = bits_op(cx, 31, x);
+                    cx.b.bin(BinOp::Add, n, add)
+                } else {
+                    add
+                }
+            };
+            let r = match (cx.layout(), cx.half()) {
+                // In halves the mask is the whole wave's (made whole before), and the upper half's lanes are 32 up.
+                (Layout::Halves, Some(half)) => {
+                    let (low, high) = (count(cx, false), count(cx, true));
+                    cx.b.select(half, high, low)
+                }
+                _ => {
+                    let upper = cx.layout() == Layout::Pairs && cx.sub() == 1;
+                    count(cx, upper)
+                }
             };
             iout(cx, v, r)?;
         }

@@ -7,7 +7,8 @@
 //!
 //! Ignored: run it by hand on a machine with a GPU,
 //! `cargo test --release -p xsemu-gpu --test layout_cost -- --ignored --nocapture`. `XSEMU_LAYOUT_LIMIT` caps the
-//! programs (24), `XSEMU_LAYOUT_GROUPS` sets the groups per dispatch (4096).
+//! programs (24), `XSEMU_LAYOUT_GROUPS` sets the groups per dispatch (4096), and `XSEMU_LAYOUT_EXCHANGED=1` keeps only
+//! the programs whose halves exchange through LDS at cross-half operations ([`exchanges`]).
 #![cfg(windows)]
 
 use std::collections::HashSet;
@@ -20,7 +21,7 @@ use xsemu_shader::ir::Program;
 use xsemu_shader::ir::effects::{Reg, effects};
 use xsemu_shader::isa::Operand;
 use xsemu_shader::testing::suite;
-use xsemu_shader::translate::{Layout, layout, translate_dumping, translate_dumping_in_pairs};
+use xsemu_shader::translate::{Layout, exchanges, layout, translate_dumping, translate_dumping_in_pairs};
 
 fn env(name: &str, default: u32) -> u32 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
@@ -38,14 +39,25 @@ fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// The 64-lane compute programs embedded in the files under `dir` that run in halves and have no loops, each once, and
-/// how many of each kind there were.
-fn corpus(dir: &Path) -> (Vec<NativeProgram>, String) {
+/// Whether `native` runs in halves that exchange through LDS rather than in halves with no cross-half operation.
+fn exchanged(native: &NativeProgram) -> Option<bool> {
+    let program = Program::build(&native.code, native.stage, native.wave).ok()?;
+    let StageIo::Cs(io) = &native.io else { return None };
+    match layout(&program) {
+        Layout::Halves => Some(false),
+        Layout::Pairs if exchanges(&program, io, native.lds_bytes) => Some(true),
+        _ => None,
+    }
+}
+
+/// The 64-lane compute programs embedded in the files under `dir` that run in halves (exchanging ones only, with
+/// `only_exchanged`) and have no loops, each once, and how many of each kind there were.
+fn corpus(dir: &Path, only_exchanged: bool) -> (Vec<NativeProgram>, String) {
     let mut paths = Vec::new();
     files(dir, &mut paths);
     paths.sort();
     let (mut seen, mut out) = (HashSet::new(), Vec::new());
-    let (mut w64, mut built, mut halves) = (0, 0, 0);
+    let (mut w64, mut built, mut halves, mut exchanging) = (0, 0, 0, 0);
     for path in paths {
         let Ok(bytes) = std::fs::read(&path) else { continue };
         let mut at = 0;
@@ -64,17 +76,19 @@ fn corpus(dir: &Path) -> (Vec<NativeProgram>, String) {
                 w64 += 1;
                 let Ok(program) = Program::build(&native.code, native.stage, native.wave) else { continue };
                 built += 1;
-                if layout(&program) != Layout::Halves {
-                    continue;
-                }
+                let Some(exchanges) = exchanged(&native) else { continue };
                 halves += 1;
-                if program.loops().is_empty() {
+                exchanging += usize::from(exchanges);
+                if program.loops().is_empty() && (exchanges || !only_exchanged) {
                     out.push(native);
                 }
             }
         }
     }
-    let stats = format!("{w64} distinct 64-lane compute programs, {built} in blocks, {halves} of them in halves, {} loop-free", out.len());
+    let stats = format!(
+        "{w64} distinct 64-lane compute programs, {built} in blocks, {halves} of them in halves ({exchanging} exchanging), {} loop-free",
+        out.len()
+    );
     (out, stats)
 }
 
@@ -115,14 +129,16 @@ fn time(runner: &Warp, a: &[u8], b: &[u8], user_sgprs: usize, out_bytes: usize, 
 fn pairs_against_halves() {
     let runner = hardware().expect("a hardware adapter that runs shader model 6.6 with 32-lane waves");
     let (limit, groups) = (env("XSEMU_LAYOUT_LIMIT", 24) as usize, env("XSEMU_LAYOUT_GROUPS", 4096));
+    let only_exchanged = env("XSEMU_LAYOUT_EXCHANGED", 0) != 0;
     eprintln!("adapter: {}; {groups} groups a dispatch", runner.caps.adapter);
     let mut programs: Vec<(String, NativeProgram, Vec<Operand>)> = suite()
         .into_iter()
         .filter(|c| c.wave == Wave::W64 && c.layout() == Some(Layout::Halves))
+        .filter(|c| !only_exchanged || exchanged(&c.native()) == Some(true))
         .map(|c| (format!("generated {}", c.name), c.native(), c.dump.clone()))
         .collect();
     if let Some(dir) = std::env::var_os("XSEMU_LAYOUT_CORPUS") {
-        let (found, stats) = corpus(Path::new(&dir));
+        let (found, stats) = corpus(Path::new(&dir), only_exchanged);
         eprintln!("corpus: {stats}");
         programs.extend(found.into_iter().enumerate().map(|(i, n)| {
             let dump = written(&n);
@@ -146,7 +162,8 @@ fn pairs_against_halves() {
             Ok((h, p)) => {
                 ratios.push(p / h);
                 eprintln!(
-                    "{name}: {} dwords, {threads} threads, {} VGPRs dumped: halves {h:.1} us, pairs {p:.1} us, pairs/halves {:.2}; DXIL {} / {} bytes",
+                    "{name}{}: {} dwords, {threads} threads, {} VGPRs dumped: halves {h:.1} us, pairs {p:.1} us, pairs/halves {:.2}; DXIL {} / {} bytes",
+                    if exchanged(&native) == Some(true) { " (exchanging)" } else { "" },
                     native.code.len(),
                     dump.len(),
                     p / h,
