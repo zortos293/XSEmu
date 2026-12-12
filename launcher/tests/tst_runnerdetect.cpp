@@ -486,6 +486,62 @@ private slots:
         QCOMPARE(data.size(), 10);
     }
 
+    // vodka-rdna's package is VODKA's layout with its own play.ps1 (or its README), and each is named as
+    // itself. Its launcher keeps its home in its own app data folder, whose config names the game folder,
+    // or beside it when its config is there; play.ps1 keeps the game's program in play.txt beside vodka.exe.
+    void tellsVodkaRdnaFromVodka()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        RunnerDetect::Places places;
+        places.shallow = {at(u"Downloads"_s)};
+        places.appData = at(u"AppData/Roaming"_s);
+        places.localAppData = at(u"AppData/Local"_s);
+        const QString vodka = at(u"Downloads/vodka"_s);
+        const QString rdna = at(u"Downloads/vodka-rdna"_s);
+        const QString portable = at(u"Downloads/vodka-rdna-portable"_s);
+        for (const QString& pkg : {vodka, rdna, portable}) {
+            QVERIFY(put(pkg + u"/vodka.exe"_s, "vodka stand-in"));
+            QVERIFY(put(pkg + u"/vodka-launcher.exe"_s, ""));
+        }
+        QVERIFY(put(rdna + u"/play.ps1"_s, ""));
+        QVERIFY(put(portable + u"/README.md"_s, "# vodka-rdna\n"));
+        const QString launcherGame = at(u"F/Elsewhere/rdna/game"_s);
+        const QString playedGame = at(u"G/Played/from/play"_s);
+        QVERIFY(game(launcherGame) && game(playedGame));
+        const QJsonObject paths{{u"gameDir"_s, QDir::toNativeSeparators(launcherGame)}};
+        QVERIFY(put(places.appData + u"/app.vglalala.vodka-rdna/launcher-config.json"_s, QJsonDocument(QJsonObject{{u"paths"_s, paths}}).toJson()));
+        QVERIFY(save(places.appData + u"/app.vglalala.vodka-rdna/data"_s, slot(u"slot_1"_s, "vodka-rdna")));
+        QVERIFY(put(portable + u"/launcher-config.json"_s, "{}"));
+        QVERIFY(save(portable + u"/data"_s, slot(u"slot_2"_s, "portable")));
+        QVERIFY(put(portable + u"/play.txt"_s, "\xEF\xBB\xBF" + QDir::toNativeSeparators(playedGame + u"/game.exe"_s).toUtf8() + "\r\n"));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        QCOMPARE(found.installs.size(), 3);
+        const auto* v = byId(found, u"vodka"_s);
+        QVERIFY(v);
+        QCOMPARE(v->folder, vodka);
+        QCOMPARE(v->home, vodka);
+        const auto* r = byId(found, u"vodka-rdna"_s, rdna);
+        QVERIFY(r);
+        QCOMPARE(r->program, rdna);
+        QCOMPARE(r->home, places.appData + u"/app.vglalala.vodka-rdna"_s);
+        QCOMPARE(r->saves, 1);
+        const auto* p = byId(found, u"vodka-rdna"_s, portable);
+        QVERIFY(p);
+        QCOMPARE(p->home, portable);
+        QCOMPARE(p->saves, 1);
+        QVERIFY(found.games.contains(launcherGame));
+        QVERIFY(found.games.contains(playedGame));
+        QStringList data;
+        for (const auto& home : found.saves)
+            data << home.data;
+        QVERIFY(data.contains(places.appData + u"/app.vglalala.vodka-rdna/data"_s));
+        QVERIFY(data.contains(portable + u"/data"_s));
+        QCOMPARE(data.size(), 2);
+    }
+
     // A program whose SHA-256 is the catalog's is the pinned version; a runner whose asset is its program
     // matches on the asset's SHA-256.
     void pinnedProgramsMatch()

@@ -77,6 +77,12 @@ QString head(const QString& dir, const QString& name)
 
 bool says(const QString& dir, const QString& name, const QString& text) { return head(dir, name).contains(text, Qt::CaseInsensitive); }
 
+// vodka-rdna's package is VODKA's layout (vodka.exe beside VODKA's launcher) with its own play.ps1
+bool vodkaRdnaPackage(const QString& pkg)
+{
+    return has(pkg, QStringLiteral("vodka-launcher.exe")) && (has(pkg, QStringLiteral("play.ps1")) || says(pkg, QStringLiteral("README.md"), QStringLiteral("vodka-rdna")));
+}
+
 // One "key = value" line's value in an ini or toml file (quotes and doubled backslashes undone); empty
 // when the file or the key is missing. A UTF-8 byte order mark (PowerShell's Set-Content writes one)
 // does not hide a key on the first line.
@@ -115,7 +121,9 @@ bool marked(const QString& id, const QString& pkg)
     if (id == QLatin1String("clancy"))
         return has(pkg, QStringLiteral("Clancy Launcher.exe"));
     if (id == QLatin1String("vodka"))
-        return has(pkg, QStringLiteral("vodka-launcher.exe"));
+        return has(pkg, QStringLiteral("vodka-launcher.exe")) && !vodkaRdnaPackage(pkg);
+    if (id == QLatin1String("vodka-rdna"))
+        return vodkaRdnaPackage(pkg);
     if (id == QLatin1String("jaxe"))
         return has(pkg, QStringLiteral("jaxe Launcher.cmd")) || has(pkg, QStringLiteral("jaxe.ps1"));
     return false;
@@ -152,10 +160,11 @@ void placeHome(Install& found, const Places& places)
             cache = saved;
         if (pathKey(cache) != pathKey(QDir(found.home).filePath(QStringLiteral("cache"))))
             found.cache = clean(cache);
-    } else if (found.runnerId == QLatin1String("vodka")) {
-        // its launcher's LARP_DATA_DIR: data\ beside it when its launcher-config.json is there (portable),
-        // else data\ in its app data folder
-        const QString vodka = appData.isEmpty() ? QString() : QDir(appData).filePath(QStringLiteral("app.skuza.vodka"));
+    } else if (found.runnerId == QLatin1String("vodka") || found.runnerId == QLatin1String("vodka-rdna")) {
+        // its launcher's LARP_DATA_DIR (and vodka-rdna's play.ps1's): data\ beside it when its
+        // launcher-config.json is there (portable), else data\ in its app data folder
+        const QString app = found.runnerId == QLatin1String("vodka") ? QStringLiteral("app.skuza.vodka") : QStringLiteral("app.vglalala.vodka-rdna");
+        const QString vodka = appData.isEmpty() ? QString() : QDir(appData).filePath(app);
         if (!has(found.folder, QStringLiteral("launcher-config.json")) && isDir(QDir(vodka).filePath(QStringLiteral("data"))))
             found.home = vodka;
     } else if (found.runnerId == QLatin1String("jaxe")) {
@@ -201,6 +210,18 @@ QString readJsonGameDir(const QString& file)
     if (!f.open(QIODevice::ReadOnly))
         return {};
     return clean(QJsonDocument::fromJson(f.read(1 << 20)).object().value(QStringLiteral("paths")).toObject().value(QStringLiteral("gameDir")).toString());
+}
+
+// vodka-rdna's play.txt: the game's program, on its first line
+QString readFirstLine(const QString& file)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QString line = QString::fromUtf8(f.read(4096)).section(QLatin1Char('\n'), 0, 0).trimmed();
+    if (line.startsWith(QChar(0xFEFF)))
+        line.remove(0, 1);
+    return clean(line);
 }
 
 // game_dir in larp's options.ini and Clancy's launcher.ini; GameDir in jaxe's jaxe.ini
@@ -404,13 +425,14 @@ int RunnerDetect::saveCount(const QString& data)
 QString RunnerDetect::configuredGame(const QString& folder)
 {
     // options.ini: larp's scripts; launcher.ini: Clancy's own launcher; jaxe.ini: jaxe's;
-    // launcher-config.json: VODKA's
+    // launcher-config.json: VODKA's and vodka-rdna's; play.txt: vodka-rdna's play.ps1
     for (const QString& file : {QStringLiteral("options.ini"), QStringLiteral("launcher.ini"), QStringLiteral("jaxe.ini"), QStringLiteral("data/victory.toml"), QStringLiteral("victory.toml")}) {
         const QString root = gameRoot(readGameDir(QDir(folder).filePath(file)));
         if (!root.isEmpty())
             return root;
     }
-    return gameRoot(readJsonGameDir(QDir(folder).filePath(QStringLiteral("launcher-config.json"))));
+    const QString root = gameRoot(readJsonGameDir(QDir(folder).filePath(QStringLiteral("launcher-config.json"))));
+    return root.isEmpty() ? gameRoot(readFirstLine(QDir(folder).filePath(QStringLiteral("play.txt")))) : root;
 }
 
 std::optional<RunnerDetect::Install> RunnerDetect::identify(const QString& exe, const Places& places, const QList<const RunnerSpec*>& specs)
@@ -574,6 +596,8 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
                  QDir(places.appData).filePath(QStringLiteral("GimzzyLarp/data")));
         addSaves(r, seenSaves, QStringLiteral("VODKA in %1").arg(QDir::toNativeSeparators(QDir(places.appData).filePath(QStringLiteral("app.skuza.vodka")))),
                  QDir(places.appData).filePath(QStringLiteral("app.skuza.vodka/data")));
+        addSaves(r, seenSaves, QStringLiteral("vodka-rdna in %1").arg(QDir::toNativeSeparators(QDir(places.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna")))),
+                 QDir(places.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna/data")));
     }
     // before %LOCALAPPDATA%'s larp\, which on Linux is this same folder
     if (!places.larpLinuxHome.isEmpty())
@@ -592,6 +616,8 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
                  QDir(prefix.appData).filePath(QStringLiteral("GimzzyLarp/data")));
         addSaves(r, seenSaves, QStringLiteral("VODKA in %1").arg(QDir(prefix.appData).filePath(QStringLiteral("app.skuza.vodka"))),
                  QDir(prefix.appData).filePath(QStringLiteral("app.skuza.vodka/data")));
+        addSaves(r, seenSaves, QStringLiteral("vodka-rdna in %1").arg(QDir(prefix.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna"))),
+                 QDir(prefix.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna/data")));
         for (const QString& folder : {QStringLiteral("victory"), QStringLiteral("darner"), QStringLiteral("clancy"), QStringLiteral("larp"), QStringLiteral("jaxe")}) {
             const QString home = QDir(prefix.localAppData).filePath(folder);
             addSaves(r, seenSaves, QStringLiteral("A runner's saves in %1").arg(home), QDir(home).filePath(QStringLiteral("data")));
