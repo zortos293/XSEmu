@@ -3385,10 +3385,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v0.6.1",
+      "releaseTag": "v0.6.3",
       "assetName": "vodka-win64.zip",
-      "assetSha256": "c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4",
-      "fileSha256": {"vodka.exe": "7f25f3f1fc25d7f36df1dca9ac84735dd730d526a247ae1a7b4a742479cb4524"},
+      "assetSha256": "648141989cbd35a587e784c62411f35020a91a6a2b477e69dbe3951f2b952786",
+      "fileSha256": {"vodka.exe": "de963401c671b865945313f6e2ec27b53efca6f6f5e51b63e091e5465159c471"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
