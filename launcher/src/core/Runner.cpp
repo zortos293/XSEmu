@@ -309,6 +309,30 @@ QString RunnerSpec::resolvedCacheDir() const
     return QDir::isAbsolutePath(d) ? d : QDir(Paths::localAppDataDir()).filePath(d);
 }
 
+SettingCategory SettingCategories::fromName(const QString& name)
+{
+    static const QHash<QString, SettingCategory> names{
+        {QStringLiteral("graphics"), SettingCategory::Graphics}, {QStringLiteral("performance"), SettingCategory::Performance},
+        {QStringLiteral("display"), SettingCategory::Display},   {QStringLiteral("controls"), SettingCategory::Controls},
+        {QStringLiteral("gameplay"), SettingCategory::Gameplay}, {QStringLiteral("console"), SettingCategory::Console},
+    };
+    return names.value(name, SettingCategory::Other);
+}
+
+QString SettingCategories::label(SettingCategory category)
+{
+    switch (category) {
+    case SettingCategory::Graphics: return QStringLiteral("Graphics");
+    case SettingCategory::Performance: return QStringLiteral("Performance");
+    case SettingCategory::Display: return QStringLiteral("Display");
+    case SettingCategory::Controls: return QStringLiteral("Controls");
+    case SettingCategory::Gameplay: return QStringLiteral("Gameplay");
+    case SettingCategory::Console: return QStringLiteral("Console");
+    case SettingCategory::Other: break;
+    }
+    return QStringLiteral("Other");
+}
+
 QString RunnerSpec::settingValue(const Setting& setting, const QVariantMap& overrides)
 {
     const QString value = overrides.value(setting.key).toString();

@@ -8,6 +8,7 @@
 class FirstLaunchPage;
 class FloatingBar;
 class GameDetailsPage;
+class GameSettingsPage;
 class InGameView;
 class LibraryPage;
 class QStackedWidget;
@@ -31,6 +32,7 @@ public:
 
     void showPage(Page page);
     void showGameDetails(const Game& game);
+    void showGameSettings(const Game& game);
     void play(const Game& game);
     void enterInGame();
     void leaveInGame(); // pauses a running game: it waits under Now playing
@@ -42,6 +44,7 @@ public:
     SettingsPage* settingsPage() const { return m_settings; }
     ModsPage* modsPage() const { return m_mods; }
     GameDetailsPage* gameDetailsPage() const { return m_details; }
+    GameSettingsPage* gameSettingsPage() const { return m_gameSettings; }
     FloatingBar* floatingBar() const { return m_floating; }
     FirstLaunchPage* firstLaunchPage() const { return m_firstLaunch; }
     InGameView* inGameView() const { return m_inGame; }
@@ -73,6 +76,7 @@ private:
     FloatingBar* m_floating;
     SettingsPage* m_settings;
     GameDetailsPage* m_details;
+    GameSettingsPage* m_gameSettings;
     FirstLaunchPage* m_firstLaunch;
     InGameView* m_inGame;
     bool m_inGameMode = false;

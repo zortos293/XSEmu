@@ -253,7 +253,7 @@ class Check(unittest.TestCase):
 
     def test_arguments_after_a_switch_that_passes_the_separator_are_refused(self):
         def after(catalog):
-            runner(catalog, "larp")["options"].append({"key": "late", "label": "Late", "on": False, "arguments": ["--late"]})
+            runner(catalog, "larp")["options"].append({"key": "late", "label": "Late", "category": "other", "on": False, "arguments": ["--late"]})
         self.assertRefused(edited(after), "larp", "passes \"--\"")
         def setting(catalog):
             runner(catalog, "larp")["settings"][0]["arguments"] = ["--fps", "{value}"]
@@ -264,6 +264,16 @@ class Check(unittest.TestCase):
         code, out = run(edited(malformed))
         self.assertEqual(code, 1, out)
         self.assertNotIn("Traceback", out)
+
+    def test_every_switch_and_choice_names_a_category_from_the_list(self):
+        for field in ("options", "settings"):
+            def missing(catalog, field=field):
+                del runner(catalog, "larp-gimzzy")[field][0]["category"]
+            self.assertRefused(edited(missing), "larp-gimzzy", "'category' is a required property")
+
+            def unknown(catalog, field=field):
+                runner(catalog, "larp-gimzzy")[field][0]["category"] = "audio"
+            self.assertRefused(edited(unknown), "larp-gimzzy", "'audio' is not one of")
 
     def test_a_mirror_is_checked_like_the_runners_own_home(self):
         def mirror(value):

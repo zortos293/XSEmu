@@ -15,6 +15,10 @@
     "runners": {"type": "array", "items": {"$ref": "#/$defs/runner"}}
   },
   "$defs": {
+    "category": {
+      "enum": ["graphics", "performance", "display", "controls", "gameplay", "console", "other"],
+      "description": "Where a switch or a choice shows on Game settings: its category in the rail. Launchers older than this field ignore it, and a launcher shows a category it does not know under Other."
+    },
     "setupCommand": {
       "type": "object",
       "additionalProperties": false,
@@ -302,10 +306,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["key", "label", "on"],
+            "required": ["key", "label", "category", "on"],
             "properties": {
               "key": {"type": "string", "minLength": 1},
               "label": {"type": "string", "minLength": 1},
+              "category": {"$ref": "#/$defs/category"},
               "description": {"type": "string"},
               "on": {"type": "boolean"},
               "environment": {
@@ -323,10 +328,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["key", "label", "choices"],
+            "required": ["key", "label", "category", "choices"],
             "properties": {
               "key": {"type": "string", "minLength": 1},
               "label": {"type": "string", "minLength": 1},
+              "category": {"$ref": "#/$defs/category"},
               "description": {"type": "string"},
               "variable": {"type": "string"},
               "arguments": {"type": "array", "items": {"type": "string"}},

@@ -137,6 +137,8 @@ private slots:
     void everyBuiltInRunnerListsTheTermsItsFilesComeUnder();
     void vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFetches();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
+    void categoriesAreReadAndOneMissingOrUnknownIsOther();
+    void everyBuiltInSwitchAndChoiceNamesAKnownCategory();
 
 private:
     QTemporaryDir m_dir;
@@ -1522,6 +1524,55 @@ void TestRunnerCatalog::jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLice
     QCOMPARE(jaxe.setup.size(), 1);
     QCOMPARE(jaxe.setup.first().apply.args, (QStringList{QStringLiteral("nv-profile"), QStringLiteral("--mb"), QStringLiteral("2048")}));
     QCOMPARE(jaxe.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
+}
+
+// A switch's and a choice's category places it on Game settings. A catalog from before the field, or
+// with a category a later launcher added, still loads: the row goes under Other.
+void TestRunnerCatalog::categoriesAreReadAndOneMissingOrUnknownIsOther()
+{
+    QJsonObject entry = releaseRunner(QStringLiteral("sorted"));
+    entry.insert(QStringLiteral("options"),
+                 QJsonArray{QJsonObject{{QStringLiteral("key"), QStringLiteral("hdr")}, {QStringLiteral("label"), QStringLiteral("HDR10")},
+                                        {QStringLiteral("category"), QStringLiteral("graphics")}, {QStringLiteral("on"), false}},
+                            QJsonObject{{QStringLiteral("key"), QStringLiteral("old")}, {QStringLiteral("label"), QStringLiteral("Old")}, {QStringLiteral("on"), false}}});
+    const QJsonArray choices{QJsonObject{{QStringLiteral("label"), QStringLiteral("Default")}, {QStringLiteral("value"), QString()}},
+                             QJsonObject{{QStringLiteral("label"), QStringLiteral("60")}, {QStringLiteral("value"), QStringLiteral("60")}}};
+    entry.insert(QStringLiteral("settings"),
+                 QJsonArray{QJsonObject{{QStringLiteral("key"), QStringLiteral("fps")}, {QStringLiteral("label"), QStringLiteral("Frame rate")},
+                                        {QStringLiteral("category"), QStringLiteral("performance")}, {QStringLiteral("choices"), choices}},
+                            QJsonObject{{QStringLiteral("key"), QStringLiteral("rumble")}, {QStringLiteral("label"), QStringLiteral("Rumble")},
+                                        {QStringLiteral("category"), QStringLiteral("haptics")}, {QStringLiteral("choices"), choices}}});
+    const RunnerCatalog c = RunnerCatalog::parse(document({entry}));
+    QVERIFY2(c.skipped.isEmpty(), qPrintable(c.skipped.join(QLatin1Char('|'))));
+    QCOMPARE(c.runners.size(), 1);
+    const RunnerSpec& r = c.runners.first();
+    QCOMPARE(r.options.at(0).category, SettingCategory::Graphics);
+    QCOMPARE(r.options.at(1).category, SettingCategory::Other);
+    QCOMPARE(r.settings.at(0).category, SettingCategory::Performance);
+    QCOMPARE(r.settings.at(1).category, SettingCategory::Other);
+}
+
+// The catalog names a category from the list for every row (scripts/check_runner_catalog.py holds
+// main to it), so nothing the launcher ships falls to Other by a typo.
+void TestRunnerCatalog::everyBuiltInSwitchAndChoiceNamesAKnownCategory()
+{
+    const QSet<QString> known{QStringLiteral("graphics"), QStringLiteral("performance"), QStringLiteral("display"), QStringLiteral("controls"),
+                              QStringLiteral("gameplay"), QStringLiteral("console"), QStringLiteral("other")};
+    const QJsonArray runners = QJsonDocument::fromJson(RunnerCatalog::builtIn()).object().value(QStringLiteral("runners")).toArray();
+    QVERIFY(!runners.isEmpty());
+    int rows = 0;
+    for (const QJsonValue& runner : runners) {
+        for (const char* field : {"options", "settings"}) {
+            for (const QJsonValue& row : runner.toObject().value(QLatin1String(field)).toArray()) {
+                const QString category = row.toObject().value(QStringLiteral("category")).toString();
+                QVERIFY2(known.contains(category), qPrintable(QStringLiteral("%1 %2 %3: \"%4\"")
+                                                                  .arg(runner.toObject().value(QStringLiteral("id")).toString(), QLatin1String(field),
+                                                                       row.toObject().value(QStringLiteral("key")).toString(), category)));
+                ++rows;
+            }
+        }
+    }
+    QVERIFY(rows > 0);
 }
 
 QTEST_GUILESS_MAIN(TestRunnerCatalog)

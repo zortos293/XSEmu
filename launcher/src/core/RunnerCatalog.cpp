@@ -506,6 +506,7 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
         option.key = op.str("key", true);
         option.label = op.str("label", true);
         option.description = op.str("description");
+        option.category = SettingCategories::fromName(op.str("category"));
         if (!op.has("on"))
             op.failField(QStringLiteral("on"), QStringLiteral("is missing"));
         option.on = op.flag("on");
@@ -521,6 +522,7 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
         setting.key = st.str("key", true);
         setting.label = st.str("label", true);
         setting.description = st.str("description");
+        setting.category = SettingCategories::fromName(st.str("category"));
         setting.variable = st.str("variable");
         setting.arguments = st.list("arguments");
         setting.runnerArguments = st.list("runnerArguments");

@@ -303,7 +303,7 @@ public:
             body()->addWidget(row);
         }
         if (!spec.options.isEmpty()) {
-            auto* perGame = new Label(QStringLiteral("Every game gets these switches as set here. A game's Per-game overrides, on its details page, can set them for that game alone."),
+            auto* perGame = new Label(QStringLiteral("Every game gets these switches as set here. A game's own Game settings, opened from its details page, can set them for that game alone."),
                                       Label::Style::Caption, Theme::Role::Text3);
             perGame->setWordWrap(true);
             perGame->setContentsMargins(20, 0, 20, 14);

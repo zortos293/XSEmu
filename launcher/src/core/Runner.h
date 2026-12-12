@@ -13,6 +13,14 @@
 
 class QUrl;
 
+// Where a runner's switch or choice shows on Game settings: its category in the rail, in this order
+// ("category" in the catalog). A row without one, or with one this launcher does not know, is Other.
+enum class SettingCategory { Graphics, Performance, Display, Controls, Gameplay, Console, Other };
+namespace SettingCategories {
+SettingCategory fromName(const QString& name);
+QString label(SettingCategory category); // "Graphics"
+}
+
 // A runner is a program that can run a game for the launcher: a third-party port that
 // we start as a separate program (we never link or copy their code). The list is curated in
 // runners/catalog.json (RunnerCatalog: fetched from main, cached, built in as the fallback): every
@@ -210,6 +218,7 @@ struct RunnerSpec {
         QList<QPair<QString, QString>> environment;
         QStringList arguments;
         QStringList offArguments;
+        SettingCategory category = SettingCategory::Other; // where Game settings shows it
     };
     QList<Option> options;
     // A choice one title needs and the runner reads for that game's runs only, offered on Game
@@ -227,6 +236,7 @@ struct RunnerSpec {
         // arguments for the runner itself, put before any the game gets (from a switch's "--" on)
         // whatever the order; {value} becomes the value. Launchers older than this field ignore it.
         QStringList runnerArguments;
+        SettingCategory category = SettingCategory::Other; // where Game settings shows it
     };
     QList<Setting> settings;
     // Something the runner needs on this PC before a game plays as meant, which its own program or

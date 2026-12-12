@@ -4,7 +4,7 @@
 #include <QPair>
 #include <QString>
 
-// The quality presets of Per-game overrides: one choice sets the upscaler switches and the title
+// The quality presets of Game settings: one choice sets the upscaler switches and the title
 // memory budget together.
 //
 //   Quality      XCL_UPSCALER=dlss  XCL_DLSS_MODE=quality       title_memory_mb = 8192
