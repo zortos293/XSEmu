@@ -2174,10 +2174,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "amd-4.6.1",
-      "assetName": "larp-amd-4.6.1.zip",
-      "assetSha256": "6038e5e303c7c490bf4d4977410b5cc571e04837583ec04da2988203399d797d",
-      "fileSha256": {"bin/larp.exe": "e7ab16bad00fa1d0ff2bf1dbc822e602428e3fdbc313c6c684c4c787f8324130"},
+      "releaseTag": "amd-4.7.3",
+      "assetName": "larp-amd-4.7.3.zip",
+      "assetSha256": "37cf0273d5cd5eafaaea2547756636b1fe6449d5000b39c9d4401b3813176d85",
+      "fileSha256": {"bin/larp.exe": "a2cb53ac29d8ccd6167be4f5f1bc39f47744b49aa44a2e1fe1f23e19dd8f9abe"},
       "executable": "bin/larp.exe",
       "launchArgs": ["run", "{gameExe}", "--execute", "--console", "{console}"],
       "environment": [
@@ -2713,10 +2713,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.7.8",
-      "assetName": "Clancy-1.7.8.zip",
-      "assetSha256": "07e873e1e1d3fdbd2681dad89952ff040b38588bf687b9254a001ac2f93cbad0",
-      "fileSha256": {"bin/clancy.exe": "8f237ed8c8f3fa16009362d76c68f00962fea961f26a1d91d77d3502524f8850"},
+      "releaseTag": "v1.8.3",
+      "assetName": "Clancy-1.8.3.zip",
+      "assetSha256": "48a7eb1519690154cec0b66ff2642e58b7092c42346e045f1e357c1bddec827b",
+      "fileSha256": {"bin/clancy.exe": "057628c456049d264fce30ed6404ca92107302821dbb45ac227c95050a17682b"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -3558,10 +3558,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v0.6.3",
+      "releaseTag": "v0.7.0",
       "assetName": "vodka-win64.zip",
-      "assetSha256": "648141989cbd35a587e784c62411f35020a91a6a2b477e69dbe3951f2b952786",
-      "fileSha256": {"vodka.exe": "de963401c671b865945313f6e2ec27b53efca6f6f5e51b63e091e5465159c471"},
+      "assetSha256": "5b13c9a6b0df6579185e0d856c015afacced2a65d93d4817838ba18f98880a19",
+      "fileSha256": {"vodka.exe": "f2b06d8bcc588ec130666e1b19244b726ebd2d172a4820aaa7f4288450e1c41d"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -4402,11 +4402,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.2.2",
+      "releaseTag": "v1.4.0",
       "assetName": "vodka-rdna-win64.zip",
-      "assetSha256": "56f425e6e8796fa3ae2cf3b34ebe6d90a2b6fd9df64a081e03f0baaf44653ddf",
+      "assetSha256": "7093a12c917558f1acbc2d111f66a70bc15a83e5408fab03e1ec4f4f3559c622",
       "fileSha256": {
-        "vodka.exe": "0df36de071b472660734d8bf29501d911e14c893a06ceedce3660aa9bc127a40",
+        "vodka.exe": "3d601aafb7614bdd8741599c0f2685a23f23dc2a3ea239c5b0696deb1f7b1adb",
         "scripts/shader-pack.sha256": "6fca732b2f95b5e7dbe658a06a7ff675f8a18f37dede535ba53423cbbdbc9e5a",
         "scripts/get-runtimes.ps1": "0cc2ca8514000df905e5c92c937d3987d9265fb4092952ea71361505224c9710"
       },
@@ -7520,9 +7520,9 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.11.02",
+      "releaseTag": "v2026.12.12.03",
       "assetName": "darner.exe",
-      "assetSha256": "a4c412888760d0855c73a72faed0ab6830afd368de0d8b3e838c2e92694b2803",
+      "assetSha256": "689958981de7d5d15a6807651ea147c9c063bee49de99a92bed54b1c8d3b1ded",
       "executable": "darner.exe",
       "launchArgs": [
         "play",
