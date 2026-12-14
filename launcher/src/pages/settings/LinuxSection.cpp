@@ -23,20 +23,20 @@ QWidget* SettingsSections::linuxCompat(Services& s)
 {
     using SettingsKit::PathField;
     const SettingsKit::Section sec = SettingsKit::makeSection(
-        QStringLiteral("Linux"), QStringLiteral("Windows runners run through Proton or Wine. Each runner gets a Wine prefix of its own, set up the first time it plays."));
-    sec.caps(QStringLiteral("Compatibility tool"));
-    auto* tool = SettingsKit::dropdown({{QStringLiteral("Automatic"), QStringLiteral("auto")}, {QStringLiteral("umu-run"), QStringLiteral("umu")},
+        tr("Linux"), tr("Windows runners run through Proton or Wine. Each runner gets a Wine prefix of its own, set up the first time it plays."));
+    sec.caps(tr("Compatibility tool"));
+    auto* tool = SettingsKit::dropdown({{tr("Automatic"), QStringLiteral("auto")}, {QStringLiteral("umu-run"), QStringLiteral("umu")},
                                         {QStringLiteral("Proton"), QStringLiteral("proton")}, {QStringLiteral("Wine"), QStringLiteral("wine")}},
                                        s.settings.linuxTool(), 220);
     QObject::connect(tool, &QComboBox::activated, sec.page, [&s, tool] { s.settings.setLinuxTool(tool->currentData().toString()); });
-    sec.row(QStringLiteral("Runs Windows runners with"),
-            QStringLiteral("Automatic uses umu-run (Proton in Steam's container) when it is installed, else a Proton build directly, else Wine."), tool);
+    sec.row(tr("Runs Windows runners with"),
+            tr("Automatic uses umu-run (Proton in Steam's container) when it is installed, else a Proton build directly, else Wine."), tool);
 
     auto* proton = SettingsKit::dropdown({}, {}, 220);
     QObject::connect(proton, &QComboBox::activated, sec.page, [&s, proton] { s.settings.setLinuxProton(proton->currentData().toString()); });
-    auto* protonChoose = new Button(QStringLiteral("Choose folder..."), Button::Variant::Secondary, Button::Size::Small);
+    auto* protonChoose = new Button(tr("Choose folder..."), Button::Variant::Secondary, Button::Size::Small);
     QObject::connect(protonChoose, &QAbstractButton::clicked, sec.page, [&s, page = sec.page] {
-        const QString dir = QFileDialog::getExistingDirectory(page->window(), QStringLiteral("Choose a Proton folder (the one holding its proton script)"), QDir::homePath());
+        const QString dir = QFileDialog::getExistingDirectory(page->window(), tr("Choose a Proton folder (the one holding its proton script)"), QDir::homePath());
         if (!dir.isEmpty())
             s.settings.setLinuxProton(dir);
     });
@@ -46,9 +46,9 @@ QWidget* SettingsSections::linuxCompat(Services& s)
     protonRow->setSpacing(8);
     protonRow->addWidget(proton);
     protonRow->addWidget(protonChoose);
-    sec.row(QStringLiteral("Proton build"),
-            QStringLiteral("Automatic picks Proton - Experimental on NVIDIA, and the newest GE-Proton (11-16 or later) or proton-cachyos on AMD. "
-                           "Choose folder... names a build installed anywhere else."),
+    sec.row(tr("Proton build"),
+            tr("Automatic picks Proton - Experimental on NVIDIA, and the newest GE-Proton (11-16 or later) or proton-cachyos on AMD. "
+               "Choose folder... names a build installed anywhere else."),
             protonBox);
 
     // a program row: the program in use, Choose... to name another, Reset to find it on PATH again
@@ -59,8 +59,8 @@ QWidget* SettingsSections::linuxCompat(Services& s)
         h->setSpacing(8);
         *field = new PathField;
         (*field)->setFixedWidth(240);
-        *choose = new Button(QStringLiteral("Choose..."), Button::Variant::Secondary, Button::Size::Small);
-        *reset = new Button(QStringLiteral("Reset"), Button::Variant::Ghost, Button::Size::Small);
+        *choose = new Button(tr("Choose..."), Button::Variant::Secondary, Button::Size::Small);
+        *reset = new Button(tr("Reset"), Button::Variant::Ghost, Button::Size::Small);
         h->addWidget(*field);
         h->addWidget(*choose);
         h->addWidget(*reset);
@@ -69,40 +69,40 @@ QWidget* SettingsSections::linuxCompat(Services& s)
     PathField* umuField = nullptr;
     Button* umuChoose = nullptr;
     Button* umuReset = nullptr;
-    programRow(QStringLiteral("umu-run"), QStringLiteral("From umu-launcher. Found on PATH unless you choose one."), &umuField, &umuChoose, &umuReset);
+    programRow(QStringLiteral("umu-run"), tr("From umu-launcher. Found on PATH unless you choose one."), &umuField, &umuChoose, &umuReset);
     PathField* wineField = nullptr;
     Button* wineChoose = nullptr;
     Button* wineReset = nullptr;
-    programRow(QStringLiteral("Wine"), QStringLiteral("Used only when Wine is the tool. Direct3D 12 needs vkd3d-proton in that Wine."), &wineField, &wineChoose, &wineReset);
+    programRow(QStringLiteral("Wine"), tr("Used only when Wine is the tool. Direct3D 12 needs vkd3d-proton in that Wine."), &wineField, &wineChoose, &wineReset);
     QObject::connect(umuChoose, &QAbstractButton::clicked, sec.page, [&s, page = sec.page] {
-        const QString file = QFileDialog::getOpenFileName(page->window(), QStringLiteral("Choose umu-run"), QDir::homePath());
+        const QString file = QFileDialog::getOpenFileName(page->window(), tr("Choose umu-run"), QDir::homePath());
         if (!file.isEmpty())
             s.settings.setLinuxUmuRun(file);
     });
     QObject::connect(umuReset, &QAbstractButton::clicked, sec.page, [&s] { s.settings.setLinuxUmuRun({}); });
     QObject::connect(wineChoose, &QAbstractButton::clicked, sec.page, [&s, page = sec.page] {
-        const QString file = QFileDialog::getOpenFileName(page->window(), QStringLiteral("Choose a wine program"), QDir::homePath());
+        const QString file = QFileDialog::getOpenFileName(page->window(), tr("Choose a wine program"), QDir::homePath());
         if (!file.isEmpty())
             s.settings.setLinuxWine(file);
     });
     QObject::connect(wineReset, &QAbstractButton::clicked, sec.page, [&s] { s.settings.setLinuxWine({}); });
 
-    sec.caps(QStringLiteral("On this PC"));
+    sec.caps(tr("On this PC"));
     auto* inUse = SettingsKit::status({});
     inUse->setWordWrap(true);
     inUse->setMaximumWidth(360);
     inUse->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    SettingsKit::Row* inUseRow = sec.row(QStringLiteral("Runs with"), {}, inUse);
+    SettingsKit::Row* inUseRow = sec.row(tr("Runs with"), {}, inUse);
     auto* prefixes = new PathField(QDir(Paths::launcherDataDir()).filePath(QStringLiteral("prefixes")));
     prefixes->setFixedWidth(240);
-    auto* open = new Button(QStringLiteral("Open"), Button::Variant::Secondary, Button::Size::Small);
+    auto* open = new Button(tr("Open"), Button::Variant::Secondary, Button::Size::Small);
     auto* prefixBox = new QWidget;
     auto* ph = new QHBoxLayout(prefixBox);
     ph->setContentsMargins(0, 0, 0, 0);
     ph->setSpacing(8);
     ph->addWidget(prefixes);
     ph->addWidget(open);
-    sec.row(QStringLiteral("Wine prefixes"), QStringLiteral("One folder per runner. Delete one to have it set up again on the next Play."), prefixBox);
+    sec.row(tr("Wine prefixes"), tr("One folder per runner. Delete one to have it set up again on the next Play."), prefixBox);
     QObject::connect(open, &QAbstractButton::clicked, sec.page, [] {
         const QString dir = QDir(Paths::launcherDataDir()).filePath(QStringLiteral("prefixes"));
         QDir().mkpath(dir);
@@ -114,24 +114,24 @@ QWidget* SettingsSections::linuxCompat(Services& s)
         const WineLauncher::Found found = WineLauncher::discover(env);
         tool->setCurrentIndex(qMax(0, tool->findData(WineLauncher::toolKey(WineLauncher::toolFromKey(s.settings.linuxTool())))));
         proton->clear();
-        proton->addItem(QStringLiteral("Automatic"), QString());
+        proton->addItem(tr("Automatic"), QString());
         for (const WineLauncher::ProtonBuild& b : found.protons)
             proton->addItem(b.name, b.path);
         const QString chosen = s.settings.linuxProton();
         if (!chosen.isEmpty() && proton->findData(chosen) < 0)
             proton->addItem(QFileInfo(chosen).fileName(), chosen);
         proton->setCurrentIndex(qMax(0, proton->findData(chosen)));
-        umuField->setPath(s.settings.linuxUmuRun().isEmpty() ? (found.umuRun.isEmpty() ? QStringLiteral("Not found on PATH") : found.umuRun) : s.settings.linuxUmuRun());
+        umuField->setPath(s.settings.linuxUmuRun().isEmpty() ? (found.umuRun.isEmpty() ? tr("Not found on PATH") : found.umuRun) : s.settings.linuxUmuRun());
         umuReset->setEnabled(!s.settings.linuxUmuRun().isEmpty());
-        wineField->setPath(s.settings.linuxWine().isEmpty() ? (found.wine.isEmpty() ? QStringLiteral("Not found on PATH") : found.wine) : s.settings.linuxWine());
+        wineField->setPath(s.settings.linuxWine().isEmpty() ? (found.wine.isEmpty() ? tr("Not found on PATH") : found.wine) : s.settings.linuxWine());
         wineReset->setEnabled(!s.settings.linuxWine().isEmpty());
         const WineLauncher::Choice c = WineLauncher::choose(found, WineLauncher::prefs(s.settings), s.hardware.info().gpuVendorId);
         inUse->setText(c.problem.isEmpty() ? c.why : c.problem);
         inUse->setRole(c.problem.isEmpty() ? Theme::Role::Text2 : Theme::Role::Warning);
         QStringList tools;
         for (const auto& [name, path] : {std::pair{QStringLiteral("winetricks"), found.winetricks}, std::pair{QStringLiteral("cabextract"), found.cabextract}})
-            tools << QStringLiteral("%1 %2").arg(name, path.isEmpty() ? QStringLiteral("(not found)") : QStringLiteral("(found)"));
-        inUseRow->setHelp(QStringLiteral("A runner's first setup may also need %1.").arg(tools.join(QStringLiteral(" and "))));
+            tools << QStringLiteral("%1 %2").arg(name, path.isEmpty() ? tr("(not found)") : tr("(found)"));
+        inUseRow->setHelp(tr("A runner's first setup may also need %1.").arg(tools.join(tr(" and "))));
     };
     sync();
     SettingsKit::onShow(sec.page, sync);
@@ -140,7 +140,7 @@ QWidget* SettingsSections::linuxCompat(Services& s)
             sync();
     });
     QObject::connect(&s.hardware, &HardwareMonitor::changed, sec.page, sync);
-    sec.add(new InfoNote(QStringLiteral("On Linux a game opens in a window of its own, with the game bar beside it. A runner's card says how well it is known to work there.")), 20);
+    sec.add(new InfoNote(tr("On Linux a game opens in a window of its own, with the game bar beside it. A runner's card says how well it is known to work there.")), 20);
     sec.finish();
     return sec.page;
 }

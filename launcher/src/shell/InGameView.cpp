@@ -39,7 +39,7 @@ QString placeText(Services& s)
 {
     const auto hello = s.emulator.hello();
     const QString device = hello && !hello->deviceType.isEmpty() ? hello->deviceType : s.settings.defaultDeviceType();
-    return QStringLiteral("%1 · %2").arg(Services::consoleName(device), s.settings.offline() ? QStringLiteral("Offline") : QStringLiteral("Online"));
+    return QStringLiteral("%1 · %2").arg(Services::consoleName(device), s.settings.offline() ? InGameView::tr("Offline") : InGameView::tr("Online"));
 }
 
 class Separator : public QWidget {
@@ -216,7 +216,7 @@ public:
         , m_step1(new Label({}, Label::Style::Small, Theme::Role::HudText))
         , m_step1Time(new Label({}, Label::Style::Mono, Theme::Role::HudText2))
         , m_step2Spin(new Spinner(14))
-        , m_step2(new Label(QStringLiteral("Waiting for the first frame"), Label::Style::Small, Theme::Role::HudText))
+        , m_step2(new Label(InGameView::tr("Waiting for the first frame"), Label::Style::Small, Theme::Role::HudText))
     {
         m_title->setFont(Theme::font(18, 600, -0.01));
         auto* v = new QVBoxLayout(this);
@@ -250,11 +250,11 @@ public:
     }
     void set(const QString& title, const QPixmap& art, const QString& subtitle, const QString& emulatorName, double helloSecs)
     {
-        m_title->setText(QStringLiteral("Starting %1").arg(title));
+        m_title->setText(InGameView::tr("Starting %1").arg(title));
         m_cover->setArt(art);
         m_subtitle->setText(subtitle);
         m_subtitle->setVisible(!subtitle.isEmpty());
-        m_step1->setText(QStringLiteral("Starting %1").arg(emulatorName));
+        m_step1->setText(InGameView::tr("Starting %1").arg(emulatorName));
         const bool done = helloSecs >= 0;
         m_step1Icon->setVisible(done);
         m_step1Spin->setVisible(!done);
@@ -298,7 +298,7 @@ public:
         v->addWidget(icon, 0, Qt::AlignHCenter);
         m_icon = icon;
         v->addSpacing(12);
-        auto* title = new Label(QStringLiteral("Paused"), Label::Style::SectionTitle, Theme::Role::HudText);
+        auto* title = new Label(InGameView::tr("Paused"), Label::Style::SectionTitle, Theme::Role::HudText);
         title->setFont(Theme::font(18, 600, -0.01));
         v->addWidget(title, 0, Qt::AlignHCenter);
         v->addSpacing(8);
@@ -309,23 +309,23 @@ public:
         auto* buttons = new QHBoxLayout;
         buttons->setSpacing(8);
         buttons->addStretch(1);
-        auto* r = new Button(QStringLiteral("Resume"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("play"));
+        auto* r = new Button(InGameView::tr("Resume"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("play"));
         r->setObjectName(QStringLiteral("pausedResume"));
-        auto* s = new Button(QStringLiteral("Stop game"), Button::Variant::OnArt, Button::Size::Small, QStringLiteral("stop"));
+        auto* s = new Button(InGameView::tr("Stop game"), Button::Variant::OnArt, Button::Size::Small, QStringLiteral("stop"));
         s->setObjectName(QStringLiteral("pausedStop"));
         buttons->addWidget(r);
         buttons->addWidget(s);
         buttons->addStretch(1);
         v->addLayout(buttons);
         v->addSpacing(14);
-        v->addWidget(new Label(QStringLiteral("F1 resumes · F3 overlay · F11 fullscreen"), Label::Style::Caption, Theme::Role::HudText2), 0, Qt::AlignHCenter);
+        v->addWidget(new Label(InGameView::tr("F1 resumes · F3 overlay · F11 fullscreen"), Label::Style::Caption, Theme::Role::HudText2), 0, Qt::AlignHCenter);
         connect(r, &Button::clicked, this, resume);
         connect(s, &Button::clicked, this, stop);
     }
     void setHeld(qint64 bytes)
     {
-        m_text->setText(bytes > 0 ? QStringLiteral("The game still holds %1. Stop it to free memory for a warm-up or another game.").arg(Format::gigabytes(bytes))
-                                  : QStringLiteral("The game keeps its memory while paused. Stop it to free memory for a warm-up or another game."));
+        m_text->setText(bytes > 0 ? InGameView::tr("The game still holds %1. Stop it to free memory for a warm-up or another game.").arg(Format::gigabytes(bytes))
+                                  : InGameView::tr("The game keeps its memory while paused. Stop it to free memory for a warm-up or another game."));
     }
 
 protected:
@@ -360,9 +360,9 @@ public:
         , m_box(new Card(Card::Kind::Sunken, Metrics::RadiusLg))
         , m_path(new Label({}, Label::Style::Mono, Theme::Role::Text))
         , m_caption(new Label({}, Label::Style::Caption, Theme::Role::Text3))
-        , relaunch(new Button(QStringLiteral("Relaunch"), Button::Variant::Primary, Button::Size::Large, QStringLiteral("play")))
-        , report(new Button(QStringLiteral("Open crash report"), Button::Variant::Secondary, Button::Size::Large, QStringLiteral("file")))
-        , back(new Button(QStringLiteral("Back to library"), Button::Variant::Ghost, Button::Size::Large))
+        , relaunch(new Button(InGameView::tr("Relaunch"), Button::Variant::Primary, Button::Size::Large, QStringLiteral("play")))
+        , report(new Button(InGameView::tr("Open crash report"), Button::Variant::Secondary, Button::Size::Large, QStringLiteral("file")))
+        , back(new Button(InGameView::tr("Back to library"), Button::Variant::Ghost, Button::Size::Large))
     {
         relaunch->setObjectName(QStringLiteral("exitRelaunch"));
         report->setObjectName(QStringLiteral("exitReport"));
@@ -413,39 +413,39 @@ public:
         const QString title = info.game.title();
         const QString code = Format::exitCode(info.exitCode);
         const QString name = Format::exitCodeName(info.exitCode);
-        const QString after = info.playedSeconds > 0 ? QStringLiteral(" after %1").arg(Format::playTime(info.playedSeconds)) : QString();
-        const QString saved = info.playedSeconds > 0 ? QStringLiteral("play time was saved, and ") : QString();
+        const QString after = info.playedSeconds > 0 ? InGameView::tr(" after %1").arg(Format::playTime(info.playedSeconds)) : QString();
+        const QString saved = info.playedSeconds > 0 ? InGameView::tr("play time was saved, and ") : QString();
         m_logs = Paths::logsDir(info.game.titleId());
         m_report = Paths::reportJson(info.game.titleId());
         QString body;
-        QString caption = QStringLiteral("The log (xcl.log) and the crash report (report.json). Stays on this PC, nothing is uploaded.");
+        QString caption = InGameView::tr("The log (xcl.log) and the crash report (report.json). Stays on this PC, nothing is uploaded.");
         switch (info.kind) {
         case K::DeviceRemoved:
-            m_title->setText(QStringLiteral("The graphics driver reset"));
-            body = QStringLiteral("Windows removed the GPU device%1. This is usually a driver timeout. %2the memory is free again.")
-                       .arg(after, info.playedSeconds > 0 ? QStringLiteral("Play time was saved and ") : QStringLiteral("The launcher is fine and "));
-            relaunch->setText(QStringLiteral("Relaunch"));
-            report->setText(QStringLiteral("Open crash report"));
+            m_title->setText(InGameView::tr("The graphics driver reset"));
+            body = InGameView::tr("Windows removed the GPU device%1. This is usually a driver timeout. %2the memory is free again.")
+                       .arg(after, info.playedSeconds > 0 ? InGameView::tr("Play time was saved and ") : InGameView::tr("The launcher is fine and "));
+            relaunch->setText(InGameView::tr("Relaunch"));
+            report->setText(InGameView::tr("Open crash report"));
             break;
         case K::Error:
-            m_title->setText(QStringLiteral("%1 couldn't start").arg(title));
-            body = QStringLiteral("XSEmu Core stopped before the game showed a frame (exit code %1). Nothing was changed, and the memory is free again.").arg(code);
-            caption = QStringLiteral("XSEmu Core's log for this game. Stays on this PC, nothing is uploaded.");
-            relaunch->setText(QStringLiteral("Try again"));
-            report->setText(QStringLiteral("Open log"));
+            m_title->setText(InGameView::tr("%1 couldn't start").arg(title));
+            body = InGameView::tr("XSEmu Core stopped before the game showed a frame (exit code %1). Nothing was changed, and the memory is free again.").arg(code);
+            caption = InGameView::tr("XSEmu Core's log for this game. Stays on this PC, nothing is uploaded.");
+            relaunch->setText(InGameView::tr("Try again"));
+            report->setText(InGameView::tr("Open log"));
             break;
         case K::Crash:
         case K::Stopped:
         case K::TitleExit:
-            m_title->setText(QStringLiteral("%1 stopped").arg(title));
+            m_title->setText(InGameView::tr("%1 stopped").arg(title));
             if (!info.sawExitLine)
-                body = QStringLiteral("XSEmu Core ended without saying why, with code %1%2%3. The launcher is fine, %4the memory is free again.")
+                body = InGameView::tr("XSEmu Core ended without saying why, with code %1%2%3. The launcher is fine, %4the memory is free again.")
                            .arg(code, name.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(name), after, saved);
             else
-                body = QStringLiteral("XSEmu Core exited with code %1%2%3. The launcher is fine, %4the memory is free again.")
+                body = InGameView::tr("XSEmu Core exited with code %1%2%3. The launcher is fine, %4the memory is free again.")
                            .arg(code, name.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(name), after, saved);
-            relaunch->setText(QStringLiteral("Relaunch"));
-            report->setText(QStringLiteral("Open crash report"));
+            relaunch->setText(InGameView::tr("Relaunch"));
+            report->setText(InGameView::tr("Open crash report"));
             break;
         }
         m_body->setText(body);
@@ -587,9 +587,9 @@ private:
     };
     static QList<Token> tokens()
     {
-        return {{Token::Key, QStringLiteral("Esc")}, {Token::Text, QStringLiteral("or"), true}, {Token::Key, QStringLiteral("F11")},
-                {Token::Text, QStringLiteral("exits fullscreen")}, {Token::Sep, {}}, {Token::Key, QStringLiteral("F1")},
-                {Token::Text, QStringLiteral("pause")}, {Token::Key, QStringLiteral("F3")}, {Token::Text, QStringLiteral("overlay")}};
+        return {{Token::Key, QStringLiteral("Esc")}, {Token::Text, InGameView::tr("or"), true}, {Token::Key, QStringLiteral("F11")},
+                {Token::Text, InGameView::tr("exits fullscreen")}, {Token::Sep, {}}, {Token::Key, QStringLiteral("F1")},
+                {Token::Text, InGameView::tr("pause")}, {Token::Key, QStringLiteral("F3")}, {Token::Text, InGameView::tr("overlay")}};
     }
     static int tokenWidth(const Token& t, const QFont& text, const QFont& key)
     {
@@ -619,13 +619,13 @@ InGameView::InGameView(Services& services, QWidget* parent)
     , m_perfSep(new Separator)
     , m_perf(new Label({}, Label::Style::Number, Theme::Role::Text2))
     , m_ramSep(new Separator)
-    , m_ramLabel(new Label(QStringLiteral("RAM free"), Label::Style::Small, Theme::Role::Text3))
+    , m_ramLabel(new Label(tr("RAM free"), Label::Style::Small, Theme::Role::Text3))
     , m_ramValue(new Label({}, Label::Style::Number, Theme::Role::Text2))
     , m_pause(new Button({}, Button::Variant::Ghost, Button::Size::Small, QStringLiteral("pause")))
     , m_overlay(new Button({}, Button::Variant::Ghost, Button::Size::Small, QStringLiteral("overlay")))
     , m_full(new Button({}, Button::Variant::Ghost, Button::Size::Small, QStringLiteral("fullscreen")))
-    , m_stop(new Button(QStringLiteral("Stop"), Button::Variant::DangerGhost, Button::Size::Small, QStringLiteral("stop")))
-    , m_relaunch(new Button(QStringLiteral("Relaunch"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("play")))
+    , m_stop(new Button(tr("Stop"), Button::Variant::DangerGhost, Button::Size::Small, QStringLiteral("stop")))
+    , m_relaunch(new Button(tr("Relaunch"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("play")))
     , m_area(new GameArea)
     , m_host(new GameHost)
     , m_boot(nullptr)
@@ -639,8 +639,8 @@ InGameView::InGameView(Services& services, QWidget* parent)
     m_stop->setObjectName(QStringLiteral("barStop"));
     m_relaunch->setObjectName(QStringLiteral("barRelaunch"));
     m_overlay->setCheckable(true);
-    m_overlay->setToolTip(QStringLiteral("Performance overlay (F3)"));
-    m_full->setToolTip(QStringLiteral("Fullscreen (F11)"));
+    m_overlay->setToolTip(tr("Performance overlay (F3)"));
+    m_full->setToolTip(tr("Fullscreen (F11)"));
     for (Button* b : {m_pause, m_overlay, m_full, m_stop, m_relaunch})
         b->setFocusPolicy(Qt::TabFocus);
 
@@ -651,7 +651,7 @@ InGameView::InGameView(Services& services, QWidget* parent)
     h->setContentsMargins(12, 0, 0, 1);
     h->setSpacing(8);
     h->addWidget(new BrandMark(16));
-    auto* back = new Button(QStringLiteral("Library"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("back"));
+    auto* back = new Button(tr("Library"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("back"));
     back->setObjectName(QStringLiteral("barBack"));
     back->setFocusPolicy(Qt::TabFocus);
     h->addWidget(back);
@@ -663,7 +663,7 @@ InGameView::InGameView(Services& services, QWidget* parent)
     auto* runnerIcon = new IconView(QStringLiteral("runner"), Theme::Role::Text3, 12);
     h->addWidget(runnerIcon);
     m_runner->setObjectName(QStringLiteral("barRunner"));
-    m_runner->setToolTip(QStringLiteral("The runner this game runs with"));
+    m_runner->setToolTip(tr("The runner this game runs with"));
     h->addWidget(m_runner);
     h->addSpacing(4);
     h->addWidget(m_spinner);
@@ -886,19 +886,19 @@ void InGameView::refresh()
     m_spinner->setVisible(live && (st == S::Booting || st == S::Stopping));
     m_paused->setVisible(live && st == S::Paused);
     if (st == S::Paused)
-        m_paused->setText(stats.heldBytes > 0 ? QStringLiteral("Paused · %1 held").arg(Format::gigabytes(stats.heldBytes)) : QStringLiteral("Paused"));
+        m_paused->setText(stats.heldBytes > 0 ? tr("Paused · %1 held").arg(Format::gigabytes(stats.heldBytes)) : tr("Paused"));
     m_place->setVisible(live);
     m_place->setDotVisible(st == S::Running || st == S::Paused);
     m_place->setTone(Theme::Tone::Success);
-    m_place->setText(st == S::Booting ? QStringLiteral("Starting · %1").arg(placeText(m_s))
-                     : st == S::Stopping ? QStringLiteral("Stopping")
+    m_place->setText(st == S::Booting ? tr("Starting · %1").arg(placeText(m_s))
+                     : st == S::Stopping ? tr("Stopping")
                                          : placeText(m_s));
     m_stopped->setVisible(exit);
     if (exit) {
         using K = EmulatorController::ExitInfo::Kind;
-        m_stopped->setText(m_exit->kind == K::DeviceRemoved ? QStringLiteral("Stopped · GPU device removed")
-                           : m_exit->kind == K::Error        ? QStringLiteral("Couldn't start")
-                                                             : QStringLiteral("Stopped · exit %1").arg(Format::exitCode(m_exit->exitCode)));
+        m_stopped->setText(m_exit->kind == K::DeviceRemoved ? tr("Stopped · GPU device removed")
+                           : m_exit->kind == K::Error        ? tr("Couldn't start")
+                                                             : tr("Stopped · exit %1").arg(Format::exitCode(m_exit->exitCode)));
     }
 
     const bool showPerf = live && st == S::Running && stats.fps.has_value();
@@ -922,14 +922,14 @@ void InGameView::refresh()
     m_pause->setEnabled(m_s.emulator.canPause());
     if (st == S::Paused) {
         m_pause->setVariant(Button::Variant::Soft);
-        m_pause->setText(QStringLiteral("Resume"));
+        m_pause->setText(tr("Resume"));
         m_pause->setIconName(QStringLiteral("play"));
-        m_pause->setToolTip(QStringLiteral("Resume (F1)"));
+        m_pause->setToolTip(tr("Resume (F1)"));
     } else {
         m_pause->setVariant(Button::Variant::Ghost);
         m_pause->setText({});
         m_pause->setIconName(QStringLiteral("pause"));
-        m_pause->setToolTip(QStringLiteral("Pause (F1)"));
+        m_pause->setToolTip(tr("Pause (F1)"));
     }
     m_overlay->setVisible(playing);
     m_overlay->setEnabled(m_s.emulator.canOverlay());
@@ -940,11 +940,11 @@ void InGameView::refresh()
     m_stop->setEnabled(st != S::Stopping);
     if (st == S::Booting) {
         m_stop->setVariant(Button::Variant::Ghost);
-        m_stop->setText(QStringLiteral("Cancel"));
+        m_stop->setText(tr("Cancel"));
         m_stop->setIconName(QStringLiteral("close"));
     } else {
         m_stop->setVariant(Button::Variant::DangerGhost);
-        m_stop->setText(QStringLiteral("Stop"));
+        m_stop->setText(tr("Stop"));
         m_stop->setIconName(QStringLiteral("stop"));
     }
     m_relaunch->setVisible(exit);
@@ -956,15 +956,15 @@ void InGameView::refresh()
         const ShaderCacheInfo& cache = m_s.shaderCache.snapshot();
         QString shaders;
         switch (shownShaderState(m_s.settings, g.titleId(), m_s.settings.recentWarmups(), cache)) {
-        case TitleShaderState::Ready: shaders = QStringLiteral("Shaders ready"); break;
-        case TitleShaderState::NeverWarmed: shaders = QStringLiteral("Shaders not warmed up"); break;
-        case TitleShaderState::LastRunIncomplete: shaders = QStringLiteral("Last warm-up didn't finish"); break;
-        case TitleShaderState::LastRunFailed: shaders = QStringLiteral("Last warm-up failed"); break;
-        case TitleShaderState::ProfileChanged: shaders = QStringLiteral("Run profile changed since the warm-up"); break;
+        case TitleShaderState::Ready: shaders = tr("Shaders ready"); break;
+        case TitleShaderState::NeverWarmed: shaders = tr("Shaders not warmed up"); break;
+        case TitleShaderState::LastRunIncomplete: shaders = tr("Last warm-up didn't finish"); break;
+        case TitleShaderState::LastRunFailed: shaders = tr("Last warm-up failed"); break;
+        case TitleShaderState::ProfileChanged: shaders = tr("Run profile changed since the warm-up"); break;
         case TitleShaderState::Unknown: break;
         }
         if (cache.pipelines > 0)
-            shaders += (shaders.isEmpty() ? QString() : QStringLiteral(" · ")) + QStringLiteral("%1 pipelines cached").arg(Format::count(cache.pipelines));
+            shaders += (shaders.isEmpty() ? QString() : QStringLiteral(" · ")) + tr("%1 pipelines cached").arg(Format::count(cache.pipelines));
         m_boot->set(g.title(), m_s.art(g.titleId(), CoverCache::Kind::Grid), shaders, QFileInfo(m_s.settings.emulatorPath()).fileName(),
                     m_s.emulator.hello() ? double(m_s.emulator.helloAfterMs()) / 1000.0 : -1.0);
     }

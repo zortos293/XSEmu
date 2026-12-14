@@ -71,9 +71,9 @@ WindowButtons::WindowButtons(int height, QWidget* parent)
     h->addWidget(m_min);
     h->addWidget(m_max);
     h->addWidget(m_close);
-    m_min->setAccessibleName(QStringLiteral("Minimise"));
-    m_max->setAccessibleName(QStringLiteral("Maximise"));
-    m_close->setAccessibleName(QStringLiteral("Close"));
+    m_min->setAccessibleName(tr("Minimise"));
+    m_max->setAccessibleName(tr("Maximise"));
+    m_close->setAccessibleName(tr("Close"));
     connect(m_min, &QAbstractButton::clicked, this, [this] { window()->showMinimized(); });
     connect(m_max, &QAbstractButton::clicked, this, [this] {
         window()->isMaximized() ? window()->showNormal() : window()->showMaximized();
@@ -103,5 +103,5 @@ void WindowButtons::syncMaximised()
 {
     const bool max = window()->isMaximized();
     m_max->setIconName(max ? QStringLiteral("win-restore") : QStringLiteral("win-max"));
-    m_max->setAccessibleName(max ? QStringLiteral("Restore") : QStringLiteral("Maximise"));
+    m_max->setAccessibleName(max ? tr("Restore") : tr("Maximise"));
 }

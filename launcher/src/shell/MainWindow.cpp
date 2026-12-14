@@ -184,7 +184,7 @@ void MainWindow::syncMode()
     const bool inGame = !setup && m_inGameMode;
     m_modes->setCurrentIndex(setup ? SetupMode : inGame ? InGameMode : ShellMode);
     m_titleBar->setVisible(!inGame);
-    m_titleBar->setCaption(setup ? QStringLiteral("XSEmu Launcher \u00B7 Setup") : QString());
+    m_titleBar->setCaption(setup ? tr("XSEmu Launcher \u00B7 Setup") : QString());
 }
 
 void MainWindow::showPage(Page page)
@@ -302,7 +302,7 @@ void MainWindow::toggleFullScreen()
 
 void MainWindow::addGameFolder()
 {
-    const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Add game folder"));
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("Add game folder"));
     if (dir.isEmpty())
         return;
     QStringList folders = m_s.settings.gameFolders();

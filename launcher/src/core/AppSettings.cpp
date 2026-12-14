@@ -167,6 +167,9 @@ AppSettings::ThemeMode AppSettings::themeFromString(const QString& s)
 AppSettings::ThemeMode AppSettings::theme() const { return themeFromString(read(Key::Theme).toString()); }
 void AppSettings::setTheme(ThemeMode mode) { write(Key::Theme, toString(mode)); }
 
+QString AppSettings::language() const { return read(Key::Language, QStringLiteral("system")).toString(); }
+void AppSettings::setLanguage(const QString& lang) { write(Key::Language, lang.isEmpty() ? QStringLiteral("system") : lang); }
+
 QStringList AppSettings::gameFolders() const { return read(Key::GameFolders).toStringList(); }
 void AppSettings::setGameFolders(const QStringList& folders) { write(Key::GameFolders, folders); }
 

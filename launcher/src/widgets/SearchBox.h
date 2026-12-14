@@ -8,7 +8,7 @@
 class SearchBox : public QWidget {
     Q_OBJECT
 public:
-    explicit SearchBox(const QString& placeholder = QStringLiteral("Search games"), QWidget* parent = nullptr);
+    explicit SearchBox(const QString& placeholder = tr("Search games"), QWidget* parent = nullptr);
 
     QString text() const { return m_edit->text(); }
     void setText(const QString& t) { m_edit->setText(t); }

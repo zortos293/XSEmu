@@ -25,8 +25,8 @@
 ModsPage::ModsPage(Services& services, QWidget* parent)
     : QWidget(parent)
     , m_s(services)
-    , m_addZip(new Button(QStringLiteral("Add ZIP…"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("plus")))
-    , m_addFolder(new Button(QStringLiteral("Add folder…"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("folder")))
+    , m_addZip(new Button(tr("Add ZIP…"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("plus")))
+    , m_addFolder(new Button(tr("Add folder…"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("folder")))
     , m_status(new Label({}, Label::Style::Small, Theme::Role::Text2))
     , m_card(new ModsCard(services, true))
 {
@@ -35,15 +35,15 @@ ModsPage::ModsPage(Services& services, QWidget* parent)
     m_addFolder->setObjectName(QStringLiteral("addModFolder"));
     m_status->setObjectName(QStringLiteral("modsStatus"));
     m_status->setWordWrap(true);
-    auto page = makePageScaffold(this, QStringLiteral("Mods"));
+    auto page = makePageScaffold(this, tr("Mods"));
     m_header = page.header;
-    m_header->setSubtitle(QStringLiteral("Mods for each game, with every runner"));
+    m_header->setSubtitle(tr("Mods for each game, with every runner"));
     m_game = SettingsKit::dropdown({}, {}, 240);
     m_game->setObjectName(QStringLiteral("modsGame"));
     page.header->addAction(m_game);
     page.header->addAction(m_addFolder);
     page.header->addAction(m_addZip);
-    page.content->addWidget(new InfoNote(QStringLiteral(
+    page.content->addWidget(new InfoNote(tr(
         "A mod is kept by where its files go in the game, so it works with every runner that loads mods. At Play the launcher gives the runner "
         "a linked copy of the game's folder with the mods' files in it, and puts plugin DLLs where that runner loads them; all of it is taken away after the run.")));
     page.content->addWidget(m_status);
@@ -97,8 +97,8 @@ void ModsPage::showEvent(QShowEvent* event)
 
 void ModsPage::choose(bool folder)
 {
-    const QString source = folder ? QFileDialog::getExistingDirectory(window(), QStringLiteral("Choose a mod's folder"))
-                                  : QFileDialog::getOpenFileName(window(), QStringLiteral("Choose a mod ZIP"), {}, QStringLiteral("ZIP archives (*.zip)"));
+    const QString source = folder ? QFileDialog::getExistingDirectory(window(), tr("Choose a mod's folder"))
+                                  : QFileDialog::getOpenFileName(window(), tr("Choose a mod ZIP"), {}, tr("ZIP archives (*.zip)"));
     if (!source.isEmpty())
         addFrom(source);
 }
@@ -112,8 +112,8 @@ void ModsPage::addFrom(const QString& source)
     auto* d = new Dialog(window(), 480);
     d->setObjectName(QStringLiteral("addModDialog"));
     d->setIcon(QStringLiteral("mods"), int(Theme::Tone::Accent));
-    d->setTitle(QStringLiteral("Add a mod for %1").arg(game.title()));
-    auto* intro = new Label(QStringLiteral("From %1. Its files are mapped onto the game's own paths, whatever folder they are packed in.")
+    d->setTitle(tr("Add a mod for %1").arg(game.title()));
+    auto* intro = new Label(tr("From %1. Its files are mapped onto the game's own paths, whatever folder they are packed in.")
                                 .arg(QDir::toNativeSeparators(source)),
                             Label::Style::Small, Theme::Role::Text2);
     intro->setWordWrap(true);
@@ -127,12 +127,12 @@ void ModsPage::addFrom(const QString& source)
     auto* version = new QLineEdit;
     version->setObjectName(QStringLiteral("modVersion"));
     version->setProperty("framed", true);
-    version->setPlaceholderText(QStringLiteral("Optional, such as 1.2"));
-    form->addRow(new Label(QStringLiteral("Name"), Label::Style::SmallMedium), name);
-    form->addRow(new Label(QStringLiteral("Version"), Label::Style::SmallMedium), version);
+    version->setPlaceholderText(tr("Optional, such as 1.2"));
+    form->addRow(new Label(tr("Name"), Label::Style::SmallMedium), name);
+    form->addRow(new Label(tr("Version"), Label::Style::SmallMedium), version);
     d->body()->addLayout(form);
-    auto* cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
-    auto* ok = new Button(QStringLiteral("Add mod"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("plus"));
+    auto* cancel = new Button(tr("Cancel"), Button::Variant::Secondary, Button::Size::Small);
+    auto* ok = new Button(tr("Add mod"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("plus"));
     ok->setObjectName(QStringLiteral("addModConfirm"));
     d->addButton(cancel);
     d->addButton(ok);
@@ -151,7 +151,7 @@ void ModsPage::add(const QString& source, const QString& name, const QString& ve
     m_addZip->setEnabled(false);
     m_addFolder->setEnabled(false);
     m_status->setRole(Theme::Role::Text2);
-    m_status->setText(QStringLiteral("Adding %1…").arg(name.isEmpty() ? QFileInfo(source).fileName() : name));
+    m_status->setText(tr("Adding %1…").arg(name.isEmpty() ? QFileInfo(source).fileName() : name));
     m_status->show();
     const QPointer<ModsPage> self = this;
     const QString root = Paths::modsDir();
@@ -164,13 +164,13 @@ void ModsPage::add(const QString& source, const QString& name, const QString& ve
             self->m_busy = false;
             self->syncGames();
             if (mod) {
-                self->m_status->setText(QStringLiteral("Added %1 (%2 files). It is on for %3 and loads last.").arg(mod->name).arg(mod->files.size()).arg(game.title()));
+                self->m_status->setText(ModsPage::tr("Added %1 (%2 files). It is on for %3 and loads last.").arg(mod->name).arg(mod->files.size()).arg(game.title()));
                 self->showGame(game.titleId());
                 self->m_card->refresh();
                 emit self->modsChanged(game.titleId());
             } else {
                 self->m_status->setRole(Theme::Role::Danger);
-                self->m_status->setText(QStringLiteral("Could not add the mod: %1").arg(error));
+                self->m_status->setText(ModsPage::tr("Could not add the mod: %1").arg(error));
             }
         });
     });

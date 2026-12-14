@@ -72,4 +72,10 @@
     <file alias="wordmark-light.svg">../../assets/logo/xsemu-wordmark-light.svg</file>
     <file alias="wordmark-dark.svg">../../assets/logo/xsemu-wordmark-dark.svg</file>
   </qresource>
+  <qresource prefix="/i18n">
+    <file alias="xsemu_es.ts">../translations/xsemu_es.ts</file>
+    <file alias="xsemu_pt.ts">../translations/xsemu_pt.ts</file>
+    <file alias="xsemu_fr.ts">../translations/xsemu_fr.ts</file>
+    <file alias="xsemu_de.ts">../translations/xsemu_de.ts</file>
+  </qresource>
 </RCC>

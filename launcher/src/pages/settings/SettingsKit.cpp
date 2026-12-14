@@ -7,6 +7,7 @@
 #include "widgets/Text.h"
 
 #include <QAbstractItemView>
+#include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
 #include <QHash>
@@ -19,7 +20,7 @@ namespace SettingsKit {
 
 QString notInBuild()
 {
-    return QStringLiteral("Not in this XSEmu Core build yet.");
+    return QCoreApplication::translate("SettingsKit", "Not in this XSEmu Core build yet.");
 }
 
 Row::Row(const QString& label, const QString& help, QWidget* parent)
@@ -162,16 +163,32 @@ void Section::finish() const
 
 QString sectionIcon(const QString& title)
 {
-    static const QHash<QString, QString> icons{
-        {QStringLiteral("Console"), QStringLiteral("gamepad")},     {QStringLiteral("Network"), QStringLiteral("network-off")},
-        {QStringLiteral("Shaders"), QStringLiteral("bolt")},        {QStringLiteral("Run profile"), QStringLiteral("chip")},
-        {QStringLiteral("Overlay"), QStringLiteral("overlay")},     {QStringLiteral("Game folders"), QStringLiteral("folder")},
-        {QStringLiteral("Input"), QStringLiteral("keyboard")},      {QStringLiteral("Graphics"), QStringLiteral("monitor")},
-        {QStringLiteral("Logs & crash reports"), QStringLiteral("file")}, {QStringLiteral("Updates"), QStringLiteral("refresh")},
-        {QStringLiteral("About"), QStringLiteral("info")},          {QStringLiteral("Saves"), QStringLiteral("save")},
-        {QStringLiteral("Linux"), QStringLiteral("runner")},
+    struct Entry {
+        const char* en;
+        const char* icon;
     };
-    return icons.value(title);
+    static constexpr Entry kEntries[] = {
+        {"Console", "gamepad"},
+        {"Network", "network-off"},
+        {"Shaders", "bolt"},
+        {"Run profile", "chip"},
+        {"Overlay", "overlay"},
+        {"Game folders", "folder"},
+        {"Input", "keyboard"},
+        {"Graphics", "monitor"},
+        {"Logs & crash reports", "file"},
+        {"Updates", "refresh"},
+        {"About", "info"},
+        {"Saves", "save"},
+        {"Linux", "runner"},
+    };
+    for (const Entry& e : kEntries) {
+        if (title == QLatin1String(e.en)
+            || title == QCoreApplication::translate("SettingsPage", e.en)
+            || title == QCoreApplication::translate("SettingsSections", e.en))
+            return QString::fromLatin1(e.icon);
+    }
+    return {};
 }
 
 namespace {

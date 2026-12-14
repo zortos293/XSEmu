@@ -24,12 +24,12 @@ Label* wrapped(const QString& text, Label::Style style, Theme::Role role)
     return label;
 }
 
-QString files(int n) { return n == 1 ? QStringLiteral("1 file") : QStringLiteral("%1 files").arg(n); }
+QString files(int n) { return n == 1 ? ModsCard::tr("1 file") : ModsCard::tr("%1 files").arg(n); }
 
 }
 
 ModsCard::ModsCard(Services& services, bool manage, QWidget* parent)
-    : Shell(QStringLiteral("Mods"), QStringLiteral("mods"), parent)
+    : Shell(tr("Mods"), QStringLiteral("mods"), parent)
     , m_s(services)
     , m_manage(manage)
     , m_count(new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip))
@@ -37,7 +37,7 @@ ModsCard::ModsCard(Services& services, bool manage, QWidget* parent)
     m_count->setObjectName(QStringLiteral("modsCount"));
     addHeaderWidget(m_count);
     setObjectName(QStringLiteral("modsCard"));
-    setFooter(QStringLiteral("A later mod wins a file two mods carry. The game's own folder is never changed."));
+    setFooter(tr("A later mod wins a file two mods carry. The game's own folder is never changed."));
     connect(&m_s.settings, &AppSettings::changed, this, [this](const QString& key) {
         if (key == QLatin1String(AppSettings::Key::GameOverrides) || key == QLatin1String(AppSettings::Key::DefaultRunner))
             refresh();
@@ -79,21 +79,21 @@ void ModsCard::refresh()
 
     const RunnerSpec* runner = m_s.emulator.runnerFor(m_game);
     const bool loads = runner && runner->mods.loadsMods();
-    const QString without = runner && !loads && !plan.mods.isEmpty() ? QStringLiteral(" The game plays without them.") : QString();
+    const QString without = runner && !loads && !plan.mods.isEmpty() ? tr(" The game plays without them.") : QString();
     auto* how = wrapped(runner ? QStringLiteral("%1: %2%3").arg(runner->name, ModDeploy::describe(*runner), without)
-                               : QStringLiteral("Pick a runner for this game to play its mods."),
+                               : tr("Pick a runner for this game to play its mods."),
                         Label::Style::Small, runner && !loads && !plan.mods.isEmpty() ? Theme::Role::Warning : Theme::Role::Text2);
     how->setObjectName(QStringLiteral("modsHow"));
     how->setContentsMargins(16, 12, 16, 12);
     add(how);
 
     const qsizetype enabled = plan.mods.size();
-    m_count->setText(order.isEmpty() ? QStringLiteral("None") : QStringLiteral("%1 of %2 on").arg(enabled).arg(order.size()));
+    m_count->setText(order.isEmpty() ? tr("None") : tr("%1 of %2 on").arg(enabled).arg(order.size()));
     m_count->setTone(enabled > 0 ? Theme::Tone::Success : Theme::Tone::Neutral);
 
     if (order.isEmpty()) {
-        auto* empty = wrapped(m_manage ? QStringLiteral("No mods for this game yet. Add one from a .zip or a folder.")
-                                       : QStringLiteral("No mods for this game yet. Add one on the Mods page."),
+        auto* empty = wrapped(m_manage ? tr("No mods for this game yet. Add one from a .zip or a folder.")
+                                       : tr("No mods for this game yet. Add one on the Mods page."),
                               Label::Style::Small, Theme::Role::Text3);
         empty->setObjectName(QStringLiteral("modsEmpty"));
         empty->setContentsMargins(16, 12, 16, 12);
@@ -141,9 +141,9 @@ void ModsCard::refresh()
         if (!mod->version.isEmpty())
             title->addWidget(new Label(QStringLiteral("v") + mod->version, Label::Style::Caption, Theme::Role::Text3));
         if (mod->plugin)
-            title->addWidget(new Badge(QStringLiteral("Plugin"), Theme::Tone::Neutral, Badge::Kind::Chip));
+            title->addWidget(new Badge(tr("Plugin"), Theme::Tone::Neutral, Badge::Kind::Chip));
         if (slot.enabled && lost.value(mod->id) > 0) {
-            auto* conflict = new Badge(QStringLiteral("Conflict"), Theme::Tone::Warning, Badge::Kind::Chip);
+            auto* conflict = new Badge(tr("Conflict"), Theme::Tone::Warning, Badge::Kind::Chip);
             conflict->setObjectName(QStringLiteral("modConflict-") + mod->id);
             title->addWidget(conflict);
         }
@@ -151,15 +151,15 @@ void ModsCard::refresh()
         text->addLayout(title);
         QStringList line{files(int(mod->files.size())), Format::bytes(mod->bytes)};
         if (!slot.enabled) {
-            line << QStringLiteral("Off");
+            line << tr("Off");
         } else {
             if (wins.value(mod->id) > 0)
-                line << QStringLiteral("wins %1 over earlier mods").arg(files(wins.value(mod->id)));
+                line << tr("wins %1 over earlier mods").arg(files(wins.value(mod->id)));
             if (lost.value(mod->id) > 0) {
                 QStringList to;
                 for (const QString& w : losesTo.value(mod->id))
                     to << names.value(w, w);
-                line << QStringLiteral("loses %1 to %2").arg(files(lost.value(mod->id)), to.join(QStringLiteral(", ")));
+                line << tr("loses %1 to %2").arg(files(lost.value(mod->id)), to.join(QStringLiteral(", ")));
             }
         }
         auto* detail = wrapped(line.join(QStringLiteral("  ·  ")), Label::Style::Caption, Theme::Role::Text3);
@@ -168,11 +168,11 @@ void ModsCard::refresh()
         h->addLayout(text, 1);
 
         auto* up = new Button({}, Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("chevron-up"));
-        up->setToolTip(QStringLiteral("Load earlier"));
+        up->setToolTip(tr("Load earlier"));
         up->setObjectName(QStringLiteral("modUp-") + mod->id);
         up->setEnabled(i > 0);
         auto* down = new Button({}, Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("chevron-down"));
-        down->setToolTip(QStringLiteral("Load later (wins its files)"));
+        down->setToolTip(tr("Load later (wins its files)"));
         down->setObjectName(QStringLiteral("modDown-") + mod->id);
         down->setEnabled(i + 1 < order.size());
         h->addWidget(up, 0, Qt::AlignVCenter);
@@ -190,7 +190,7 @@ void ModsCard::refresh()
         });
         if (m_manage) {
             auto* remove = new Button({}, Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("trash"));
-            remove->setToolTip(QStringLiteral("Remove from the library"));
+            remove->setToolTip(tr("Remove from the library"));
             remove->setObjectName(QStringLiteral("modRemove-") + mod->id);
             h->addWidget(remove, 0, Qt::AlignVCenter);
             connect(remove, &Button::clicked, this, [this, id, modId] {
@@ -202,7 +202,7 @@ void ModsCard::refresh()
         auto* on = new Toggle;
         on->setObjectName(QStringLiteral("modEnabled-") + mod->id);
         on->setChecked(slot.enabled);
-        on->setToolTip(slot.enabled ? QStringLiteral("On for this game") : QStringLiteral("Off for this game"));
+        on->setToolTip(slot.enabled ? tr("On for this game") : tr("Off for this game"));
         h->addSpacing(4);
         h->addWidget(on, 0, Qt::AlignVCenter);
         connect(on, &Toggle::toggled, this, [this, id, modId](bool checked) {

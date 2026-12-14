@@ -43,6 +43,11 @@
 
 namespace {
 
+inline QString tr(const char* s)
+{
+    return QCoreApplication::translate("LaunchErrors", s);
+}
+
 Label* paragraph(const QString& text, Theme::Role role = Theme::Role::Text2, Label::Style style = Label::Style::Body)
 {
     auto* l = new Label(text, style, role);
@@ -102,12 +107,12 @@ void offerChooseEmulator(Dialog* d, QWidget* window, Services& s, std::function<
 {
     if (AppSettings::emulatorPathFromEnvironment()) {
         d->body()->addSpacing(8);
-        d->body()->addWidget(paragraph(QStringLiteral("XSEMU_EMULATOR in the launcher's environment sets this path. Change it there, or start the launcher "
-                                                      "without it to choose the emulator here."),
+        d->body()->addWidget(paragraph(tr("XSEMU_EMULATOR in the launcher's environment sets this path. Change it there, or start the launcher "
+                                          "without it to choose the emulator here."),
                                        Theme::Role::Text3, Label::Style::Small));
         return;
     }
-    Button* choose = actionButton(d, QStringLiteral("Choose emulator..."), [window, &s, retry] {
+    Button* choose = actionButton(d, tr("Choose emulator..."), [window, &s, retry] {
         if (LaunchErrors::chooseEmulator(window, s.settings))
             retry();
     }, Button::Variant::Primary, QStringLiteral("folder"));
@@ -212,17 +217,17 @@ void showStopFirst(QWidget* window, Services& s, const Game& game, std::function
     auto* d = new Dialog(window, 460);
     const QString owner = s.gate.ownerTitle();
     if (s.gate.owner() == ProcessGate::Owner::Saves) {
-        begin(d, QStringLiteral("folder"), Theme::Tone::Warning, QStringLiteral("A save operation is running"));
-        d->body()->addWidget(paragraph(QStringLiteral("Wait for the save operation to finish before starting %1.").arg(game.title())));
-        d->addButton(closeButton(d, QStringLiteral("Close")));
+        begin(d, QStringLiteral("folder"), Theme::Tone::Warning, tr("A save operation is running"));
+        d->body()->addWidget(paragraph(tr("Wait for the save operation to finish before starting %1.").arg(game.title())));
+        d->addButton(closeButton(d, tr("Close")));
         d->open();
         return;
     }
     if (s.gate.owner() == ProcessGate::Owner::Warmup) {
-        begin(d, QStringLiteral("bolt"), Theme::Tone::Warning, QStringLiteral("Cancel the warm-up first?"));
-        d->body()->addWidget(paragraph(QStringLiteral("%1 can't start while the shader warm-up for %2 runs, because XSEmu Core runs one process at a time. Compiles in flight finish before it stops.").arg(game.title(), owner)));
-        d->addButton(closeButton(d, QStringLiteral("Keep warming up")));
-        d->addButton(actionButton(d, QStringLiteral("Cancel and play %1").arg(game.title()), [&s, retry] {
+        begin(d, QStringLiteral("bolt"), Theme::Tone::Warning, tr("Cancel the warm-up first?"));
+        d->body()->addWidget(paragraph(tr("%1 can't start while the shader warm-up for %2 runs, because XSEmu Core runs one process at a time. Compiles in flight finish before it stops.").arg(game.title(), owner)));
+        d->addButton(closeButton(d, tr("Keep warming up")));
+        d->addButton(actionButton(d, tr("Cancel and play %1").arg(game.title()), [&s, retry] {
             s.gate.stopOwner();
             whenGateFree(s, retry);
         }));
@@ -231,11 +236,11 @@ void showStopFirst(QWidget* window, Services& s, const Game& game, std::function
     }
     const Game held = s.emulator.game();
     const bool paused = s.emulator.state() == EmulatorController::State::Paused;
-    begin(d, QStringLiteral("stop"), Theme::Tone::Warning, QStringLiteral("Stop %1 first?").arg(owner));
+    begin(d, QStringLiteral("stop"), Theme::Tone::Warning, tr("Stop %1 first?").arg(owner));
     const qint64 heldBytes = s.emulator.stats().heldBytes;
-    QString why = QStringLiteral("%1 can't start while %2 is %3.").arg(game.title(), owner, paused ? QStringLiteral("paused") : QStringLiteral("running"));
-    why += heldBytes > 0 ? QStringLiteral(" It still holds %1, and XSEmu Core runs one game at a time.").arg(Format::gigabytes(heldBytes))
-                         : QStringLiteral(" XSEmu Core runs one game at a time.");
+    QString why = tr("%1 can't start while %2 is %3.").arg(game.title(), owner, paused ? tr("paused") : tr("running"));
+    why += heldBytes > 0 ? tr(" It still holds %1, and XSEmu Core runs one game at a time.").arg(Format::gigabytes(heldBytes))
+                         : tr(" XSEmu Core runs one game at a time.");
     d->body()->addWidget(paragraph(why));
     d->body()->addSpacing(16);
 
@@ -251,25 +256,25 @@ void showStopFirst(QWidget* window, Services& s, const Game& game, std::function
     row->addWidget(new Label(owner, Label::Style::Small, Theme::Role::Text), 1);
     const qint64 session = s.emulator.sessionSeconds();
     if (session > 0)
-        row->addWidget(new Label(QStringLiteral("%1 this session").arg(Format::duration(session).replace(QRegularExpression(QStringLiteral(" \\d+ s$")), QString())), Label::Style::Caption, Theme::Role::Text2));
+        row->addWidget(new Label(tr("%1 this session").arg(Format::duration(session).replace(QRegularExpression(QStringLiteral(" \\d+ s$")), QString())), Label::Style::Caption, Theme::Role::Text2));
     bv->addLayout(row);
-    auto* note = new Label(QStringLiteral("Stopping quits the game without saving. Use the game's own save first if you need it."), Label::Style::Caption, Theme::Role::Text3);
+    auto* note = new Label(tr("Stopping quits the game without saving. Use the game's own save first if you need it."), Label::Style::Caption, Theme::Role::Text3);
     note->setWordWrap(true);
     bv->addWidget(note);
     d->body()->addWidget(box);
 
-    d->addButton(closeButton(d, QStringLiteral("Cancel")));
+    d->addButton(closeButton(d, tr("Cancel")));
     // the design names both games on the buttons; long names fall back to the verb alone
     const bool shortLabels = owner.size() + game.title().size() > 26;
-    const QString resumeLabel = paused ? QStringLiteral("Resume") : QStringLiteral("Back to game");
+    const QString resumeLabel = paused ? tr("Resume") : tr("Back to game");
     QPointer<QWidget> w = window;
-    d->addButton(actionButton(d, shortLabels || !paused ? resumeLabel : QStringLiteral("Resume %1").arg(owner), [&s, w, paused] {
+    d->addButton(actionButton(d, shortLabels || !paused ? resumeLabel : tr("Resume %1").arg(owner), [&s, w, paused] {
         if (paused)
             s.emulator.resume();
         if (auto* mw = qobject_cast<MainWindow*>(w.data()))
             mw->enterInGame();
     }, Button::Variant::Secondary));
-    d->addButton(actionButton(d, shortLabels ? QStringLiteral("Stop and play") : QStringLiteral("Stop and play %1").arg(game.title()), [&s, retry] {
+    d->addButton(actionButton(d, shortLabels ? tr("Stop and play") : tr("Stop and play %1").arg(game.title()), [&s, retry] {
         s.gate.stopOwner();
         whenGateFree(s, retry);
     }));
@@ -279,28 +284,28 @@ void showStopFirst(QWidget* window, Services& s, const Game& game, std::function
 void showFilesMissing(QWidget* window, Services& s, const Game& game, std::function<void()> retry)
 {
     auto* d = new Dialog(window, 500);
-    begin(d, QStringLiteral("folder"), Theme::Tone::Danger, QStringLiteral("%1 can't start").arg(game.title()));
+    begin(d, QStringLiteral("folder"), Theme::Tone::Danger, tr("%1 can't start").arg(game.title()));
     const bool folderGone = !QFileInfo(game.folder).isDir() || !QFileInfo::exists(game.configPath);
     if (folderGone) {
-        d->body()->addWidget(paragraph(QStringLiteral("Its folder is gone or a drive is disconnected. XSEmu Launcher looked for MicrosoftGame.config here:")));
+        d->body()->addWidget(paragraph(tr("Its folder is gone or a drive is disconnected. XSEmu Launcher looked for MicrosoftGame.config here:")));
         d->body()->addSpacing(12);
         d->body()->addWidget(pathBox(game.folder));
     } else {
         const QString exe = game.exe.isEmpty() ? game.executables.value(0) : game.exe;
-        d->body()->addWidget(paragraph(exe.isEmpty() ? QStringLiteral("Its MicrosoftGame.config names no executable, so XSEmu Launcher has nothing to start in:")
-                                                     : QStringLiteral("Its MicrosoftGame.config names %1, but that file isn't in the game folder. XSEmu Launcher looked here:").arg(QDir::toNativeSeparators(exe))));
+        d->body()->addWidget(paragraph(exe.isEmpty() ? tr("Its MicrosoftGame.config names no executable, so XSEmu Launcher has nothing to start in:")
+                                                     : tr("Its MicrosoftGame.config names %1, but that file isn't in the game folder. XSEmu Launcher looked here:").arg(QDir::toNativeSeparators(exe))));
         d->body()->addSpacing(12);
         d->body()->addWidget(pathBox(exe.isEmpty() ? game.folder : QDir(game.folder).filePath(exe)));
     }
     d->body()->addSpacing(12);
-    d->body()->addWidget(paragraph(QStringLiteral("Reconnect the drive and try again, or point XSEmu Launcher at the new folder. The shader cache stays either way."),
+    d->body()->addWidget(paragraph(tr("Reconnect the drive and try again, or point XSEmu Launcher at the new folder. The shader cache stays either way."),
                                    Theme::Role::Text3, Label::Style::Small));
 
     const QStringList roots = s.settings.gameFolders();
     const QString canonical = QDir::cleanPath(game.folder);
     const bool isRoot = std::any_of(roots.cbegin(), roots.cend(), [&](const QString& r) { return QDir::cleanPath(r) == canonical; });
     if (folderGone || isRoot) {
-        d->addButton(actionButton(d, QStringLiteral("Remove from library"), [&s, canonical] {
+        d->addButton(actionButton(d, tr("Remove from library"), [&s, canonical] {
             QStringList folders = s.settings.gameFolders();
             folders.erase(std::remove_if(folders.begin(), folders.end(), [&](const QString& r) { return QDir::cleanPath(r) == canonical; }), folders.end());
             s.settings.setGameFolders(folders);
@@ -308,8 +313,8 @@ void showFilesMissing(QWidget* window, Services& s, const Game& game, std::funct
         }, Button::Variant::Ghost), true);
     }
     QPointer<QWidget> w = window;
-    d->addButton(actionButton(d, QStringLiteral("Locate folder\u2026"), [&s, w, game, canonical, retry] {
-        const QString dir = QFileDialog::getExistingDirectory(w, QStringLiteral("Locate %1").arg(game.title()));
+    d->addButton(actionButton(d, tr("Locate folder\u2026"), [&s, w, game, canonical, retry] {
+        const QString dir = QFileDialog::getExistingDirectory(w, tr("Locate %1").arg(game.title()));
         if (dir.isEmpty())
             return;
         const Game found = Library::readGame(dir);
@@ -324,7 +329,7 @@ void showFilesMissing(QWidget* window, Services& s, const Game& game, std::funct
                 mw->play(s.library.game(found.titleId()).isValid() ? s.library.game(found.titleId()) : found);
         }
     }, Button::Variant::Secondary));
-    d->addButton(actionButton(d, QStringLiteral("Try again"), [&s, retry] {
+    d->addButton(actionButton(d, tr("Try again"), [&s, retry] {
         s.library.rescanNow();
         retry();
     }));
@@ -334,26 +339,26 @@ void showFilesMissing(QWidget* window, Services& s, const Game& game, std::funct
 void showNotEnoughRam(QWidget* window, const Game& game, const EmulatorController::LaunchCheck& check, std::function<void()> retry)
 {
     auto* d = new Dialog(window, 480);
-    begin(d, QStringLiteral("warning"), Theme::Tone::Warning, QStringLiteral("Not enough free memory to start"));
+    begin(d, QStringLiteral("warning"), Theme::Tone::Warning, tr("Not enough free memory to start"));
     const qint64 floorMb = EmulatorController::kRamFloorMb;
     const qint64 extraMb = qMax<qint64>(0, check.needMb - floorMb);
     QString body = extraMb > 0
-        ? QStringLiteral("%1 needs %2 free to start: the %3 you set in Settings, plus the 1 GB floor XSEmu Core keeps free.").arg(game.title(), Format::gigabytesFromMb(check.needMb), Format::gigabytesFromMb(extraMb))
-        : QStringLiteral("XSEmu Core keeps 1 GB of RAM free while %1 runs, and stops the game below that.").arg(game.title());
-    body += QStringLiteral(" This PC has %1 free right now.").arg(Format::gigabytesFromMb(check.freeMb));
+        ? tr("%1 needs %2 free to start: the %3 you set in Settings, plus the 1 GB floor XSEmu Core keeps free.").arg(game.title(), Format::gigabytesFromMb(check.needMb), Format::gigabytesFromMb(extraMb))
+        : tr("XSEmu Core keeps 1 GB of RAM free while %1 runs, and stops the game below that.").arg(game.title());
+    body += tr(" This PC has %1 free right now.").arg(Format::gigabytesFromMb(check.freeMb));
     auto* text = paragraph(body);
     d->body()->addWidget(text);
     d->body()->addSpacing(14);
 
     FactsBox facts = factsBox();
-    facts.add(QStringLiteral("Needed"), Format::gigabytesFromMb(check.needMb));
-    Label* freeNow = facts.add(QStringLiteral("Free now"), Format::gigabytesFromMb(check.freeMb), Theme::Role::Warning);
+    facts.add(tr("Needed"), Format::gigabytesFromMb(check.needMb));
+    Label* freeNow = facts.add(tr("Free now"), Format::gigabytesFromMb(check.freeMb), Theme::Role::Warning);
     const LaunchErrors::BiggestApp big = LaunchErrors::biggestOtherApp();
     if (!big.name.isEmpty())
-        facts.add(QStringLiteral("Biggest other app"), QStringLiteral("%1 \u00B7 %2").arg(big.name, Format::gigabytes(big.bytes)));
+        facts.add(tr("Biggest other app"), QStringLiteral("%1 \u00B7 %2").arg(big.name, Format::gigabytes(big.bytes)));
     d->body()->addWidget(facts.card);
     d->body()->addSpacing(12);
-    auto* note = paragraph(QStringLiteral("Close other apps and XSEmu Launcher starts the game as soon as enough memory is free."), Theme::Role::Text3, Label::Style::Small);
+    auto* note = paragraph(tr("Close other apps and XSEmu Launcher starts the game as soon as enough memory is free."), Theme::Role::Text3, Label::Style::Small);
     d->body()->addWidget(note);
 
     auto* timer = new QTimer(d);
@@ -366,12 +371,12 @@ void showNotEnoughRam(QWidget* window, const Game& game, const EmulatorControlle
     });
     timer->start();
 
-    d->addButton(closeButton(d, QStringLiteral("Cancel")));
-    auto* wait = new Button(QStringLiteral("Start when memory frees"), Button::Variant::Primary, Button::Size::Large);
+    d->addButton(closeButton(d, tr("Cancel")));
+    auto* wait = new Button(tr("Start when memory frees"), Button::Variant::Primary, Button::Size::Large);
     QObject::connect(wait, &Button::clicked, d, [d, wait, note, timer, need, retry] {
         wait->setEnabled(false);
-        wait->setText(QStringLiteral("Waiting for memory\u2026"));
-        note->setText(QStringLiteral("Waiting. The game starts by itself once %1 is free; Cancel stops waiting.").arg(Format::gigabytesFromMb(need)));
+        wait->setText(tr("Waiting for memory\u2026"));
+        note->setText(tr("Waiting. The game starts by itself once %1 is free; Cancel stops waiting.").arg(Format::gigabytesFromMb(need)));
         QObject::connect(timer, &QTimer::timeout, d, [d, need, retry] {
             if (qint64(HardwareInfo::availableRam() / (1024 * 1024)) < need)
                 return;
@@ -459,27 +464,27 @@ void offerWarmup(QWidget* window, Services& s, const Game& game, std::function<v
     const TitleShaderState state = shownShaderState(s.settings, game.titleId(), s.settings.recentWarmups(), s.shaderCache.snapshot());
     const std::optional<WarmupRun> last = lastWarmup(s, game);
     auto* d = new Dialog(window, 460);
-    begin(d, QStringLiteral("bolt"), Theme::Tone::Warning, QStringLiteral("Warm up %1 first?").arg(game.title()));
+    begin(d, QStringLiteral("bolt"), Theme::Tone::Warning, tr("Warm up %1 first?").arg(game.title()));
     QString why;
     const std::optional<qint64> unwarmed = s.warmup.unwarmed(game.titleId());
     switch (unwarmed ? TitleShaderState::Unknown : state) {
     case TitleShaderState::LastRunIncomplete:
-        why = last && last->left > 0   ? QStringLiteral("The last warm-up for %1 stopped part way, with %2 pipelines left.").arg(game.title(), Format::count(last->left))
-            : last && last->total > 0  ? QStringLiteral("The last warm-up for %1 stopped part way, at %2 of %3 pipelines.").arg(game.title(), Format::count(last->done), Format::count(last->total))
-                                       : QStringLiteral("The last warm-up for %1 stopped part way.").arg(game.title());
+        why = last && last->left > 0   ? tr("The last warm-up for %1 stopped part way, with %2 pipelines left.").arg(game.title(), Format::count(last->left))
+            : last && last->total > 0  ? tr("The last warm-up for %1 stopped part way, at %2 of %3 pipelines.").arg(game.title(), Format::count(last->done), Format::count(last->total))
+                                       : tr("The last warm-up for %1 stopped part way.").arg(game.title());
         break;
     case TitleShaderState::ProfileChanged:
-        why = QStringLiteral("The run profile for %1 changed since its last warm-up, so its shaders build again.").arg(game.title());
+        why = tr("The run profile for %1 changed since its last warm-up, so its shaders build again.").arg(game.title());
         break;
     case TitleShaderState::LastRunFailed:
-        why = QStringLiteral("The last warm-up for %1 failed%2.").arg(game.title(), last ? QStringLiteral(" (exit code %1)").arg(Format::exitCode(last->exitCode)) : QString());
+        why = tr("The last warm-up for %1 failed%2.").arg(game.title(), last ? tr(" (exit code %1)").arg(Format::exitCode(last->exitCode)) : QString());
         break;
     default:
-        why = unwarmed ? QStringLiteral("%1 pipelines %2 built in its earlier runs aren't warmed up on this PC yet.").arg(Format::count(*unwarmed), game.title())
-                       : QStringLiteral("%1 has no shaders on this PC yet.").arg(game.title());
+        why = unwarmed ? tr("%1 pipelines %2 built in its earlier runs aren't warmed up on this PC yet.").arg(Format::count(*unwarmed), game.title())
+                       : tr("%1 has no shaders on this PC yet.").arg(game.title());
         break;
     }
-    why += QStringLiteral(" You can play now, but expect stutter and long stalls while each shader compiles the first time the game needs it.");
+    why += tr(" You can play now, but expect stutter and long stalls while each shader compiles the first time the game needs it.");
     d->body()->addWidget(paragraph(why));
 
     if (last && last->total > 0 && last->done > 0 && last->tookS > 0) {
@@ -490,13 +495,13 @@ void offerWarmup(QWidget* window, Services& s, const Game& game, std::function<v
         row->setSpacing(8);
         row->addWidget(new IconView(QStringLiteral("clock"), Theme::Role::Text3, 14));
         const qint64 secs = qint64(estimate + 0.5);
-        const QString about = secs < 90 ? QStringLiteral("%1 seconds").arg(secs) : QStringLiteral("%1 minutes").arg((secs + 30) / 60);
-        row->addWidget(new Label(QStringLiteral("About %1 on this PC · %2%3").arg(about, Format::count(rest), !unwarmed && last->left > 0 ? QStringLiteral(" left") : QStringLiteral(" pipelines")),
+        const QString about = secs < 90 ? tr("%1 seconds").arg(secs) : tr("%1 minutes").arg((secs + 30) / 60);
+        row->addWidget(new Label(tr("About %1 on this PC · %2%3").arg(about, Format::count(rest), !unwarmed && last->left > 0 ? tr(" left") : tr(" pipelines")),
                                  Label::Style::Small, Theme::Role::Text2), 1);
         d->body()->addSpacing(16);
         d->body()->addLayout(row);
     }
-    auto* always = new CheckRow(QStringLiteral("Always warm up first for this game"));
+    auto* always = new CheckRow(tr("Always warm up first for this game"));
     d->body()->addSpacing(18);
     d->body()->addWidget(always);
 
@@ -505,11 +510,11 @@ void offerWarmup(QWidget* window, Services& s, const Game& game, std::function<v
         if (always->isChecked())
             s.settings.setGameOverride(titleId, alwaysKey, true);
     };
-    d->addButton(actionButton(d, QStringLiteral("Play anyway"), [remember, play] {
+    d->addButton(actionButton(d, tr("Play anyway"), [remember, play] {
         remember();
         play();
     }, Button::Variant::Secondary));
-    d->addButton(actionButton(d, QStringLiteral("Warm up first"), [remember, warmUp] {
+    d->addButton(actionButton(d, tr("Warm up first"), [remember, warmUp] {
         remember();
         warmUp();
     }, Button::Variant::Primary, QStringLiteral("bolt")));
@@ -528,7 +533,7 @@ SaveSync::Result applySync(Services& s, const SaveSync::Plan& plan, SaveSync::Re
     if (why.isEmpty())
         why = ProcessGate::externalFor(s.gate.busyMarker(), true).reason();
     if (why.isEmpty() && !s.gate.acquire(ProcessGate::Owner::Saves, plan.title.name, {}))
-        why = QStringLiteral("Another save job is running.");
+        why = tr("Another save job is running.");
     if (!why.isEmpty()) {
         SaveSync::Result refused;
         refused.errors << why;
@@ -549,21 +554,21 @@ void afterSync(QWidget* window, const SaveSync::Result& result, std::function<vo
         return;
     }
     auto* d = new Dialog(window, 500);
-    begin(d, QStringLiteral("warning"), Theme::Tone::Warning, QStringLiteral("Some saves weren't brought over"));
+    begin(d, QStringLiteral("warning"), Theme::Tone::Warning, tr("Some saves weren't brought over"));
     d->setObjectName(QStringLiteral("saveSyncFailed"));
-    d->body()->addWidget(paragraph(next ? QStringLiteral("The runner still has its own copy of these saves, and nothing was replaced without a backup. "
-                                                         "You can play with them as they are or cancel and try again.")
-                                        : QStringLiteral("The runner still has its own copy of these saves, and nothing was replaced without a backup. "
-                                                         "They're tried again at Play.")));
+    d->body()->addWidget(paragraph(next ? tr("The runner still has its own copy of these saves, and nothing was replaced without a backup. "
+                                             "You can play with them as they are or cancel and try again.")
+                                        : tr("The runner still has its own copy of these saves, and nothing was replaced without a backup. "
+                                             "They're tried again at Play.")));
     for (const QString& error : result.errors) {
         d->body()->addSpacing(8);
         d->body()->addWidget(paragraph(error, Theme::Role::Text, Label::Style::Small));
     }
     if (next) {
-        d->addButton(closeButton(d, QStringLiteral("Cancel")), true);
-        d->addButton(actionButton(d, QStringLiteral("Play anyway"), next));
+        d->addButton(closeButton(d, tr("Cancel")), true);
+        d->addButton(actionButton(d, tr("Play anyway"), next));
     } else {
-        d->addButton(closeButton(d, QStringLiteral("Close"), Button::Variant::Primary));
+        d->addButton(closeButton(d, tr("Close"), Button::Variant::Primary));
     }
     d->open();
 }
@@ -607,38 +612,38 @@ void LaunchErrors::syncSaves(QWidget* window, Services& s, const Game& game, std
         return retired.isEmpty() ? id : retired;
     };
     const auto when = [](const QDateTime& at) {
-        return at.isValid() ? QLocale().toString(at.toLocalTime(), QLocale::ShortFormat) : QStringLiteral("at an unknown time");
+        return at.isValid() ? QLocale().toString(at.toLocalTime(), QLocale::ShortFormat) : tr("at an unknown time");
     };
     auto* d = new Dialog(window, 520);
-    begin(d, QStringLiteral("save"), Theme::Tone::Warning, QStringLiteral("Which saves should %1 use?").arg(name(target.runner)));
+    begin(d, QStringLiteral("save"), Theme::Tone::Warning, tr("Which saves should %1 use?").arg(name(target.runner)));
     d->setObjectName(QStringLiteral("saveSyncConflict"));
-    d->body()->addWidget(paragraph(QStringLiteral("These saves of %1 changed in %2 and in another runner since they were last brought together, "
-                                                  "so the launcher doesn't guess. The copy you don't pick stays where it is: another runner's in its "
-                                                  "own folder, and a replaced %2 slot in the backups on the Saves page.")
+    d->body()->addWidget(paragraph(tr("These saves of %1 changed in %2 and in another runner since they were last brought together, "
+                                      "so the launcher doesn't guess. The copy you don't pick stays where it is: another runner's in its "
+                                      "own folder, and a replaced %2 slot in the backups on the Saves page.")
                                        .arg(game.title(), name(target.runner))));
     for (const SaveSync::Step& step : plan.steps) {
         if (step.kind != SaveSync::Step::Kind::Conflict)
             continue;
         d->body()->addSpacing(10);
         const QString slot = step.display.isEmpty() ? step.container : QStringLiteral("%1 (%2)").arg(step.display, step.container);
-        d->body()->addWidget(paragraph(QStringLiteral("%1 — %2: saved %3 · %4: saved %5")
+        d->body()->addWidget(paragraph(tr("%1 — %2: saved %3 · %4: saved %5")
                                            .arg(slot, name(target.runner), when(step.target->modified), name(step.source.runner), when(step.source.modified)),
                                        Theme::Role::Text, Label::Style::Small));
     }
     const auto settle = [window = QPointer<QWidget>(window), &s, plan, data, next](SaveSync::Resolve resolve) {
         afterSync(window, applySync(s, plan, resolve, data), next);
     };
-    d->addButton(closeButton(d, QStringLiteral("Cancel")), true);
-    d->addButton(actionButton(d, QStringLiteral("Keep %1's").arg(name(target.runner)), [settle] { settle(SaveSync::Resolve::KeepTarget); },
+    d->addButton(closeButton(d, tr("Cancel")), true);
+    d->addButton(actionButton(d, tr("Keep %1's").arg(name(target.runner)), [settle] { settle(SaveSync::Resolve::KeepTarget); },
                               Button::Variant::Secondary));
-    d->addButton(actionButton(d, QStringLiteral("Use the newest"), [settle] { settle(SaveSync::Resolve::Newest); }));
+    d->addButton(actionButton(d, tr("Use the newest"), [settle] { settle(SaveSync::Resolve::Newest); }));
     d->open();
 }
 
 bool LaunchErrors::chooseEmulator(QWidget* parent, AppSettings& settings)
 {
-    const QString picked = QFileDialog::getOpenFileName(parent, QStringLiteral("Choose the emulator"), QFileInfo(settings.emulatorPath()).absolutePath(),
-                                                        QStringLiteral("XSEmu Core (XSEmu.exe xcl.exe);;Programs (*.exe);;All files (*)"));
+    const QString picked = QFileDialog::getOpenFileName(parent, tr("Choose the emulator"), QFileInfo(settings.emulatorPath()).absolutePath(),
+                                                        tr("XSEmu Core (XSEmu.exe xcl.exe);;Programs (*.exe);;All files (*)"));
     if (picked.isEmpty())
         return false;
     settings.setEmulatorPathOverride(picked);
@@ -663,13 +668,13 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
         return;
     case P::NoRunner: {
         auto* d = new Dialog(window, 500);
-        begin(d, QStringLiteral("runner"), Theme::Tone::Accent, QStringLiteral("Pick a runner"));
+        begin(d, QStringLiteral("runner"), Theme::Tone::Accent, tr("Pick a runner"));
         d->body()->addWidget(paragraph(check.reason));
         d->body()->addSpacing(12);
-        d->body()->addWidget(paragraph(QStringLiteral("XSEmu Launcher runs games with runners. The Runners page recommends one for this PC and installs it."),
+        d->body()->addWidget(paragraph(tr("XSEmu Launcher runs games with runners. The Runners page recommends one for this PC and installs it."),
                                        Theme::Role::Text3, Label::Style::Small));
-        d->addButton(closeButton(d, QStringLiteral("Close")));
-        d->addButton(actionButton(d, QStringLiteral("Open Runners"), [window] {
+        d->addButton(closeButton(d, tr("Close")));
+        d->addButton(actionButton(d, tr("Open Runners"), [window] {
             if (auto* main = qobject_cast<MainWindow*>(window))
                 main->showPage(Page::Runners);
         }, Button::Variant::Primary, QStringLiteral("runner")));
@@ -678,28 +683,28 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
     }
     case P::EmulatorMissing: {
         auto* d = new Dialog(window, 500);
-        begin(d, QStringLiteral("file"), Theme::Tone::Danger, QStringLiteral("XSEmu.exe is missing"));
+        begin(d, QStringLiteral("file"), Theme::Tone::Danger, tr("XSEmu.exe is missing"));
         d->body()->addWidget(paragraph(check.reason));
         d->body()->addSpacing(12);
         d->body()->addWidget(pathBox(s.settings.emulatorPath()));
         d->body()->addSpacing(12);
-        d->body()->addWidget(paragraph(QStringLiteral("Keep XSEmu.exe next to the launcher, or choose where it is. The choice is kept, so the launcher "
-                                                      "starts from its normal shortcut."),
+        d->body()->addWidget(paragraph(tr("Keep XSEmu.exe next to the launcher, or choose where it is. The choice is kept, so the launcher "
+                                          "starts from its normal shortcut."),
                                        Theme::Role::Text3, Label::Style::Small));
-        d->addButton(closeButton(d, QStringLiteral("Close")));
+        d->addButton(closeButton(d, tr("Close")));
         offerChooseEmulator(d, window, s, retry);
         d->open();
         return;
     }
     case P::EmulatorTooOld: {
         auto* d = new Dialog(window, 500);
-        begin(d, QStringLiteral("warning"), Theme::Tone::Danger, QStringLiteral("This XSEmu Core build is too old for the launcher"));
+        begin(d, QStringLiteral("warning"), Theme::Tone::Danger, tr("This XSEmu Core build is too old for the launcher"));
         d->body()->addWidget(paragraph(check.reason));
         d->body()->addSpacing(12);
         d->body()->addWidget(pathBox(s.settings.emulatorPath()));
         d->body()->addSpacing(12);
-        d->body()->addWidget(paragraph(QStringLiteral("The launcher didn't start it. Put a current XSEmu.exe next to the launcher, or choose another build."), Theme::Role::Text3, Label::Style::Small));
-        d->addButton(closeButton(d, QStringLiteral("Close")));
+        d->body()->addWidget(paragraph(tr("The launcher didn't start it. Put a current XSEmu.exe next to the launcher, or choose another build."), Theme::Role::Text3, Label::Style::Small));
+        d->addButton(closeButton(d, tr("Close")));
         offerChooseEmulator(d, window, s, retry);
         d->open();
         return;
@@ -707,13 +712,13 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
     case P::RunnerNotInstalled: {
         const RunnerSpec& runner = *s.emulator.runnerFor(game);
         auto* d = new Dialog(window, 500);
-        begin(d, QStringLiteral("download"), Theme::Tone::Accent, QStringLiteral("%1 is not installed").arg(runner.name));
+        begin(d, QStringLiteral("download"), Theme::Tone::Accent, tr("%1 is not installed").arg(runner.name));
         d->body()->addWidget(paragraph(check.reason));
-        d->addButton(actionButton(d, QStringLiteral("Open Runners"), [window] {
+        d->addButton(actionButton(d, tr("Open Runners"), [window] {
             if (auto* main = qobject_cast<MainWindow*>(window))
                 main->showPage(Page::Runners);
         }, Button::Variant::Secondary));
-        d->addButton(actionButton(d, QStringLiteral("Install %1").arg(runner.name), [&s, window, id = runner.id] {
+        d->addButton(actionButton(d, tr("Install %1").arg(runner.name), [&s, window, id = runner.id] {
             RunnerUi::withTerms(window, s, id, QStringLiteral("install"), [&s, id] { s.runners.install(id); });
         }, Button::Variant::Primary, QStringLiteral("download")));
         d->open();
@@ -723,13 +728,13 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
         const RunnerSpec& runner = *s.emulator.runnerFor(game);
         const RunnerManager::Status st = s.runners.status(runner.id);
         auto* d = new Dialog(window, 500);
-        begin(d, QStringLiteral("warning"), Theme::Tone::Warning, QStringLiteral("%1 must be updated").arg(runner.name));
+        begin(d, QStringLiteral("warning"), Theme::Tone::Warning, tr("%1 must be updated").arg(runner.name));
         d->body()->addWidget(paragraph(check.reason));
-        d->addButton(actionButton(d, QStringLiteral("Open Runners"), [window] {
+        d->addButton(actionButton(d, tr("Open Runners"), [window] {
             if (auto* main = qobject_cast<MainWindow*>(window))
                 main->showPage(Page::Runners);
         }, Button::Variant::Secondary));
-        d->addButton(actionButton(d, QStringLiteral("Update to %1").arg(st.updateVersion.isEmpty() ? runner.pinnedVersion() : st.updateVersion),
+        d->addButton(actionButton(d, tr("Update to %1").arg(st.updateVersion.isEmpty() ? runner.pinnedVersion() : st.updateVersion),
                                   [&s, window, id = runner.id, st] {
                                       RunnerUi::withTerms(window, s, id, QStringLiteral("update"), [&s, window, id, st] {
                                           // exactly the update shown; if the list moved meanwhile, the Runners page shows what it is now
@@ -745,19 +750,19 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
     case P::RunnerRuntimeMissing: {
         const RunnerSpec& runner = *s.emulator.runnerFor(game);
         auto* d = new Dialog(window, 500);
-        begin(d, QStringLiteral("warning"), Theme::Tone::Warning, QStringLiteral("%1 needs a newer Direct3D 12").arg(runner.name));
+        begin(d, QStringLiteral("warning"), Theme::Tone::Warning, tr("%1 needs a newer Direct3D 12").arg(runner.name));
         d->body()->addWidget(paragraph(check.reason));
         d->body()->addSpacing(12);
         d->body()->addWidget(pathBox(QDir::toNativeSeparators(QDir(runner.installDir()).filePath(runner.runtimeFile))));
         d->body()->addSpacing(12);
-        d->body()->addWidget(paragraph(QStringLiteral("Windows 11 needs nothing: its own Direct3D 12 is new enough."), Theme::Role::Text3, Label::Style::Small));
-        d->addButton(closeButton(d, QStringLiteral("Close")));
+        d->body()->addWidget(paragraph(tr("Windows 11 needs nothing: its own Direct3D 12 is new enough."), Theme::Role::Text3, Label::Style::Small));
+        d->addButton(closeButton(d, tr("Close")));
         d->open();
         return;
     }
     case P::OtherEmulatorRunning: {
         auto* d = new Dialog(window, 500);
-        begin(d, QStringLiteral("warning"), Theme::Tone::Warning, QStringLiteral("Emulator busy"));
+        begin(d, QStringLiteral("warning"), Theme::Tone::Warning, tr("Emulator busy"));
         d->body()->addWidget(paragraph(check.reason));
         QStringList holders = check.processes;
         if (!check.marker.isEmpty())
@@ -767,11 +772,11 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
             d->body()->addWidget(pathBox(holders.join(QLatin1Char('\n'))));
         }
         d->body()->addSpacing(12);
-        d->body()->addWidget(paragraph(check.processes.isEmpty() ? QStringLiteral("Play and Warm-up wait until the file is gone.")
-                                                                 : QStringLiteral("Only one emulator process runs at a time. Let it finish or close it, then try again."),
+        d->body()->addWidget(paragraph(check.processes.isEmpty() ? tr("Play and Warm-up wait until the file is gone.")
+                                                                 : tr("Only one emulator process runs at a time. Let it finish or close it, then try again."),
                                        Theme::Role::Text3, Label::Style::Small));
-        d->addButton(closeButton(d, QStringLiteral("Close")));
-        d->addButton(actionButton(d, QStringLiteral("Try again"), retry));
+        d->addButton(closeButton(d, tr("Close")));
+        d->addButton(actionButton(d, tr("Try again"), retry));
         d->open();
         return;
     }
@@ -795,22 +800,22 @@ void askSetup(QPointer<QWidget> window, Services& s, const RunnerSpec& spec, con
     d->setObjectName(QStringLiteral("runnerSetupDialog"));
     const bool failed = last.outcome == O::Failed;
     begin(d, QStringLiteral("warning"), failed ? Theme::Tone::Danger : Theme::Tone::Warning,
-          failed ? QStringLiteral("%1: the %2 could not be set").arg(spec.name, step.label) : QStringLiteral("%1 needs the %2").arg(spec.name, step.label));
+          failed ? tr("%1: the %2 could not be set").arg(spec.name, step.label) : tr("%1 needs the %2").arg(spec.name, step.label));
     if (!step.description.isEmpty())
         d->body()->addWidget(paragraph(step.description));
     QString now;
     if (failed)
-        now = last.line.isEmpty() ? QStringLiteral("It ended with exit code %1.").arg(last.exitCode) : last.line;
+        now = last.line.isEmpty() ? tr("It ended with exit code %1.").arg(last.exitCode) : last.line;
     else if (last.outcome == O::NeedsAdmin || step.elevate == SetupStep::Elevate::Always)
-        now = QStringLiteral("It is not set on this PC, and only an administrator can set it: Windows asks for administrator rights once when you choose %1.").arg(step.action);
+        now = tr("It is not set on this PC, and only an administrator can set it: Windows asks for administrator rights once when you choose %1.").arg(step.action);
     else
-        now = QStringLiteral("It is not set on this PC.");
+        now = tr("It is not set on this PC.");
     d->body()->addSpacing(12);
     auto* status = paragraph(now, failed ? Theme::Role::Danger : Theme::Role::Text2, Label::Style::Small);
     status->setObjectName(QStringLiteral("runnerSetupStatus"));
     d->body()->addWidget(status);
-    d->addButton(closeButton(d, QStringLiteral("Cancel"), Button::Variant::Ghost));
-    d->addButton(actionButton(d, QStringLiteral("Play without it"), next, Button::Variant::Secondary));
+    d->addButton(closeButton(d, tr("Cancel"), Button::Variant::Ghost));
+    d->addButton(actionButton(d, tr("Play without it"), next, Button::Variant::Secondary));
     const RunnerSpec copy = spec;
     d->addButton(actionButton(d, step.action, [window, &s, copy, step, next] {
         const bool started = s.runnerSetup.run(copy, step, RunnerSetup::Mode::Apply, true, [window, &s, copy, step, next](const RunnerSetup::Result& r) {
@@ -820,7 +825,7 @@ void askSetup(QPointer<QWidget> window, Services& s, const RunnerSpec& spec, con
                 askSetup(window, s, copy, step, r, next);
         });
         if (!started)
-            askSetup(window, s, copy, step, {SetupStep::Outcome::Failed, -1, false, QStringLiteral("It is already running; try again once it has finished.")}, next);
+            askSetup(window, s, copy, step, {SetupStep::Outcome::Failed, -1, false, tr("It is already running; try again once it has finished.")}, next);
     }, Button::Variant::Primary, QStringLiteral("shield")), true);
     d->open();
 }
@@ -845,9 +850,9 @@ void setupSteps(QPointer<QWidget> window, Services& s, const RunnerSpec& spec, c
     if (!started && window) {
         auto* d = new Dialog(window, 460);
         d->setObjectName(QStringLiteral("runnerSetupBusy"));
-        begin(d, QStringLiteral("info"), Theme::Tone::Neutral, QStringLiteral("%1: its %2 is running now").arg(spec.name, step.label));
-        d->body()->addWidget(paragraph(QStringLiteral("Play again once it has finished.")));
-        d->addButton(closeButton(d, QStringLiteral("Close")));
+        begin(d, QStringLiteral("info"), Theme::Tone::Neutral, tr("%1: its %2 is running now").arg(spec.name, step.label));
+        d->body()->addWidget(paragraph(tr("Play again once it has finished.")));
+        d->addButton(closeButton(d, tr("Close")));
         d->open();
     }
 }
@@ -870,7 +875,7 @@ QString LaunchErrors::setupHint(Services& s, const RunnerSpec& runner)
     const SetupStep* step = s.runnerSetup.unsettled(runner, s.hardware.info().gpuVendorId);
     if (!step)
         return {};
-    return QStringLiteral("%1 needs the %2, which is not set on this PC: %3 on its card on the Runners page sets it.").arg(runner.name, step->label, step->action);
+    return tr("%1 needs the %2, which is not set on this PC: %3 on its card on the Runners page sets it.").arg(runner.name, step->label, step->action);
 }
 
 QString LaunchErrors::logsFolder(const Game& game)
@@ -894,40 +899,40 @@ LaunchErrors::ExitReport LaunchErrors::describeExit(const EmulatorController::Ex
     using K = EmulatorController::ExitInfo::Kind;
     ExitReport r;
     const QString title = info.game.title();
-    const QString after = info.playedSeconds >= 60 ? QStringLiteral(" after %1").arg(Format::playTime(info.playedSeconds)) : QString();
-    const QString saved = QStringLiteral(" Play time was saved and the memory is free again.");
+    const QString after = info.playedSeconds >= 60 ? tr(" after %1").arg(Format::playTime(info.playedSeconds)) : QString();
+    const QString saved = tr(" Play time was saved and the memory is free again.");
     switch (info.kind) {
     case K::Stopped:
     case K::TitleExit:
         return r;
     case K::DeviceRemoved: {
         r.icon = QStringLiteral("warning");
-        r.status = QStringLiteral("Stopped \u00B7 GPU device removed");
-        r.title = QStringLiteral("The graphics driver reset");
+        r.status = tr("Stopped \u00B7 GPU device removed");
+        r.title = tr("The graphics driver reset");
         const QString reason = info.message.isEmpty() ? QStringLiteral("DXGI_ERROR_DEVICE_REMOVED") : info.message;
-        r.body = QStringLiteral("Windows removed the GPU device (%1)%2. This is usually a driver timeout.").arg(reason, after) + saved;
+        r.body = tr("Windows removed the GPU device (%1)%2. This is usually a driver timeout.").arg(reason, after) + saved;
         break;
     }
     case K::Crash:
         r.icon = QStringLiteral("warning");
-        r.status = QStringLiteral("Stopped \u00B7 crashed");
-        r.title = QStringLiteral("%1 crashed").arg(title);
-        r.body = (info.message.isEmpty() ? QStringLiteral("XSEmu Core stopped unexpectedly%1.").arg(after) : info.message) + saved;
+        r.status = tr("Stopped \u00B7 crashed");
+        r.title = tr("%1 crashed").arg(title);
+        r.body = (info.message.isEmpty() ? tr("XSEmu Core stopped unexpectedly%1.").arg(after) : info.message) + saved;
         break;
     case K::Error:
         r.icon = QStringLiteral("warning");
-        r.status = QStringLiteral("Couldn't start");
-        r.title = QStringLiteral("%1 couldn't start").arg(title);
-        r.body = info.message.isEmpty() ? QStringLiteral("XSEmu Core reported an error while starting the game.") : info.message;
+        r.status = tr("Couldn't start");
+        r.title = tr("%1 couldn't start").arg(title);
+        r.body = info.message.isEmpty() ? tr("XSEmu Core reported an error while starting the game.") : info.message;
         break;
     }
     if (!info.hint.isEmpty())
         r.body += QLatin1Char(' ') + info.hint;
     const bool report = QFileInfo::exists(Paths::reportJson(info.game.titleId()));
     r.detailPath = QDir::toNativeSeparators(report ? Paths::reportJson(info.game.titleId()) : logsFolder(info.game));
-    r.detailNote = report ? QStringLiteral("Exit code %1. The log and this crash report stay on this PC; nothing is uploaded.").arg(Format::exitCode(info.exitCode))
-                          : QStringLiteral("Exit code %1. The log stays on this PC; nothing is uploaded.").arg(Format::exitCode(info.exitCode));
-    r.openLabel = report ? QStringLiteral("Open crash report") : QStringLiteral("Open logs");
+    r.detailNote = report ? tr("Exit code %1. The log and this crash report stay on this PC; nothing is uploaded.").arg(Format::exitCode(info.exitCode))
+                          : tr("Exit code %1. The log stays on this PC; nothing is uploaded.").arg(Format::exitCode(info.exitCode));
+    r.openLabel = report ? tr("Open crash report") : tr("Open logs");
     return r;
 }
 
@@ -941,12 +946,12 @@ void LaunchErrors::showExit(QWidget* window, const EmulatorController::ExitInfo&
     d->body()->addWidget(paragraph(r.body));
     d->body()->addSpacing(16);
     d->body()->addWidget(pathBox(r.detailPath, r.detailNote));
-    d->addButton(actionButton(d, QStringLiteral("Relaunch"), playAgain, Button::Variant::Primary, QStringLiteral("play")), true);
+    d->addButton(actionButton(d, tr("Relaunch"), playAgain, Button::Variant::Primary, QStringLiteral("play")), true);
     const Game game = info.game;
     auto* open = new Button(r.openLabel, Button::Variant::Secondary, Button::Size::Large, QStringLiteral("file"));
     QObject::connect(open, &Button::clicked, d, [game] { openCrashReport(game); });
     d->addButton(open, true);
-    d->addButton(closeButton(d, QStringLiteral("Back to library"), Button::Variant::Ghost));
+    d->addButton(closeButton(d, tr("Back to library"), Button::Variant::Ghost));
     d->open();
 }
 

@@ -49,9 +49,9 @@ QString when(const QDateTime& t)
     const QDate today = QDate::currentDate();
     const QString time = t.toString(QStringLiteral("HH:mm"));
     if (t.date() == today)
-        return QStringLiteral("Today ") + time;
+        return SettingsSections::tr("Today %1").arg(time);
     if (t.date() == today.addDays(-1))
-        return QStringLiteral("Yesterday ") + time;
+        return SettingsSections::tr("Yesterday %1").arg(time);
     return t.toString(QStringLiteral("d MMM yyyy HH:mm"));
 }
 
@@ -132,11 +132,11 @@ void clear(QVBoxLayout* l)
 QWidget* SettingsSections::logs(Services& s)
 {
     const SettingsKit::Section sec = SettingsKit::makeSection(
-        QStringLiteral("Logs & crash reports"), QStringLiteral("What XSEmu Core wrote while your games ran. Everything stays on this PC; nothing is uploaded."));
+        tr("Logs & crash reports"), tr("What XSEmu Core wrote while your games ran. Everything stays on this PC; nothing is uploaded."));
 
     // one row per game: its newest log, opened in a click
-    sec.caps(QStringLiteral("Game logs"));
-    auto* openAll = new Button(QStringLiteral("Open logs folder"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("folder"));
+    sec.caps(tr("Game logs"));
+    auto* openAll = new Button(tr("Open logs folder"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("folder"));
     QObject::connect(openAll, &Button::clicked, openAll, [] {
         QDir().mkpath(Paths::dataRoot());
         QDesktopServices::openUrl(QUrl::fromLocalFile(Paths::dataRoot()));
@@ -147,12 +147,12 @@ QWidget* SettingsSections::logs(Services& s)
     gv->setContentsMargins(0, 0, 0, 0);
     gv->setSpacing(0);
     sec.panel()->addWidget(games);
-    sec.add(new InfoNote(QStringLiteral("XSEmu Core keeps the newest log of each game and the one from the run before it.")));
+    sec.add(new InfoNote(tr("XSEmu Core keeps the newest log of each game and the one from the run before it.")));
     const auto refreshGames = [&s, gv] {
         clear(gv);
         const QList<Game> list = s.library.games();
         if (list.isEmpty())
-            gv->addWidget(emptyLine(QStringLiteral("Add a game folder and each game's log shows up here after it runs.")));
+            gv->addWidget(emptyLine(tr("Add a game folder and each game's log shows up here after it runs.")));
         bool first = true;
         for (const Game& g : list) {
             const QFileInfo log(Paths::xclLog(g.titleId()));
@@ -160,37 +160,37 @@ QWidget* SettingsSections::logs(Services& s)
             cover->setCover(s.art(g.titleId(), CoverCache::Kind::Grid), g.title());
             QList<QWidget*> trailing;
             if (log.exists()) {
-                auto* open = new Button(QStringLiteral("Open log"), Button::Variant::Secondary, Button::Size::Tiny);
+                auto* open = new Button(tr("Open log"), Button::Variant::Secondary, Button::Size::Tiny);
                 const QString file = log.absoluteFilePath();
                 QObject::connect(open, &Button::clicked, open, [file] { QDesktopServices::openUrl(QUrl::fromLocalFile(file)); });
                 auto* folder = new Button({}, Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("folder"));
-                folder->setToolTip(QStringLiteral("Show in folder"));
+                folder->setToolTip(tr("Show in folder"));
                 const QString dir = log.absolutePath();
                 QObject::connect(folder, &Button::clicked, folder, [dir] { QDesktopServices::openUrl(QUrl::fromLocalFile(dir)); });
                 trailing << open << folder;
             }
             const QString line = log.exists() ? QStringLiteral("xcl.log  ·  %1  ·  %2").arg(when(log.lastModified()), Format::bytes(log.size()))
-                                              : QStringLiteral("No log yet. XSEmu Core writes one the first time the game runs.");
+                                              : tr("No log yet. XSEmu Core writes one the first time the game runs.");
             gv->addWidget(listRow(cover, g.title(), line, Theme::Role::Text3, trailing, std::exchange(first, false)));
         }
     };
 
     // how much it writes
-    sec.caps(QStringLiteral("Detail"));
-    auto* detail = new SegmentedControl({QStringLiteral("Normal"), QStringLiteral("Verbose")});
+    sec.caps(tr("Detail"));
+    auto* detail = new SegmentedControl({tr("Normal"), tr("Verbose")});
     detail->setCurrentIndex(s.settings.xclDefault(QStringLiteral("log_level")).toString() == QLatin1String("debug") ? 1 : 0);
     QObject::connect(detail, &SegmentedControl::currentChanged, sec.page, [&s](int i) {
         s.settings.setXclDefault(QStringLiteral("log_level"), i == 1 ? QStringLiteral("debug") : QStringLiteral("info"));
     });
-    sec.row(QStringLiteral("Log detail"), QStringLiteral("Verbose adds debug lines, for a bug report. Logs grow much faster."), detail);
+    sec.row(tr("Log detail"), tr("Verbose adds debug lines, for a bug report. Logs grow much faster."), detail);
 
     // crash reports: the switch, then the reports themselves
-    sec.caps(QStringLiteral("Crash reports"));
+    sec.caps(tr("Crash reports"));
     auto* dumpsOn = new Toggle;
     dumpsOn->setChecked(s.settings.crashDumps());
     QObject::connect(dumpsOn, &Toggle::toggled, &s.settings, &AppSettings::setCrashDumps);
-    sec.row(QStringLiteral("Write a crash report when a game crashes"),
-            QStringLiteral("A minidump of the game, saved next to the log of that run."), dumpsOn);
+    sec.row(tr("Write a crash report when a game crashes"),
+            tr("A minidump of the game, saved next to the log of that run."), dumpsOn);
     auto* crashes = new QWidget;
     auto* cv = new QVBoxLayout(crashes);
     cv->setContentsMargins(0, 0, 0, 0);
@@ -201,7 +201,7 @@ QWidget* SettingsSections::logs(Services& s)
         clear(cv);
         const QList<Dump> dumps = findDumps();
         if (dumps.isEmpty())
-            cv->addWidget(emptyLine(QStringLiteral("No crashes so far.")));
+            cv->addWidget(emptyLine(tr("No crashes so far.")));
         bool first = true;
         for (const Dump& d : dumps.mid(0, 10)) {
             QString title = d.titleDir;
@@ -209,10 +209,10 @@ QWidget* SettingsSections::logs(Services& s)
                 if (g.titleId() == d.titleDir)
                     title = g.title();
             }
-            auto* show = new Button(QStringLiteral("Show in folder"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("folder"));
+            auto* show = new Button(tr("Show in folder"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("folder"));
             const QString dir = d.file.absolutePath();
             QObject::connect(show, &Button::clicked, show, [dir] { QDesktopServices::openUrl(QUrl::fromLocalFile(dir)); });
-            const QString kind = d.file.fileName().contains(QLatin1String("-full-")) ? QStringLiteral("Full dump") : QStringLiteral("Small dump");
+            const QString kind = d.file.fileName().contains(QLatin1String("-full-")) ? tr("Full dump") : tr("Small dump");
             cv->addWidget(listRow(new GlyphTile(QStringLiteral("warning-bold"), Theme::Tone::Danger), title,
                                   QStringLiteral("%1  ·  %2  ·  %3").arg(when(d.file.lastModified()), kind, Format::bytes(d.file.size())), Theme::Role::Text3, {show},
                                   std::exchange(first, false)));

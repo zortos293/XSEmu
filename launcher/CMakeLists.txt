@@ -114,6 +114,7 @@ add_library(xsemu_core STATIC
     src/core/ShaderCacheMonitor.cpp src/core/ShaderCacheMonitor.h
     src/core/TitleConfig.cpp src/core/TitleConfig.h
     src/core/Toolchains.cpp src/core/Toolchains.h
+    src/core/Translation.cpp src/core/Translation.h
     src/core/WarmupController.cpp src/core/WarmupController.h
     src/core/WineLauncher.cpp src/core/WineLauncher.h
 )
