@@ -8099,6 +8099,80 @@
       "mods": {"gameFiles": "linkedFolder"},
       "stop": "sysCommandClose",
       "embed": "docked"
+    },
+    {
+      "id": "victory-hyperbuild",
+      "source": {"kind": "github", "label": "GitHub", "url": "https://github.com/jzvgrow-dot/Xanax"},
+      "name": "Xanax",
+      "repo": "jzvgrow-dot/Xanax",
+      "comments": [
+        "No published release exists, so this entry installs from source at the newest commit on main.",
+        "The pin is the newest commit on main, 1884fac8f9a200f313106cf824b63d067a8fa834 (2026-12-14).",
+        "replacement shaders: its build compiles shaders/replace/ with the DirectX shader compiler into the checkout's target/shader-replace and stages the same files in the launcher's target folder (x86_64-pc-windows-msvc/release/shader-replace under it; apps/larp/build.rs). The launcher copies artifacts one file at a time and cannot copy that folder beside xanax.exe, so the environment below names the staged folder in LARP_SHADER_REPLACE, the first place the program looks (crates/larp-gpu/src/shader_replace.rs)."
+      ],
+      "summary": "Independent GTA 6 PC port rebased onto the vodka v0.7.0 architecture, developed and measured on an RTX 4080 Super: Series-S profile whose default is DLSS frame generation 2x (needs NVIDIA's runtime files, not included in this source install — see the note), working base first and faster from there.",
+      "badge": "NVIDIA RTX · Series-S · DLSS FG 2x (manual runtime)",
+      "recommendFor": "nvidia",
+      "recommendWhy": "Xanax is developed and measured on NVIDIA RTX (4080 Super); its default profile is Series-S + DLSS FG 2x, which needs NVIDIA's DLSS/Streamline runtime files placed manually on this source install (see the note)",
+      "licence": "GPL-3.0",
+      "terms": [
+        {
+          "name": "Xanax",
+          "licence": "GPL-3.0",
+          "url": "https://github.com/jzvgrow-dot/Xanax/blob/1884fac8f9a200f313106cf824b63d067a8fa834/LICENSE",
+          "from": "runner"
+        },
+        {
+          "name": "Rust crates it is built with",
+          "licence": "Each crate's own licence",
+          "url": "https://github.com/jzvgrow-dot/Xanax/blob/1884fac8f9a200f313106cf824b63d067a8fa834/Cargo.lock",
+          "from": "build",
+          "note": "Downloaded by Cargo during the build; its Cargo.lock lists them."
+        },
+        {
+          "name": "Rust toolchain",
+          "licence": "MIT or Apache-2.0",
+          "url": "https://www.rust-lang.org/policies/licenses",
+          "from": "build",
+          "note": "Installed with rustup only when missing."
+        },
+        {
+          "name": "Git for Windows",
+          "licence": "GPL-2.0",
+          "url": "https://github.com/git-for-windows/git/blob/main/COPYING",
+          "from": "build",
+          "note": "Installed with winget only when missing."
+        },
+        {
+          "name": "Microsoft Visual Studio 2022 Build Tools",
+          "licence": "Microsoft Software License Terms (Build Tools)",
+          "url": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/",
+          "from": "build",
+          "note": "Installed with winget only when missing."
+        }
+      ],
+      "note": "Measured on an RTX 4080 Super (Ryzen 9 9950X, 32 GB RAM); 25 runs documented in the repo's RESULTS.md. 2026-12-13: play checks 1-4 in-world with on-foot and vehicle-entry gameplay working and DLSS frame generation generating; run 4 final window settled ~19-21 rendered fps, ~38-42 presented at FG 2x. A separate 50m40s player session ran with zero crashes and 118,200 presented frames. 2026-12-14: Series X profile at all-ultra settings, 3840x2160, settled 16.2-17.1 rendered fps (~33-34 presented, FG 2x), measured host-CPU-bound. Stable presented 60 fps is NOT yet held and is not claimed. No game files, shader caches, or pipeline libraries are in the repo. On Windows 10, put Microsoft's D3D12Core.dll (Agility SDK 1.620.2) in a D3D12 folder beside xanax.exe first; this launcher does not place it. Building also needs a dxc that supports Shader Model 6.6 with -HV 2021 — the 19041-era Windows SDK compiler is too old, so install a current Windows SDK or set DXC to a compatible compiler; the launcher does not provision one. DLSS frame generation is the default profile, but this source install does not include NVIDIA's DLSS/Streamline runtime files (nvngx_dlss.dll and the sl.*.dll set): put them beside xanax.exe or set LARP_STREAMLINE_DIR to their folder, otherwise frame generation stays off.",
+      "linux": {"support": "none", "note": "Not on Linux: the project builds for Windows only."},
+      "install": "source",
+      "commit": "1884fac8f9a200f313106cf824b63d067a8fa834",
+      "toolchains": ["git", "msvc", "rust"],
+      "buildSteps": [["cargo", "build", "--locked", "--release", "-p", "larp", "--target", "x86_64-pc-windows-msvc"]],
+      "artifacts": [{"from": "x86_64-pc-windows-msvc/release/xanax.exe", "to": "xanax.exe"}],
+      "buildNote": "Built from source with Cargo; the first build downloads Rust crates and takes a while. The build compiles shaders with dxc at Shader Model 6.6 with -HV 2021, which the 19041-era Windows SDK's compiler is too old for: install a current Windows SDK, or set DXC to a compatible compiler, before building.",
+      "executable": "xanax.exe",
+      "runtimeFile": "D3D12/D3D12Core.dll",
+      "runtimeHint": "Put Microsoft's D3D12Core.dll (Agility SDK 1.620.2, from the Microsoft.Direct3D.D3D12 package on nuget.org) in the D3D12 folder named above; xanax.exe names that version and folder in its D3D12SDKVersion and D3D12SDKPath exports (apps/larp/src/agility.rs).",
+      "launchArgs": ["run", "{gameExe}", "--execute", "--console", "{console}"],
+      "environment": [
+        "LARP_CACHE_DIR={runnerDir}/cache",
+        "LARP_DATA_DIR={runnerDir}/data",
+        "LARP_SHADER_REPLACE={runnerDir}/t/x86_64-pc-windows-msvc/release/shader-replace"
+      ],
+      "cacheDir": "{runnerDir}/cache",
+      "mods": {"gameFiles": "linkedFolder", "plugins": {"into": "{installDir}/mods", "extensions": ["dll", "asi"]}},
+      "stop": "sysCommandClose",
+      "stopGraceMs": 10000,
+      "embed": "docked"
     }
   ]
 }
