@@ -3324,10 +3324,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.9.1",
-      "assetName": "Clancy-1.9.1.zip",
-      "assetSha256": "ff9f22e5eda3b284592b7b1e4a3340f60abe3d9fc210063c27c12b8c01d028f0",
-      "fileSha256": {"bin/clancy.exe": "d8d475cf0c251429de3d15e9b6ca93be98dafa3912b86f3f7bc44c70c894fcac"},
+      "releaseTag": "v1.9.2",
+      "assetName": "Clancy-1.9.2.zip",
+      "assetSha256": "efdb8a61633b94345a525e07a22fc01e71a6ae5c277696f74889c2906a7623df",
+      "fileSha256": {"bin/clancy.exe": "473865e75d01d0c4081f10aab0ff9305db0b81d0849210668f3f3509df9b030a"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -4395,11 +4395,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "v0.7.5",
+      "releaseTag": "v0.7.6",
       "assetName": "vodka-win64.zip",
-      "assetSha256": "7470b853d01d175240aa90221274b3f174489d6c28a905cfe10da053b3536607",
+      "assetSha256": "7424562edf1573cb1d5254295c37c36cba9babbf3b1a753a00c5515a9a706b72",
       "fileSha256": {
-        "vodka.exe": "515e2af1bbc04fd883da3e09d1caddbeea08d98d00512f2847443d778a55262d",
+        "vodka.exe": "a9e9de63b5ba54604b1fad86adb5f776dac4ced64834ac7d458f73f0ede126be",
         "scripts/get-runtimes.ps1": "ba11ad8e0df025809f53a8430f3a46ba0d16d83bb72892432857b888b22389d2"
       },
       "fetchLists": ["scripts/get-runtimes.ps1"],
@@ -7833,10 +7833,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.15.1",
-      "assetName": "jaxe-v2026.12.15.1.zip",
-      "assetSha256": "d3b21506643bab5478ad14e9116b19f51dc206b500342289fe86a50676d0f139",
-      "fileSha256": {"bin/jaxe.exe": "5020dba7df49c65b06565bb791f122e9c450ecdbe49b077935d37b66a95b4e25"},
+      "releaseTag": "v2026.12.15.3",
+      "assetName": "jaxe-v2026.12.15.3.zip",
+      "assetSha256": "f60e734f57821c2907a8cc2a02f00175c6e42ef8ab9f63267c48e8540238ba95",
+      "fileSha256": {"bin/jaxe.exe": "b374e6317b09789d2a2d19ca8cf0b06bc1892469bf648b850a565e8bba860536"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.621.0/microsoft.direct3d.d3d12.1.621.0.nupkg",
