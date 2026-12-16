@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QCoreApplication>
+#include <QString>
+
 #include <functional>
 
 class QWidget;
@@ -8,6 +11,11 @@ class Services;
 // One builder per Settings section (Settings pages). Each returns the section's page; the page keeps
 // itself up to date from Services. Backing of every control: see the README's Settings table.
 namespace SettingsSections {
+
+inline QString tr(const char* s)
+{
+    return QCoreApplication::translate("SettingsSections", s);
+}
 
 QWidget* console(Services& s);
 QWidget* network(Services& s);

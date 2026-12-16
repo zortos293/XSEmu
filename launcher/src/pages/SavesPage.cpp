@@ -38,7 +38,7 @@ namespace {
 
 QString when(const QDateTime& time)
 {
-    return time.isValid() ? QLocale().toString(time.toLocalTime(), QLocale::ShortFormat) : QStringLiteral("Time unknown");
+    return time.isValid() ? QLocale().toString(time.toLocalTime(), QLocale::ShortFormat) : SavesPage::tr("Time unknown");
 }
 
 Label* wrapped(const QString& text, Label::Style style = Label::Style::Small, Theme::Role role = Theme::Role::Text2)
@@ -133,8 +133,8 @@ SavesPage::SavesPage(Services& services, QWidget* parent)
     , m_s(services)
     , m_rows(new QVBoxLayout)
     , m_inventory(new QWidget)
-    , m_rescan(new Button(QStringLiteral("Refresh"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh")))
-    , m_import(new Button(QStringLiteral("Import saves…"), Button::Variant::Primary, Button::Size::Small))
+    , m_rescan(new Button(tr("Refresh"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh")))
+    , m_import(new Button(tr("Import saves…"), Button::Variant::Primary, Button::Size::Small))
     , m_idleNote(wrapped({}, Label::Style::Small))
     , m_progress(new ProgressBlock)
 {
@@ -142,7 +142,7 @@ SavesPage::SavesPage(Services& services, QWidget* parent)
     m_import->setObjectName(QStringLiteral("importSaves"));
     m_progress->setObjectName(QStringLiteral("saveOperation"));
     m_progress->setActionText({});
-    auto page = makePageScaffold(this, QStringLiteral("Saves"));
+    auto page = makePageScaffold(this, tr("Saves"));
     m_header = page.header;
     m_game = SettingsKit::dropdown({}, {}, 240);
     m_game->setObjectName(QStringLiteral("savesGame"));
@@ -162,8 +162,8 @@ SavesPage::SavesPage(Services& services, QWidget* parent)
     });
     page.header->addAction(m_rescan);
     page.header->addAction(m_import);
-    page.content->addWidget(new InfoNote(QStringLiteral("Saves are grouped by runner. Export a slot to share a ZIP or transfer it to another runner. "
-                                                       "A matching target slot is backed up first. The launcher can’t read mission, completion or playtime from these saves.")));
+    page.content->addWidget(new InfoNote(tr("Saves are grouped by runner. Export a slot to share a ZIP or transfer it to another runner. "
+                                            "A matching target slot is backed up first. The launcher can’t read mission, completion or playtime from these saves.")));
     page.content->addWidget(m_idleNote);
     page.content->addWidget(m_progress);
     m_idleNote->hide();
@@ -188,7 +188,7 @@ SavesPage::SavesPage(Services& services, QWidget* parent)
     connect(&m_s.gate, &ProcessGate::changed, this, [this] {
         const bool blocked = !m_s.gate.isFree() && m_s.gate.owner() != ProcessGate::Owner::Saves;
         const bool external = m_s.gate.lastExternal().busy();
-        m_idleNote->setText(blocked || external ? QStringLiteral("Close the game or stop warm-up before working with saves.") : QString());
+        m_idleNote->setText(blocked || external ? tr("Close the game or stop warm-up before working with saves.") : QString());
         m_idleNote->setVisible(blocked || external);
     });
 }
@@ -221,7 +221,7 @@ void SavesPage::syncTitles()
     }
     m_game->setVisible(m_titles.size() > 1);
     m_import->setEnabled(m_title.has_value() && !m_busy);
-    m_header->setSubtitle(m_title && m_titles.size() == 1 ? m_title->name : QStringLiteral("Saves for each runner, with backups and transfers"));
+    m_header->setSubtitle(m_title && m_titles.size() == 1 ? m_title->name : tr("Saves for each runner, with backups and transfers"));
 }
 
 void SavesPage::showEvent(QShowEvent* event)
@@ -284,8 +284,8 @@ void SavesPage::render(const QList<Inventory>& inventory)
         delete item;
     }
     if (!m_title) {
-        auto* empty = wrapped(QStringLiteral("No game in the library names its title id in its MicrosoftGame.config, so there are no save folders to look in. "
-                                             "Add a game folder on the Library page."));
+        auto* empty = wrapped(tr("No game in the library names its title id in its MicrosoftGame.config, so there are no save folders to look in. "
+                                 "Add a game folder on the Library page."));
         empty->setObjectName(QStringLiteral("savesNoGame"));
         m_rows->addWidget(empty);
         return;
@@ -294,16 +294,16 @@ void SavesPage::render(const QList<Inventory>& inventory)
         const auto slot = [](const SaveSync::Outcome& o) { return o.display.isEmpty() ? o.container : QStringLiteral("%1 (%2)").arg(o.display, o.container); };
         QStringList parts;
         for (const SaveSync::Outcome& o : sync->copied)
-            parts << QStringLiteral("brought %1 over from %2%3").arg(slot(o), runnerName(o.from),
-                                                                     o.replaced ? QStringLiteral(", backing up the slot it replaced") : QString());
+            parts << tr("brought %1 over from %2%3").arg(slot(o), runnerName(o.from),
+                                                         o.replaced ? tr(", backing up the slot it replaced") : QString());
         for (const SaveSync::Outcome& o : sync->kept)
-            parts << QStringLiteral("kept its own %1").arg(slot(o));
+            parts << tr("kept its own %1").arg(slot(o));
         for (const SaveSync::Outcome& o : sync->deferred)
-            parts << QStringLiteral("left %1 for you to choose at Play (it changed in %2 too)").arg(slot(o), runnerName(o.from));
+            parts << tr("left %1 for you to choose at Play (it changed in %2 too)").arg(slot(o), runnerName(o.from));
         for (const QString& error : sync->errors)
-            parts << QStringLiteral("couldn't sync %1").arg(error);
+            parts << tr("couldn't sync %1").arg(error);
         if (!parts.isEmpty()) {
-            auto* note = new InfoNote(QStringLiteral("Automatic sync for %1, %2: %3.").arg(runnerName(sync->runner), when(sync->at), parts.join(QStringLiteral("; "))));
+            auto* note = new InfoNote(tr("Automatic sync for %1, %2: %3.").arg(runnerName(sync->runner), when(sync->at), parts.join(QStringLiteral("; "))));
             note->setObjectName(QStringLiteral("saveSyncNote"));
             m_rows->addWidget(note);
         }
@@ -313,8 +313,8 @@ void SavesPage::render(const QList<Inventory>& inventory)
         const qsizetype count = runner.entries.size();
         auto* card = new Shell(runnerName(target.runner), count > 0 ? QStringLiteral("runner-bold") : QStringLiteral("runner"));
         card->setObjectName(QStringLiteral("saveRunner-") + target.runner);
-        card->addHeaderWidget(new Badge(!target.format ? QStringLiteral("Unverified") : count == 1 ? QStringLiteral("1 save")
-                                        : QStringLiteral("%1 saves").arg(count),
+        card->addHeaderWidget(new Badge(!target.format ? tr("Unverified") : count == 1 ? tr("1 save")
+                                        : tr("%1 saves").arg(count),
                                         !target.format ? Theme::Tone::Warning : count > 0 ? Theme::Tone::Success : Theme::Tone::Neutral, Badge::Kind::Chip));
         if (const RunnerSpec* spec = m_s.runners.spec(target.runner)) {
             if (Badge* vendor = RunnerUi::vendorBadge(*spec))
@@ -336,20 +336,20 @@ void SavesPage::render(const QList<Inventory>& inventory)
         };
         const bool retired = !m_s.runners.spec(target.runner) && !SaveTransfer::retiredName(target.runner).isEmpty();
         if (retired && target.runner.startsWith(QLatin1String("found:")))
-            note(QStringLiteral("Saves of an install set up before XSEmu Launcher. They stay where they are; the save sync reads them when a game starts, and you can transfer them to a runner."), Theme::Role::Text2);
+            note(tr("Saves of an install set up before XSEmu Launcher. They stay where they are; the save sync reads them when a game starts, and you can transfer them to a runner."), Theme::Role::Text2);
         else if (retired)
-            note(QStringLiteral("This launcher no longer runs this runner. Its saves stay where they are; transfer them to a runner to keep playing."), Theme::Role::Text2);
+            note(tr("This launcher no longer runs this runner. Its saves stay where they are; transfer them to a runner to keep playing."), Theme::Role::Text2);
         if (!target.format)
-            note(QStringLiteral("Saves and transfers for %1 aren’t verified for this runner yet.").arg(game.isEmpty() ? QStringLiteral("this game") : game), Theme::Role::Text2);
+            note(tr("Saves and transfers for %1 aren’t verified for this runner yet.").arg(game.isEmpty() ? tr("this game") : game), Theme::Role::Text2);
         else if (count == 0 && runner.warning.isEmpty())
-            note(QStringLiteral("No saves in this runner’s save folder yet. They show up here after you play with it."), Theme::Role::Text3);
+            note(tr("No saves in this runner’s save folder yet. They show up here after you play with it."), Theme::Role::Text3);
         if (!runner.warning.isEmpty())
             note(runner.warning, Theme::Role::Warning);
         for (const SaveStore::Entry& entry : runner.entries) {
             auto* row = new SaveRow(QStringLiteral("save"), entry.display.isEmpty() ? entry.name : entry.display,
-                                    QStringLiteral("Slot %1  ·  %2  ·  %3").arg(entry.name, when(entry.modified), Format::bytes(entry.bytes)));
-            auto* transfer = new Button(QStringLiteral("Transfer…"), Button::Variant::Secondary, Button::Size::Tiny, QStringLiteral("refresh"));
-            auto* exportButton = new Button(QStringLiteral("Share ZIP…"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("external"));
+                                    tr("Slot %1  ·  %2  ·  %3").arg(entry.name, when(entry.modified), Format::bytes(entry.bytes)));
+            auto* transfer = new Button(tr("Transfer…"), Button::Variant::Secondary, Button::Size::Tiny, QStringLiteral("refresh"));
+            auto* exportButton = new Button(tr("Share ZIP…"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("external"));
             transfer->setObjectName(QStringLiteral("transferSave-") + target.runner + QLatin1Char('-') + entry.name);
             exportButton->setObjectName(QStringLiteral("exportSave-") + target.runner + QLatin1Char('-') + entry.name);
             row->addButton(transfer);
@@ -357,10 +357,10 @@ void SavesPage::render(const QList<Inventory>& inventory)
             add(row);
             connect(exportButton, &Button::clicked, this, [this, title, target, entry] { exportZip(title, target, entry); });
             connect(transfer, &Button::clicked, this, [this, title, target, entry] {
-                chooseTarget(title, QStringLiteral("Transfer save"), QStringLiteral("Copy slot %1 from %2. The source stays as it is.")
+                chooseTarget(title, tr("Transfer save"), tr("Copy slot %1 from %2. The source stays as it is.")
                              .arg(entry.name, this->runnerName(target.runner)), target.runner, [this, target, entry](SaveTransfer::Target dest) {
                     const QString appData = Paths::launcherDataDir();
-                    runJob(QStringLiteral("Transferring save"), QStringLiteral("Transferred to %1.").arg(this->runnerName(dest.runner)),
+                    runJob(tr("Transferring save"), tr("Transferred to %1.").arg(this->runnerName(dest.runner)),
                            {target.runner, dest.runner}, [target, entry, dest, appData](const Saves::Progress& progress) {
                         QString error;
                         const auto snapshot = SaveStore::read(target.root, *target.format, entry.name, &error);
@@ -372,15 +372,15 @@ void SavesPage::render(const QList<Inventory>& inventory)
             });
         }
         for (const auto& backup : runner.backups) {
-            auto* row = new SaveRow(QStringLiteral("clock"), backup.slot.isEmpty() ? QStringLiteral("Backup") : QStringLiteral("Backup of slot %1").arg(backup.slot),
-                                    QStringLiteral("Made %1, before a save replaced it").arg(when(backup.modified)));
-            auto* restore = new Button(QStringLiteral("Restore"), Button::Variant::Secondary, Button::Size::Tiny);
+            auto* row = new SaveRow(QStringLiteral("clock"), backup.slot.isEmpty() ? tr("Backup") : tr("Backup of slot %1").arg(backup.slot),
+                                    tr("Made %1, before a save replaced it").arg(when(backup.modified)));
+            auto* restore = new Button(tr("Restore"), Button::Variant::Secondary, Button::Size::Tiny);
             restore->setObjectName(QStringLiteral("restoreSave-") + target.runner);
             row->addButton(restore);
             add(row);
             connect(restore, &Button::clicked, this, [this, target, backup] {
                 const QString appData = Paths::launcherDataDir();
-                runJob(QStringLiteral("Restoring backup"), QStringLiteral("Restored backup to %1.").arg(this->runnerName(target.runner)),
+                runJob(tr("Restoring backup"), tr("Restored backup to %1.").arg(this->runnerName(target.runner)),
                        {target.runner}, [target, backup, appData](const Saves::Progress& progress) {
                     QString error;
                     SaveTransfer::restore(target, backup, appData, progress, &error);
@@ -394,14 +394,14 @@ void SavesPage::render(const QList<Inventory>& inventory)
 
 void SavesPage::exportZip(const SaveTransfer::Title& title, const SaveTransfer::Target& source, const SaveStore::Entry& entry)
 {
-    QString path = QFileDialog::getSaveFileName(window(), QStringLiteral("Share a save as ZIP"),
-                                                QDir::home().filePath(QStringLiteral("XSEmu-save.zip")), QStringLiteral("ZIP archives (*.zip)"));
+    QString path = QFileDialog::getSaveFileName(window(), tr("Share a save as ZIP"),
+                                                QDir::home().filePath(QStringLiteral("XSEmu-save.zip")), tr("ZIP archives (*.zip)"));
     if (path.isEmpty())
         return;
     if (!path.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive))
         path += QStringLiteral(".zip");
     const QString version = installedGameVersion(m_s.library, title);
-    runJob(QStringLiteral("Creating share ZIP"), QStringLiteral("ZIP saved. Share the file only with people you trust."),
+    runJob(tr("Creating share ZIP"), tr("ZIP saved. Share the file only with people you trust."),
            {source.runner}, [source, entry, path, version](const Saves::Progress& progress) {
         QString error;
         const auto snapshot = SaveStore::read(source.root, *source.format, entry.name, &error);
@@ -414,11 +414,11 @@ void SavesPage::exportZip(const SaveTransfer::Title& title, const SaveTransfer::
 void SavesPage::chooseImportSource()
 {
     auto* dialog = new Dialog(window(), 480);
-    dialog->setTitle(QStringLiteral("Import saves"));
-    dialog->body()->addWidget(wrapped(QStringLiteral("Choose a save ZIP or folder from XSEmu, a community-runtime runner, or Xbox connected storage. The launcher detects the format and leaves the source untouched.")));
-    auto* cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary);
-    auto* folder = new Button(QStringLiteral("Choose folder…"), Button::Variant::Secondary);
-    auto* zip = new Button(QStringLiteral("Choose ZIP…"), Button::Variant::Primary);
+    dialog->setTitle(tr("Import saves"));
+    dialog->body()->addWidget(wrapped(tr("Choose a save ZIP or folder from XSEmu, a community-runtime runner, or Xbox connected storage. The launcher detects the format and leaves the source untouched.")));
+    auto* cancel = new Button(tr("Cancel"), Button::Variant::Secondary);
+    auto* folder = new Button(tr("Choose folder…"), Button::Variant::Secondary);
+    auto* zip = new Button(tr("Choose ZIP…"), Button::Variant::Primary);
     dialog->addButton(cancel);
     dialog->addButton(folder);
     dialog->addButton(zip);
@@ -436,16 +436,16 @@ void SavesPage::chooseImportSource()
 
 void SavesPage::importSaves(bool folder)
 {
-    const QString path = folder ? QFileDialog::getExistingDirectory(window(), QStringLiteral("Choose a save folder"))
-                                : QFileDialog::getOpenFileName(window(), QStringLiteral("Choose a save ZIP"), {}, QStringLiteral("ZIP archives (*.zip)"));
+    const QString path = folder ? QFileDialog::getExistingDirectory(window(), tr("Choose a save folder"))
+                                : QFileDialog::getOpenFileName(window(), tr("Choose a save ZIP"), {}, tr("ZIP archives (*.zip)"));
     if (path.isEmpty())
         return;
     if (!m_title)
         return;
-    chooseTarget(*m_title, QStringLiteral("Import saves"), QStringLiteral("Choose which runner gets the save slots found in this source."), {},
+    chooseTarget(*m_title, tr("Import saves"), tr("Choose which runner gets the save slots found in this source."), {},
                  [this, path](SaveTransfer::Target target) {
         const QString appData = Paths::launcherDataDir();
-        runJob(QStringLiteral("Reading saves"), QStringLiteral("Imported to %1.").arg(this->runnerName(target.runner)),
+        runJob(tr("Reading saves"), tr("Imported to %1.").arg(this->runnerName(target.runner)),
                {target.runner}, [target, path, appData](const Saves::Progress& progress) {
             QString error;
             const auto saves = SaveImport::read(path, progress, &error);
@@ -454,7 +454,7 @@ void SavesPage::importSaves(bool folder)
             qsizetype imported = 0;
             for (const auto& save : *saves) {
                 if (!SaveTransfer::install(target, save, appData, {}, &error))
-                    return imported == 0 ? error : QStringLiteral("Import stopped after %1 of %2 slots: %3").arg(imported).arg(saves->size()).arg(error);
+                    return imported == 0 ? error : SavesPage::tr("Import stopped after %1 of %2 slots: %3").arg(imported).arg(saves->size()).arg(error);
                 ++imported;
             }
             return QString();
@@ -492,9 +492,9 @@ void SavesPage::chooseTarget(const SaveTransfer::Title& game, const QString& tit
         }
     }
     dialog->body()->addWidget(combo);
-    dialog->body()->addWidget(new InfoNote(QStringLiteral("If the runner has a matching slot, the launcher verifies a backup before replacing it.")));
-    auto* cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary);
-    auto* apply = new Button(QStringLiteral("Continue"), Button::Variant::Primary);
+    dialog->body()->addWidget(new InfoNote(tr("If the runner has a matching slot, the launcher verifies a backup before replacing it.")));
+    auto* cancel = new Button(tr("Cancel"), Button::Variant::Secondary);
+    auto* apply = new Button(tr("Continue"), Button::Variant::Primary);
     apply->setObjectName(QStringLiteral("continueSaveOperation"));
     apply->setEnabled(!destinations.isEmpty());
     dialog->addButton(cancel);
@@ -527,7 +527,7 @@ void SavesPage::runJob(const QString& title, const QString& success, const QStri
     if (!why.isEmpty() || !m_s.gate.acquire(ProcessGate::Owner::Saves, title, {})) {
         m_progress->setState(ProgressBlock::State::Failed);
         m_progress->setFraction(-1);
-        m_progress->setSubtitle(why.isEmpty() ? QStringLiteral("Wait for the emulator to stop.") : why);
+        m_progress->setSubtitle(why.isEmpty() ? tr("Wait for the emulator to stop.") : why);
         return;
     }
 
@@ -536,7 +536,7 @@ void SavesPage::runJob(const QString& title, const QString& success, const QStri
     m_rescan->setEnabled(false);
     m_import->setEnabled(false);
     m_progress->setState(ProgressBlock::State::Running);
-    m_progress->setSubtitle(QStringLiteral("Preparing local save files"));
+    m_progress->setSubtitle(tr("Preparing local save files"));
     m_progress->setFraction(-1);
     const QString marker = m_s.gate.busyMarker();
     const QPointer<SavesPage> self = this;
@@ -568,12 +568,12 @@ void SavesPage::showProgress(qint64 done, qint64 total)
     if (total <= 0)
         return;
     m_progress->setFraction(double(done) / double(total));
-    m_progress->setSubtitle(QStringLiteral("%1 of %2").arg(Format::bytes(done), Format::bytes(total)));
+    m_progress->setSubtitle(tr("%1 of %2").arg(Format::bytes(done), Format::bytes(total)));
 }
 
 void SavesPage::showArchiveProgressForScreenshot()
 {
-    m_progress->setTitle(QStringLiteral("Creating share ZIP"));
+    m_progress->setTitle(tr("Creating share ZIP"));
     m_progress->setState(ProgressBlock::State::Running);
     showProgress(384 * 1024, 640 * 1024);
     m_progress->show();

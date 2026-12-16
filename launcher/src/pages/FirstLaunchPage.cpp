@@ -52,7 +52,7 @@ protected:
         const Palette& c = Theme::instance().palette();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const QStringList names = {QStringLiteral("Console"), QStringLiteral("Network"), QStringLiteral("Game folders"), QStringLiteral("Runner")};
+        const QStringList names = {FirstLaunchPage::tr("Console"), FirstLaunchPage::tr("Network"), FirstLaunchPage::tr("Game folders"), FirstLaunchPage::tr("Runner")};
         qreal x = 0;
         for (int i = 0; i < names.size(); ++i) {
             const bool current = i == m_step;
@@ -97,7 +97,7 @@ QWidget* stepPage(int index, const QString& question, const QString& body, QVBox
     auto* v = new QVBoxLayout(page);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
-    v->addWidget(new Label(QStringLiteral("Step %1 of %2").arg(index + 1).arg(FirstLaunchPage::RunnerStep + 1), Label::Style::CapsMedium, Theme::Role::Text3));
+    v->addWidget(new Label(FirstLaunchPage::tr("Step %1 of %2").arg(index + 1).arg(FirstLaunchPage::RunnerStep + 1), Label::Style::CapsMedium, Theme::Role::Text3));
     v->addSpacing(8);
     v->addWidget(new Label(question, Label::Style::Display));
     v->addSpacing(10);
@@ -197,9 +197,9 @@ FirstLaunchPage::FirstLaunchPage(Services& services, QWidget* parent)
     , m_steps(new StepIndicator)
     , m_stack(new QStackedWidget)
     , m_version(new Label(QStringLiteral("XSEmu Launcher %1").arg(QStringLiteral(XSEMU_VERSION)), Label::Style::Small, Theme::Role::Text3))
-    , m_back(new Button(QStringLiteral("Back"), Button::Variant::Ghost, Button::Size::Large, QStringLiteral("back")))
-    , m_skip(new Button(QStringLiteral("Skip for now"), Button::Variant::Ghost, Button::Size::Large))
-    , m_next(new Button(QStringLiteral("Continue"), Button::Variant::Primary, Button::Size::Large))
+    , m_back(new Button(tr("Back"), Button::Variant::Ghost, Button::Size::Large, QStringLiteral("back")))
+    , m_skip(new Button(tr("Skip for now"), Button::Variant::Ghost, Button::Size::Large))
+    , m_next(new Button(tr("Continue"), Button::Variant::Primary, Button::Size::Large))
 {
     setAcceptDrops(true);
     auto* v = new QVBoxLayout(this);
@@ -292,7 +292,7 @@ FirstLaunchPage::FirstLaunchPage(Services& services, QWidget* parent)
             finish();
             return;
         }
-        m_runnerMessage = ok ? QStringLiteral("The runner could not be set for this game. Choose a game and try again.") : error;
+        m_runnerMessage = ok ? tr("The runner could not be set for this game. Choose a game and try again.") : error;
         refreshRunners();
     });
     connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
@@ -303,7 +303,7 @@ FirstLaunchPage::FirstLaunchPage(Services& services, QWidget* parent)
     auto* ev = new QVBoxLayout(m_existingCard);
     ev->setContentsMargins(14, 12, 14, 12);
     ev->setSpacing(8);
-    ev->addWidget(new Label(QStringLiteral("Already on this PC"), Label::Style::Caps, Theme::Role::Text3));
+    ev->addWidget(new Label(tr("Already on this PC"), Label::Style::Caps, Theme::Role::Text3));
     ev->addWidget(m_existing);
     m_existingCard->hide();
     connect(m_existing, &FoundInstalls::changed, this, [this] { m_existingCard->setVisible(m_existing->hasSomething()); });
@@ -323,8 +323,8 @@ void FirstLaunchPage::setStep(int step)
     m_version->setVisible(m_step == ConsoleStep);
     m_back->setVisible(m_step > ConsoleStep);
     m_back->setEnabled(true);
-    m_skip->setText(QStringLiteral("Skip for now"));
-    m_next->setText(QStringLiteral("Continue"));
+    m_skip->setText(tr("Skip for now"));
+    m_next->setText(tr("Continue"));
     m_next->setEnabled(true);
     refreshFolders();
     if (m_step >= FoldersStep && !m_existing->scanner().running() && !m_existing->scanner().done())
@@ -344,12 +344,12 @@ void FirstLaunchPage::finish()
 QWidget* FirstLaunchPage::buildConsole()
 {
     QVBoxLayout* c = nullptr;
-    QWidget* page = stepPage(ConsoleStep, QStringLiteral("Which console should XSEmu Core be?"),
-                             QStringLiteral("Games pick their memory budget and resolution from the console model. You can change this later in Settings \u2192 Console."), &c);
-    m_seriesS = new ChoiceCard(QStringLiteral("Series S"), QStringLiteral("Lower resolution targets"),
-                               QStringLiteral("Runs on most gaming PCs. XSEmu Core only keeps 1 GB of RAM free while a game runs."), QStringLiteral("Recommended"));
-    auto* seriesX = new ChoiceCard(QStringLiteral("Series X"), QStringLiteral("Higher resolution targets"),
-                                   QStringLiteral("Needs much more RAM and VRAM. Pick it only on a 64 GB PC."));
+    QWidget* page = stepPage(ConsoleStep, tr("Which console should XSEmu Core be?"),
+                             tr("Games pick their memory budget and resolution from the console model. You can change this later in Settings \u2192 Console."), &c);
+    m_seriesS = new ChoiceCard(QStringLiteral("Series S"), tr("Lower resolution targets"),
+                               tr("Runs on most gaming PCs. XSEmu Core only keeps 1 GB of RAM free while a game runs."), tr("Recommended"));
+    auto* seriesX = new ChoiceCard(QStringLiteral("Series X"), tr("Higher resolution targets"),
+                                   tr("Needs much more RAM and VRAM. Pick it only on a 64 GB PC."));
     auto* group = new QButtonGroup(page);
     group->addButton(m_seriesS);
     group->addButton(seriesX);
@@ -365,19 +365,19 @@ QWidget* FirstLaunchPage::buildConsole()
     // the hardware is read in the background when the launcher starts; the note fills in when it lands
     const auto showHardware = [this, note] {
         if (!m_s.hardware.ready()) {
-            note->setText(QStringLiteral("Series S is the safe choice."));
+            note->setText(tr("Series S is the safe choice."));
             return;
         }
         const HardwareInfo& hw = m_s.hardware.info();
         const qint64 ramGb = qint64((hw.totalRamBytes + (512ULL << 20)) >> 30);
-        QString text = QStringLiteral("This PC has %1 GB of RAM").arg(ramGb);
+        QString text = tr("This PC has %1 GB of RAM").arg(ramGb);
         if (hw.gpuName.isEmpty())
-            text += QStringLiteral(", and XSEmu Core couldn't read its GPU.");
+            text += tr(", and XSEmu Core couldn't read its GPU.");
         else if (hw.dedicatedVramBytes > 0)
-            text += QStringLiteral(" and %1 with %2.").arg(hw.gpuName, Format::gigabytes(qint64(hw.dedicatedVramBytes), 0));
+            text += tr(" and %1 with %2.").arg(hw.gpuName, Format::gigabytes(qint64(hw.dedicatedVramBytes), 0));
         else
-            text += QStringLiteral(" and %1.").arg(hw.gpuName);
-        text += ramGb >= 64 ? QStringLiteral(" Either console fits; Series S is the safe choice.") : QStringLiteral(" Series S is the safe choice.");
+            text += tr(" and %1.").arg(hw.gpuName);
+        text += ramGb >= 64 ? tr(" Either console fits; Series S is the safe choice.") : tr(" Series S is the safe choice.");
         note->setText(text);
     };
     showHardware();
@@ -388,8 +388,8 @@ QWidget* FirstLaunchPage::buildConsole()
 QWidget* FirstLaunchPage::buildNetwork()
 {
     QVBoxLayout* c = nullptr;
-    QWidget* page = stepPage(NetworkStep, QStringLiteral("Keep games offline?"),
-                             QStringLiteral("Offline is how XSEmu Core is tested. Games behave as they would on a console with no internet."), &c);
+    QWidget* page = stepPage(NetworkStep, tr("Keep games offline?"),
+                             tr("Offline is how XSEmu Core is tested. Games behave as they would on a console with no internet."), &c);
     m_offlineCard = new Card(Card::Kind::Surface, 12);
     auto* oh = new QHBoxLayout(m_offlineCard);
     oh->setContentsMargins(18, 16, 18, 16);
@@ -398,14 +398,14 @@ QWidget* FirstLaunchPage::buildNetwork()
     ov->setSpacing(4);
     auto* titleRow = new QHBoxLayout;
     titleRow->setSpacing(8);
-    auto* title = new Label(QStringLiteral("Offline mode"), Label::Style::Title);
+    auto* title = new Label(tr("Offline mode"), Label::Style::Title);
     title->setFont(Theme::font(15, 600));
     titleRow->addWidget(title);
-    auto* tag = new Label(QStringLiteral("Recommended"), Label::Style::Caps, Theme::Role::AccentText);
+    auto* tag = new Label(tr("Recommended"), Label::Style::Caps, Theme::Role::AccentText);
     titleRow->addWidget(tag);
     titleRow->addStretch(1);
     ov->addLayout(titleRow);
-    auto* desc = new Label(QStringLiteral("Blocks all network access from the game (XCL_NETWORK=0). Matchmaking, cloud saves and telemetry fail the way they do offline."),
+    auto* desc = new Label(tr("Blocks all network access from the game (XCL_NETWORK=0). Matchmaking, cloud saves and telemetry fail the way they do offline."),
                            Label::Style::Small, Theme::Role::Text2);
     desc->setWordWrap(true);
     ov->addWidget(desc);
@@ -419,13 +419,13 @@ QWidget* FirstLaunchPage::buildNetwork()
     auto* sv = new QVBoxLayout(sees);
     sv->setContentsMargins(18, 16, 18, 16);
     sv->setSpacing(10);
-    sv->addWidget(new Label(QStringLiteral("What the game sees"), Label::Style::CapsMedium, Theme::Role::Text3));
-    sv->addLayout(factRow(QStringLiteral("Store context"), new Label(QStringLiteral("Opens normally"), Label::Style::SmallMedium, Theme::Role::Success)));
-    sv->addLayout(factRow(QStringLiteral("Store and licence queries"), new Label(QStringLiteral("Network error"), Label::Style::SmallMedium, Theme::Role::Text2)));
+    sv->addWidget(new Label(tr("What the game sees"), Label::Style::CapsMedium, Theme::Role::Text3));
+    sv->addLayout(factRow(tr("Store context"), new Label(tr("Opens normally"), Label::Style::SmallMedium, Theme::Role::Success)));
+    sv->addLayout(factRow(tr("Store and licence queries"), new Label(tr("Network error"), Label::Style::SmallMedium, Theme::Role::Text2)));
     m_signIn = new Label({}, Label::Style::SmallMedium, Theme::Role::Text2);
-    sv->addLayout(factRow(QStringLiteral("Xbox services sign-in"), m_signIn));
+    sv->addLayout(factRow(tr("Xbox services sign-in"), m_signIn));
     c->addWidget(sees);
-    c->addWidget(new InfoNote(QStringLiteral("XSEmu Core never reports a licence it doesn't have. A game that needs a live licence check shows its own offline message.")));
+    c->addWidget(new InfoNote(tr("XSEmu Core never reports a licence it doesn't have. A game that needs a live licence check shows its own offline message.")));
     connect(m_offline, &Toggle::toggled, this, &FirstLaunchPage::refreshNetwork);
     refreshNetwork();
     return page;
@@ -435,14 +435,14 @@ void FirstLaunchPage::refreshNetwork()
 {
     const bool offline = m_offline->isChecked();
     m_offlineCard->setSelected(offline);
-    m_signIn->setText(offline ? QStringLiteral("Offline") : QStringLiteral("Not available"));
+    m_signIn->setText(offline ? tr("Offline") : tr("Not available"));
 }
 
 QWidget* FirstLaunchPage::buildFolders()
 {
     QVBoxLayout* c = nullptr;
-    QWidget* page = stepPage(FoldersStep, QStringLiteral("Where are your games?"),
-                             QStringLiteral("Pick a folder of extracted titles. XSEmu Launcher looks for games with a MicrosoftGame.config up to three folders deep."), &c);
+    QWidget* page = stepPage(FoldersStep, tr("Where are your games?"),
+                             tr("Pick a folder of extracted titles. XSEmu Launcher looks for games with a MicrosoftGame.config up to three folders deep."), &c);
 
     // empty: the drop zone
     m_dropZone = new DropZone;
@@ -451,12 +451,12 @@ QWidget* FirstLaunchPage::buildFolders()
     dz->setSpacing(12);
     dz->addStretch(1);
     dz->addWidget(new FolderTile, 0, Qt::AlignHCenter);
-    dz->addWidget(new Label(QStringLiteral("Drop a folder here"), Label::Style::Title), 0, Qt::AlignHCenter);
-    auto* choose = new Button(QStringLiteral("Choose folder…"), Button::Variant::Secondary, Button::Size::Small);
+    dz->addWidget(new Label(tr("Drop a folder here"), Label::Style::Title), 0, Qt::AlignHCenter);
+    auto* choose = new Button(tr("Choose folder…"), Button::Variant::Secondary, Button::Size::Small);
     dz->addWidget(choose, 0, Qt::AlignHCenter);
     dz->addStretch(1);
     c->addWidget(m_dropZone);
-    m_dropHint = new Label(QStringLiteral("You can add more folders later in Settings \u2192 Game folders."), Label::Style::Small, Theme::Role::Text3);
+    m_dropHint = new Label(tr("You can add more folders later in Settings \u2192 Game folders."), Label::Style::Small, Theme::Role::Text3);
     c->addWidget(m_dropHint);
 
     // found: folder rows, the games, add another, the warm-up note
@@ -470,7 +470,7 @@ QWidget* FirstLaunchPage::buildFolders()
     m_gamesCard = new Card(Card::Kind::Surface, 12);
     new QHBoxLayout(m_gamesCard);
     fv->addWidget(m_gamesCard);
-    auto* another = new Button(QStringLiteral("Add another folder…"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("plus"));
+    auto* another = new Button(tr("Add another folder…"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("plus"));
     fv->addWidget(another, 0, Qt::AlignLeft);
     m_warmNote = new InfoNote;
     fv->addWidget(m_warmNote);
@@ -514,14 +514,14 @@ void FirstLaunchPage::refreshFolders()
         tv->addWidget(path);
         Label* count = nullptr;
         if (scanning)
-            count = new Label(QStringLiteral("Scanning…"), Label::Style::Caption, Theme::Role::Text3);
+            count = new Label(tr("Scanning…"), Label::Style::Caption, Theme::Role::Text3);
         else if (n == 0)
-            count = new Label(QStringLiteral("No games found: nothing here has a MicrosoftGame.config"), Label::Style::Caption, Theme::Role::Warning);
+            count = new Label(tr("No games found: nothing here has a MicrosoftGame.config"), Label::Style::Caption, Theme::Role::Warning);
         else
-            count = new Label(n == 1 ? QStringLiteral("1 game found") : QStringLiteral("%1 games found").arg(n), Label::Style::Caption, Theme::Role::Success);
+            count = new Label(n == 1 ? tr("1 game found") : tr("%1 games found").arg(n), Label::Style::Caption, Theme::Role::Success);
         tv->addWidget(count);
         h->addLayout(tv, 1);
-        auto* remove = new Button(QStringLiteral("Remove"), Button::Variant::Ghost, Button::Size::Tiny);
+        auto* remove = new Button(tr("Remove"), Button::Variant::Ghost, Button::Size::Tiny);
         connect(remove, &Button::clicked, this, [this, folder] {
             QStringList f = m_s.settings.gameFolders();
             f.removeAll(folder);
@@ -554,13 +554,13 @@ void FirstLaunchPage::refreshFolders()
         auto* name = new Label(g.title(), Label::Style::SmallStrong);
         name->setWordWrap(true);
         tv->addWidget(name);
-        tv->addWidget(new Label(g.sizeBytes < 0 ? QStringLiteral("Size not measured") : Format::bytes(g.sizeBytes), Label::Style::Caption, Theme::Role::Text3));
+        tv->addWidget(new Label(g.sizeBytes < 0 ? tr("Size not measured") : Format::bytes(g.sizeBytes), Label::Style::Caption, Theme::Role::Text3));
         tv->addStretch(1);
         ch->addLayout(tv, 1);
         static_cast<QHBoxLayout*>(gl)->addWidget(cell, 1);
     }
     if (games.size() > shown)
-        static_cast<QHBoxLayout*>(gl)->addWidget(new Label(QStringLiteral("+%1 more").arg(games.size() - shown), Label::Style::SmallMedium, Theme::Role::Text2));
+        static_cast<QHBoxLayout*>(gl)->addWidget(new Label(tr("+%1 more").arg(games.size() - shown), Label::Style::SmallMedium, Theme::Role::Text2));
     m_gamesCard->setVisible(!games.isEmpty());
 
     QStringList cold;
@@ -570,22 +570,22 @@ void FirstLaunchPage::refreshFolders()
     }
     QString note;
     if (cold.size() == 1)
-        note = QStringLiteral("%1 needs a shader warm-up before it plays smoothly.").arg(cold[0]);
+        note = tr("%1 needs a shader warm-up before it plays smoothly.").arg(cold[0]);
     else if (cold.size() == 2)
-        note = QStringLiteral("%1 and %2 need a shader warm-up before they play smoothly.").arg(cold[0], cold[1]);
+        note = tr("%1 and %2 need a shader warm-up before they play smoothly.").arg(cold[0], cold[1]);
     else if (cold.size() > 2)
-        note = QStringLiteral("These %1 games need a shader warm-up before they play smoothly.").arg(cold.size());
-    m_warmNote->setText(note + QStringLiteral(" You can start it from the library."));
+        note = tr("These %1 games need a shader warm-up before they play smoothly.").arg(cold.size());
+    m_warmNote->setText(note + tr(" You can start it from the library."));
     m_warmNote->setVisible(!cold.isEmpty());
 }
 
 QWidget* FirstLaunchPage::buildRunners()
 {
     QVBoxLayout* c = nullptr;
-    QWidget* page = stepPage(RunnerStep, QStringLiteral("Choose a runner"),
-                             QStringLiteral("A runner is the emulator that opens the game. This choice applies only to the game below."), &c);
+    QWidget* page = stepPage(RunnerStep, tr("Choose a runner"),
+                             tr("A runner is the emulator that opens the game. This choice applies only to the game below."), &c);
     auto* gameRow = new QHBoxLayout;
-    auto* gameLabel = new Label(QStringLiteral("Game"), Label::Style::SmallStrong);
+    auto* gameLabel = new Label(tr("Game"), Label::Style::SmallStrong);
     m_runnerGame = new SettingsKit::Dropdown;
     m_runnerGame->setObjectName(QStringLiteral("quickStartGame"));
     m_runnerGame->setAccessibleName(gameLabel->text());
@@ -636,14 +636,14 @@ FirstLaunchPage::RunnerRow FirstLaunchPage::buildRunnerRow(const RunnerSpec& spe
     m_runnerPicks->addButton(pick);
     top->addWidget(pick);
     Badge* vendor = RunnerUi::vendorBadge(spec);
-    top->addWidget(vendor ? vendor : new Badge(QStringLiteral("No GPU preference"), Theme::Tone::Neutral, Badge::Kind::Outline));
+    top->addWidget(vendor ? vendor : new Badge(tr("No GPU preference"), Theme::Tone::Neutral, Badge::Kind::Outline));
     if (spec.pinsConsole()) {
-        auto* console = new Badge(QStringLiteral("%1 only").arg(LaunchConfig::consoleLabel(spec.consoleOnly)),
+        auto* console = new Badge(tr("%1 only").arg(LaunchConfig::consoleLabel(spec.consoleOnly)),
                                   Theme::Tone::Neutral, Badge::Kind::Outline);
         console->setObjectName(QStringLiteral("runnerConsole"));
         top->addWidget(console);
     }
-    auto* recommended = new Badge(QStringLiteral("Recommended for your GPU"), Theme::Tone::Accent);
+    auto* recommended = new Badge(tr("Recommended for your GPU"), Theme::Tone::Accent);
     recommended->setIcon(QStringLiteral("check"));
     top->addWidget(recommended);
     top->addStretch(1);
@@ -676,7 +676,7 @@ void FirstLaunchPage::refreshRunnerGames()
             m_runnerGame->addItem(game.title(), game.titleId());
     }
     if (!m_runnerGame->count())
-        m_runnerGame->addItem(QStringLiteral("No game detected"));
+        m_runnerGame->addItem(tr("No game detected"));
     const int current = m_runnerGame->findData(titleId);
     m_runnerGame->setCurrentIndex(qMax(0, current));
     refreshRunners();
@@ -694,11 +694,11 @@ void FirstLaunchPage::refreshRunners()
     const bool hasGame = m_runnerGame->currentData().isValid();
     const bool scanning = m_s.library.isScanning();
     if (scanning)
-        m_runnerContext->setText(QStringLiteral("Looking for games in your folders… You can open the library without choosing a runner."));
+        m_runnerContext->setText(tr("Looking for games in your folders… You can open the library without choosing a runner."));
     else if (!hasGame)
-        m_runnerContext->setText(QStringLiteral("No game detected. Go back to add a folder, or choose a runner later from Game details."));
+        m_runnerContext->setText(tr("No game detected. Go back to add a folder, or choose a runner later from Game details."));
     else if (!m_s.hardware.ready())
-        m_runnerContext->setText(QStringLiteral("Detecting your GPU… Choose a runner, or wait a moment for the recommendation."));
+        m_runnerContext->setText(tr("Detecting your GPU… Choose a runner, or wait a moment for the recommendation."));
     else
         m_runnerContext->setText(rec.reason);
     m_runnerGame->setEnabled(hasGame && !pending && !scanning);
@@ -727,7 +727,7 @@ void FirstLaunchPage::refreshRunners()
         row.recommended->setVisible(m_s.hardware.ready() && spec->id == rec.runnerId);
         RunnerUi::updateStatusBadge(row.status, status);
         if (status.state == State::UpdateAvailable)
-            row.status->setText(QStringLiteral("Installed · update available"));
+            row.status->setText(tr("Installed · update available"));
         RunnerUi::updatePrecacheBadge(row.precache, *spec, m_s.settings.xsemuWarmup());
         if (status.state == State::Unavailable && !spec->availableHere())
             row.status->setToolTip(spec->notHereReason());
@@ -755,10 +755,10 @@ void FirstLaunchPage::refreshRunnerAction()
     if (!spec) {
         // nothing recommended for this PC and nothing chosen yet: the player picks a row first
         m_back->setEnabled(true);
-        m_skip->setText(QStringLiteral("Skip for now"));
+        m_skip->setText(tr("Skip for now"));
         m_skip->setVisible(hasGame);
         m_next->setEnabled(!hasGame);
-        m_next->setText(hasGame ? QStringLiteral("Pick a runner") : QStringLiteral("Open library"));
+        m_next->setText(hasGame ? tr("Pick a runner") : tr("Open library"));
         m_runnerNotice->setVisible(false);
         return;
     }
@@ -768,27 +768,27 @@ void FirstLaunchPage::refreshRunnerAction()
     const bool canInstall = (status.state == State::NotInstalled || status.state == State::Failed)
         && m_s.runners.isInstallable(id) && m_s.runners.busyId().isEmpty();
     m_back->setEnabled(!pending);
-    m_skip->setText(pending ? QStringLiteral("Cancel install") : QStringLiteral("Skip for now"));
+    m_skip->setText(pending ? tr("Cancel install") : tr("Skip for now"));
     m_skip->setVisible(pending || hasGame);
     m_next->setEnabled(!pending && (!hasGame || (!m_s.library.isScanning() && (runnable || canInstall))));
-    m_next->setText(pending || status.state == State::Installing ? QStringLiteral("Installing…")
-                    : !hasGame ? QStringLiteral("Open library")
-                    : runnable ? QStringLiteral("Use this runner")
-                    : status.state == State::Failed ? QStringLiteral("Try install again…")
-                    : spec->install == RunnerSpec::Install::BuildFromSource ? QStringLiteral("Build runner…")
-                    : QStringLiteral("Install runner…"));
+    m_next->setText(pending || status.state == State::Installing ? tr("Installing…")
+                    : !hasGame ? tr("Open library")
+                    : runnable ? tr("Use this runner")
+                    : status.state == State::Failed ? tr("Try install again…")
+                    : spec->install == RunnerSpec::Install::BuildFromSource ? tr("Build runner…")
+                    : tr("Install runner…"));
     QString notice = m_runnerMessage;
     if (pending)
-        notice = status.progress.step.isEmpty() ? QStringLiteral("Starting the install…")
+        notice = status.progress.step.isEmpty() ? tr("Starting the install…")
                                                : QStringLiteral("%1 %2…").arg(status.progress.step, spec->name);
     else if (notice.isEmpty() && hasGame) {
         if (!runnable && !m_s.runners.busyId().isEmpty())
-            notice = QStringLiteral("Wait for the current install, or choose an installed runner.");
+            notice = tr("Wait for the current install, or choose an installed runner.");
         else
             notice = spec->precacheNote;
     }
     if (spec && spec->pinsConsole()) {
-        const QString pin = QStringLiteral("%1 supports %2 only, so a game that uses it always starts as %2.")
+        const QString pin = tr("%1 supports %2 only, so a game that uses it always starts as %2.")
                                 .arg(spec->name, LaunchConfig::consoleLabel(spec->consoleOnly));
         notice = notice.isEmpty() ? pin : notice + QLatin1Char(' ') + pin;
     }

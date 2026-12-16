@@ -74,6 +74,7 @@ public:
 
     struct Key {
         static constexpr const char* Theme = "ui/theme";
+        static constexpr const char* Language = "ui/language";
         static constexpr const char* GameFolders = "library/folders";
         static constexpr const char* FirstLaunchDone = "app/firstLaunchDone";
         static constexpr const char* DefaultDeviceType = "console/defaultDeviceType";
@@ -132,6 +133,8 @@ public:
 
     ThemeMode theme() const;
     void setTheme(ThemeMode mode);
+    QString language() const;
+    void setLanguage(const QString& lang);
     static QString toString(ThemeMode mode);
     static ThemeMode themeFromString(const QString& s);
 

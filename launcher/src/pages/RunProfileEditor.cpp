@@ -55,10 +55,10 @@ bool RunProfileEditor::check()
     }
     m_lines = parsed.lines();
     const qsizetype n = parsed.entries.size();
-    QStringList text{n == 1 ? QStringLiteral("1 variable.") : QStringLiteral("%1 variables.").arg(n)};
+    QStringList text{n == 1 ? tr("1 variable.") : tr("%1 variables.").arg(n)};
     for (const auto& e : parsed.entries) {
         if (const QString owner = LaunchConfig::settingOwning(e.first); !owner.isEmpty())
-            text << QStringLiteral("%1 comes from Settings (%2), so this line is not used.").arg(e.first, owner);
+            text << tr("%1 comes from Settings (%2), so this line is not used.").arg(e.first, owner);
     }
     m_status->setText(text.join(QLatin1Char(' ')));
     m_status->setRole(text.size() > 1 ? Theme::Role::Warning : Theme::Role::Text3);

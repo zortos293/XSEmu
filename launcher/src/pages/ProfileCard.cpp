@@ -94,7 +94,7 @@ void ProfileCard::addRow(const QString& label, const QString& value, const QStri
     }
     line->addWidget(wrapped(value, muted ? Label::Style::Small : Label::Style::SmallMedium, muted ? Theme::Role::Text3 : Theme::Role::Text), 1);
     if (muted)
-        line->addWidget(new Badge(QStringLiteral("Not applied"), Theme::Tone::Warning));
+        line->addWidget(new Badge(tr("Not applied"), Theme::Tone::Warning));
     right->addLayout(line);
     if (muted)
         right->addWidget(wrapped(notApplied, Label::Style::Caption, Theme::Role::Text3));

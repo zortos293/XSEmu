@@ -77,11 +77,11 @@ bool inFolder(const QString& path, const QString& folder)
 QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFolder)
 {
     const SettingsKit::Section sec = SettingsKit::makeSection(
-        QStringLiteral("Game folders"), QStringLiteral("XSEmu Launcher scans these folders for extracted titles: one game per subfolder, each with a MicrosoftGame.config."));
-    sec.caps(QStringLiteral("Folders"));
+        tr("Game folders"), tr("XSEmu Launcher scans these folders for extracted titles: one game per subfolder, each with a MicrosoftGame.config."));
+    sec.caps(tr("Folders"));
     auto* list = new FolderList;
     sec.add(list);
-    auto* add = new Button(QStringLiteral("Add folder..."), Button::Variant::Secondary, Button::Size::Small);
+    auto* add = new Button(tr("Add folder..."), Button::Variant::Secondary, Button::Size::Small);
     auto* addRow = new QWidget;
     auto* ah = new QHBoxLayout(addRow);
     ah->setContentsMargins(0, 10, 0, 0);
@@ -114,14 +114,14 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
             name->setFont(Theme::mono(12));
             text->addWidget(name);
             const bool exists = QDir(folder).exists();
-            const QString when = s.library.isScanning() ? QStringLiteral("scanning...") : QStringLiteral("scanned %1").arg(Format::ago(*scannedAt));
-            const QString facts = !exists ? QStringLiteral("folder not found")
-                                : count == 0 ? QStringLiteral("0 games · no MicrosoftGame.config found")
-                                             : QStringLiteral("%1 · %2").arg(count == 1 ? QStringLiteral("1 game") : QStringLiteral("%1 games").arg(count), when);
+            const QString when = s.library.isScanning() ? tr("scanning...") : tr("scanned %1").arg(Format::ago(*scannedAt));
+            const QString facts = !exists ? tr("folder not found")
+                                : count == 0 ? tr("0 games · no MicrosoftGame.config found")
+                                             : QStringLiteral("%1 · %2").arg(count == 1 ? tr("1 game") : tr("%1 games").arg(count), when);
             text->addWidget(new Label(facts, Label::Style::Caption, count == 0 ? Theme::Role::Warning : Theme::Role::Text3));
             h->addLayout(text, 1);
-            auto* rescan = new Button(QStringLiteral("Rescan"), Button::Variant::Ghost, Button::Size::Tiny);
-            auto* remove = new Button(QStringLiteral("Remove"), Button::Variant::Ghost, Button::Size::Tiny);
+            auto* rescan = new Button(tr("Rescan"), Button::Variant::Ghost, Button::Size::Tiny);
+            auto* remove = new Button(tr("Remove"), Button::Variant::Ghost, Button::Size::Tiny);
             h->addWidget(rescan);
             h->addWidget(remove);
             QObject::connect(rescan, &Button::clicked, row, [&s] { s.library.rescan(); });
@@ -145,25 +145,25 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
             refresh();
     });
 
-    sec.caps(QStringLiteral("Scanning"));
+    sec.caps(tr("Scanning"));
     auto* atStart = new Toggle;
     atStart->setChecked(true);
-    sec.row(QStringLiteral("Rescan when XSEmu Launcher starts"), QStringLiteral("Picks up games you copied in while it was closed."), atStart)
-        ->setUnavailable(QStringLiteral("Always on in this launcher."));
+    sec.row(tr("Rescan when XSEmu Launcher starts"), tr("Picks up games you copied in while it was closed."), atStart)
+        ->setUnavailable(tr("Always on in this launcher."));
     auto* watch = new Toggle;
     watch->setChecked(true);
-    sec.row(QStringLiteral("Watch folders for changes"), QStringLiteral("Adds and removes games without a restart."), watch)
-        ->setUnavailable(QStringLiteral("Always on in this launcher."));
+    sec.row(tr("Watch folders for changes"), tr("Adds and removes games without a restart."), watch)
+        ->setUnavailable(tr("Always on in this launcher."));
 
-    sec.caps(QStringLiteral("Runners"));
+    sec.caps(tr("Runners"));
     auto* runnersRow = new QWidget;
     runnersRow->setObjectName(QStringLiteral("runnersFolder"));
     auto* rh = new QHBoxLayout(runnersRow);
     rh->setContentsMargins(0, 12, 0, 6);
     rh->setSpacing(8);
     auto* runnersPath = new SettingsKit::PathField;
-    auto* runnersReset = new Button(QStringLiteral("Use default"), Button::Variant::Ghost, Button::Size::Small);
-    auto* runnersChange = new Button(QStringLiteral("Change..."), Button::Variant::Secondary, Button::Size::Small);
+    auto* runnersReset = new Button(tr("Use default"), Button::Variant::Ghost, Button::Size::Small);
+    auto* runnersChange = new Button(tr("Change..."), Button::Variant::Secondary, Button::Size::Small);
     runnersChange->setObjectName(QStringLiteral("runnersFolderChange"));
     rh->addWidget(runnersPath, 1);
     rh->addWidget(runnersReset);
@@ -181,8 +181,8 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
         const bool fromEnv = Paths::runnersDirFromEnvironment();
         runnersChange->setEnabled(!fromEnv);
         runnersReset->setVisible(!fromEnv && !s.settings.runnersFolder().isEmpty());
-        runnersHelp->setText(fromEnv ? QStringLiteral("Set by XSEMU_RUNNERS_DIR in the environment.")
-                                     : QStringLiteral("Community runners are downloaded and built here, with the Rust toolchain their builds need. Runners already installed stay where they are; use Change location on the Runners page to move one."));
+        runnersHelp->setText(fromEnv ? tr("Set by XSEMU_RUNNERS_DIR in the environment.")
+                                     : tr("Community runners are downloaded and built here, with the Rust toolchain their builds need. Runners already installed stay where they are; use Change location on the Runners page to move one."));
         const DiskSpace::Check space = DiskSpace::checkRunnerFolder(dir);
         runnersSpace->setText(space.text);
         runnersSpace->setTone(space.low ? Theme::Tone::Warning : Theme::Tone::Neutral);
@@ -196,7 +196,7 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
         }
     };
     QObject::connect(runnersChange, &Button::clicked, runnersRow, [runnersRow, chooseRunners] {
-        const QString dir = QFileDialog::getExistingDirectory(runnersRow->window(), QStringLiteral("Choose a folder for runners"), Paths::runnersDir());
+        const QString dir = QFileDialog::getExistingDirectory(runnersRow->window(), tr("Choose a folder for runners"), Paths::runnersDir());
         if (!dir.isEmpty())
             chooseRunners(dir);
     });
@@ -207,28 +207,28 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
     });
     SettingsKit::onShow(sec.page, refreshRunners);
 
-    sec.caps(QStringLiteral("Cover art"));
+    sec.caps(tr("Cover art"));
     auto* lookups = new Toggle;
     lookups->setChecked(s.settings.artLookups());
     QObject::connect(lookups, &Toggle::toggled, &s.settings, &AppSettings::setArtLookups);
-    sec.row(QStringLiteral("Download game art"),
-            QStringLiteral("On by default. XSEmu looks each game up on SteamGridDB by its name and downloads its cover, banner, logo and icon, "
-                           "then keeps them on this PC. No key needed. Off: nothing is downloaded and games show the No cover art tile."),
+    sec.row(tr("Download game art"),
+            tr("On by default. XSEmu looks each game up on SteamGridDB by its name and downloads its cover, banner, logo and icon, "
+               "then keeps them on this PC. No key needed. Off: nothing is downloaded and games show the No cover art tile."),
             lookups);
-    auto* clearArt = new Button(QStringLiteral("Clear"), Button::Variant::Secondary, Button::Size::Small);
+    auto* clearArt = new Button(tr("Clear"), Button::Variant::Secondary, Button::Size::Small);
     QObject::connect(clearArt, &Button::clicked, clearArt, [&s] { s.covers.clearCache(); });
-    sec.row(QStringLiteral("Downloaded art"), QStringLiteral("Deletes the art downloaded so far and looks every game up again. Images you chose yourself stay."), clearArt);
+    sec.row(tr("Downloaded art"), tr("Deletes the art downloaded so far and looks every game up again. Images you chose yourself stay."), clearArt);
 
     auto* key = new QLineEdit(s.settings.steamGridDbKey());
     key->setProperty("framed", true);
     key->setEchoMode(QLineEdit::Password);
-    key->setPlaceholderText(QStringLiteral("Optional"));
+    key->setPlaceholderText(tr("Optional"));
     key->setFixedWidth(200);
-    auto* test = new Button(QStringLiteral("Test"), Button::Variant::Secondary, Button::Size::Small);
-    auto* clearKey = new Button(QStringLiteral("Clear"), Button::Variant::Ghost, Button::Size::Small);
-    SettingsKit::Row* keyRow = sec.row(QStringLiteral("Personal SteamGridDB key"),
-                                       QStringLiteral("Advanced. With a key of your own (steamgriddb.com, Preferences, API) XSEmu asks SteamGridDB directly "
-                                                      "instead of going through XSEmu's art service. Leave it empty to use the service."));
+    auto* test = new Button(tr("Test"), Button::Variant::Secondary, Button::Size::Small);
+    auto* clearKey = new Button(tr("Clear"), Button::Variant::Ghost, Button::Size::Small);
+    SettingsKit::Row* keyRow = sec.row(tr("Personal SteamGridDB key"),
+                                       tr("Advanced. With a key of your own (steamgriddb.com, Preferences, API) XSEmu asks SteamGridDB directly "
+                                          "instead of going through XSEmu's art service. Leave it empty to use the service."));
     keyRow->addControl(key);
     keyRow->addControl(test);
     keyRow->addControl(clearKey);
@@ -246,7 +246,7 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
     QObject::connect(test, &Button::clicked, key, [&s, key, test, result, net] {
         const QString k = key->text().trimmed();
         if (k.isEmpty()) {
-            result->setText(QStringLiteral("Enter a key first."));
+            result->setText(tr("Enter a key first."));
             result->setRole(Theme::Role::Warning);
             result->show();
             return;
@@ -256,7 +256,7 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
         req.setRawHeader("Authorization", "Bearer " + k.toUtf8());
         req.setTransferTimeout(10000);
         test->setEnabled(false);
-        result->setText(QStringLiteral("Asking SteamGridDB..."));
+        result->setText(tr("Asking SteamGridDB..."));
         result->setRole(Theme::Role::Text3);
         result->show();
         QNetworkReply* reply = net->get(req);
@@ -266,13 +266,13 @@ QWidget* SettingsSections::gameFolders(Services& s, std::function<void()> addFol
             const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const QJsonObject body = QJsonDocument::fromJson(reply->readAll()).object();
             if (code == 200 && body.value(QStringLiteral("success")).toBool()) {
-                result->setText(QStringLiteral("The key works: SteamGridDB answered a search."));
+                result->setText(tr("The key works: SteamGridDB answered a search."));
                 result->setRole(Theme::Role::Success);
             } else if (code == 401 || code == 403) {
-                result->setText(QStringLiteral("SteamGridDB refused this key."));
+                result->setText(tr("SteamGridDB refused this key."));
                 result->setRole(Theme::Role::Danger);
             } else {
-                result->setText(QStringLiteral("SteamGridDB could not be reached: %1").arg(reply->errorString()));
+                result->setText(tr("SteamGridDB could not be reached: %1").arg(reply->errorString()));
                 result->setRole(Theme::Role::Danger);
             }
         });

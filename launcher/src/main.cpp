@@ -1,5 +1,6 @@
 #include "app/DevLever.h"
 #include "app/Services.h"
+#include "core/Translation.h"
 #include "shell/MainWindow.h"
 #include "theme/Theme.h"
 #include "widgets/SmoothScroll.h"
@@ -43,6 +44,14 @@ int main(int argc, char** argv)
     TouchScroll::install(app);
     QApplication::setWindowIcon(Icon::appIcon());
     Services services;
+    TsTranslator translator;
+#ifdef XSEMU_DEV_TOOLS
+    const bool translateUi = !useLever;
+#else
+    const bool translateUi = true;
+#endif
+    if (translateUi && translator.loadLanguage(TsTranslator::resolveLanguage(services.settings.language())))
+        app.installTranslator(&translator);
     MainWindow window(services);
 
 #ifdef XSEMU_DEV_TOOLS

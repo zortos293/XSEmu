@@ -139,13 +139,13 @@ protected:
         QFont head = Theme::font(13);
         p.setFont(head);
         p.setPen(c.text3);
-        p.drawText(QRect(pad, 0, gameW, kHead), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Game"));
+        p.drawText(QRect(pad, 0, gameW, kHead), Qt::AlignVCenter | Qt::AlignLeft, WarmupPage::tr("Game"));
         if (runnerW > 40)
-            p.drawText(QRect(runnerX, 0, runnerW, kHead), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Runner"));
-        p.drawText(QRect(pipesX, 0, pipesW, kHead), Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("Pipelines"));
-        p.drawText(QRect(tookX, 0, tookW, kHead), Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("Took"));
-        p.drawText(QRect(resultX + 32, 0, resultW - 32, kHead), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Result"));
-        p.drawText(QRect(whenX, 0, whenW, kHead), Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("When"));
+            p.drawText(QRect(runnerX, 0, runnerW, kHead), Qt::AlignVCenter | Qt::AlignLeft, WarmupPage::tr("Runner"));
+        p.drawText(QRect(pipesX, 0, pipesW, kHead), Qt::AlignVCenter | Qt::AlignRight, WarmupPage::tr("Pipelines"));
+        p.drawText(QRect(tookX, 0, tookW, kHead), Qt::AlignVCenter | Qt::AlignRight, WarmupPage::tr("Took"));
+        p.drawText(QRect(resultX + 32, 0, resultW - 32, kHead), Qt::AlignVCenter | Qt::AlignLeft, WarmupPage::tr("Result"));
+        p.drawText(QRect(whenX, 0, whenW, kHead), Qt::AlignVCenter | Qt::AlignRight, WarmupPage::tr("When"));
 
         QFont body = Theme::font(14);
         QFont number = Theme::font(14);
@@ -236,7 +236,7 @@ QString phaseText(const WarmupController::Progress& pr)
     const int i = WarmupController::phaseIndex(pr.phase);
     if (i < 0)
         return WarmupController::phaseLabel(pr.phase);
-    return QStringLiteral("%1 · phase %2 of %3").arg(WarmupController::phaseLabel(pr.phase)).arg(i + 1).arg(WarmupController::phases().size());
+    return WarmupPage::tr("%1 · phase %2 of %3").arg(WarmupController::phaseLabel(pr.phase)).arg(i + 1).arg(WarmupController::phases().size());
 }
 
 QString ramText(qint64 mb)
@@ -275,12 +275,12 @@ struct RunResult {
 RunResult runResult(const WarmupRun& run)
 {
     switch (run.result) {
-    case WarmupRun::Result::Finished: return {QStringLiteral("Finished"), Theme::Tone::Success};
-    case WarmupRun::Result::Cancelled: return {QStringLiteral("Cancelled"), Theme::Tone::Neutral};
+    case WarmupRun::Result::Finished: return {WarmupPage::tr("Finished"), Theme::Tone::Success};
+    case WarmupRun::Result::Cancelled: return {WarmupPage::tr("Cancelled"), Theme::Tone::Neutral};
     case WarmupRun::Result::StoppedPartWay:
-        return {run.stoppedForRam ? QStringLiteral("Stopped · free RAM below 1 GB") : QStringLiteral("Stopped part way"), Theme::Tone::Warning};
-    case WarmupRun::Result::Failed: return {QStringLiteral("Failed · exit code %1").arg(Format::exitCode(run.exitCode)), Theme::Tone::Danger};
-    case WarmupRun::Result::NothingToBuild: return {QStringLiteral("Nothing to build yet"), Theme::Tone::Warning};
+        return {run.stoppedForRam ? WarmupPage::tr("Stopped · free RAM below 1 GB") : WarmupPage::tr("Stopped part way"), Theme::Tone::Warning};
+    case WarmupRun::Result::Failed: return {WarmupPage::tr("Failed · exit code %1").arg(Format::exitCode(run.exitCode)), Theme::Tone::Danger};
+    case WarmupRun::Result::NothingToBuild: return {WarmupPage::tr("Nothing to build yet"), Theme::Tone::Warning};
     }
     return {};
 }
@@ -288,11 +288,11 @@ RunResult runResult(const WarmupRun& run)
 QString stateSentence(const QString& name, TitleShaderState st)
 {
     switch (st) {
-    case TitleShaderState::Ready: return QStringLiteral("%1 is ready").arg(name);
-    case TitleShaderState::NeverWarmed: return QStringLiteral("%1 has never been warmed up").arg(name);
-    case TitleShaderState::LastRunIncomplete: return QStringLiteral("%1's last warm-up stopped part way").arg(name);
-    case TitleShaderState::LastRunFailed: return QStringLiteral("%1's last warm-up failed").arg(name);
-    case TitleShaderState::ProfileChanged: return QStringLiteral("%1's run profile changed since its last warm-up").arg(name);
+    case TitleShaderState::Ready: return WarmupPage::tr("%1 is ready").arg(name);
+    case TitleShaderState::NeverWarmed: return WarmupPage::tr("%1 has never been warmed up").arg(name);
+    case TitleShaderState::LastRunIncomplete: return WarmupPage::tr("%1's last warm-up stopped part way").arg(name);
+    case TitleShaderState::LastRunFailed: return WarmupPage::tr("%1's last warm-up failed").arg(name);
+    case TitleShaderState::ProfileChanged: return WarmupPage::tr("%1's run profile changed since its last warm-up").arg(name);
     case TitleShaderState::Unknown: break;
     }
     return {};
@@ -304,7 +304,7 @@ QString joinSentences(const QStringList& parts)
         return {};
     if (parts.size() == 1)
         return parts.first() + QLatin1Char('.');
-    return QStringList(parts.mid(0, parts.size() - 1)).join(QStringLiteral(", ")) + QStringLiteral(", and ") + parts.last() + QLatin1Char('.');
+    return QStringList(parts.mid(0, parts.size() - 1)).join(QStringLiteral(", ")) + WarmupPage::tr(", and ") + parts.last() + QLatin1Char('.');
 }
 
 }
@@ -314,27 +314,27 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
     , m_s(services)
     , m_game(SettingsKit::dropdown({}, {}, 200))
     , m_runner(new RunsWithSelector(services))
-    , m_start(new Button(QStringLiteral("Start warm-up"), Button::Variant::Primary, Button::Size::Large, QStringLiteral("bolt")))
+    , m_start(new Button(tr("Start warm-up"), Button::Variant::Primary, Button::Size::Large, QStringLiteral("bolt")))
     , m_banner(new Banner)
     , m_bannerTitle(new Label({}, Label::Style::Title))
     , m_bannerText(new Label({}, Label::Style::Small, Theme::Role::Text2))
-    , m_stopGame(new Button(QStringLiteral("Stop game"), Button::Variant::DangerSecondary, Button::Size::Small, QStringLiteral("stop")))
+    , m_stopGame(new Button(tr("Stop game"), Button::Variant::DangerSecondary, Button::Size::Small, QStringLiteral("stop")))
     , m_block(new ProgressBlock)
     , m_play(new Button({}, Button::Variant::Primary, Button::Size::Small, QStringLiteral("play")))
     , m_playMenu(new Button({}, Button::Variant::Primary, Button::Size::Small, QStringLiteral("chevron-down")))
     , m_playSplit(new QWidget)
     , m_warm(new Button({}, Button::Variant::Primary, Button::Size::Small, QStringLiteral("bolt")))
     , m_resume(new Button({}, Button::Variant::Secondary, Button::Size::Small, QStringLiteral("bolt")))
-    , m_log(new Button(QStringLiteral("Open log"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("file")))
-    , m_showLog(new Button(QStringLiteral("Show log"), Button::Variant::Link, Button::Size::Tiny))
-    , m_dismiss(new Button(QStringLiteral("Dismiss"), Button::Variant::Ghost, Button::Size::Small))
-    , m_cancel(new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small))
-    , m_runsShell(new Shell(QStringLiteral("Recent runs"), QStringLiteral("clock-bold")))
+    , m_log(new Button(tr("Open log"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("file")))
+    , m_showLog(new Button(tr("Show log"), Button::Variant::Link, Button::Size::Tiny))
+    , m_dismiss(new Button(tr("Dismiss"), Button::Variant::Ghost, Button::Size::Small))
+    , m_cancel(new Button(tr("Cancel"), Button::Variant::Secondary, Button::Size::Small))
+    , m_runsShell(new Shell(tr("Recent runs"), QStringLiteral("clock-bold")))
     , m_runs(new RunsTable)
-    , m_noRuns(new Label(QStringLiteral("No warm-ups yet. A run shows up here with what it built and how it ended."), Label::Style::Small, Theme::Role::Text3))
+    , m_noRuns(new Label(tr("No warm-ups yet. A run shows up here with what it built and how it ended."), Label::Style::Small, Theme::Role::Text3))
 {
-    const PageScaffold page = makePageScaffold(this, QStringLiteral("Shader warm-up"));
-    page.header->setSubtitle(QStringLiteral("Pre-builds every pipeline with the game's runner so the first run doesn't stall."));
+    const PageScaffold page = makePageScaffold(this, tr("Shader warm-up"));
+    page.header->setSubtitle(tr("Pre-builds every pipeline with the game's runner so the first run doesn't stall."));
     m_game->setFixedHeight(Metrics::Row);
     page.header->addAction(m_game);
     page.header->addAction(m_start);
@@ -365,7 +365,7 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
     m_playSplit->setObjectName(QStringLiteral("playSplit"));
     m_play->setAttachment(Button::Attachment::Left);
     m_playMenu->setAttachment(Button::Attachment::Right);
-    m_playMenu->setToolTip(QStringLiteral("Pre-cache actions for this game"));
+    m_playMenu->setToolTip(tr("Pre-cache actions for this game"));
     m_block->setActionText({});
     m_block->addHeaderWidget(m_warm);
     m_block->addHeaderWidget(m_playSplit);
@@ -375,7 +375,7 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
     m_block->addNoteWidget(m_showLog);
     page.content->addWidget(m_block);
 
-    auto* kept = new Badge(QStringLiteral("Last 20 kept"), Theme::Tone::Neutral, Badge::Kind::Chip);
+    auto* kept = new Badge(tr("Last 20 kept"), Theme::Tone::Neutral, Badge::Kind::Chip);
     kept->setDotVisible(false);
     m_runsShell->addHeaderWidget(kept);
     m_runsShell->body()->addWidget(m_runs);
@@ -398,9 +398,9 @@ WarmupPage::WarmupPage(Services& services, QWidget* parent)
         if (!game.isValid())
             return;
         QMenu menu(this);
-        QAction* precache = menu.addAction(QStringLiteral("Pre-cache"));
-        QAction* rebuild = menu.addAction(QStringLiteral("Rebuild pre-cache"));
-        rebuild->setToolTip(QStringLiteral("Pre-cache every pipeline again from scratch, including ones already built."));
+        QAction* precache = menu.addAction(tr("Pre-cache"));
+        QAction* rebuild = menu.addAction(tr("Rebuild pre-cache"));
+        rebuild->setToolTip(tr("Pre-cache every pipeline again from scratch, including ones already built."));
         // The same gate as starting one: no pre-cache while there is nothing to build with or on.
         const QString why = m_s.warmup.checkStart(game);
         for (QAction* action : {precache, rebuild}) {
@@ -477,7 +477,7 @@ void WarmupPage::showPlayChoice(const Game& game, bool primary, bool withMenu)
         return;
     m_play->setVariant(primary ? Button::Variant::Primary : Button::Variant::Secondary);
     m_playMenu->setVariant(primary ? Button::Variant::Primary : Button::Variant::Secondary);
-    m_play->setText(game.title().size() > 24 ? QStringLiteral("Play") : QStringLiteral("Play %1").arg(game.title()));
+    m_play->setText(game.title().size() > 24 ? tr("Play") : tr("Play %1").arg(game.title()));
     m_play->setAttachment(withMenu ? Button::Attachment::Left : Button::Attachment::None);
     m_playMenu->setAttachment(Button::Attachment::Right);
     m_playMenu->setVisible(withMenu);
@@ -564,9 +564,9 @@ void WarmupPage::refresh()
     m_start->setVisible(!runner);
     const bool unsupported = runner && !runner->supportsPrecache() && !active;
     m_start->setEnabled(cannot.isEmpty() && !active && !unsupported);
-    m_start->setText(active    ? (pr.runnerId.isEmpty() ? QStringLiteral("Warming up...") : QStringLiteral("Pre-caching..."))
-                     : unsupported ? QStringLiteral("Precaching unsupported")
-                                   : (runner ? QStringLiteral("Start pre-cache") : QStringLiteral("Start warm-up")));
+    m_start->setText(active    ? (pr.runnerId.isEmpty() ? tr("Warming up...") : tr("Pre-caching..."))
+                     : unsupported ? tr("Precaching unsupported")
+                                   : (runner ? tr("Start pre-cache") : tr("Start warm-up")));
     m_start->setIconName(gameHolds ? QStringLiteral("lock") : QStringLiteral("bolt"));
     m_start->setToolTip(cannot);
 
@@ -579,12 +579,12 @@ void WarmupPage::refresh()
         const Game playing = m_s.emulator.game();
         const bool paused = m_s.emulator.state() == EmulatorController::State::Paused;
         const qint64 held = m_s.emulator.stats().heldBytes;
-        m_bannerTitle->setText(QStringLiteral("Warm-up waits for %1").arg(playing.title()));
-        const QString holds = held > 0 ? QStringLiteral("The %1 game still holds %2, and only one emulator runs at a time.").arg(paused ? QStringLiteral("paused") : QStringLiteral("running"), Format::gigabytes(held))
-                                       : QStringLiteral("XSEmu Core runs one process at a time.");
-        m_bannerText->setText(holds + (pickedName.isEmpty() ? QStringLiteral(" Stop the game to warm up.") : QStringLiteral(" Stop the game to warm up %1.").arg(pickedName)));
+        m_bannerTitle->setText(tr("Warm-up waits for %1").arg(playing.title()));
+        const QString holds = held > 0 ? tr("The %1 game still holds %2, and only one emulator runs at a time.").arg(paused ? tr("paused") : tr("running"), Format::gigabytes(held))
+                                       : tr("XSEmu Core runs one process at a time.");
+        m_bannerText->setText(holds + (pickedName.isEmpty() ? tr(" Stop the game to warm up.") : tr(" Stop the game to warm up %1.").arg(pickedName)));
     } else if (bannerShown) {
-        m_bannerTitle->setText(unsupported ? QStringLiteral("Precaching unsupported") : QStringLiteral("Warm-up can't start"));
+        m_bannerTitle->setText(unsupported ? tr("Precaching unsupported") : tr("Warm-up can't start"));
         m_bannerText->setText(blocker);
     }
 
@@ -594,7 +594,7 @@ void WarmupPage::refresh()
         b->hide();
     m_block->setNote({});
     m_block->setCount({});
-    m_block->setProgressLabel(QStringLiteral("Progress"));
+    m_block->setProgressLabel(tr("Progress"));
     // the hero is the game the block is about: the one warming up, the one whose result shows, else the pick
     const Game shown = active || showResult ? m_s.warmup.game() : picked;
     m_block->setGame(shown.title(), m_s.art(shown.titleId(), CoverCache::Kind::Grid), m_s.art(shown.titleId(), CoverCache::Kind::Hero));
@@ -609,42 +609,42 @@ void WarmupPage::refresh()
 
     const QString game = m_s.warmup.game().title();
     QList<ProgressBlock::Column> progressColumns{
-        {QStringLiteral("Speed"), QStringLiteral("%1 keys/s").arg(Format::count(qRound64(pr.keysPerS)))},
+        {tr("Speed"), tr("%1 keys/s").arg(Format::count(qRound64(pr.keysPerS)))},
     };
     if (st == State::PausedForRam)
-        progressColumns.append({QStringLiteral("Time left"), QStringLiteral("Paused")});
+        progressColumns.append({tr("Time left"), tr("Paused")});
     else if (pr.etaS)
-        progressColumns.append({QStringLiteral("Time left"), Format::duration(*pr.etaS)});
-    progressColumns.append({QStringLiteral("Free RAM"), pr.ramFreeMb ? ramText(*pr.ramFreeMb) : QStringLiteral("Unknown")});
-    progressColumns.append({QStringLiteral("Giant compiles"), QString::number(pr.giantsCompiling)});
+        progressColumns.append({tr("Time left"), Format::duration(*pr.etaS)});
+    progressColumns.append({tr("Free RAM"), pr.ramFreeMb ? ramText(*pr.ramFreeMb) : tr("Unknown")});
+    progressColumns.append({tr("Giant compiles"), QString::number(pr.giantsCompiling)});
 
     if (st == State::Running) {
         m_block->setState(ProgressBlock::State::Running);
-        m_block->setTitle(QStringLiteral("Warming up shaders"));
+        m_block->setTitle(tr("Warming up shaders"));
         m_block->setSubtitle(phaseText(pr));
         m_block->setProgressLabel(WarmupController::phaseLabel(pr.phase));
         m_block->setCount(QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total)));
         m_block->setFraction(pr.phaseFraction());
         m_block->setColumns(progressColumns);
-        m_cancel->setText(m_s.warmup.cancelRequested() ? QStringLiteral("Cancelling...") : QStringLiteral("Cancel"));
+        m_cancel->setText(m_s.warmup.cancelRequested() ? tr("Cancelling...") : tr("Cancel"));
         m_cancel->setEnabled(!m_s.warmup.cancelRequested());
         m_cancel->show();
         if (m_s.warmup.cancelRequested())
-            m_block->setNote(QStringLiteral("No new compiles start. The ones in flight finish first, which can take a few minutes for giant shaders."));
+            m_block->setNote(tr("No new compiles start. The ones in flight finish first, which can take a few minutes for giant shaders."));
         return;
     }
     if (st == State::PausedForRam) {
         m_block->setState(ProgressBlock::State::Paused);
-        m_block->setTitle(QStringLiteral("Paused at the RAM floor"));
+        m_block->setTitle(tr("Paused at the RAM floor"));
         m_block->setSubtitle(phaseText(pr));
         m_block->setProgressLabel(WarmupController::phaseLabel(pr.phase));
         m_block->setCount(QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total)));
         m_block->setFraction(pr.phaseFraction());
         m_block->setColumns(progressColumns);
         m_block->setColumnTone(int(progressColumns.size()) - 2, Theme::Role::Warning);
-        const QString ram = pr.ramFreeMb ? QStringLiteral("Free RAM fell to %1, below the 1 GB floor. ").arg(ramText(*pr.ramFreeMb)) : QStringLiteral("Free RAM is below the 1 GB floor. ");
-        m_block->setNote(ram + QStringLiteral("Compiles wait and continue on their own when memory frees; closing other apps helps. Finished pipelines are kept."));
-        m_cancel->setText(m_s.warmup.cancelRequested() ? QStringLiteral("Cancelling...") : QStringLiteral("Cancel"));
+        const QString ram = pr.ramFreeMb ? tr("Free RAM fell to %1, below the 1 GB floor. ").arg(ramText(*pr.ramFreeMb)) : tr("Free RAM is below the 1 GB floor. ");
+        m_block->setNote(ram + tr("Compiles wait and continue on their own when memory frees; closing other apps helps. Finished pipelines are kept."));
+        m_cancel->setText(m_s.warmup.cancelRequested() ? tr("Cancelling...") : tr("Cancel"));
         m_cancel->setEnabled(!m_s.warmup.cancelRequested());
         m_cancel->show();
         return;
@@ -664,14 +664,14 @@ void WarmupPage::refresh()
                                                         runGame.titleId(), QString(),
                                                         LaunchConfig::profileIdentity(m_s.settings, runGame.titleId()));
         const QString leftCount = run.left > 0 ? Format::count(run.left) : QString();
-        const QString atOf = run.total > 0 && run.done <= run.total ? QStringLiteral("at %1 of %2").arg(Format::count(run.done), Format::count(run.total)) : game;
+        const QString atOf = run.total > 0 && run.done <= run.total ? tr("at %1 of %2").arg(Format::count(run.done), Format::count(run.total)) : game;
         // A failed build is not built: `done` counts what the pass settled with, failures included, so
         // take them out and built + left is the whole pass. Without a done line there is no honest
         // whole-pass count, so the phase position says where it stopped instead.
         const qint64 built = qMax<qint64>(0, run.done - run.failed);
-        const QString sofar = run.left > 0 ? QStringLiteral("%1 built · %2 left").arg(Format::count(built), leftCount)
-                            : run.left == 0 ? QStringLiteral("%1 built · nothing left").arg(Format::count(built))
-                            : pr.total > 0  ? QStringLiteral("stopped in %1 at %2 of %3").arg(WarmupController::phaseLabel(pr.phase).toLower(), Format::count(pr.done), Format::count(pr.total))
+        const QString sofar = run.left > 0 ? tr("%1 built · %2 left").arg(Format::count(built), leftCount)
+                            : run.left == 0 ? tr("%1 built · nothing left").arg(Format::count(built))
+                            : pr.total > 0  ? tr("stopped in %1 at %2 of %3").arg(WarmupController::phaseLabel(pr.phase).toLower(), Format::count(pr.done), Format::count(pr.total))
                                             : atOf;
         const double fraction = run.left > 0  ? fractionOf(built, built + run.left)
                               : run.left == 0 ? 1.0
@@ -683,15 +683,15 @@ void WarmupPage::refresh()
         const auto unfinished = [&] {
             m_continueFull = resume ? resume->full : run.full;
             m_resume->setVariant(resume ? Button::Variant::Primary : Button::Variant::Secondary);
-            m_resume->setText(resume ? QStringLiteral("Continue") : QStringLiteral("Retry"));
+            m_resume->setText(resume ? tr("Continue") : tr("Retry"));
             m_resume->setToolTip(!resume ? QString()
-                                 : !leftCount.isEmpty() ? QStringLiteral("Builds the %1 pipelines this pass left. Everything it built is kept.").arg(leftCount)
-                                                        : QStringLiteral("Goes on from what this pass built. Everything it built is kept."));
+                                 : !leftCount.isEmpty() ? tr("Builds the %1 pipelines this pass left. Everything it built is kept.").arg(leftCount)
+                                                        : tr("Goes on from what this pass built. Everything it built is kept."));
             m_resume->show();
             m_fullPass = !run.full && st == State::StoppedPartWay;
             m_warm->setVisible(m_fullPass);
-            m_warm->setText(QStringLiteral("Full pass"));
-            m_warm->setToolTip(QStringLiteral("Every pipeline with no time limit, including the ones a budgeted pass leaves."));
+            m_warm->setText(tr("Full pass"));
+            m_warm->setToolTip(tr("Every pipeline with no time limit, including the ones a budgeted pass leaves."));
             m_warm->setEnabled(cannot.isEmpty());
             if (canPlay)
                 showPlayChoice(runGame, false, true);
@@ -701,33 +701,33 @@ void WarmupPage::refresh()
             m_dismiss->show();
         };
         // what the pass kept, and what Continue would build from it
-        const QString keeps = QStringLiteral("XSEmu Core keeps every pipeline it built. ");
-        const QString then = resume ? (leftCount.isEmpty() ? QStringLiteral("Continue goes on from where this pass stopped.")
-                                                           : QStringLiteral("Continue builds only the %1 that are left.").arg(leftCount))
-                                    : (leftCount.isEmpty() ? QStringLiteral("Nothing is built twice.")
-                                                           : QStringLiteral("The %1 that are left build again when the game needs them.").arg(leftCount));
+        const QString keeps = tr("XSEmu Core keeps every pipeline it built. ");
+        const QString then = resume ? (leftCount.isEmpty() ? tr("Continue goes on from where this pass stopped.")
+                                                           : tr("Continue builds only the %1 that are left.").arg(leftCount))
+                                    : (leftCount.isEmpty() ? tr("Nothing is built twice.")
+                                                           : tr("The %1 that are left build again when the game needs them.").arg(leftCount));
         switch (st) {
         case State::Finished: {
             m_block->setState(ProgressBlock::State::Finished);
-            m_block->setTitle(QStringLiteral("Warm-up finished"));
-            m_block->setSubtitle(QStringLiteral("%1 pipelines in %2").arg(Format::count(run.done), Format::duration(qint64(run.tookS + 0.5))));
+            m_block->setTitle(tr("Warm-up finished"));
+            m_block->setSubtitle(tr("%1 pipelines in %2").arg(Format::count(run.done), Format::duration(qint64(run.tookS + 0.5))));
             m_block->setFraction(1.0);
             const double avg = run.tookS > 0 ? run.done / run.tookS : 0;
             m_block->setCount(builtOf(run.done, run.total));
             m_block->setColumns({
-                {QStringLiteral("Speed"), QStringLiteral("%1 keys/s avg").arg(Format::count(qRound64(avg)))},
-                {QStringLiteral("Took"), Format::duration(qint64(run.tookS + 0.5))},
-                {QStringLiteral("Free RAM"), pr.ramFreeMb ? Format::gigabytesFromMb(*pr.ramFreeMb) : QStringLiteral("Unknown")},
+                {tr("Speed"), tr("%1 keys/s avg").arg(Format::count(qRound64(avg)))},
+                {tr("Took"), Format::duration(qint64(run.tookS + 0.5))},
+                {tr("Free RAM"), pr.ramFreeMb ? Format::gigabytesFromMb(*pr.ramFreeMb) : tr("Unknown")},
             });
             if (run.failed > 0)
-                m_block->setNote(QStringLiteral("%1 pipelines failed to build; the game compiles them when it needs them. The log names them.").arg(Format::count(run.failed))
-                                 + (resume ? QStringLiteral(" Continue tries them again.") : QString()));
+                m_block->setNote(tr("%1 pipelines failed to build; the game compiles them when it needs them. The log names them.").arg(Format::count(run.failed))
+                                 + (resume ? tr(" Continue tries them again.") : QString()));
             m_fullPass = false;
             m_continueFull = resume && resume->full;
             if (resume) {
                 m_resume->setVariant(Button::Variant::Secondary);
-                m_resume->setText(QStringLiteral("Continue"));
-                m_resume->setToolTip(QStringLiteral("Tries the %1 pipelines this pass could not build again. Everything it built is kept.").arg(leftCount));
+                m_resume->setText(tr("Continue"));
+                m_resume->setToolTip(tr("Tries the %1 pipelines this pass could not build again. Everything it built is kept.").arg(leftCount));
                 m_resume->show();
             }
             if (canPlay)
@@ -739,7 +739,7 @@ void WarmupPage::refresh()
         }
         case State::Cancelled: {
             m_block->setState(ProgressBlock::State::Cancelled);
-            m_block->setTitle(QStringLiteral("Warm-up cancelled"));
+            m_block->setTitle(tr("Warm-up cancelled"));
             m_block->setSubtitle(sofar);
             m_block->setFraction(fraction);
             m_block->setColumns({});
@@ -749,24 +749,24 @@ void WarmupPage::refresh()
         }
         case State::StoppedPartWay: {
             m_block->setState(ProgressBlock::State::Paused);
-            m_block->setTitle(QStringLiteral("Warm-up stopped part way"));
+            m_block->setTitle(tr("Warm-up stopped part way"));
             m_block->setSubtitle(sofar);
             m_block->setFraction(fraction);
             m_block->setColumns({});
-            m_block->setNote((run.stoppedForRam ? QStringLiteral("Free RAM stayed below the 1 GB floor; close other apps, then continue. ")
-                                                : QStringLiteral("The 20-minute budget ran out, and a full pass has no limit. "))
+            m_block->setNote((run.stoppedForRam ? tr("Free RAM stayed below the 1 GB floor; close other apps, then continue. ")
+                                                : tr("The 20-minute budget ran out, and a full pass has no limit. "))
                              + keeps + then);
             unfinished();
             return;
         }
         case State::Failed: {
             m_block->setState(ProgressBlock::State::Failed);
-            m_block->setTitle(QStringLiteral("Warm-up failed"));
+            m_block->setTitle(tr("Warm-up failed"));
             m_block->setSubtitle(sofar);
             m_block->setFraction(fraction);
             m_block->setColumns({});
             const QString why = m_s.warmup.errorMessage().isEmpty() ? QString() : QStringLiteral(" ") + sentence(m_s.warmup.errorMessage());
-            const QString code = QStringLiteral("XSEmu Core exited with code %1.").arg(Format::exitCode(run.exitCode));
+            const QString code = tr("XSEmu Core exited with code %1.").arg(Format::exitCode(run.exitCode));
             // a refusal before the pass started built nothing, so only the code and the reason are worth saying
             m_block->setNote(built > 0 ? code + QLatin1Char(' ') + keeps + then + why : code + why);
             unfinished();
@@ -786,26 +786,26 @@ void WarmupPage::refresh()
     const TitleShaderState pickedState = picked.isValid() ? shownShaderState(m_s.settings, picked.titleId(), recent, cache) : TitleShaderState::Unknown;
     switch (pickedState) {
     case TitleShaderState::Ready:
-        m_block->setTitle(QStringLiteral("%1 is warmed up").arg(pickedName));
+        m_block->setTitle(tr("%1 is warmed up").arg(pickedName));
         break;
     case TitleShaderState::LastRunIncomplete:
-        m_block->setTitle(QStringLiteral("%1's last warm-up stopped part way").arg(pickedName));
+        m_block->setTitle(tr("%1's last warm-up stopped part way").arg(pickedName));
         break;
     case TitleShaderState::LastRunFailed:
-        m_block->setTitle(QStringLiteral("%1's last warm-up failed").arg(pickedName));
+        m_block->setTitle(tr("%1's last warm-up failed").arg(pickedName));
         break;
     case TitleShaderState::ProfileChanged:
-        m_block->setTitle(QStringLiteral("%1's run profile changed since its last warm-up").arg(pickedName));
+        m_block->setTitle(tr("%1's run profile changed since its last warm-up").arg(pickedName));
         break;
     case TitleShaderState::NeverWarmed:
     case TitleShaderState::Unknown:
-        m_block->setTitle(pickedName.isEmpty() ? QStringLiteral("Warm up shaders") : QStringLiteral("%1 needs a warm-up").arg(pickedName));
+        m_block->setTitle(pickedName.isEmpty() ? tr("Warm up shaders") : tr("%1 needs a warm-up").arg(pickedName));
         break;
     }
     QString lastRunText;
     for (const WarmupRun& r : recent) {
         if (picked.isValid() && r.titleId == picked.titleId()) {
-            lastRunText = QStringLiteral("last run %1").arg(Format::ago(r.finishedAt).toLower());
+            lastRunText = tr("last run %1").arg(Format::ago(r.finishedAt).toLower());
             break;
         }
     }
@@ -814,13 +814,13 @@ void WarmupPage::refresh()
     const auto resume = WarmupController::resumable(recent, m_s.settings.warmupInFlight(), picked.titleId(), QString(),
                                                     LaunchConfig::profileIdentity(m_s.settings, picked.titleId()));
     if (resume) {
-        lastRunText = resume->built >= 0 && resume->left > 0 ? QStringLiteral("%1 built · %2 left").arg(Format::count(resume->built), Format::count(resume->left))
-                     : resume->built >= 0 && resume->left == 0 ? QStringLiteral("%1 built · nothing left").arg(Format::count(resume->built))
-                     : resume->left > 0                       ? QStringLiteral("%1 left").arg(Format::count(resume->left))
-                     : !resume->phase.isEmpty()               ? QStringLiteral("a pass stopped in %1").arg(WarmupController::phaseLabel(resume->phase).toLower())
-                                                              : QStringLiteral("a pass was interrupted");
+        lastRunText = resume->built >= 0 && resume->left > 0 ? tr("%1 built · %2 left").arg(Format::count(resume->built), Format::count(resume->left))
+                     : resume->built >= 0 && resume->left == 0 ? tr("%1 built · nothing left").arg(Format::count(resume->built))
+                     : resume->left > 0                       ? tr("%1 left").arg(Format::count(resume->left))
+                     : !resume->phase.isEmpty()               ? tr("a pass stopped in %1").arg(WarmupController::phaseLabel(resume->phase).toLower())
+                                                              : tr("a pass was interrupted");
     }
-    m_block->setSubtitle(pickedState == TitleShaderState::NeverWarmed ? QStringLiteral("never warmed up") : lastRunText);
+    m_block->setSubtitle(pickedState == TitleShaderState::NeverWarmed ? tr("never warmed up") : lastRunText);
 
     double built = 0, took = 0;
     for (const WarmupRun& r : recent) {
@@ -831,12 +831,12 @@ void WarmupPage::refresh()
     }
     QString note;
     if (cache.pipelines > 0) {
-        note = QStringLiteral("%1 pipelines recorded").arg(Format::count(cache.pipelines));
+        note = tr("%1 pipelines recorded").arg(Format::count(cache.pipelines));
         if (built > 0 && took > 0)
-            note += QStringLiteral(", about %1 on this PC").arg(Format::duration(qint64(cache.pipelines / (built / took) + 0.5)));
+            note += tr(", about %1 on this PC").arg(Format::duration(qint64(cache.pipelines / (built / took) + 0.5)));
         note += QStringLiteral(". ");
     } else {
-        note = QStringLiteral("XSEmu Core records each pipeline a game builds; play a game once and a warm-up builds them all ahead of time. ");
+        note = tr("XSEmu Core records each pipeline a game builds; play a game once and a warm-up builds them all ahead of time. ");
     }
     QStringList others;
     for (const Game& g : m_s.library.games()) {
@@ -848,12 +848,12 @@ void WarmupPage::refresh()
     }
     m_block->setNote((note + joinSentences(others)).trimmed());
     const bool shortName = pickedName.isEmpty() || pickedName.size() > 24;
-    m_warm->setText(resume ? (shortName ? QStringLiteral("Continue") : QStringLiteral("Continue %1").arg(pickedName))
-                           : (shortName ? QStringLiteral("Warm up") : QStringLiteral("Warm up %1").arg(pickedName)));
+    m_warm->setText(resume ? (shortName ? tr("Continue") : tr("Continue %1").arg(pickedName))
+                           : (shortName ? tr("Warm up") : tr("Warm up %1").arg(pickedName)));
     m_fullPass = resume && resume->full;
     m_warm->setEnabled(cannot.isEmpty());
     m_warm->setToolTip(!cannot.isEmpty() ? cannot
-                       : resume        ? QStringLiteral("Builds only what the last pass left; everything it built is kept.")
+                       : resume        ? tr("Builds only what the last pass left; everything it built is kept.")
                                        : QString());
     m_warm->show();
 }
@@ -873,28 +873,28 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
         }
         return out.join(QStringLiteral(" · "));
     };
-    const QString freeRam = pr.ramFreeMb ? ramText(*pr.ramFreeMb) : QStringLiteral("Unknown");
+    const QString freeRam = pr.ramFreeMb ? ramText(*pr.ramFreeMb) : tr("Unknown");
 
     if (m_s.warmup.isActive()) {
         m_block->setState(ProgressBlock::State::Running);
-        m_block->setTitle(QStringLiteral("Pre-caching shaders with %1").arg(spec.name));
-        const QString step = pr.stepCount > 1 ? QStringLiteral("%1, step %2 of %3").arg(pr.phase).arg(pr.step).arg(pr.stepCount) : pr.phase;
+        m_block->setTitle(tr("Pre-caching shaders with %1").arg(spec.name));
+        const QString step = pr.stepCount > 1 ? tr("%1, step %2 of %3").arg(pr.phase).arg(pr.step).arg(pr.stepCount) : pr.phase;
         m_block->setSubtitle(joined({version, step}));
         m_block->setFraction(pr.total > 0 ? fractionOf(pr.done, pr.total) : -1);
-        m_block->setProgressLabel(pr.phase.isEmpty() ? QStringLiteral("Building pipelines") : pr.phase);
+        m_block->setProgressLabel(pr.phase.isEmpty() ? tr("Building pipelines") : pr.phase);
         m_block->setCount(pr.total > 0      ? QStringLiteral("%1 / %2").arg(Format::count(pr.done), Format::count(pr.total))
-                          : pr.estimate > 0 ? QStringLiteral("%1 / about %2").arg(Format::count(pr.done), Format::count(pr.estimate))
+                          : pr.estimate > 0 ? tr("%1 / about %2").arg(Format::count(pr.done), Format::count(pr.estimate))
                                             : Format::count(pr.done));
         m_block->setColumns({
-            {QStringLiteral("Speed"), pr.keysPerS > 0 ? QStringLiteral("%1/s").arg(Format::count(qRound64(pr.keysPerS))) : QStringLiteral("Measuring")},
-            {QStringLiteral("Time left"), pr.etaS ? Format::duration(*pr.etaS) : QStringLiteral("Unknown")},
-            {QStringLiteral("Free RAM"), freeRam},
+            {tr("Speed"), pr.keysPerS > 0 ? tr("%1/s").arg(Format::count(qRound64(pr.keysPerS))) : tr("Measuring")},
+            {tr("Time left"), pr.etaS ? Format::duration(*pr.etaS) : tr("Unknown")},
+            {tr("Free RAM"), freeRam},
         });
         const bool gentle = pr.step > 0 && pr.step <= spec.precache.size() && spec.precache.at(pr.step - 1).cancel == RunnerSpec::PrecacheCancel::CloseStdin;
-        m_block->setNote(!m_s.warmup.cancelRequested() ? QStringLiteral("%1 runs in the background with no console window. XSEmu Core reads its progress; its output goes to the logs folder.").arg(spec.name)
-                         : gentle                      ? QStringLiteral("%1 finishes the pipelines in flight, then stops.").arg(spec.name)
-                                                       : QStringLiteral("Stopping %1.").arg(spec.name));
-        m_cancel->setText(m_s.warmup.cancelRequested() ? QStringLiteral("Cancelling...") : QStringLiteral("Cancel"));
+        m_block->setNote(!m_s.warmup.cancelRequested() ? tr("%1 runs in the background with no console window. XSEmu Core reads its progress; its output goes to the logs folder.").arg(spec.name)
+                         : gentle                      ? tr("%1 finishes the pipelines in flight, then stops.").arg(spec.name)
+                                                       : tr("Stopping %1.").arg(spec.name));
+        m_cancel->setText(m_s.warmup.cancelRequested() ? tr("Cancelling...") : tr("Cancel"));
         m_cancel->setEnabled(!m_s.warmup.cancelRequested());
         m_cancel->show();
         m_showLog->show();
@@ -904,18 +904,18 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
     if (showResult) {
         const WarmupRun run = m_s.warmup.lastRun().value_or(WarmupRun{});
         const bool comparable = run.total > 0 && run.done <= run.total;
-        const QString at = QStringLiteral("at %1 of %2").arg(Format::count(run.done), Format::count(run.total));
+        const QString at = tr("at %1 of %2").arg(Format::count(run.done), Format::count(run.total));
         m_block->setColumns({});
         switch (st) {
         case State::Finished:
             if (run.result == WarmupRun::Result::NothingToBuild) {
                 m_block->setState(ProgressBlock::State::Warning);
-                m_block->setTitle(QStringLiteral("Nothing to build yet"));
+                m_block->setTitle(tr("Nothing to build yet"));
                 m_block->setSubtitle(version);
                 m_block->setFraction(-1);
                 m_block->setNote(run.message);
                 m_continueFull = false;
-                m_resume->setText(QStringLiteral("Run again"));
+                m_resume->setText(tr("Run again"));
                 m_resume->show();
                 m_log->setEnabled(QFileInfo::exists(WarmupController::logPath()));
                 m_log->show();
@@ -926,19 +926,19 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
             }
             m_block->setState(ProgressBlock::State::Finished);
             if (run.total <= 0) {
-                m_block->setTitle(QStringLiteral("Nothing to pre-cache yet"));
+                m_block->setTitle(tr("Nothing to pre-cache yet"));
                 m_block->setSubtitle(version);
                 m_block->setFraction(1.0);
                 m_block->setNote(spec.precacheNote);
             } else {
-                m_block->setTitle(QStringLiteral("Pre-cache finished"));
-                m_block->setSubtitle(QStringLiteral("%1 pipelines in %2 with %3").arg(Format::count(run.done), Format::duration(qint64(run.tookS + 0.5)), version));
+                m_block->setTitle(tr("Pre-cache finished"));
+                m_block->setSubtitle(tr("%1 pipelines in %2 with %3").arg(Format::count(run.done), Format::duration(qint64(run.tookS + 0.5)), version));
                 m_block->setFraction(1.0);
                 m_block->setCount(builtOf(run.done, run.total));
-                m_block->setColumns({{QStringLiteral("Speed"), run.tookS > 0 ? QStringLiteral("%1/s avg").arg(Format::count(qRound64(run.done / run.tookS))) : QStringLiteral("Unknown")},
-                                     {QStringLiteral("Free RAM"), freeRam}});
+                m_block->setColumns({{tr("Speed"), run.tookS > 0 ? tr("%1/s avg").arg(Format::count(qRound64(run.done / run.tookS))) : tr("Unknown")},
+                                     {tr("Free RAM"), freeRam}});
                 if (run.failed > 0)
-                    m_block->setNote(QStringLiteral("%1 pipelines failed to build; %2 builds them when the game needs them. The log names them.").arg(Format::count(run.failed), spec.name));
+                    m_block->setNote(tr("%1 pipelines failed to build; %2 builds them when the game needs them. The log names them.").arg(Format::count(run.failed), spec.name));
                 else if (!run.message.isEmpty())
                     m_block->setNote(run.message);
             }
@@ -948,13 +948,13 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
             return;
         case State::Failed:
             m_block->setState(ProgressBlock::State::Failed);
-            m_block->setTitle(QStringLiteral("Pre-cache failed"));
+            m_block->setTitle(tr("Pre-cache failed"));
             m_block->setSubtitle(joined({comparable ? at : QString(), version}));
             m_block->setFraction(comparable ? fractionOf(run.done, run.total) : -1);
-            m_block->setNote(QStringLiteral("%1 exited with code %2.").arg(spec.name, Format::exitCode(run.exitCode))
+            m_block->setNote(tr("%1 exited with code %2.").arg(spec.name, Format::exitCode(run.exitCode))
                              + (run.message.isEmpty() ? QString() : QStringLiteral(" ") + sentence(run.message)));
             m_continueFull = false;
-            m_resume->setText(QStringLiteral("Retry"));
+            m_resume->setText(tr("Retry"));
             m_resume->show();
             m_log->setEnabled(QFileInfo::exists(WarmupController::logPath()));
             m_log->show();
@@ -963,12 +963,12 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
             return;
         default:
             m_block->setState(ProgressBlock::State::Cancelled);
-            m_block->setTitle(QStringLiteral("Pre-cache cancelled"));
+            m_block->setTitle(tr("Pre-cache cancelled"));
             m_block->setSubtitle(joined({comparable ? at : QString(), version}));
             m_block->setFraction(comparable ? fractionOf(run.done, run.total) : -1);
-            m_block->setNote(QStringLiteral("What %1 built is kept in its own cache.").arg(spec.name));
+            m_block->setNote(tr("What %1 built is kept in its own cache.").arg(spec.name));
             m_continueFull = false;
-            m_resume->setText(QStringLiteral("Run again"));
+            m_resume->setText(tr("Run again"));
             m_resume->show();
             if (m_s.warmup.game().isValid() && m_s.gate.isFree())
                 showPlayChoice(m_s.warmup.game(), false, spec.supportsPrecache());
@@ -990,14 +990,14 @@ void WarmupPage::refreshRunner(const RunnerSpec& spec, const Game& picked, bool 
     }
     const QString name = picked.title();
     if (last && last->result == WarmupRun::Result::Finished && last->total > 0)
-        m_block->setTitle(QStringLiteral("%1 is pre-cached with %2").arg(name, spec.name));
+        m_block->setTitle(tr("%1 is pre-cached with %2").arg(name, spec.name));
     else if (last && last->result == WarmupRun::Result::Failed)
-        m_block->setTitle(QStringLiteral("%1's last pre-cache with %2 failed").arg(name, spec.name));
+        m_block->setTitle(tr("%1's last pre-cache with %2 failed").arg(name, spec.name));
     else if (last && last->result == WarmupRun::Result::NothingToBuild)
-        m_block->setTitle(QStringLiteral("%1's last pre-cache with %2 had nothing to build").arg(name, spec.name));
+        m_block->setTitle(tr("%1's last pre-cache with %2 had nothing to build").arg(name, spec.name));
     else
-        m_block->setTitle(QStringLiteral("%1 runs with %2").arg(name, spec.name));
-    m_block->setSubtitle(last ? QStringLiteral("last run %1").arg(Format::ago(last->finishedAt).toLower()) : version);
+        m_block->setTitle(tr("%1 runs with %2").arg(name, spec.name));
+    m_block->setSubtitle(last ? tr("last run %1").arg(Format::ago(last->finishedAt).toLower()) : version);
     m_block->setNote(!spec.supportsPrecache()                                                 ? spec.precacheUnsupportedReason()
                      : last && last->result == WarmupRun::Result::NothingToBuild && !last->message.isEmpty() ? last->message
                                                                                                              : spec.precacheNote);
@@ -1022,12 +1022,12 @@ void WarmupPage::refreshRuns()
         const Game g = m_s.warmup.game();
         const bool paused = m_s.warmup.state() == WarmupController::State::PausedForRam;
         rows << RunsTable::Row{g.title(), m_s.art(g.titleId(), CoverCache::Kind::Grid), runnerName(pr.runnerId), Format::count(pr.done),
-                               Format::shortDuration(pr.elapsedS), paused ? QStringLiteral("Paused \u00B7 RAM floor") : QStringLiteral("Running"),
-                               paused ? Theme::Tone::Warning : Theme::Tone::Accent, QStringLiteral("Now")};
+                               Format::shortDuration(pr.elapsedS), paused ? tr("Paused \u00B7 RAM floor") : tr("Running"),
+                               paused ? Theme::Tone::Warning : Theme::Tone::Accent, tr("Now")};
     }
     for (const WarmupRun& run : runs) {
         const RunResult rr = runResult(run);
-        rows << RunsTable::Row{run.titleName.isEmpty() ? QStringLiteral("All games") : run.titleName,
+        rows << RunsTable::Row{run.titleName.isEmpty() ? tr("All games") : run.titleName,
                                run.titleId.isEmpty() ? QPixmap() : m_s.art(run.titleId, CoverCache::Kind::Grid), runnerName(run.runnerId),
                                builtOf(run.done, run.total), Format::shortDuration(run.tookS), rr.text, rr.tone, Format::ago(run.finishedAt)};
     }

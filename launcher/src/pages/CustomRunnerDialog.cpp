@@ -6,6 +6,7 @@
 #include "widgets/Dialog.h"
 #include "widgets/Text.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -20,6 +21,11 @@
 
 namespace {
 
+inline QString tr(const char* s)
+{
+    return QCoreApplication::translate("CustomRunnerDialog", s);
+}
+
 constexpr qsizetype kGithubResponseLimit = 2 * 1024 * 1024;
 
 class CustomRunnerDialog : public Dialog {
@@ -29,29 +35,29 @@ public:
         , m_services(services)
         , m_network(new QNetworkAccessManager(this))
         , m_url(new QLineEdit)
-        , m_descLabel(new Label(QStringLiteral("Description"), Label::Style::Small, Theme::Role::Text2))
+        , m_descLabel(new Label(::tr("Description"), Label::Style::Small, Theme::Role::Text2))
         , m_desc(new QLineEdit)
         , m_status(new Label({}, Label::Style::Small, Theme::Role::Text2))
-        , m_action(new Button(QStringLiteral("Check repository"), Button::Variant::Primary, Button::Size::Small))
+        , m_action(new Button(::tr("Check repository"), Button::Variant::Primary, Button::Size::Small))
     {
         setObjectName(QStringLiteral("customRunnerDialog"));
-        setTitle(QStringLiteral("Add custom runner"));
-        auto* hint = new Label(QStringLiteral("Paste the URL of a public GitHub repository with the community runtime's Rust workspace layout, or build from a folder on this PC."),
+        setTitle(::tr("Add custom runner"));
+        auto* hint = new Label(::tr("Paste the URL of a public GitHub repository with the community runtime's Rust workspace layout, or build from a folder on this PC."),
                                Label::Style::Small, Theme::Role::Text2);
         hint->setWordWrap(true);
         body()->addWidget(hint);
         body()->addSpacing(12);
         m_url->setObjectName(QStringLiteral("customRunnerUrl"));
-        m_url->setAccessibleName(QStringLiteral("GitHub repository URL or local folder"));
-        m_url->setPlaceholderText(QStringLiteral("https://github.com/owner/repository or C:\\Games\\my-runner"));
+        m_url->setAccessibleName(::tr("GitHub repository URL or local folder"));
+        m_url->setPlaceholderText(::tr("https://github.com/owner/repository or C:\\Games\\my-runner"));
         m_url->setProperty("framed", true);
         m_url->setMaxLength(260);
         body()->addWidget(m_url);
-        auto* local = new Button(QStringLiteral("Use local folder…"), Button::Variant::Secondary, Button::Size::Small);
+        auto* local = new Button(::tr("Use local folder…"), Button::Variant::Secondary, Button::Size::Small);
         local->setObjectName(QStringLiteral("customRunnerLocal"));
         body()->addWidget(local);
         connect(local, &Button::clicked, this, [this] {
-            const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Pick a community-runtime source folder"));
+            const QString dir = QFileDialog::getExistingDirectory(this, ::tr("Pick a community-runtime source folder"));
             if (dir.isEmpty())
                 return;
             m_url->setText(QDir::toNativeSeparators(dir));
@@ -61,8 +67,8 @@ public:
         m_descLabel->setWordWrap(true);
         body()->addWidget(m_descLabel);
         m_desc->setObjectName(QStringLiteral("customRunnerDescription"));
-        m_desc->setAccessibleName(QStringLiteral("Runner description"));
-        m_desc->setPlaceholderText(QStringLiteral("What this build is (optional)"));
+        m_desc->setAccessibleName(::tr("Runner description"));
+        m_desc->setPlaceholderText(::tr("What this build is (optional)"));
         m_desc->setProperty("framed", true);
         m_desc->setMaxLength(CustomRunner::kLocalSummaryMaxLength);
         body()->addWidget(m_desc);
@@ -75,7 +81,7 @@ public:
         body()->addWidget(m_status);
         m_action->setObjectName(QStringLiteral("customRunnerAction"));
         m_action->setEnabled(false);
-        auto* cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
+        auto* cancel = new Button(::tr("Cancel"), Button::Variant::Secondary, Button::Size::Small);
         connect(cancel, &Button::clicked, this, &Dialog::dismiss);
         addButton(cancel);
         addButton(m_action);
@@ -85,7 +91,7 @@ public:
             m_localDir = {};
             m_descLabel->hide();
             m_desc->hide();
-            m_action->setText(QStringLiteral("Check repository"));
+            m_action->setText(::tr("Check repository"));
             m_action->setEnabled(!m_url->text().trimmed().isEmpty());
             m_status->clear();
         });
@@ -158,13 +164,13 @@ private:
                     onError(code);
                     return;
                 }
-                failed(code == 404 ? QStringLiteral("GitHub couldn’t find a public repository at this URL.")
-                                   : QStringLiteral("Couldn’t inspect the repository on GitHub. Check your connection or try again later."));
+                failed(code == 404 ? ::tr("GitHub couldn’t find a public repository at this URL.")
+                                   : ::tr("Couldn’t inspect the repository on GitHub. Check your connection or try again later."));
                 return;
             }
             const QJsonObject value = QJsonDocument::fromJson(*bytes).object();
             if (value.isEmpty())
-                failed(QStringLiteral("GitHub didn’t return a source record we can use."));
+                failed(::tr("GitHub didn’t return a source record we can use."));
             else
                 done(value);
         });
@@ -179,26 +185,26 @@ private:
         }
         m_repo = CustomRunner::githubRepo(m_url->text()).toLower();
         if (m_repo.isEmpty()) {
-            failed(QStringLiteral("Use a repository URL such as https://github.com/owner/repository."));
+            failed(::tr("Use a repository URL such as https://github.com/owner/repository."));
             return;
         }
         ++m_inspectGeneration; // a newer check invalidates the pending ones
         m_url->setReadOnly(true);
         m_action->setEnabled(false);
-        m_status->setText(QStringLiteral("Checking the default branch on GitHub…"));
+        m_status->setText(::tr("Checking the default branch on GitHub…"));
         request(QStringLiteral("/commits/HEAD"), [this](const QJsonObject& value) {
             QJsonObject source{{QStringLiteral("commit"), value.value(QStringLiteral("sha"))},
                                {QStringLiteral("tree"), value.value(QStringLiteral("commit")).toObject().value(QStringLiteral("tree")).toObject().value(QStringLiteral("sha"))},
                                {QStringLiteral("needsTables"), false}};
             const auto pin = CustomRunner::victory(m_repo, source);
             if (!pin) {
-                failed(QStringLiteral("GitHub didn’t return a commit and tree we can pin."));
+                failed(::tr("GitHub didn’t return a commit and tree we can pin."));
                 return;
             }
             request(QStringLiteral("/git/trees/%1?recursive=1").arg(pin->tree), [this, source, pin = *pin](const QJsonObject& tree) mutable {
                 bool needsTables = false;
                 if (tree.value(QStringLiteral("sha")).toString() != pin.tree || !CustomRunner::matchesVictory(tree, &needsTables)) {
-                    failed(QStringLiteral("This commit doesn’t match the supported community-runtime workspace. It needs a Cargo lockfile and the runtime's app and format crates."));
+                    failed(::tr("This commit doesn’t match the supported community-runtime workspace. It needs a Cargo lockfile and the runtime's app and format crates."));
                     return;
                 }
                 source.insert(QStringLiteral("needsTables"), needsTables);
@@ -208,12 +214,12 @@ private:
                     m_source = pinned;
                     m_localDir = {};
                     m_url->setReadOnly(false);
-                    m_action->setText(QStringLiteral("Build and install"));
+                    m_action->setText(::tr("Build and install"));
                     m_action->setEnabled(pin.isPinned());
-                    m_status->setText(QStringLiteral("Community-runtime layout found at commit %1.\n\n%2").arg(
+                    m_status->setText(::tr("Community-runtime layout found at commit %1.\n\n%2").arg(
                         pin.commit, pin.isPinned()
-                            ? QStringLiteral("Build and install compiles victory.exe on this PC. The project and its dependencies can run code during the build. Continue only if you trust this source. The executable won’t launch automatically.")
-                            : QStringLiteral("Building this runner requires 64-bit Windows.")));
+                            ? ::tr("Build and install compiles victory.exe on this PC. The project and its dependencies can run code during the build. Continue only if you trust this source. The executable won’t launch automatically.")
+                            : ::tr("Building this runner requires 64-bit Windows.")));
                 };
                 request(QStringLiteral("/contents/apps/victory/src/main.rs?ref=%1").arg(pin.commit),
                         [ready, source](const QJsonObject& file) {
@@ -233,7 +239,7 @@ private:
                             if (code == 404)
                                 ready(source);
                             else
-                                failed(QStringLiteral("Couldn’t read this fork’s command line from GitHub. Check your connection, or try again when GitHub’s rate limit resets."));
+                                failed(::tr("Couldn’t read this fork’s command line from GitHub. Check your connection, or try again when GitHub’s rate limit resets."));
                         });
             });
         });
@@ -244,17 +250,17 @@ private:
         ++m_inspectGeneration; // a picked folder wins over any pending GitHub check
         const QString dir = CustomRunner::localDir(m_url->text());
         if (dir.isEmpty()) {
-            failed(QStringLiteral("Use a repository URL such as https://github.com/owner/repository, or pick a folder with the community runtime's Rust workspace layout."));
+            failed(::tr("Use a repository URL such as https://github.com/owner/repository, or pick a folder with the community runtime's Rust workspace layout."));
             return;
         }
         bool needsTables = false;
         if (!CustomRunner::matchesVictoryLocal(dir, &needsTables)) {
-            failed(QStringLiteral("This folder doesn’t match the supported community-runtime workspace. It needs a Cargo lockfile and the runtime's app and format crates."));
+            failed(::tr("This folder doesn’t match the supported community-runtime workspace. It needs a Cargo lockfile and the runtime's app and format crates."));
             return;
         }
         QFile mainRs(QDir(dir).filePath(QStringLiteral("apps/victory/src/main.rs")));
         if (!mainRs.open(QIODevice::ReadOnly)) {
-            failed(QStringLiteral("Couldn’t read apps/victory/src/main.rs in this folder."));
+            failed(::tr("Couldn’t read apps/victory/src/main.rs in this folder."));
             return;
         }
         const QByteArray source = mainRs.readAll();
@@ -271,9 +277,9 @@ private:
         m_descLabel->show();
         m_desc->show();
         m_url->setReadOnly(false);
-        m_action->setText(QStringLiteral("Build and install"));
+        m_action->setText(::tr("Build and install"));
         m_action->setEnabled(true);
-        m_status->setText(QStringLiteral("Community-runtime layout found in %1.\n\nBuild and install compiles victory.exe on this PC. The project and its dependencies can run code during the build. Continue only if you trust this source. The executable won’t launch automatically.").arg(QDir::toNativeSeparators(dir)));
+        m_status->setText(::tr("Community-runtime layout found in %1.\n\nBuild and install compiles victory.exe on this PC. The project and its dependencies can run code during the build. Continue only if you trust this source. The executable won’t launch automatically.").arg(QDir::toNativeSeparators(dir)));
     }
 
     Services& m_services;

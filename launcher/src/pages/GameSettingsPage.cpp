@@ -49,6 +49,20 @@ constexpr int kTableRowHeight = 80;
 constexpr int kControlWidth = 160;
 constexpr int kResetWidth = 84;
 
+QString categoryTitle(SettingCategory category)
+{
+    switch (category) {
+    case SettingCategory::Graphics: return GameSettingsPage::tr("Graphics");
+    case SettingCategory::Performance: return GameSettingsPage::tr("Performance");
+    case SettingCategory::Display: return GameSettingsPage::tr("Display");
+    case SettingCategory::Controls: return GameSettingsPage::tr("Controls");
+    case SettingCategory::Gameplay: return GameSettingsPage::tr("Gameplay");
+    case SettingCategory::Console: return GameSettingsPage::tr("Console");
+    case SettingCategory::Other: break;
+    }
+    return GameSettingsPage::tr("Other");
+}
+
 QString categoryIcon(SettingCategory category)
 {
     switch (category) {
@@ -107,25 +121,25 @@ QString defaultLine(const Row& row)
 {
     switch (row.defaultFrom) {
     case DefaultFrom::RunnersPage:
-        return row.overridden() ? QStringLiteral("Runners page: %1").arg(row.defaultText) : QStringLiteral("Uses the Runners page setting");
+        return row.overridden() ? GameSettingsPage::tr("Runners page: %1").arg(row.defaultText) : GameSettingsPage::tr("Uses the Runners page setting");
     case DefaultFrom::Settings:
-        return row.overridden() ? QStringLiteral("Settings: %1").arg(row.defaultText) : QStringLiteral("Uses the Settings page setting");
+        return row.overridden() ? GameSettingsPage::tr("Settings: %1").arg(row.defaultText) : GameSettingsPage::tr("Uses the Settings page setting");
     case DefaultFrom::Core:
-        return row.defaultText.isEmpty() ? QStringLiteral("Core default") : QStringLiteral("Default: %1").arg(row.defaultText);
+        return row.defaultText.isEmpty() ? GameSettingsPage::tr("Core default") : GameSettingsPage::tr("Default: %1").arg(row.defaultText);
     case DefaultFrom::Runner: break;
     }
-    return row.defaultText.isEmpty() ? QStringLiteral("Runner default") : QStringLiteral("Default: %1").arg(row.defaultText);
+    return row.defaultText.isEmpty() ? GameSettingsPage::tr("Runner default") : GameSettingsPage::tr("Default: %1").arg(row.defaultText);
 }
 
 QString defaultSource(const Row& row)
 {
     switch (row.defaultFrom) {
-    case DefaultFrom::RunnersPage: return QStringLiteral("Runners page");
-    case DefaultFrom::Settings: return QStringLiteral("Settings page");
-    case DefaultFrom::Core: return QStringLiteral("Core default");
+    case DefaultFrom::RunnersPage: return GameSettingsPage::tr("Runners page");
+    case DefaultFrom::Settings: return GameSettingsPage::tr("Settings page");
+    case DefaultFrom::Core: return GameSettingsPage::tr("Core default");
     case DefaultFrom::Runner: break;
     }
-    return QStringLiteral("Runner default");
+    return GameSettingsPage::tr("Runner default");
 }
 
 // The accent dot beside a changed row's name
@@ -220,7 +234,7 @@ public:
         case ControlKind::Switch: {
             const QSignalBlocker quiet(m_toggle);
             m_toggle->setChecked(row.switchOn());
-            m_state->setText(row.switchOn() ? QStringLiteral("On") : QStringLiteral("Off"));
+            m_state->setText(row.switchOn() ? GameSettingsPage::tr("On") : GameSettingsPage::tr("Off"));
             m_state->setRole(row.overridden() && row.switchOn() ? Theme::Role::AccentText : Theme::Role::Text2);
             break;
         }
@@ -291,7 +305,7 @@ QWidget* tableColumn(TableColumn column)
 
 Button* resetButton()
 {
-    return new Button(QStringLiteral("Reset"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("refresh"));
+    return new Button(GameSettingsPage::tr("Reset"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("refresh"));
 }
 
 // A row with a hairline under it unless it is the last one shown
@@ -438,7 +452,7 @@ public:
         m_name->setToolTip(row.help);
         m_launch->setFullText(row.launch);
         m_launch->setVisible(!row.launch.isEmpty());
-        m_default->setText(row.defaultText.isEmpty() ? QStringLiteral("The runner's own") : row.defaultText);
+        m_default->setText(row.defaultText.isEmpty() ? GameSettingsPage::tr("The runner's own") : row.defaultText);
         m_source->setText(defaultSource(row));
         m_control->set(row, pinned);
         m_reset->setVisible(row.enabled);
@@ -461,8 +475,8 @@ public:
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
         setObjectName(QStringLiteral("modifiedOnly"));
-        setText(QStringLiteral("Modified only"));
-        setFixedSize(196, 40);
+        setText(GameSettingsPage::tr("Modified only"));
+        setFixedSize(qMax(196, 39 + QFontMetrics(Theme::font(14, 500)).horizontalAdvance(text()) + 52), 40);
     }
     void setCount(int count)
     {
@@ -543,7 +557,7 @@ public:
         h->addLayout(v, 1);
         auto* close = new Button({}, Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("close"));
         close->setObjectName(QStringLiteral("dismissNotice"));
-        close->setToolTip(QStringLiteral("Dismiss"));
+        close->setToolTip(GameSettingsPage::tr("Dismiss"));
         h->addWidget(close, 0, Qt::AlignTop);
         QObject::connect(close, &Button::clicked, this, [this] { hide(); });
         hide();
@@ -566,7 +580,7 @@ GameSettingsPage::GameSettingsPage(Services& services, QWidget* parent)
     , m_s(services)
     , m_back(new Button({}, Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("back")))
     , m_runsWith(new RunsWithSelector(services))
-    , m_search(new SearchBox(QStringLiteral("Search by setting or launch variable")))
+    , m_search(new SearchBox(tr("Search by setting or launch variable")))
     , m_modifiedOnly(new ModifiedChip)
     , m_notice(new SettingNotice)
     , m_rail(new QButtonGroup(this))
@@ -614,7 +628,7 @@ GameSettingsPage::GameSettingsPage(Services& services, QWidget* parent)
     titles->setSpacing(6);
     m_back->setObjectName(QStringLiteral("backToGame"));
     titles->addWidget(m_back, 0, Qt::AlignLeft);
-    auto* title = new Label(QStringLiteral("Game settings"), Label::Style::Display);
+    auto* title = new Label(tr("Game settings"), Label::Style::Display);
     title->setContentsMargins(2, 0, 0, 0);
     titles->addWidget(title);
     header->addLayout(titles);
@@ -651,12 +665,12 @@ GameSettingsPage::GameSettingsPage(Services& services, QWidget* parent)
     auto* rv = new QVBoxLayout(rail);
     rv->setContentsMargins(0, 0, 0, 0);
     rv->setSpacing(6);
-    auto* caps = new Label(QStringLiteral("Categories"), Label::Style::Caps, Theme::Role::Text3);
+    auto* caps = new Label(tr("Categories"), Label::Style::Caps, Theme::Role::Text3);
     caps->setContentsMargins(12, 6, 0, 6);
     rv->addWidget(caps);
     for (int c = int(SettingCategory::Graphics); c <= int(SettingCategory::Other); ++c) {
         const auto category = SettingCategory(c);
-        auto* item = new NavItem(SettingCategories::label(category), categoryIcon(category));
+        auto* item = new NavItem(categoryTitle(category), categoryIcon(category));
         item->setObjectName(QStringLiteral("category-") + SettingCategories::label(category));
         item->setFixedHeight(40);
         m_rail->addButton(item, c);
@@ -719,9 +733,9 @@ GameSettingsPage::GameSettingsPage(Services& services, QWidget* parent)
             l->addWidget(new Label(text, Label::Style::Caps, Theme::Role::Text3));
         return w;
     };
-    th->addWidget(head(TableColumn::Setting, QStringLiteral("Setting")), kSettingStretch);
-    th->addWidget(head(TableColumn::Default, QStringLiteral("Default")), kDefaultStretch);
-    th->addWidget(head(TableColumn::Value, QStringLiteral("This game")));
+    th->addWidget(head(TableColumn::Setting, tr("Setting")), kSettingStretch);
+    th->addWidget(head(TableColumn::Default, tr("Default")), kDefaultStretch);
+    th->addWidget(head(TableColumn::Value, tr("This game")));
     th->addWidget(head(TableColumn::Reset, {}));
     table->addWidget(tableHead);
     m_tableBody = new QVBoxLayout;
@@ -735,9 +749,9 @@ GameSettingsPage::GameSettingsPage(Services& services, QWidget* parent)
     auto* cft = new QVBoxLayout;
     cft->setSpacing(4);
     cft->addWidget(m_confirmTitle);
-    cft->addWidget(new Label(QStringLiteral("Other games and global runner settings will stay the same."), Label::Style::Small, Theme::Role::Text2));
+    cft->addWidget(new Label(tr("Other games and global runner settings will stay the same."), Label::Style::Small, Theme::Role::Text2));
     cfh->addLayout(cft, 1);
-    auto* cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
+    auto* cancel = new Button(tr("Cancel"), Button::Variant::Secondary, Button::Size::Small);
     cancel->setObjectName(QStringLiteral("resetAllCancel"));
     cfh->addWidget(cancel);
     m_confirmReset->setObjectName(QStringLiteral("resetAllConfirmButton"));
@@ -763,7 +777,7 @@ GameSettingsPage::GameSettingsPage(Services& services, QWidget* parent)
     sh->setContentsMargins(0, 0, 0, 0);
     sh->setSpacing(6);
     sh->addWidget(new IconView(QStringLiteral("tick-circle"), Theme::Role::Success, 16));
-    sh->addWidget(new Label(QStringLiteral("Saved"), Label::Style::Small, Theme::Role::Text2));
+    sh->addWidget(new Label(tr("Saved"), Label::Style::Small, Theme::Role::Text2));
     fh->addWidget(m_saved);
     v->addWidget(foot);
 
@@ -864,7 +878,7 @@ void GameSettingsPage::refresh()
         if (body.isEmpty())
             m_notice->hide();
         else
-            m_notice->present(QStringLiteral("Switched to %1").arg(runner->name), body);
+            m_notice->present(tr("Switched to %1").arg(runner->name), body);
     }
     m_runnerId = runnerId;
     m_runsWith->update();
@@ -885,27 +899,27 @@ void GameSettingsPage::refresh()
         QString note;
         if (row.kind == Kind::Console && runner && runner->pinsConsole()) {
             pinned = int(row.values.indexOf(QVariant(runner->consoleOnly)));
-            note = QStringLiteral("%1 supports %2 only, so this game always starts as %2.").arg(runner->name, LaunchConfig::consoleLabel(runner->consoleOnly));
+            note = tr("%1 supports %2 only, so this game always starts as %2.").arg(runner->name, LaunchConfig::consoleLabel(runner->consoleOnly));
         }
         if (row.key == QLatin1String("qualityPreset") && row.kind == Kind::Launcher) {
             if (!GraphicsPreset::supported())
-                note = QStringLiteral("Not in this XSEmu Core build yet");
+                note = tr("Not in this XSEmu Core build yet");
             else if (const GraphicsPreset::Preset* preset = GraphicsPreset::find(chosen.value(row.key).toString()))
-                note = QStringLiteral("XCL_UPSCALER=dlss · XCL_DLSS_MODE=%1 · title memory %2 MB").arg(preset->dlssMode).arg(preset->titleMemoryMb);
+                note = tr("XCL_UPSCALER=dlss · XCL_DLSS_MODE=%1 · title memory %2 MB").arg(preset->dlssMode).arg(preset->titleMemoryMb);
             else
-                note = QStringLiteral("XCL_UPSCALER and XCL_DLSS_MODE unset");
+                note = tr("XCL_UPSCALER and XCL_DLSS_MODE unset");
         }
         m_rowWidgets[i]->set(row, note, pinned);
         m_tableRows[i]->set(row, pinned);
     }
 
     const bool playingThis = m_s.emulator.isActive() && m_s.emulator.game().titleId() == id;
-    QString when = playingThis ? QStringLiteral("Changes apply the next time %1 starts.").arg(m_game.title())
-                               : QStringLiteral("Changes apply to %1 at next launch.").arg(m_game.title());
+    QString when = playingThis ? tr("Changes apply the next time %1 starts.").arg(m_game.title())
+                               : tr("Changes apply to %1 at next launch.").arg(m_game.title());
     if (!runner)
-        when += QStringLiteral(" Pick a runner for this game to start it.");
+        when += tr(" Pick a runner for this game to start it.");
     else if (runner->speaksCoreProtocol())
-        when += QStringLiteral(" The XSEmu Core reads them from %1, where changes made in F3 land too.").arg(QDir::toNativeSeparators(Paths::coreSettingsToml(id)));
+        when += tr(" The XSEmu Core reads them from %1, where changes made in F3 land too.").arg(QDir::toNativeSeparators(Paths::coreSettingsToml(id)));
     m_when = when;
     applyFilter();
 }
@@ -997,10 +1011,10 @@ void GameSettingsPage::applyFilter()
     }
     if (last)
         last->setLast(true);
-    m_cardTitle->setText(categories.isEmpty() ? QStringLiteral("No match") : SettingCategories::label(m_category));
-    m_cardModified->setText(QStringLiteral("%1 modified").arg(shownModified));
+    m_cardTitle->setText(categories.isEmpty() ? tr("No match") : categoryTitle(m_category));
+    m_cardModified->setText(tr("%1 modified").arg(shownModified));
     m_cardModified->setVisible(shownModified > 0);
-    m_empty->setText(QStringLiteral("No setting matches \u201C%1\u201D.").arg(query));
+    m_empty->setText(tr("No setting matches \u201C%1\u201D.").arg(query));
     m_empty->setVisible(shown == 0);
 
     // Modified only: the changed rows that match
@@ -1017,19 +1031,19 @@ void GameSettingsPage::applyFilter()
     }
     if (lastListed)
         lastListed->setLast(true);
-    m_modifiedTitle->setText(listed == 1 ? QStringLiteral("1 modified setting") : QStringLiteral("%1 modified settings").arg(listed));
-    m_resetAll->setText(QStringLiteral("Reset all %1").arg(listed));
+    m_modifiedTitle->setText(listed == 1 ? tr("1 modified setting") : tr("%1 modified settings").arg(listed));
+    m_resetAll->setText(tr("Reset all %1").arg(listed));
     m_resetAll->setVisible(listed > 0);
     m_table->setVisible(listed > 0);
     if (listed == 0)
         m_confirm->hide();
-    m_confirmTitle->setText(QStringLiteral("Reset %1 for %2?").arg(listed == 1 ? QStringLiteral("this setting") : QStringLiteral("these %1 settings").arg(listed), m_game.title()));
-    m_confirmReset->setText(listed == 1 ? QStringLiteral("Reset 1 setting") : QStringLiteral("Reset %1 settings").arg(listed));
-    m_modifiedEmpty->setText(query.isEmpty() ? QStringLiteral("Nothing is changed for %1: every setting is at its default.").arg(m_game.title())
-                                             : QStringLiteral("No changed setting matches \u201C%1\u201D.").arg(query));
+    m_confirmTitle->setText(tr("Reset %1 for %2?").arg(listed == 1 ? tr("this setting") : tr("these %1 settings").arg(listed), m_game.title()));
+    m_confirmReset->setText(listed == 1 ? tr("Reset 1 setting") : tr("Reset %1 settings").arg(listed));
+    m_modifiedEmpty->setText(query.isEmpty() ? tr("Nothing is changed for %1: every setting is at its default.").arg(m_game.title())
+                                             : tr("No changed setting matches \u201C%1\u201D.").arg(query));
     m_modifiedEmpty->setVisible(listed == 0);
 
-    const QString tail = modified ? QString() : QStringLiteral(" Reset restores the default.");
+    const QString tail = modified ? QString() : tr(" Reset restores the default.");
     m_footer->setText(m_error.isEmpty() ? m_when + tail : m_error);
     m_footer->setTone(m_error.isEmpty() ? Theme::Tone::Neutral : Theme::Tone::Danger);
     m_saved->setVisible(m_error.isEmpty());
@@ -1042,7 +1056,7 @@ void GameSettingsPage::choose(const Row& row, const QVariant& value)
     if (GameOverrides::choose(m_s.settings, m_game.titleId(), row, value))
         m_error.clear();
     else
-        m_error = QStringLiteral("Could not save %1 to %2.").arg(row.label, QDir::toNativeSeparators(Paths::coreSettingsToml(m_game.titleId())));
+        m_error = tr("Could not save %1 to %2.").arg(row.label, QDir::toNativeSeparators(Paths::coreSettingsToml(m_game.titleId())));
     refreshSoon(); // a Core setting's file is not a launcher setting: nothing else says it changed
 }
 
@@ -1062,6 +1076,6 @@ void GameSettingsPage::resetShown()
             failed << row.label;
     }
     m_error = failed.isEmpty() ? QString()
-                               : QStringLiteral("Could not reset %1 in %2.").arg(failed.join(QStringLiteral(", ")), QDir::toNativeSeparators(Paths::coreSettingsToml(m_game.titleId())));
+                               : tr("Could not reset %1 in %2.").arg(failed.join(QStringLiteral(", ")), QDir::toNativeSeparators(Paths::coreSettingsToml(m_game.titleId())));
     refreshSoon();
 }

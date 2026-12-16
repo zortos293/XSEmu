@@ -99,14 +99,14 @@ public:
         m_attention = new Badge({}, Theme::Tone::Warning, Badge::Kind::Pill);
         m_attention->setObjectName(QStringLiteral("runnerAttention-") + spec.id);
         m_attention->setIcon(QStringLiteral("warning"));
-        m_recommended = new Badge(QStringLiteral("Recommended for your GPU"), Theme::Tone::Accent, Badge::Kind::Chip);
+        m_recommended = new Badge(RunnersPage::tr("Recommended for your GPU"), Theme::Tone::Accent, Badge::Kind::Chip);
         m_recommended->setIcon(QStringLiteral("tick-circle-bold"));
         m_status = new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip);
         m_status->setObjectName(QStringLiteral("runnerStatus-") + spec.id);
         m_verify = new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip);
         m_verify->setObjectName(QStringLiteral("runnerUpdateVerify"));
         m_verify->setDotVisible(false);
-        m_default = new Badge(QStringLiteral("Default"), Theme::Tone::Neutral, Badge::Kind::Chip);
+        m_default = new Badge(RunnersPage::tr("Default"), Theme::Tone::Neutral, Badge::Kind::Chip);
         m_default->setDotVisible(false);
         addHeaderWidget(m_recommended);
         addHeaderWidget(m_default);
@@ -131,12 +131,15 @@ public:
         auto* summaryLayout = new QHBoxLayout(summaryRow);
         summaryLayout->setContentsMargins(0, 0, 0, 0);
         summaryLayout->setSpacing(8);
-        m_summary = new Label(spec.summary, Label::Style::Body, Theme::Role::Text);
+        m_summary = new Label(spec.isLocal() || spec.summary.isEmpty()
+                                  ? spec.summary
+                                  : QCoreApplication::translate("RunnerCatalog", spec.summary.toUtf8().constData()),
+                              Label::Style::Body, Theme::Role::Text);
         m_summary->setWordWrap(true);
         summaryLayout->addWidget(m_summary, 1);
-        m_editSummary = new Button(QStringLiteral("Edit description"), Button::Variant::Link, Button::Size::Tiny);
+        m_editSummary = new Button(RunnersPage::tr("Edit description"), Button::Variant::Link, Button::Size::Tiny);
         m_editSummary->setObjectName(QStringLiteral("edit-") + spec.id);
-        m_editSummary->setToolTip(QStringLiteral("Change the line under %1's name. Only runners added from a local folder have an editable description.").arg(spec.name));
+        m_editSummary->setToolTip(RunnersPage::tr("Change the line under %1's name. Only runners added from a local folder have an editable description.").arg(spec.name));
         m_editSummary->setVisible(spec.isLocal());
         summaryLayout->addWidget(m_editSummary, 0, Qt::AlignTop);
         about->addWidget(summaryRow);
@@ -144,7 +147,7 @@ public:
         if (Badge* b = RunnerUi::vendorBadge(spec))
             capabilities->addWidget(b);
         if (spec.pinsConsole()) {
-            auto* console = new Badge(QStringLiteral("%1 only").arg(LaunchConfig::consoleLabel(spec.consoleOnly)),
+            auto* console = new Badge(RunnersPage::tr("%1 only").arg(LaunchConfig::consoleLabel(spec.consoleOnly)),
                                       Theme::Tone::Neutral, Badge::Kind::Outline);
             console->setObjectName(QStringLiteral("runnerConsole"));
             capabilities->addWidget(console);
@@ -156,29 +159,29 @@ public:
         th->addLayout(about, 1);
         auto* right = new QVBoxLayout;
         right->setSpacing(8);
-        m_versions = new Button(QStringLiteral("Versions..."), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("refresh"));
+        m_versions = new Button(RunnersPage::tr("Versions..."), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("refresh"));
         m_versions->setObjectName(QStringLiteral("versions-") + spec.id);
-        m_versions->setToolTip(QStringLiteral("Install another release of %1, or an earlier one").arg(spec.name));
+        m_versions->setToolTip(RunnersPage::tr("Install another release of %1, or an earlier one").arg(spec.name));
         right->addWidget(m_versions, 0, Qt::AlignRight);
         auto* actions = new QHBoxLayout;
         actions->setSpacing(8);
         actions->addStretch(1);
-        m_makeDefault = new Button(QStringLiteral("Make default"), Button::Variant::Ghost, Button::Size::Small);
+        m_makeDefault = new Button(RunnersPage::tr("Make default"), Button::Variant::Ghost, Button::Size::Small);
         m_makeDefault->setObjectName(QStringLiteral("default-") + spec.id);
-        m_makeDefault->setToolTip(QStringLiteral("Games without their own choice run with the default runner"));
-        m_rollback = new Button(QStringLiteral("Roll back"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("refresh"));
+        m_makeDefault->setToolTip(RunnersPage::tr("Games without their own choice run with the default runner"));
+        m_rollback = new Button(RunnersPage::tr("Roll back"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("refresh"));
         m_rollback->setObjectName(QStringLiteral("rollback-") + spec.id);
-        m_uninstall = new Button(QStringLiteral("Uninstall"), Button::Variant::Ghost, Button::Size::Small);
+        m_uninstall = new Button(RunnersPage::tr("Uninstall"), Button::Variant::Ghost, Button::Size::Small);
         m_uninstall->setObjectName(QStringLiteral("uninstall-") + spec.id);
-        m_locate = new Button(QStringLiteral("Locate\u2026"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("folder"));
+        m_locate = new Button(RunnersPage::tr("Locate\u2026"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("folder"));
         m_locate->setObjectName(QStringLiteral("locate-") + spec.id);
-        m_remove = new Button(QStringLiteral("Remove"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("trash"));
+        m_remove = new Button(RunnersPage::tr("Remove"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("trash"));
         m_remove->setObjectName(QStringLiteral("remove-") + spec.id);
-        m_rebuild = new Button(QStringLiteral("Rebuild"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("refresh"));
+        m_rebuild = new Button(RunnersPage::tr("Rebuild"), Button::Variant::Ghost, Button::Size::Small, QStringLiteral("refresh"));
         m_rebuild->setObjectName(QStringLiteral("rebuild-") + spec.id);
-        m_rebuild->setToolTip(QStringLiteral("Build %1 again from its pinned source, in place.").arg(spec.name));
-        m_cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
-        m_install = new Button(QStringLiteral("Install"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("download"));
+        m_rebuild->setToolTip(RunnersPage::tr("Build %1 again from its pinned source, in place.").arg(spec.name));
+        m_cancel = new Button(RunnersPage::tr("Cancel"), Button::Variant::Secondary, Button::Size::Small);
+        m_install = new Button(RunnersPage::tr("Install"), Button::Variant::Primary, Button::Size::Small, QStringLiteral("download"));
         m_install->setObjectName(QStringLiteral("install-") + spec.id);
         for (Button* b : {m_makeDefault, m_rollback, m_uninstall, m_locate, m_remove, m_rebuild, m_cancel, m_install})
             actions->addWidget(b);
@@ -241,24 +244,24 @@ public:
         m_repo->setObjectName(QStringLiteral("runnerSource-") + spec.id);
         m_repo->setWordWrap(true);
         sh->addWidget(m_repo, 1, Qt::AlignVCenter);
-        fact(QStringLiteral("Source"), source);
+        fact(RunnersPage::tr("Source"), source);
         // filled by refresh(): the mirror the installed copy came from, when its own forge did not serve it
         m_mirror = new Label({}, Label::Style::Mono, Theme::Role::Text2);
         m_mirror->setObjectName(QStringLiteral("runnerMirror-") + spec.id);
         m_mirror->setWordWrap(true);
-        m_mirrorCaption = fact(QStringLiteral("Mirror"), m_mirror);
+        m_mirrorCaption = fact(RunnersPage::tr("Mirror"), m_mirror);
         m_mirror->hide();
         m_mirrorCaption->hide();
         if (!spec.shipsWithLauncher()) {
             auto* made = new Label(RunnerUi::provenance(spec), Label::Style::Small, Theme::Role::Text2);
             made->setWordWrap(true);
-            fact(QStringLiteral("Build"), made);
+            fact(RunnersPage::tr("Build"), made);
         }
         // what its files come under: the runner's own licence and each third-party part, with where the
         // player stands with them; filled by refresh()
         if (!spec.terms.isEmpty()) {
             m_terms = new RunnerUi::TermsRow(m_s, spec);
-            fact(QStringLiteral("Terms"), m_terms);
+            fact(RunnersPage::tr("Terms"), m_terms);
         }
         if (!spec.shipsWithLauncher()) {
             auto* where = new QWidget;
@@ -267,12 +270,12 @@ public:
             wh->setSpacing(12);
             m_path = new ElidedLabel(QDir::toNativeSeparators(spec.dataDir()), Label::Style::Mono, Theme::Role::Text2);
             wh->addWidget(m_path, 1);
-            m_location = new Button(QStringLiteral("Change..."), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("folder"));
+            m_location = new Button(RunnersPage::tr("Change..."), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("folder"));
             m_location->setObjectName(QStringLiteral("location-") + spec.id);
             wh->addWidget(m_location);
-            m_executable = new Button(QStringLiteral("Open program folder"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("external"));
+            m_executable = new Button(RunnersPage::tr("Open program folder"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("external"));
             wh->addWidget(m_executable);
-            fact(QStringLiteral("Kept in"), where);
+            fact(RunnersPage::tr("Kept in"), where);
         } else {
             m_location = new Button({}, Button::Variant::Link, Button::Size::Tiny);
             m_executable = new Button({}, Button::Variant::Link, Button::Size::Tiny);
@@ -288,7 +291,8 @@ public:
             auto* holder = new QWidget;
             auto* hv = new QVBoxLayout(holder);
             hv->setContentsMargins(16, 0, 16, spec.note.isEmpty() ? 16 : 8);
-            auto* disclaimer = new InfoNote(spec.disclaimer, Theme::Tone::Warning, QStringLiteral("warning"));
+            auto* disclaimer = new InfoNote(QCoreApplication::translate("RunnerCatalog", spec.disclaimer.toUtf8().constData()),
+                                            Theme::Tone::Warning, QStringLiteral("warning"));
             disclaimer->setObjectName(QStringLiteral("disclaimer-") + spec.id);
             hv->addWidget(disclaimer);
             body()->addWidget(holder);
@@ -297,7 +301,8 @@ public:
             auto* holder = new QWidget;
             auto* hv = new QVBoxLayout(holder);
             hv->setContentsMargins(16, 0, 16, 16);
-            hv->addWidget(new InfoNote(spec.note, Theme::Tone::Warning, QStringLiteral("warning")));
+            hv->addWidget(new InfoNote(QCoreApplication::translate("RunnerCatalog", spec.note.toUtf8().constData()),
+                                       Theme::Tone::Warning, QStringLiteral("warning")));
             body()->addWidget(holder);
         }
 
@@ -311,21 +316,23 @@ public:
             rh->setSpacing(24);
             auto* text = new QVBoxLayout;
             text->setSpacing(3);
-            text->addWidget(new Label(option.label, Label::Style::BodyMedium, Theme::Role::Text));
-            auto* what = new Label(option.description, Label::Style::Small, Theme::Role::Text3);
+            const QString optLabel = option.label.isEmpty() ? option.label : QCoreApplication::translate("RunnerCatalog", option.label.toUtf8().constData());
+            const QString optDesc = option.description.isEmpty() ? option.description : QCoreApplication::translate("RunnerCatalog", option.description.toUtf8().constData());
+            text->addWidget(new Label(optLabel, Label::Style::BodyMedium, Theme::Role::Text));
+            auto* what = new Label(optDesc, Label::Style::Small, Theme::Role::Text3);
             what->setWordWrap(true);
             text->addWidget(what);
             rh->addLayout(text, 1);
             auto* toggle = new Toggle;
             toggle->setObjectName(QStringLiteral("option-%1-%2").arg(spec.id, option.key));
             toggle->setChecked(RunnerSpec::optionOn(option, choices));
-            toggle->setToolTip(option.description);
+            toggle->setToolTip(optDesc);
             connect(toggle, &Toggle::toggled, this, [this, key = option.key](bool on) { m_s.settings.setRunnerOption(m_spec.id, key, on); });
             rh->addWidget(toggle, 0, Qt::AlignVCenter);
             body()->addWidget(row);
         }
         if (!spec.options.isEmpty()) {
-            auto* perGame = new Label(QStringLiteral("Every game gets these switches as set here. A game's own Game settings, opened from its details page, can set them for that game alone."),
+            auto* perGame = new Label(RunnersPage::tr("Every game gets these switches as set here. A game's own Game settings, opened from its details page, can set them for that game alone."),
                                       Label::Style::Caption, Theme::Role::Text3);
             perGame->setWordWrap(true);
             perGame->setContentsMargins(20, 0, 20, 14);
@@ -342,8 +349,10 @@ public:
             rh->setSpacing(24);
             auto* text = new QVBoxLayout;
             text->setSpacing(3);
-            text->addWidget(new Label(step.label, Label::Style::BodyMedium, Theme::Role::Text));
-            auto* what = new Label(step.description, Label::Style::Small, Theme::Role::Text3);
+            text->addWidget(new Label(step.label.isEmpty() ? step.label : QCoreApplication::translate("RunnerCatalog", step.label.toUtf8().constData()),
+                                      Label::Style::BodyMedium, Theme::Role::Text));
+            auto* what = new Label(step.description.isEmpty() ? step.description : QCoreApplication::translate("RunnerCatalog", step.description.toUtf8().constData()),
+                                   Label::Style::Small, Theme::Role::Text3);
             what->setWordWrap(true);
             text->addWidget(what);
             SetupRow r;
@@ -356,12 +365,14 @@ public:
             rh->addLayout(text, 1);
             auto* buttons = new QVBoxLayout;
             buttons->setSpacing(6);
-            r.apply = new Button(step.action, Button::Variant::Secondary, Button::Size::Small, QStringLiteral("lock"));
+            r.apply = new Button(step.action.isEmpty() ? step.action : QCoreApplication::translate("RunnerCatalog", step.action.toUtf8().constData()),
+                                 Button::Variant::Secondary, Button::Size::Small, QStringLiteral("lock"));
             r.apply->setObjectName(QStringLiteral("setup-%1-%2").arg(spec.id, step.key));
             buttons->addWidget(r.apply, 0, Qt::AlignRight);
             connect(r.apply, &Button::clicked, this, [this, step] { m_s.runnerSetup.run(m_spec, step, RunnerSetup::Mode::Apply, true); });
             if (step.undo) {
-                r.undo = new Button(step.undoAction, Button::Variant::Ghost, Button::Size::Small);
+                r.undo = new Button(step.undoAction.isEmpty() ? step.undoAction : QCoreApplication::translate("RunnerCatalog", step.undoAction.toUtf8().constData()),
+                                    Button::Variant::Ghost, Button::Size::Small);
                 r.undo->setObjectName(QStringLiteral("setupUndo-%1-%2").arg(spec.id, step.key));
                 buttons->addWidget(r.undo, 0, Qt::AlignRight);
                 connect(r.undo, &Button::clicked, this, [this, step] {
@@ -393,13 +404,15 @@ public:
             auto* kv = new QVBoxLayout(keys);
             kv->setContentsMargins(20, 14, 20, 14);
             kv->setSpacing(6);
-            kv->addWidget(new Label(QStringLiteral("Keys in the game"), Label::Style::BodyMedium, Theme::Role::Text));
+            kv->addWidget(new Label(RunnersPage::tr("Keys in the game"), Label::Style::BodyMedium, Theme::Role::Text));
             auto* grid = new QGridLayout;
             grid->setHorizontalSpacing(16);
             grid->setVerticalSpacing(4);
             for (int i = 0; i < spec.keys.size(); ++i) {
                 auto* k = new Label(spec.keys.at(i).keys, Label::Style::SmallMedium, Theme::Role::Text);
-                auto* a = new Label(spec.keys.at(i).action, Label::Style::Small, Theme::Role::Text2);
+                const QString act = spec.keys.at(i).action;
+                auto* a = new Label(act.isEmpty() ? act : QCoreApplication::translate("RunnerCatalog", act.toUtf8().constData()),
+                                    Label::Style::Small, Theme::Role::Text2);
                 a->setWordWrap(true);
                 grid->addWidget(k, i, 0, Qt::AlignTop);
                 grid->addWidget(a, i, 1);
@@ -417,8 +430,8 @@ public:
         sv->setContentsMargins(20, 16, 20, 16);
         sv->setSpacing(10);
         const bool build = spec.install == RunnerSpec::Install::BuildFromSource;
-        for (const QString& n : {build ? QStringLiteral("Download pinned source") : QStringLiteral("Download release"),
-                                 build ? QStringLiteral("Build from source") : QStringLiteral("Unpack and check"), QStringLiteral("Install")}) {
+        for (const QString& n : {build ? RunnersPage::tr("Download pinned source") : RunnersPage::tr("Download release"),
+                                 build ? RunnersPage::tr("Build from source") : RunnersPage::tr("Unpack and check"), RunnersPage::tr("Install")}) {
             m_rows << makeStep(n);
             sv->addWidget(m_rows.last().row);
             m_bars << new PixelBar(PixelBar::Size::Medium);
@@ -433,7 +446,7 @@ public:
         fh->setContentsMargins(0, 4, 0, 0);
         fh->setSpacing(6);
         fh->addWidget(new IconView(QStringLiteral("info"), Theme::Role::Text3, 12), 0, Qt::AlignTop);
-        auto* footText = new Label(QStringLiteral("Runs in the background; you can keep using XSEmu Launcher."), Label::Style::Caption, Theme::Role::Text3);
+        auto* footText = new Label(RunnersPage::tr("Runs in the background; you can keep using XSEmu Launcher."), Label::Style::Caption, Theme::Role::Text3);
         footText->setWordWrap(true);
         fh->addWidget(footText, 1);
         sv->addWidget(m_foot);
@@ -441,7 +454,7 @@ public:
         m_error->setWordWrap(true);
         m_error->setTextInteractionFlags(Qt::TextSelectableByMouse);
         sv->addWidget(m_error);
-        m_log = new Button(QStringLiteral("Open install log"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("external"));
+        m_log = new Button(RunnersPage::tr("Open install log"), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("external"));
         m_log->setObjectName(QStringLiteral("installLog-") + spec.id);
         auto* logRow = new QHBoxLayout;
         logRow->addWidget(m_log);
@@ -472,8 +485,8 @@ public:
                 return;
             auto* d = new Dialog(window(), 480);
             d->setObjectName(QStringLiteral("editRunnerDescription"));
-            d->setTitle(QStringLiteral("Edit description"));
-            auto* lead = new Label(QStringLiteral("Shown on %1's card. Clear it to restore the stock line.").arg(m_spec.name),
+            d->setTitle(RunnersPage::tr("Edit description"));
+            auto* lead = new Label(RunnersPage::tr("Shown on %1's card. Clear it to restore the stock line.").arg(m_spec.name),
                                    Label::Style::Small, Theme::Role::Text2);
             lead->setWordWrap(true);
             d->body()->addWidget(lead);
@@ -483,8 +496,8 @@ public:
             edit->setMaxLength(CustomRunner::kLocalSummaryMaxLength);
             edit->selectAll();
             d->body()->addWidget(edit);
-            auto* save = new Button(QStringLiteral("Save"), Button::Variant::Primary, Button::Size::Small);
-            auto* cancel = new Button(QStringLiteral("Cancel"), Button::Variant::Secondary, Button::Size::Small);
+            auto* save = new Button(RunnersPage::tr("Save"), Button::Variant::Primary, Button::Size::Small);
+            auto* cancel = new Button(RunnersPage::tr("Cancel"), Button::Variant::Secondary, Button::Size::Small);
             connect(cancel, &Button::clicked, d, &Dialog::dismiss);
             const QString id = m_spec.id;
             RunnerManager* runners = &m_s.runners;
@@ -515,7 +528,7 @@ public:
                 showNote(false, error);
                 return;
             }
-            showNote(true, QStringLiteral("Put %1 back.").arg(RunnerUi::versionLabel(m_spec, m_s.runners.status(m_spec.id).installedVersion)));
+            showNote(true, RunnersPage::tr("Put %1 back.").arg(RunnerUi::versionLabel(m_spec, m_s.runners.status(m_spec.id).installedVersion)));
         });
         connect(m_executable, &Button::clicked, this, [this] {
             const auto state = m_s.runners.status(m_spec.id);
@@ -553,7 +566,7 @@ public:
         if (tool == m_blockedTool)
             return;
         m_blockedTool = tool;
-        m_blockedBy = tool.isEmpty() ? QString() : QStringLiteral("Its build needs %1.").arg(tool);
+        m_blockedBy = tool.isEmpty() ? QString() : RunnersPage::tr("Its build needs %1.").arg(tool);
         m_blocked->setText(m_blockedBy);
         m_blockedHolder->setVisible(!tool.isEmpty());
         refresh();
@@ -570,8 +583,8 @@ public:
         m_repo->setToolTip(m_spec.isLocal() ? QString() : m_spec.repo.isEmpty() ? m_spec.source.url : m_spec.repoUrl());
         const bool fromMirror = !st.installedVersion.isEmpty() && !st.installedFrom.isEmpty()
                                 && st.installedFrom.compare(m_spec.sourceLabel(), Qt::CaseInsensitive) != 0;
-        m_mirror->setText(fromMirror ? QStringLiteral("%1 \u00B7 installed from this mirror").arg(st.installedFrom) : QString());
-        m_mirror->setToolTip(fromMirror ? QStringLiteral("%1 did not serve this copy, so it came from a mirror of the same repository.").arg(m_spec.sourceLabel()) : QString());
+        m_mirror->setText(fromMirror ? RunnersPage::tr("%1 \u00B7 installed from this mirror").arg(st.installedFrom) : QString());
+        m_mirror->setToolTip(fromMirror ? RunnersPage::tr("%1 did not serve this copy, so it came from a mirror of the same repository.").arg(m_spec.sourceLabel()) : QString());
         m_mirror->setVisible(fromMirror);
         m_mirrorCaption->setVisible(fromMirror);
         if (m_terms)
@@ -580,12 +593,12 @@ public:
         const bool update = st.state == S::UpdateAvailable;
         m_verify->setVisible(update);
         if (update) {
-            m_verify->setText(st.updateVerified ? QStringLiteral("Verified") : QStringLiteral("Unverified"));
+            m_verify->setText(st.updateVerified ? RunnersPage::tr("Verified") : RunnersPage::tr("Unverified"));
             m_verify->setTone(st.updateVerified ? Theme::Tone::Success : Theme::Tone::Warning);
             m_verify->setToolTip(st.updateVerified
-                                     ? (st.updateFromUpstream ? QStringLiteral("The release publishes its SHA-256, and the download must match it before it is installed.")
-                                                              : QStringLiteral("The pinned release's SHA-256 is in the launcher's runner list."))
-                                     : QStringLiteral("This release publishes no SHA-256, so the download cannot be checked against the publisher's hash."));
+                                     ? (st.updateFromUpstream ? RunnersPage::tr("The release publishes its SHA-256, and the download must match it before it is installed.")
+                                                              : RunnersPage::tr("The pinned release's SHA-256 is in the launcher's runner list."))
+                                     : RunnersPage::tr("This release publishes no SHA-256, so the download cannot be checked against the publisher's hash."));
         }
         RunnerUi::updatePrecacheBadge(m_precache, m_spec, m_s.settings.xsemuWarmup());
         refreshSetup();
@@ -613,14 +626,14 @@ public:
                                && (st.state == S::NotInstalled || st.state == S::Failed || st.state == S::Installed || st.state == S::UpdateAvailable));
         if (m_path)
             m_path->setFullText(QDir::toNativeSeparators(m_spec.dataDir()));
-        m_location->setToolTip(QStringLiteral("In %1. Keep its source, build, program and cache in another folder or drive.").arg(QDir::toNativeSeparators(m_spec.dataDir())));
+        m_location->setToolTip(RunnersPage::tr("In %1. Keep its source, build, program and cache in another folder or drive.").arg(QDir::toNativeSeparators(m_spec.dataDir())));
         m_locate->setVisible(m_spec.custom && missing);
         m_locate->setEnabled(busy.isEmpty());
-        m_locate->setToolTip(busy.isEmpty() ? QStringLiteral("Pick the folder you moved it to. Its files are not copied or changed.")
+        m_locate->setToolTip(busy.isEmpty() ? RunnersPage::tr("Pick the folder you moved it to. Its files are not copied or changed.")
                                             : busy);
         m_remove->setVisible(m_spec.custom);
         m_remove->setEnabled(busy.isEmpty());
-        m_remove->setToolTip(busy.isEmpty() ? QStringLiteral("Removes it from XSEmu Launcher only; its files stay on disk.") : busy);
+        m_remove->setToolTip(busy.isEmpty() ? RunnersPage::tr("Removes it from XSEmu Launcher only; its files stay on disk.") : busy);
         m_executable->setVisible(m_spec.custom && (st.state == S::Installed || st.state == S::UpdateAvailable));
         m_versions->setVisible(!m_spec.custom && RunnerUpdate::canAsk(m_spec) && !st.installedVersion.isEmpty()
                                && (st.state == S::Installed || st.state == S::UpdateAvailable || leftOver));
@@ -628,18 +641,18 @@ public:
         m_rollback->setVisible(!st.previousVersion.isEmpty()
                                && (st.state == S::Installed || st.state == S::UpdateAvailable || leftOver));
         m_rollback->setEnabled(busy.isEmpty());
-        m_rollback->setText(st.previousVersion.isEmpty() ? QStringLiteral("Roll back")
-                                                         : QStringLiteral("Roll back to %1").arg(RunnerUi::versionLabel(m_spec, st.previousVersion)));
-        m_rollback->setToolTip(busy.isEmpty() ? QStringLiteral("Put the copy kept from before the last install back.") : busy);
+        m_rollback->setText(st.previousVersion.isEmpty() ? RunnersPage::tr("Roll back")
+                                                         : RunnersPage::tr("Roll back to %1").arg(RunnerUi::versionLabel(m_spec, st.previousVersion)));
+        m_rollback->setToolTip(busy.isEmpty() ? RunnersPage::tr("Put the copy kept from before the last install back.") : busy);
         m_install->setVisible(st.state == S::NotInstalled || st.state == S::UpdateAvailable || st.state == S::Failed);
         // a build whose toolchain is missing would download and then stop: the notice at the top says
         // what to install, and this button waits for it
         m_install->setEnabled(m_s.runners.busyId().isEmpty() && m_blockedBy.isEmpty());
         m_install->setToolTip(m_blockedBy.isEmpty() ? QString() : m_blockedBy);
-        m_install->setText(st.state == S::UpdateAvailable ? QStringLiteral("Update")
-                           : leftOver                      ? QStringLiteral("Reinstall")
-                           : st.state == S::Failed         ? QStringLiteral("Try again")
-                                                           : QStringLiteral("Install"));
+        m_install->setText(st.state == S::UpdateAvailable ? RunnersPage::tr("Update")
+                           : leftOver                      ? RunnersPage::tr("Reinstall")
+                           : st.state == S::Failed         ? RunnersPage::tr("Try again")
+                                                           : RunnersPage::tr("Install"));
         m_install->setIconName(st.state == S::UpdateAvailable || st.state == S::Failed ? QStringLiteral("refresh") : QStringLiteral("download"));
         // Play runs what is installed; a source build goes stale when its folder changes, so an
         // installed custom build offers to build it again in place (change locations to move it).
@@ -647,13 +660,13 @@ public:
             && (st.state == S::Installed || st.state == S::UpdateAvailable);
         m_rebuild->setVisible(rebuildable);
         m_rebuild->setEnabled(rebuildable && busy.isEmpty());
-        m_rebuild->setToolTip(busy.isEmpty() ? QStringLiteral("Build %1 again from its pinned source, in place.").arg(m_spec.name) : busy);
+        m_rebuild->setToolTip(busy.isEmpty() ? RunnersPage::tr("Build %1 again from its pinned source, in place.").arg(m_spec.name) : busy);
 
         const bool failed = st.state != S::Installing && !st.error.isEmpty();
         m_steps->setVisible(st.state == S::Installing || failed);
         m_stepsRule->setVisible(st.state == S::Installing || failed);
         m_error->setVisible(failed);
-        m_error->setText(st.state == S::Failed ? st.error : QStringLiteral("The last update failed: %1").arg(st.error));
+        m_error->setText(st.state == S::Failed ? st.error : RunnersPage::tr("The last update failed: %1").arg(st.error));
         m_log->setVisible((st.state == S::Installing || failed) && QFileInfo::exists(m_s.runners.installLogPath(m_spec.id)));
         m_foot->setVisible(st.state == S::Installing);
         const int phase = st.state == S::Failed ? m_lastPhase : st.progress.phase;
@@ -671,7 +684,7 @@ public:
                 if (i == 0)
                     m_rows[i].detail->setText(done ? m_spec.pinnedVersion() : QString());
                 else if (i == 2)
-                    m_rows[i].detail->setText(QStringLiteral("In ") + QDir::toNativeSeparators(QFileInfo(m_spec.dataDir()).path()));
+                    m_rows[i].detail->setText(RunnersPage::tr("In %1").arg(QDir::toNativeSeparators(QFileInfo(m_spec.dataDir()).path())));
                 else if (!done)
                     m_rows[i].detail->clear();
                 continue;
@@ -679,11 +692,11 @@ public:
             const RunnerManager::Progress& p = st.progress;
             QString text = p.step;
             if (p.bytes && p.done >= 0)
-                text = p.total > 0 ? QStringLiteral("%1 of %2").arg(Format::bytes(p.done), Format::bytes(p.total)) : Format::bytes(p.done);
+                text = p.total > 0 ? RunnersPage::tr("%1 of %2").arg(Format::bytes(p.done), Format::bytes(p.total)) : Format::bytes(p.done);
             else if (p.step == QLatin1String("Building") && p.done >= 0)
-                text = QStringLiteral("Compiled %1 crates").arg(p.done);
+                text = RunnersPage::tr("Compiled %1 crates").arg(p.done);
             else if (p.total > 0)
-                text = QStringLiteral("%1 \u00B7 %2 of %3").arg(p.step).arg(p.done).arg(p.total);
+                text = RunnersPage::tr("%1 \u00B7 %2 of %3").arg(p.step).arg(p.done).arg(p.total);
             if (!p.detail.isEmpty())
                 text += QStringLiteral(" \u00B7 ") + p.detail;
             m_rows[i].detail->setText(text.left(110));
@@ -723,9 +736,9 @@ private:
             Motion::reveal(panel(), expanded);
         }
         m_chevron->setIconName(expanded ? QStringLiteral("chevron-down") : QStringLiteral("chevron-right"));
-        const QString what = expanded ? QStringLiteral("Hide %1's details") : QStringLiteral("Show %1's details");
-        m_chevron->setToolTip(what.arg(m_spec.name));
-        m_chevron->setAccessibleName(what.arg(m_spec.name));
+        const QString what = (expanded ? RunnersPage::tr("Hide %1's details") : RunnersPage::tr("Show %1's details")).arg(m_spec.name);
+        m_chevron->setToolTip(what);
+        m_chevron->setAccessibleName(what);
 
         const bool installed = st.state == S::Installed || st.state == S::UpdateAvailable || st.state == S::BuiltIn;
         // installed: the copy it has; otherwise what Install takes, as its dialog names it (a repair of a
@@ -733,14 +746,14 @@ private:
         const QString target = !st.updateVersion.isEmpty() ? st.updateVersion : !st.repairVersion.isEmpty() ? st.repairVersion : m_spec.pinnedVersion();
         const QString version = installed && !st.installedVersion.isEmpty() ? st.installedVersion : target;
         m_version->setText(version.isEmpty() || m_spec.shipsWithLauncher() ? QString() : RunnerUi::versionLabel(m_spec, version));
-        m_version->setToolTip(installed ? QStringLiteral("The installed version") : QStringLiteral("The version Install gets"));
+        m_version->setToolTip(installed ? RunnersPage::tr("The installed version") : RunnersPage::tr("The version Install gets"));
         m_version->setVisible(!expanded && !m_version->text().isEmpty());
 
         // the main action: what Install says on the open card, or Cancel while it installs
         const bool installing = st.state == S::Installing;
         m_rowAction->setVisible(!expanded && (!m_install->isHidden() || installing));
         if (installing) {
-            m_rowAction->setText(QStringLiteral("Cancel"));
+            m_rowAction->setText(RunnersPage::tr("Cancel"));
             m_rowAction->setIconName({});
             m_rowAction->setVariant(Button::Variant::Secondary);
             m_rowAction->setEnabled(true);
@@ -764,14 +777,15 @@ private:
                 const RunnerSetup::State state = m_s.runnerSetup.state(m_spec.id, step.key);
                 if (!RunnerSetup::applies(step, vendor) || !state.outcome || state.settled())
                     continue;
-                attention = state.outcome == O::Failed ? QStringLiteral("Setup failed") : QStringLiteral("Setup needed");
-                attentionTip = QStringLiteral("%1: %2").arg(step.label, RunnerSetup::describe(step, state));
+                attention = state.outcome == O::Failed ? RunnersPage::tr("Setup failed") : RunnersPage::tr("Setup needed");
+                const QString stepLabel = step.label.isEmpty() ? step.label : QCoreApplication::translate("RunnerCatalog", step.label.toUtf8().constData());
+                attentionTip = QStringLiteral("%1: %2").arg(stepLabel, RunnerSetup::describe(step, state));
                 tone = state.outcome == O::Failed ? Theme::Tone::Danger : Theme::Tone::Warning;
                 break;
             }
         }
         if (attention.isEmpty() && !m_blockedTool.isEmpty() && !m_install->isHidden()) {
-            attention = QStringLiteral("Needs %1").arg(m_blockedTool);
+            attention = RunnersPage::tr("Needs %1").arg(m_blockedTool);
             attentionTip = m_blockedBy;
         }
         m_attention->setText(attention);
@@ -795,7 +809,7 @@ private:
             const RunnerSpec::SetupStep& step = *it;
             const bool applies = RunnerSetup::applies(step, vendor);
             const RunnerSetup::State state = m_s.runnerSetup.state(m_spec.id, step.key);
-            QString text = !applies ? QStringLiteral("Not needed with this PC's GPU") : busy ? QStringLiteral("Running\u2026") : RunnerSetup::describe(step, state);
+            QString text = !applies ? RunnersPage::tr("Not needed with this PC's GPU") : busy ? RunnersPage::tr("Running\u2026") : RunnerSetup::describe(step, state);
             const bool problem = applies && !busy && state.outcome && !state.settled();
             if (problem && !state.line.isEmpty())
                 text += QStringLiteral(" \u00B7 ") + state.line;
@@ -804,19 +818,19 @@ private:
                               : state.settled()          ? Theme::Role::Success
                               : state.outcome == O::Failed ? Theme::Role::Danger
                                                            : Theme::Role::Warning);
-            const QString why = !installed ? QStringLiteral("Install %1 first.").arg(m_spec.name)
+            const QString why = !installed ? RunnersPage::tr("Install %1 first.").arg(m_spec.name)
                                 : !inUse.isEmpty() ? inUse
-                                : busy ? QStringLiteral("It is running now.")
-                                : !applies ? QStringLiteral("This PC's GPU does not need it.")
+                                : busy ? RunnersPage::tr("It is running now.")
+                                : !applies ? RunnersPage::tr("This PC's GPU does not need it.")
                                            : QString();
             const QString admin = step.elevate == RunnerSpec::SetupStep::Elevate::Never
                                       ? QString()
-                                      : QStringLiteral(" Windows asks for administrator rights when it needs them; nothing runs as administrator otherwise.");
+                                      : RunnersPage::tr(" Windows asks for administrator rights when it needs them; nothing runs as administrator otherwise.");
             r.apply->setEnabled(why.isEmpty());
-            r.apply->setToolTip(why.isEmpty() ? QStringLiteral("Runs %1's own command for it.%2").arg(m_spec.name, admin) : why);
+            r.apply->setToolTip(why.isEmpty() ? RunnersPage::tr("Runs %1's own command for it.%2").arg(m_spec.name, admin) : why);
             if (r.undo) {
                 r.undo->setEnabled(why.isEmpty());
-                r.undo->setToolTip(why.isEmpty() ? QStringLiteral("Puts back what %1's own command changed.%2").arg(m_spec.name, admin) : why);
+                r.undo->setToolTip(why.isEmpty() ? RunnersPage::tr("Puts back what %1's own command changed.%2").arg(m_spec.name, admin) : why);
             }
         }
     }
@@ -887,23 +901,23 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     : QWidget(parent)
     , m_s(services)
 {
-    const PageScaffold page = makePageScaffold(this, QStringLiteral("Runners"));
-    page.header->setSubtitle(QStringLiteral("Programs that can run your games"));
-    auto* find = new Button(QStringLiteral("Find existing installs"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("search"));
+    const PageScaffold page = makePageScaffold(this, tr("Runners"));
+    page.header->setSubtitle(tr("Programs that can run your games"));
+    auto* find = new Button(tr("Find existing installs"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("search"));
     find->setObjectName(QStringLiteral("findExistingInstalls"));
-    find->setToolTip(QStringLiteral("Looks for runners you set up before XSEmu Launcher, and the games and saves that go with them."));
+    find->setToolTip(tr("Looks for runners you set up before XSEmu Launcher, and the games and saves that go with them."));
     connect(find, &Button::clicked, this, [this] { openFoundInstalls(window(), m_s); });
     page.header->addAction(find);
-    auto* add = new Button(QStringLiteral("Add custom runner"), Button::Variant::Secondary, Button::Size::Small);
+    auto* add = new Button(tr("Add custom runner"), Button::Variant::Secondary, Button::Size::Small);
     add->setObjectName(QStringLiteral("addCustomRunner"));
     connect(add, &Button::clicked, this, [this] { openCustomRunnerDialog(window(), m_s); });
     page.header->addAction(add);
     // The installed runners' own repositories, asked on a click (and once at start): the results are
     // cached, and each card offers what is newer than the copy it has.
-    auto* check = new Button(QStringLiteral("Check for updates"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh"));
+    auto* check = new Button(tr("Check for updates"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh"));
     check->setObjectName(QStringLiteral("checkRunnerUpdates"));
-    check->setToolTip(QStringLiteral("Asks each installed runner's own repository, on GitHub or the forge it is on, for its newest release or commit. "
-                                     "A runner shared on Fluxer, Discord or a website gets its new versions with the runner list. Nothing is installed without a click."));
+    check->setToolTip(tr("Asks each installed runner's own repository, on GitHub or the forge it is on, for its newest release or commit. "
+                         "A runner shared on Fluxer, Discord or a website gets its new versions with the runner list. Nothing is installed without a click."));
     page.header->addAction(check);
     auto* gpu = new Card(Card::Kind::Surface, Metrics::RadiusLg);
     gpu->setObjectName(QStringLiteral("detectedGpu"));
@@ -911,7 +925,7 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     gl->setContentsMargins(12, 7, 14, 7);
     gl->setSpacing(8);
     gl->addWidget(new IconView(QStringLiteral("chip"), Theme::Role::Text3, 14));
-    gl->addWidget(new Label(QStringLiteral("Detected GPU"), Label::Style::Small, Theme::Role::Text2));
+    gl->addWidget(new Label(tr("Detected GPU"), Label::Style::Small, Theme::Role::Text2));
     auto* gpuName = new Label(m_s.hardware.gpuLabel(), Label::Style::SmallStrong);
     gl->addWidget(gpuName);
     page.header->addAction(gpu);
@@ -920,10 +934,10 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     // are on the right; both small, above the cards
     auto* catalogLine = new Label({}, Label::Style::Caption, Theme::Role::Text3);
     catalogLine->setObjectName(QStringLiteral("runnerCatalogStatus"));
-    auto* refreshList = new Button(QStringLiteral("Refresh list"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("refresh"));
+    auto* refreshList = new Button(tr("Refresh list"), Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("refresh"));
     refreshList->setObjectName(QStringLiteral("refreshRunnerCatalog"));
-    refreshList->setToolTip(QStringLiteral("Fetches the runner list from XSEmu's repository: new runners and newer pins. "
-                                           "Then asks the installed runners' repositories for updates. Nothing is installed without a click."));
+    refreshList->setToolTip(tr("Fetches the runner list from XSEmu's repository: new runners and newer pins. "
+                               "Then asks the installed runners' repositories for updates. Nothing is installed without a click."));
     auto* checked = new Label({}, Label::Style::Caption, Theme::Role::Text3);
     checked->setObjectName(QStringLiteral("runnerUpdateChecked"));
     checked->setAlignment(Qt::AlignRight);
@@ -944,17 +958,17 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
         const Runners::CatalogState& state = Runners::catalogState();
         QString line;
         if (fetch.fetching())
-            line = QStringLiteral("Fetching the runner list...");
+            line = tr("Fetching the runner list...");
         else if (state.source == RunnerCatalog::Source::BuiltIn)
-            line = QStringLiteral("Runner list built into this launcher");
+            line = tr("Runner list built into this launcher");
         else if (state.source == RunnerCatalog::Source::Cache)
-            line = QStringLiteral("Runner list saved %1").arg(Format::ago(state.at.toLocalTime()).toLower());
+            line = tr("Runner list saved %1").arg(Format::ago(state.at.toLocalTime()).toLower());
         else if (state.from.isEmpty())
-            line = QStringLiteral("Runner list fetched %1").arg(Format::ago(state.at.toLocalTime()).toLower());
+            line = tr("Runner list fetched %1").arg(Format::ago(state.at.toLocalTime()).toLower());
         else
-            line = QStringLiteral("Runner list fetched %1 from %2").arg(Format::ago(state.at.toLocalTime()).toLower(), state.from);
+            line = tr("Runner list fetched %1 from %2").arg(Format::ago(state.at.toLocalTime()).toLower(), state.from);
         if (!fetch.fetching() && !fetch.error().isEmpty() && !fetch.rejected())
-            line += QStringLiteral(" \u00B7 couldn't refresh");
+            line += tr(" \u00B7 couldn't refresh");
         catalogLine->setText(line);
         catalogLine->setToolTip(fetch.error());
         refreshList->setEnabled(!fetch.fetching());
@@ -964,7 +978,7 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
         if (!state.problem.isEmpty())
             notes << state.problem;
         if (!state.skipped.isEmpty())
-            notes << QStringLiteral("Left out of the runner list: %1.").arg(state.skipped.join(QStringLiteral("; ")));
+            notes << tr("Left out of the runner list: %1.").arg(state.skipped.join(QStringLiteral("; ")));
         catalogNote->setText(notes.join(QLatin1Char(' ')));
         catalogNote->setVisible(!notes.isEmpty());
     };
@@ -983,9 +997,9 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     m_toolNote = new InfoNote({}, Theme::Tone::Warning, QStringLiteral("warning"));
     m_toolNote->setObjectName(QStringLiteral("toolchainNotice"));
     toolLine->addWidget(m_toolNote, 1);
-    m_toolCheck = new Button(QStringLiteral("Check again"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh"));
+    m_toolCheck = new Button(tr("Check again"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh"));
     m_toolCheck->setObjectName(QStringLiteral("checkToolchains"));
-    m_toolCheck->setToolTip(QStringLiteral("Asks this PC again whether the tools a source build needs are installed."));
+    m_toolCheck->setToolTip(tr("Asks this PC again whether the tools a source build needs are installed."));
     toolLine->addWidget(m_toolCheck, 0, Qt::AlignVCenter);
     toolsBox->addLayout(toolLine);
     m_toolLinks = new QWidget;
@@ -996,12 +1010,12 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     page.content->addWidget(m_toolRow);
     connect(m_toolCheck, &Button::clicked, this, [this] {
         m_toolCheck->setEnabled(false);
-        m_toolCheck->setText(QStringLiteral("Checking..."));
+        m_toolCheck->setText(tr("Checking..."));
         m_s.toolchains.check(toolsNeeded());
     });
     connect(&m_s.toolchains, &Toolchains::changed, this, [this] {
         m_toolCheck->setEnabled(true);
-        m_toolCheck->setText(QStringLiteral("Check again"));
+        m_toolCheck->setText(tr("Check again"));
         refreshToolchains();
     });
     refreshToolchains();
@@ -1017,8 +1031,8 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
         h->addStretch(1);
         return w;
     };
-    m_installedHead = head(QStringLiteral("On this PC"), &m_installedCount);
-    m_availableHead = head(QStringLiteral("Available to install"), &m_availableCount);
+    m_installedHead = head(tr("On this PC"), &m_installedCount);
+    m_availableHead = head(tr("Available to install"), &m_availableCount);
     // every card open or every card shut, for both lists: open while any card is open, it shuts them
     m_expandAll = new Button({}, Button::Variant::Ghost, Button::Size::Tiny);
     m_expandAll->setObjectName(QStringLiteral("expandAllRunners"));
@@ -1046,8 +1060,8 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     why->setWordWrap(true);
     page.content->addSpacing(12);
     page.content->addWidget(why);
-    auto* foot = new Label(QStringLiteral("Pick a runner per game in its details. Community runners are projects by their authors, run as separate programs. "
-                                          "XSEmu Launcher installs the pinned version; when the runner's own repository has a newer release or commit, its card offers that update as a click."),
+    auto* foot = new Label(tr("Pick a runner per game in its details. Community runners are projects by their authors, run as separate programs. "
+                              "XSEmu Launcher installs the pinned version; when the runner's own repository has a newer release or commit, its card offers that update as a click."),
                            Label::Style::Caption, Theme::Role::Text3);
     foot->setWordWrap(true);
     page.content->addSpacing(4);
@@ -1063,20 +1077,21 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
             installed = installed || (!runner->shipsWithLauncher() && m_s.runners.hasInstall(runner->id));
         const bool checking = updates.checking();
         check->setEnabled(!checking && installed);
-        check->setText(checking ? QStringLiteral("Checking...") : QStringLiteral("Check for updates"));
+        check->setText(checking ? tr("Checking...") : tr("Check for updates"));
         const QDateTime at = updates.checkedAt().toLocalTime();
         if (updates.failed()) {
             const QString ago = at.isValid() ? Format::ago(at) : QString();
-            checked->setText(ago.isEmpty() ? QStringLiteral("Couldn't check runner updates")
-                                           : QStringLiteral("Couldn't check runner updates \u00B7 last check %1").arg(ago));
+            checked->setText(ago.isEmpty() ? tr("Couldn't check runner updates")
+                                           : tr("Couldn't check runner updates \u00B7 last check %1").arg(ago));
         } else if (checking) {
-            checked->setText(QStringLiteral("Asking the runners' repositories for their newest releases and commits..."));
+            checked->setText(tr("Asking the runners' repositories for their newest releases and commits..."));
         } else if (at.isValid()) {
             const QString ago = Format::ago(at);
-            checked->setText(ago == QLatin1String("Just now") ? QStringLiteral("Runner updates checked just now")
-                                                              : QStringLiteral("Runner updates checked %1").arg(ago));
+            checked->setText(ago == Format::ago(QDateTime::currentDateTime())
+                                 ? tr("Runner updates checked just now")
+                                 : tr("Runner updates checked %1").arg(ago));
         } else {
-            checked->setText(installed ? QStringLiteral("Runner updates not checked yet") : QStringLiteral("No runners installed yet"));
+            checked->setText(installed ? tr("Runner updates not checked yet") : tr("No runners installed yet"));
         }
         checked->setRole(updates.failed() ? Theme::Role::Text2 : Theme::Role::Text3);
         checked->setToolTip(updates.failed() ? updates.quietError() : QString());
@@ -1146,7 +1161,7 @@ bool RunnersPage::anyExpanded() const
 void RunnersPage::refreshExpandAll()
 {
     const bool open = anyExpanded();
-    m_expandAll->setText(open ? QStringLiteral("Collapse all") : QStringLiteral("Expand all"));
+    m_expandAll->setText(open ? tr("Collapse all") : tr("Expand all"));
     m_expandAll->setIconName(open ? QStringLiteral("chevron-up") : QStringLiteral("chevron-down"));
 }
 
@@ -1195,7 +1210,7 @@ void RunnersPage::refreshToolchains()
             const QString url = action.section(QLatin1Char('|'), 1);
             if (url.isEmpty())
                 continue;
-            auto* link = new Button(QStringLiteral("Get %1").arg(label), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("external"));
+            auto* link = new Button(tr("Get %1").arg(label), Button::Variant::Link, Button::Size::Tiny, QStringLiteral("external"));
             link->setObjectName(QStringLiteral("toolchainLink-") + label);
             connect(link, &Button::clicked, this, [url] { QDesktopServices::openUrl(QUrl(url)); });
             m_toolLinkRow->addWidget(link);
@@ -1215,8 +1230,8 @@ void RunnersPage::refreshToolchains()
                     if (check && check->state != ToolCheck::State::Ready) {
                         // short enough to sit under the card's actions without wrapping across the panel
                         const QString shortName = check->state == ToolCheck::State::MissingWindowsSdk
-                                                      ? QStringLiteral("the Windows SDK")
-                                                      : tool == QLatin1String("msvc") ? QStringLiteral("the C++ build tools") : check->name;
+                                                      ? tr("the Windows SDK")
+                                                      : tool == QLatin1String("msvc") ? tr("the C++ build tools") : check->name;
                         why = shortName;
                         break;
                     }

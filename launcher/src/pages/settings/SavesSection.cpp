@@ -10,22 +10,22 @@
 QWidget* SettingsSections::saves(Services& s)
 {
     const SettingsKit::Section sec = SettingsKit::makeSection(
-        QStringLiteral("Saves"), QStringLiteral("How saves follow a game from one runner to another."));
-    sec.caps(QStringLiteral("Between runners"));
+        tr("Saves"), tr("How saves follow a game from one runner to another."));
+    sec.caps(tr("Between runners"));
     auto* sync = new Toggle;
     sync->setObjectName(QStringLiteral("saveSyncToggle"));
     sync->setChecked(s.settings.saveSync());
     QObject::connect(sync, &Toggle::toggled, &s.settings, &AppSettings::setSaveSync);
-    sec.row(QStringLiteral("Bring saves over at Play"),
-            QStringLiteral("Before a game plays, and when you change its Runs with, newer saves in any other runner's folder are converted into the "
-                           "chosen runner's and put in place. If both sides changed since the last sync, you're asked which to keep."),
+    sec.row(tr("Bring saves over at Play"),
+            tr("Before a game plays, and when you change its Runs with, newer saves in any other runner's folder are converted into the "
+               "chosen runner's and put in place. If both sides changed since the last sync, you're asked which to keep."),
             sync);
     QObject::connect(&s.settings, &AppSettings::changed, sec.page, [&s, sync](const QString& key) {
         if (key == QLatin1String(AppSettings::Key::SaveSync))
             sync->setChecked(s.settings.saveSync());
     });
-    sec.add(new InfoNote(QStringLiteral("Every slot a sync replaces is backed up first; restore it from the Saves page. Turned off, saves stay where "
-                                        "each runner wrote them, and Transfer on the Saves page still copies them by hand.")),
+    sec.add(new InfoNote(tr("Every slot a sync replaces is backed up first; restore it from the Saves page. Turned off, saves stay where "
+                            "each runner wrote them, and Transfer on the Saves page still copies them by hand.")),
             20);
     sec.finish();
     return sec.page;

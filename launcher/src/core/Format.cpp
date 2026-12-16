@@ -1,8 +1,13 @@
 #include "Format.h"
 
+#include <QCoreApplication>
 #include <QLocale>
 
 namespace Format {
+
+namespace {
+inline QString tr(const char* s) { return QCoreApplication::translate("Format", s); }
+}
 
 QString gigabytes(qint64 b, int decimals)
 {
@@ -17,7 +22,7 @@ QString gigabytesFromMb(qint64 mb, int decimals)
 QString bytes(qint64 b)
 {
     if (b < 0)
-        return QStringLiteral("Unknown");
+        return tr("Unknown");
     const double kb = double(b) / 1024.0;
     if (kb < 1024.0)
         return QStringLiteral("%1 KB").arg(QString::number(kb, 'f', 0));
@@ -36,7 +41,7 @@ QString count(qint64 n)
 QString duration(qint64 s)
 {
     if (s < 0)
-        return QStringLiteral("Unknown");
+        return tr("Unknown");
     if (s < 60)
         return QStringLiteral("%1 s").arg(s);
     if (s < 3600)
@@ -64,19 +69,19 @@ QString playTime(qint64 s)
 QString ago(const QDateTime& when, const QDateTime& now)
 {
     if (!when.isValid())
-        return QStringLiteral("Never");
+        return tr("Never");
     const qint64 s = when.secsTo(now);
     if (s < 60)
-        return QStringLiteral("Just now");
+        return tr("Just now");
     if (s < 3600)
-        return QStringLiteral("%1 min ago").arg(s / 60);
+        return tr("%1 min ago").arg(s / 60);
     if (s < 24 * 3600 && when.date() == now.date())
-        return QStringLiteral("%1 h ago").arg(s / 3600);
+        return tr("%1 h ago").arg(s / 3600);
     const qint64 days = when.date().daysTo(now.date());
     if (days <= 1)
-        return QStringLiteral("Yesterday");
+        return tr("Yesterday");
     if (days < 30)
-        return QStringLiteral("%1 days ago").arg(days);
+        return tr("%1 days ago").arg(days);
     return QLocale(QLocale::English).toString(when.date(), QStringLiteral("d MMM yyyy"));
 }
 
@@ -91,17 +96,17 @@ QString exitCode(int code)
 QString exitCodeName(int code)
 {
     switch (static_cast<quint32>(code)) {
-    case 0xC0000005u: return QStringLiteral("access violation");
-    case 0xC000001Du: return QStringLiteral("illegal instruction");
-    case 0xC0000094u: return QStringLiteral("integer divide by zero");
-    case 0xC00000FDu: return QStringLiteral("stack overflow");
-    case 0xC0000409u: return QStringLiteral("stack buffer overrun");
-    case 0xC0000374u: return QStringLiteral("heap corruption");
-    case 0xC0000017u: return QStringLiteral("out of memory");
-    case 0x887A0005u: return QStringLiteral("GPU device removed");
-    case 0x887A0006u: return QStringLiteral("GPU device hung");
-    case 0x887A0007u: return QStringLiteral("GPU device reset");
-    case 0x887A0020u: return QStringLiteral("GPU driver internal error");
+    case 0xC0000005u: return tr("access violation");
+    case 0xC000001Du: return tr("illegal instruction");
+    case 0xC0000094u: return tr("integer divide by zero");
+    case 0xC00000FDu: return tr("stack overflow");
+    case 0xC0000409u: return tr("stack buffer overrun");
+    case 0xC0000374u: return tr("heap corruption");
+    case 0xC0000017u: return tr("out of memory");
+    case 0x887A0005u: return tr("GPU device removed");
+    case 0x887A0006u: return tr("GPU device hung");
+    case 0x887A0007u: return tr("GPU device reset");
+    case 0x887A0020u: return tr("GPU driver internal error");
     default: return {};
     }
 }

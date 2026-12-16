@@ -47,27 +47,27 @@ const QList<double> kSensitivities{0.5, 0.75, 1.0, 1.5, 2.0, 3.0};
 QWidget* SettingsSections::input(Services& s)
 {
     const SettingsKit::Section sec = SettingsKit::makeSection(
-        QStringLiteral("Input"), QStringLiteral("Keyboard, mouse and controller. In fullscreen, Esc leaves fullscreen; in a window it goes to the game."));
-    sec.caps(QStringLiteral("Launcher keys"));
-    sec.row(QStringLiteral("Pause and open the menu"), {}, SettingsKit::keyCap(QStringLiteral("F1")));
-    sec.row(QStringLiteral("Performance overlay"), {}, SettingsKit::keyCap(QStringLiteral("F3")));
-    sec.row(QStringLiteral("Fullscreen"), {}, SettingsKit::keyCap(QStringLiteral("F11")));
-    sec.row(QStringLiteral("Leave fullscreen"), QStringLiteral("In a window, Esc goes to the game."), SettingsKit::keyCap(QStringLiteral("Esc")));
+        tr("Input"), tr("Keyboard, mouse and controller. In fullscreen, Esc leaves fullscreen; in a window it goes to the game."));
+    sec.caps(tr("Launcher keys"));
+    sec.row(tr("Pause and open the menu"), {}, SettingsKit::keyCap(QStringLiteral("F1")));
+    sec.row(tr("Performance overlay"), {}, SettingsKit::keyCap(QStringLiteral("F3")));
+    sec.row(tr("Fullscreen"), {}, SettingsKit::keyCap(QStringLiteral("F11")));
+    sec.row(tr("Leave fullscreen"), tr("In a window, Esc goes to the game."), SettingsKit::keyCap(QStringLiteral("Esc")));
 
-    sec.caps(QStringLiteral("Controller"));
+    sec.caps(tr("Controller"));
     auto* pad = SettingsKit::status({});
-    SettingsKit::Row* padRow = sec.row(QStringLiteral("Controller"), {}, pad);
+    SettingsKit::Row* padRow = sec.row(tr("Controller"), {}, pad);
     const auto pollPads = [pad, padRow] {
 #ifdef Q_OS_WIN
         const QList<int> pads = connectedControllers();
-        pad->setText(pads.isEmpty() ? QStringLiteral("Not connected") : QStringLiteral("Connected"));
+        pad->setText(pads.isEmpty() ? tr("Not connected") : tr("Connected"));
         pad->setRole(pads.isEmpty() ? Theme::Role::Text3 : Theme::Role::Success);
-        padRow->setHelp(pads.isEmpty() ? QStringLiteral("Connect an Xbox or other XInput controller. XSEmu Core uses the first one as the console's gamepad.")
-                                        : QStringLiteral("Connected over XInput, slot %1. Used as the console's first gamepad.").arg(pads.first()));
+        padRow->setHelp(pads.isEmpty() ? tr("Connect an Xbox or other XInput controller. XSEmu Core uses the first one as the console's gamepad.")
+                                        : tr("Connected over XInput, slot %1. Used as the console's first gamepad.").arg(pads.first()));
 #else
-        pad->setText(QStringLiteral("Windows only"));
+        pad->setText(tr("Windows only"));
         pad->setRole(Theme::Role::Text3);
-        padRow->setHelp(QStringLiteral("XSEmu Core reads the first XInput controller of the PC as the console's gamepad."));
+        padRow->setHelp(tr("XSEmu Core reads the first XInput controller of the PC as the console's gamepad."));
 #endif
     };
     pollPads();
@@ -80,8 +80,8 @@ QWidget* SettingsSections::input(Services& s)
     const auto kbmValue = [&s] { return LaunchConfig::typed(QStringLiteral("keyboard_mouse"), s.settings.xclDefault(QStringLiteral("keyboard_mouse"))); };
     kbm->setChecked(kbmValue().isValid() ? kbmValue().toBool() : true);
     QObject::connect(kbm, &Toggle::toggled, sec.page, [&s](bool on) { s.settings.setXclDefault(QStringLiteral("keyboard_mouse"), on); });
-    sec.row(QStringLiteral("Keyboard and mouse as gamepad"),
-            QStringLiteral("WASD the left stick, the mouse the right stick, the mouse buttons the triggers, the wheel the bumpers. XSEmu Core holds the cursor in the game window while this is on."),
+    sec.row(tr("Keyboard and mouse as gamepad"),
+            tr("WASD the left stick, the mouse the right stick, the mouse buttons the triggers, the wheel the bumpers. XSEmu Core holds the cursor in the game window while this is on."),
             kbm);
 
     QStringList labels;
@@ -94,12 +94,12 @@ QWidget* SettingsSections::input(Services& s)
     QObject::connect(sens, &SegmentedControl::currentChanged, sec.page, [&s](int i) {
         s.settings.setXclDefault(QStringLiteral("mouse_sensitivity"), kSensitivities.value(i, 1.0));
     });
-    sec.row(QStringLiteral("Mouse sensitivity"), QStringLiteral("1× is full right-stick deflection at 4,000 mouse counts a second."), sens);
+    sec.row(tr("Mouse sensitivity"), tr("1× is full right-stick deflection at 4,000 mouse counts a second."), sens);
 
-    sec.caps(QStringLiteral("Focus"));
+    sec.caps(tr("Focus"));
     auto* pauseOnFocus = new Toggle;
-    sec.row(QStringLiteral("Pause when XSEmu Core loses focus"), QStringLiteral("Stops the game when you switch windows."), pauseOnFocus)
-        ->setUnavailable(QStringLiteral("Not in this launcher build yet."));
+    sec.row(tr("Pause when XSEmu Core loses focus"), tr("Stops the game when you switch windows."), pauseOnFocus)
+        ->setUnavailable(tr("Not in this launcher build yet."));
     sec.finish();
     return sec.page;
 }

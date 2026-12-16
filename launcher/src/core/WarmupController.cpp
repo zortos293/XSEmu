@@ -30,13 +30,13 @@ const QStringList& WarmupController::phases()
 
 QString WarmupController::phaseLabel(const QString& phase)
 {
-    if (phase == QLatin1String("starting")) return QStringLiteral("Starting");
-    if (phase == QLatin1String("giants")) return QStringLiteral("Giant shaders");
-    if (phase == QLatin1String("bound")) return QStringLiteral("Bound pipelines");
-    if (phase == QLatin1String("compute")) return QStringLiteral("Compute programs");
-    if (phase == QLatin1String("compute_blobs")) return QStringLiteral("Compute blobs");
-    if (phase == QLatin1String("rest")) return QStringLiteral("Other pipelines");
-    return phase.isEmpty() ? QStringLiteral("Starting") : phase;
+    if (phase == QLatin1String("starting")) return tr("Starting");
+    if (phase == QLatin1String("giants")) return tr("Giant shaders");
+    if (phase == QLatin1String("bound")) return tr("Bound pipelines");
+    if (phase == QLatin1String("compute")) return tr("Compute programs");
+    if (phase == QLatin1String("compute_blobs")) return tr("Compute blobs");
+    if (phase == QLatin1String("rest")) return tr("Other pipelines");
+    return phase.isEmpty() ? tr("Starting") : phase;
 }
 
 int WarmupController::phaseIndex(const QString& phase)
@@ -103,10 +103,10 @@ QString WarmupController::checkStart(const Game& forGame) const
 {
     const RunnerSpec* chosen = runnerFor(forGame);
     if (!chosen)
-        return QStringLiteral("No runner is installed. Pick and install one on the Runners page.");
+        return tr("No runner is installed. Pick and install one on the Runners page.");
     const RunnerSpec& spec = *chosen;
     if (spec.speaksCoreProtocol() && !m_settings.xsemuWarmup())
-        return QStringLiteral("The XSEmu Core warm-up is turned off in Settings.");
+        return tr("The XSEmu Core warm-up is turned off in Settings.");
     if (!m_gate.isFree())
         return m_gate.blockedReason(ProcessGate::Action::StartWarmup);
     if (const ProcessGate::External other = m_gate.external(); other.busy())
@@ -114,7 +114,7 @@ QString WarmupController::checkStart(const Game& forGame) const
     if (!spec.speaksCoreProtocol()) {
         // a program of its own: the pre-cache is its own steps, and nothing runs if it has none
         if (!m_runners || !m_runners->isRunnable(spec.id))
-            return QStringLiteral("%1 is not installed. Install it on the Runners page, or pick another runner for this game.").arg(spec.name);
+            return tr("%1 is not installed. Install it on the Runners page, or pick another runner for this game.").arg(spec.name);
         if (const RunnerManager::Status st = m_runners->status(spec.id); st.mustUpdate)
             return RunnerManager::mustUpdateReason(spec, st);
         // An update from before the carry, or a crash between the swap and the copy, can leave
@@ -129,7 +129,7 @@ QString WarmupController::checkStart(const Game& forGame) const
     }
     const QString emulator = m_settings.emulatorPath();
     if (!QFileInfo(emulator).isExecutable())
-        return QStringLiteral("%1 was not found at %2.").arg(spec.name, QDir::toNativeSeparators(emulator));
+        return tr("%1 was not found at %2.").arg(spec.name, QDir::toNativeSeparators(emulator));
     return EmulatorBuild::probe(emulator).problem();
 }
 
