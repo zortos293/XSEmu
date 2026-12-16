@@ -60,7 +60,8 @@ bool TsTranslator::loadTs(const QString& filePath)
                                 xml.skipCurrentElement();
                         } else if (xml.name() == QLatin1String("translation")) {
                             const QStringView type = xml.attributes().value(QLatin1String("type"));
-                            if (type == QLatin1String("vanished") || type == QLatin1String("obsolete"))
+                            if (type == QLatin1String("vanished") || type == QLatin1String("obsolete") ||
+                                type == QLatin1String("unfinished"))
                                 obsolete = true;
 
                             QString textAccum;

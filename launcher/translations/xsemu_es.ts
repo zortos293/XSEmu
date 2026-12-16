@@ -2571,7 +2571,7 @@
     </message>
     <message>
       <source>Cover</source>
-      <translation>Portada</translation>
+      <translation>Cubrirse</translation>
     </message>
     <message>
       <source>Aim, lock on</source>
@@ -4241,7 +4241,7 @@
     </message>
     <message>
       <source>What a fresh install of this launcher takes.</source>
-      <translation>Lo que ocupa una instalación nueva de este lanzador.</translation>
+      <translation>La versión que selecciona una instalación nueva de este lanzador.</translation>
     </message>
     <message>
       <source>Pre-release</source>

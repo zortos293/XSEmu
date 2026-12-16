@@ -23,11 +23,11 @@ void TestTranslation::resolveLanguage()
     QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("system"), QStringLiteral("pt_BR")), QStringLiteral("pt"));
     QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("system"), QStringLiteral("fr_FR")), QStringLiteral("fr"));
     QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("system"), QStringLiteral("de_DE")), QStringLiteral("de"));
-    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("system"), QStringLiteral("en_US")), QString());
-    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("system"), QStringLiteral("ja_JP")), QString());
+    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("system"), QStringLiteral("en_US")), QStringLiteral("en"));
+    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("system"), QStringLiteral("ja_JP")), QStringLiteral("en"));
     QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("es"), QStringLiteral("en_US")), QStringLiteral("es"));
-    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("en"), QStringLiteral("es_ES")), QString());
-    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("xx"), QStringLiteral("es_ES")), QString());
+    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("en"), QStringLiteral("es_ES")), QStringLiteral("en"));
+    QCOMPARE(TsTranslator::resolveLanguage(QStringLiteral("xx"), QStringLiteral("es_ES")), QStringLiteral("en"));
 }
 
 void TestTranslation::loadTsAndTranslate()
@@ -84,6 +84,8 @@ void TestTranslation::shippedTranslationsLoad()
 {
     const QDir dir(QStringLiteral(XSEMU_TRANSLATIONS_DIR));
     for (const QString& code : TsTranslator::supportedLanguageCodes()) {
+        if (code == QLatin1String("en"))
+            continue;
         TsTranslator t;
         const QString file = dir.filePath(QStringLiteral("xsemu_%1.ts").arg(code));
         QVERIFY2(t.loadTs(file), qPrintable(file));

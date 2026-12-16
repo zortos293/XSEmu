@@ -750,15 +750,34 @@ void GameDetailsPage::onExit(const EmulatorController::ExitInfo& info)
     using K = EmulatorController::ExitInfo::Kind;
     const QString id = info.game.titleId();
     QString result;
+    QString resultKind;
     switch (info.kind) {
-    case K::Stopped: result = info.killed ? tr("Stopped by you (forced after 5 s)") : tr("Stopped by you"); break;
-    case K::TitleExit: result = tr("The game exited"); break;
-    case K::Crash: result = tr("Crashed (exit code %1)").arg(Format::exitCode(info.exitCode)); break;
-    case K::DeviceRemoved: result = tr("GPU device removed"); break;
-    case K::Error: result = tr("Couldn't start"); break;
+    case K::Stopped:
+        resultKind = QStringLiteral("stopped");
+        result = info.killed ? tr("Stopped by you (forced after 5 s)") : tr("Stopped by you");
+        break;
+    case K::TitleExit:
+        resultKind = QStringLiteral("titleExit");
+        result = tr("The game exited");
+        break;
+    case K::Crash:
+        resultKind = QStringLiteral("crash");
+        result = tr("Crashed (exit code %1)").arg(Format::exitCode(info.exitCode));
+        break;
+    case K::DeviceRemoved:
+        resultKind = QStringLiteral("deviceRemoved");
+        result = tr("GPU device removed");
+        break;
+    case K::Error:
+        resultKind = QStringLiteral("error");
+        result = tr("Couldn't start");
+        break;
     }
     QVariantMap run{
         {QStringLiteral("result"), result},
+        {QStringLiteral("resultKind"), resultKind},
+        {QStringLiteral("forcedStop"), info.killed},
+        {QStringLiteral("exitCode"), info.exitCode},
         {QStringLiteral("at"), info.at.toUTC().toString(Qt::ISODate)},
         {QStringLiteral("seconds"), info.playedSeconds},
     };
@@ -984,7 +1003,21 @@ void GameDetailsPage::refresh()
     if (run.isEmpty()) {
         m_runCard->addText(tr("Result"), played > 0 ? tr("Not recorded") : tr("Not played yet"), Theme::Role::Text3);
     } else {
-        m_runCard->addText(tr("Result"), run.value(QStringLiteral("result")).toString());
+        const QString kind = run.value(QStringLiteral("resultKind")).toString();
+        QString resultText;
+        if (kind == QLatin1String("stopped"))
+            resultText = run.value(QStringLiteral("forcedStop")).toBool() ? tr("Stopped by you (forced after 5 s)") : tr("Stopped by you");
+        else if (kind == QLatin1String("titleExit"))
+            resultText = tr("The game exited");
+        else if (kind == QLatin1String("crash"))
+            resultText = tr("Crashed (exit code %1)").arg(Format::exitCode(run.value(QStringLiteral("exitCode")).toInt()));
+        else if (kind == QLatin1String("deviceRemoved"))
+            resultText = tr("GPU device removed");
+        else if (kind == QLatin1String("error"))
+            resultText = tr("Couldn't start");
+        else
+            resultText = run.value(QStringLiteral("result")).toString();
+        m_runCard->addText(tr("Result"), resultText);
         const QDateTime at = QDateTime::fromString(run.value(QStringLiteral("at")).toString(), Qt::ISODate);
         const qint64 secs = run.value(QStringLiteral("seconds")).toLongLong();
         m_runCard->addText(tr("When"), secs > 0 ? tr("%1 · ran %2").arg(when(at), minutes(secs)) : when(at));
