@@ -3943,10 +3943,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.9.5",
-      "assetName": "Clancy-1.9.5.zip",
-      "assetSha256": "884e885bb1e75570796c7633d8ec9c3eeabe2c91656972c039ed0ac5b38b5b61",
-      "fileSha256": {"bin/clancy.exe": "a3a9eb9c3c5f724ef9599a3d4ac03a52180392e0d32fe64bd6733c32d7ddbbd6"},
+      "releaseTag": "v1.9.9",
+      "assetName": "Clancy-1.9.9.zip",
+      "assetSha256": "2c917de338a0e7c9a37458e24c138e0b163524e58e12a195a7de92cc79c855c5",
+      "fileSha256": {"bin/clancy.exe": "a6f9bf006d6a52a0b14f058b0f0821599194e9a32c20aed8e6a6b1be755d0715"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -8761,10 +8761,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.17.1",
-      "assetName": "jaxe-v2026.12.17.1.zip",
-      "assetSha256": "d13e09c7c953a12d1d655f5ea4d0abc851accb3d5b7a06db827b486b509946d5",
-      "fileSha256": {"bin/jaxe.exe": "e1795857e18e61c29375bce6d66938d2309439f9b58eb516f9ba901ccc7b2e4a"},
+      "releaseTag": "v2026.12.18.5",
+      "assetName": "jaxe-v2026.12.18.5.zip",
+      "assetSha256": "d2ad8d796c36f3e7dafe1602217122a83ffbedfad89f2a33bd5ee0118f5abd35",
+      "fileSha256": {"bin/jaxe.exe": "aef1927206f23a9b9555838bacb97b16078a6a134c4774cd4be54aaab6f38654"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.621.0/microsoft.direct3d.d3d12.1.621.0.nupkg",
@@ -11577,9 +11577,9 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.16.03",
+      "releaseTag": "v2026.12.17.01",
       "assetName": "darner.exe",
-      "assetSha256": "f67f8126a127c9384f79d2caa042d4b720ab6f855879abf397562e6a0bb02435",
+      "assetSha256": "7a3c243dba98578d1f5f8246415589faecb9c8eb699cdc3d42754e376b25e1cc",
       "fetches": [
         {
           "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
