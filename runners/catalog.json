@@ -3990,10 +3990,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.9.9",
-      "assetName": "Clancy-1.9.9.zip",
-      "assetSha256": "2c917de338a0e7c9a37458e24c138e0b163524e58e12a195a7de92cc79c855c5",
-      "fileSha256": {"bin/clancy.exe": "a6f9bf006d6a52a0b14f058b0f0821599194e9a32c20aed8e6a6b1be755d0715"},
+      "releaseTag": "v1.10.0",
+      "assetName": "Clancy-1.10.0.zip",
+      "assetSha256": "65cb7b1b3cd9cc69a6ce540bacc11ff5fef71fd8621d9a3d860d4b33b7d373ea",
+      "fileSha256": {"bin/clancy.exe": "53943ee659678592e6f2fb500516e24d9ae944a2c184ef1b90a7ed07652eaf29"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -5203,11 +5203,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "v0.7.7",
+      "releaseTag": "v0.8.0",
       "assetName": "vodka-win64.zip",
-      "assetSha256": "33adef9bf127396137a40876e6ff0eae59da65ca95745c61224234db10961971",
+      "assetSha256": "a5aff08c3e97dff451f5f7031378986ee25431abc7934e6fcfe13f7d9730c907",
       "fileSha256": {
-        "vodka.exe": "185f9c0a669d08fd0c0a15d0c1cee5bc3661d1eeae5aaadb870fb01c43a14185",
+        "vodka.exe": "833df1d51af9db949b906f35fcc8f1ef8fb3bc53429c75bc137a3b8993b09be9",
         "scripts/get-runtimes.ps1": "ba11ad8e0df025809f53a8430f3a46ba0d16d83bb72892432857b888b22389d2"
       },
       "fetchLists": ["scripts/get-runtimes.ps1"],
@@ -8892,10 +8892,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.18.5",
-      "assetName": "jaxe-v2026.12.18.5.zip",
-      "assetSha256": "d2ad8d796c36f3e7dafe1602217122a83ffbedfad89f2a33bd5ee0118f5abd35",
-      "fileSha256": {"bin/jaxe.exe": "aef1927206f23a9b9555838bacb97b16078a6a134c4774cd4be54aaab6f38654"},
+      "releaseTag": "v2026.12.18.15",
+      "assetName": "jaxe-v2026.12.18.15.zip",
+      "assetSha256": "da42bf4c1029ee567c5c72a6bd43f2fa8294c38a11f070dd1d0146628e329623",
+      "fileSha256": {"bin/jaxe.exe": "cf070bbe74d504bbf7ff8163622003ed5f2a479df5a8ccfd31e2a1f02a569b12"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.621.0/microsoft.direct3d.d3d12.1.621.0.nupkg",
@@ -11767,9 +11767,9 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.17.01",
+      "releaseTag": "v2026.12.18.02",
       "assetName": "darner.exe",
-      "assetSha256": "7a3c243dba98578d1f5f8246415589faecb9c8eb699cdc3d42754e376b25e1cc",
+      "assetSha256": "dfe3e0fd14f86529e57b4c49b3ea244df8e13edc8ba3a00cc1e81e2019b6f7d7",
       "fetches": [
         {
           "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
