@@ -1545,17 +1545,27 @@ void TestRunnerCatalog::vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFet
     }
 
     QStringList set;
-    for (const auto& [name, value] : vodka.environment)
+    QStringList byDefault; // what a run gets with every option left at its default
+    for (const auto& [name, value] : vodka.environment) {
         set << name;
+        byDefault << name;
+    }
     for (const RunnerSpec::Option& o : vodka.options) {
-        for (const auto& [name, value] : o.environment)
+        for (const auto& [name, value] : o.environment) {
             set << name;
+            if (o.on)
+                byDefault << name;
+        }
     }
     for (const RunnerSpec::Setting& s : vodka.settings)
         set << s.variable;
     for (const char* name : {"LARP_CACHE_DIR", "LARP_DATA_DIR", "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_XESS_PATH", "LARP_STREAMLINE_DIR", "LARP_DLSS_INT8_DIR"})
         QVERIFY2(set.contains(QString::fromLatin1(name)), name);
-    QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
+    // LARP_OWNED is paidAddons' to grant, and paidAddons is off by default: a default run is
+    // told it owns nothing, the name appears only once the player turns the switch on, and the
+    // launcher still clears any value inherited from its own environment.
+    QVERIFY(!byDefault.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
+    QVERIFY(set.contains(QStringLiteral("LARP_OWNED")));
     QVERIFY(vodka.clearEnvironment.contains(QStringLiteral("LARP_OWNED")));
     for (const QString& name : vodka.clearEnvironment)
         QVERIFY2(name.startsWith(QLatin1String("LARP_")), qPrintable(name));
