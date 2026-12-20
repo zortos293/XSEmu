@@ -3843,15 +3843,15 @@
       "author": "ka1qux",
       "repo": "ka1qux/clancy-larp",
       "comments": [
-        "Clancy (ka1qux/clancy-larp, public since 2026-12-06, not a GitHub fork) is a GPL-3.0-or-later compatibility layer whose NOTICE says it started on 2026-11-28 from a snapshot of a chain of GPL-3.0-or-later projects and was renamed throughout: its direct base is iceboerg00/larp-amd (larp-amd in this catalog), carrying larp and larp (Community) (larpcity/larp), the AMD fork's work, jaxe's XeSS frame generation, Darner's input and NVIDIA profile, luannzin's Opus decoding, unmerged larp pull requests and changes from larp's main, and the larp weather fix, and since 1.9.6 changes from more larp descendants (VODKA, vodka-rdna, larp (GIMZZY), larp-more-better, Darner and others, each named with its commits in NOTICE; in 1.10 also larp's main, LeoTux (GPL-3.0-or-later: the AMD ray-walk change) and a pull request to Clancy itself), with D3D12 Memory Allocator (MIT, AMD), NVIDIA Image Scaling (MIT), since 1.9.2 libdeflate (MIT, through the libdeflater crate) and since 1.9.6 the fast-bcpack crate 0.2.0 (MIT OR Apache-2.0, taken under MIT; its BCPack decoder is off unless CLANCY_FAST_BCPACK is set) compiled in. Its releases are its author's own packages, built by its tools/package.ps1; the launcher installs v1.10.0 (commit 3caa935, published 2026-12-19 02:58 UTC and the repository's Latest; Clancy-1.10.0.zip, 26,265,211 bytes, the release's own SHA-256 digest and its Clancy-1.9.9.zip.sha256 file agree, checked by downloading it). The entry was last checked by hand at v1.10.0, after v1.9.9 (the pin job moved it from v1.9.9 to v1.10.0 with only its tag and hashes). Its only pre-releases, v1.7.0-linux.1 and v1.7.1-test.1, carry the pre-release flag; scripts/pin_runners.py never moves the pin to one. The release's Clancy-1.10.0-linux.zip is the same bin\\ (every file byte for byte) with its author's Proton scripts, so the Windows package is pinned for both.",
-        "the package keeps the program under bin\\: clancy.exe (bin/clancy.exe below; VERSION says 1.10.0), shader-replace\\ (249 files: compiled replacement shaders with their .views and .interface files, made from one title's own shader programs, game-derived), and two WHAT-GOES-HERE.txt notes in D3D12\\ and fsr\\. Its root has Clancy Launcher.exe (the author's own launcher, GPL like the rest, built from apps/clancy-launcher, with the Barlow font (OFL-1.1) built in), Clancy.cmd, nvidia-shader-heap.cmd, README.txt, LEIA-ME.txt, LICENSE, NOTICE and VERSION. The package's layout is unchanged since 1.9.1 (the same 260 files; from 1.9.9 to 1.10.0 only clancy.exe, NOTICE, VERSION and the two builds of one replacement shader, 3592426e3e9142d8, whose candidate loop now stops at 4096, changed; Clancy Launcher.exe is 1.9.9's byte for byte). XSEmu Launcher does not run the author's launcher or scripts; it starts bin\\clancy.exe as the author's launcher does (apps/clancy-launcher/src/play.rs).",
-        "fetches: the author's package carries no third-party DLL; its launcher (apps/clancy-launcher/src/deps.rs at the tag; the list is compiled into Clancy Launcher.exe, so there is no list file for fetchLists) downloads them, each checked by SHA-256 and its publisher's signature: the Agility SDK and FSR at its first start, DLSS with ray reconstruction on an NVIDIA card, and XeSS, NVIDIA Streamline and SDL3 when asked. XSEmu Launcher fetches the same files at the same versions and SHA-256s when it installs Clancy, so the runner is complete without the author's launcher: Microsoft's Agility SDK 1.620.2 (D3D12Core.dll and d3d12SDKLayers.dll, both in the package's distributable files list) from nuget.org into bin\\D3D12 (without it clancy.exe falls back to Windows' own Direct3D 12 and its buffer views by element), AMD FidelityFX SDK v2.4.0's loader, upscaler and frame generation into bin\\fsr, NVIDIA DLSS 310.9.16's upscaler, frame generation and ray reconstruction (nvngx_dlssd.dll, fetched since 1.9 for the F10 menu's Ray Reconstruction switch) into bin\\dlss, Intel XeSS SDK 3.0.2's frame generation and XeLL into bin\\xess, NVIDIA Streamline 2.14.16's five DLLs into bin\\streamline (where clancy.exe looks for the F10 menu's Streamline backend of DLSS frame generation; 276 MB SDK zip, of which these are kept) and SDL3 3.4.22's SDL3.dll into bin\\sdl (read only with the SDL3 switch, CLANCY_SDL_PATH). XeSS, Streamline and SDL3 are fetched always here, so their switches work. Each licence goes beside its files: the Agility SDK's LICENSE.txt, AMD's license.md for the signed binaries, NVIDIA's LICENSE.txt, Intel's LICENSE.txt with third-party-programs.txt, Streamline's license.txt with 3rd-party-licenses.md and SDL's LICENSE.txt. The MIT licences of D3D12 Memory Allocator and NVIDIA Image Scaling, which clancy.exe compiles in, and the OFL of the Barlow font built into Clancy Launcher.exe, whose files the package leaves in the source only, go into licenses\\ from the tag's commit 3caa935 (the same files as at 1.9.5); so does libdeflate's MIT licence (COPYING) from its own repository at v1.27, the version the libdeflate-sys 1.27.1 crate in Cargo.lock bundles (the same file byte for byte). fast-bcpack's MIT licence, with the MIT notices of the code it carries, is in the package's own NOTICE, so nothing is fetched for it. deps.rs is unchanged from v1.9.1 to v1.10.0 (and Clancy Launcher.exe is 1.9.9's byte for byte), so the fetched versions are too. Not fetched: the older DLSS upscalers (310.5.3, 3.7.20) its Graphics page fetches on request (an older one needs CLANCY_DLSS_PATH and, for 3.7.20, CLANCY_DLSS_PRESET=0 together, which no single setting here sets), OptiScaler and truekeys (its Mods page's optional third-party tools; truekeys installs into the game's own folder). An update copies each fetched file from the installed copy when its SHA-256 still matches, so only a changed one is downloaded again.",
-        "the launch is the one Clancy Launcher.exe starts (play.rs environment and arguments at v1.10.0, unchanged from v1.9.5): every CLANCY_* variable it inherited cleared (clearEnvironment: every CLANCY_* name in the source at v1.10.0 but those set here (15 more than at v1.9.9), as that launcher removes every inherited CLANCY_* name), then CLANCY_CACHE_DIR and CLANCY_DATA_DIR (the runner's own folder here; the author's launcher uses cache\\ and data\\ beside the package, or since 1.9.2 a data folder picked on its Tools page), CLANCY_FSR_PATH, CLANCY_DLSS_PATH and CLANCY_XESS_PATH, and run <exe> --execute --console series-x|series-s, with --stream-budget when chosen. The author's launcher writes most choices into the game's settings.ini, menu_style.ini and controls.ini for the F10 menu to keep changing; XSEmu leaves those files to F10 and offers only what it passes as variables or switches (an option fixed by a variable is fixed for the run, so each setting's default leaves the variable unset): skip intro, picture at the screen's size (on, its launcher's default), weather fix, even pacing, every pipeline at the start, invert Y, frame-rate cap, FSR version, XeSS frame generation, pipeline wait, audio lock, the stream budget (its launcher's steps since 1.9: 2200 to 3977 MB), opacity micromaps, other controllers through SDL3, anisotropic filtering 16x and sharper distant textures on AMD cards of 11 GB or more (both on its Graphics page since 1.9.4, off by default; since 1.9.9 clancy.exe filters at 16x on an NVIDIA card with CLANCY_ANISOTROPY unset, and there also makes the wrapping trilinear samplers anisotropic), priority above normal and the Games task (both on, its launcher's defaults since 1.9), and from its variable list the card budget, CPU cores, shader build threads, Anti-Lag 2, the MFG unlocker and GPU crash data. Gone since v1.6.5: the Darner mouse camera switch (CLANCY_MNK; Darner's input layer was removed for larp's own 1:1 mouse camera in 248d74b and 161d5cf, and clancy.exe no longer reads it). Left to F10: upscaler and mode, sharpening, frame generation and its backend, ray reconstruction, resolution, exposure, texture detail, V-Sync, HDR, button prompts, controls, DualSense triggers, first person, crowd and traffic density, heat haze (a row since 1.10) and the performance panel. Not offered: CLANCY_DISPLAY_MODE and CLANCY_MONITOR (the launcher docks the window), CLANCY_NO_MODS (XSEmu deploys only the mods a game has on), CLANCY_METRICS, the native keyboard and mouse mod (CLANCY_CONTROLS=pad with truekeys), its Prepare shaders (a CLANCY_PRELOAD=1 run, for which the launcher has no progress parser) and its GPU timeout tool (clancy.exe tdr, a system registry change as administrator that takes effect after a restart). Its launcher's PS5 Pro profile (since 1.9.3) writes the game's own options into settings.ini, so it is left to F10 too. Its launcher's warnings before Play since 1.9.4 (the game's package files missing, renamed or not beside its program, and Fullscreen with HDR on in the title's settings.ini) start nothing and are not repeated here; since 1.9.9 it also refuses Play on an NVIDIA GeForce GTX (by the card's name; its README supports RTX 20 or newer only), while clancy.exe checks only the card's capabilities, so here the note says it and Play is not blocked. Since 1.9.3 clancy.exe writes the game's photos to CLANCY_PHOTOS, else %USERPROFILE%\\Pictures\\Clancy, which is left as it is; since 1.10 it also copies the in-game phone's photos there (CLANCY_PHONE_PHOTOS, on). New in 1.10 with every variable unset, and left so here: F10's upscaler and its mode change while playing (CLANCY_UPSCALER_LIVE), the card's memory is reserved for the game on a card under 10 GiB or with a card budget under that (CLANCY_VRAM_RESERVE=auto), AMD cards run the seven ray-walk passes' own translations in place of their replacements (CLANCY_RT_WALK_REPLACE) and Intel cards have device-removed data on (CLANCY_D3D12_DRED).",
-        "add-ons: since v1.9.0 Clancy's store answers (crates/clancy-hle/src/modules/xstore.rs at the tag; it and config.rs are unchanged from v1.9.1 to v1.10.0, and apps/clancy/src/run.rs still hands store.owned to it at the start) hold the game's own licence valid and a durable add-on licence valid only when its store ID is in store.owned, which crates/clancy-core/src/config.rs reads from CLANCY_OWNED when set, else from [store] owned of a clancy.toml (looked for beside bin\\, in bin\\, beside and in the data folder and in the working folder; none is in the package and nothing here writes one), else empty. The author's launcher sets CLANCY_OWNED only from two add-on switches and a list of its own, all off and empty by default (play.rs at v1.10.0). Here CLANCY_OWNED is cleared and never set, so every add-on licence is invalid, with an empty list of entitled products.",
+        "Clancy (ka1qux/clancy-larp, public since 2026-12-06, not a GitHub fork) is a GPL-3.0-or-later compatibility layer whose NOTICE says it started on 2026-11-28 from a snapshot of a chain of GPL-3.0-or-later projects and was renamed throughout: its direct base is iceboerg00/larp-amd (larp-amd in this catalog), carrying larp and larp (Community) (larpcity/larp), the AMD fork's work, jaxe's XeSS frame generation, Darner's input and NVIDIA profile, luannzin's Opus decoding, unmerged larp pull requests and changes from larp's main, and the larp weather fix, and since 1.9.6 changes from more larp descendants (VODKA, vodka-rdna, larp (GIMZZY), larp-more-better, Darner and others, each named with its commits in NOTICE; in 1.10 also larp's main, LeoTux (GPL-3.0-or-later: the AMD ray-walk change) and a pull request to Clancy itself; in 1.11 more from larp's main, VODKA and Darner, and ideas read in PengVIn (GPL-3.0-or-later), with no code taken from it), with D3D12 Memory Allocator (MIT, AMD), NVIDIA Image Scaling (MIT), since 1.9.2 libdeflate (MIT, through the libdeflater crate) and since 1.9.6 the fast-bcpack crate 0.2.0 (MIT OR Apache-2.0, taken under MIT; its BCPack decoder is off unless CLANCY_FAST_BCPACK is set) compiled in. Its releases are its author's own packages, built by its tools/package.ps1; the launcher installs v1.11.0 (commit 5f75983, published 2026-12-20 00:50 UTC and the repository's Latest; Clancy-1.11.0.zip, 26,956,477 bytes, the release's own SHA-256 digest and its Clancy-1.11.0.zip.sha256 file agree, checked by downloading it). The entry was last checked by hand at v1.11.0, after v1.10.0 (the pin job moved it from v1.10.0 to v1.11.0 with only its tag and hashes). Its only pre-releases, v1.7.0-linux.1 and v1.7.1-test.1, carry the pre-release flag; scripts/pin_runners.py never moves the pin to one. The release's Clancy-1.11.0-linux.zip is the same bin\\ (every file byte for byte) with its author's Proton scripts, so the Windows package is pinned for both.",
+        "the package keeps the program under bin\\: clancy.exe (bin/clancy.exe below; VERSION says 1.11.0), shader-replace\\ (275 files: compiled replacement shaders with their .views and .interface files, and since 1.11 unguarded\\, the builds of 13 of them from before their ray query hit reads were guarded, for CLANCY_RT_HIT_GUARD=0; all made from one title's own shader programs, game-derived), and two WHAT-GOES-HERE.txt notes in D3D12\\ and fsr\\. Its root has Clancy Launcher.exe (the author's own launcher, GPL like the rest, built from apps/clancy-launcher, with the Barlow font (OFL-1.1) built in), Clancy.cmd, nvidia-shader-heap.cmd, README.txt, LEIA-ME.txt, LICENSE, NOTICE and VERSION. The package kept the same 260 files from 1.9.1 to 1.10.0; 1.11.0 has 286, adding the 26 files of bin\\shader-replace\\unguarded\\ (those 13 programs, each at both view heap sizes). From 1.10.0 to 1.11.0 only clancy.exe, NOTICE, VERSION and the two builds of those 13 replacements (their hit reads now behind the hit test) changed otherwise; Clancy Launcher.exe, Clancy.cmd, nvidia-shader-heap.cmd, README.txt and LEIA-ME.txt are 1.10.0's byte for byte (the launcher 1.9.9's). XSEmu Launcher does not run the author's launcher or scripts; it starts bin\\clancy.exe as the author's launcher does (apps/clancy-launcher/src/play.rs).",
+        "fetches: the author's package carries no third-party DLL; its launcher (apps/clancy-launcher/src/deps.rs at the tag; the list is compiled into Clancy Launcher.exe, so there is no list file for fetchLists) downloads them, each checked by SHA-256 and its publisher's signature: the Agility SDK and FSR at its first start, DLSS with ray reconstruction on an NVIDIA card, and XeSS, NVIDIA Streamline and SDL3 when asked. XSEmu Launcher fetches the same files at the same versions and SHA-256s when it installs Clancy, so the runner is complete without the author's launcher: Microsoft's Agility SDK 1.620.2 (D3D12Core.dll and d3d12SDKLayers.dll, both in the package's distributable files list) from nuget.org into bin\\D3D12 (without it clancy.exe falls back to Windows' own Direct3D 12 and its buffer views by element), AMD FidelityFX SDK v2.4.0's loader, upscaler and frame generation into bin\\fsr, NVIDIA DLSS 310.9.16's upscaler, frame generation and ray reconstruction (nvngx_dlssd.dll, fetched since 1.9 for the F10 menu's Ray Reconstruction switch) into bin\\dlss, Intel XeSS SDK 3.0.2's frame generation and XeLL into bin\\xess, NVIDIA Streamline 2.14.16's five DLLs into bin\\streamline (where clancy.exe looks for the F10 menu's Streamline backend of DLSS frame generation; 276 MB SDK zip, of which these are kept) and SDL3 3.4.22's SDL3.dll into bin\\sdl (read only with the SDL3 switch, CLANCY_SDL_PATH). XeSS, Streamline and SDL3 are fetched always here, so their switches work. Each licence goes beside its files: the Agility SDK's LICENSE.txt, AMD's license.md for the signed binaries, NVIDIA's LICENSE.txt, Intel's LICENSE.txt with third-party-programs.txt, Streamline's license.txt with 3rd-party-licenses.md and SDL's LICENSE.txt. The MIT licences of D3D12 Memory Allocator and NVIDIA Image Scaling, which clancy.exe compiles in, and the OFL of the Barlow font built into Clancy Launcher.exe, whose files the package leaves in the source only, go into licenses\\ from the tag's commit 5f75983 (the same files as at 1.9.5); so does libdeflate's MIT licence (COPYING) from its own repository at v1.27, the version the libdeflate-sys 1.27.1 crate in Cargo.lock bundles (the same file byte for byte). fast-bcpack's MIT licence, with the MIT notices of the code it carries, is in the package's own NOTICE, so nothing is fetched for it. deps.rs is unchanged from v1.9.1 to v1.11.0 (and Clancy Launcher.exe is 1.9.9's byte for byte), so the fetched versions are too. Not fetched: the older DLSS upscalers (310.5.3, 3.7.20) its Graphics page fetches on request (an older one needs CLANCY_DLSS_PATH and, for 3.7.20, CLANCY_DLSS_PRESET=0 together, which no single setting here sets), OptiScaler and truekeys (its Mods page's optional third-party tools; truekeys installs into the game's own folder). An update copies each fetched file from the installed copy when its SHA-256 still matches, so only a changed one is downloaded again.",
+        "the launch is the one Clancy Launcher.exe starts (play.rs environment and arguments at v1.11.0, unchanged from v1.9.5; apps/clancy-launcher is unchanged from v1.10.0 to v1.11.0): every CLANCY_* variable it inherited cleared (clearEnvironment: every CLANCY_* name in the source at v1.11.0 but those set here (10 more than at v1.10.0), as that launcher removes every inherited CLANCY_* name), then CLANCY_CACHE_DIR and CLANCY_DATA_DIR (the runner's own folder here; the author's launcher uses cache\\ and data\\ beside the package, or since 1.9.2 a data folder picked on its Tools page), CLANCY_FSR_PATH, CLANCY_DLSS_PATH and CLANCY_XESS_PATH, and run <exe> --execute --console series-x|series-s, with --stream-budget when chosen. The author's launcher writes most choices into the game's settings.ini, menu_style.ini and controls.ini for the F10 menu to keep changing; XSEmu leaves those files to F10 and offers only what it passes as variables or switches (an option fixed by a variable is fixed for the run, so each setting's default leaves the variable unset): skip intro, picture at the screen's size (on, its launcher's default), weather fix, even pacing, every pipeline at the start, invert Y, frame-rate cap, FSR version, XeSS frame generation, pipeline wait, audio lock, the stream budget (its launcher's steps since 1.9: 2200 to 3977 MB), opacity micromaps, other controllers through SDL3, anisotropic filtering 16x and sharper distant textures on AMD cards of 11 GB or more (both on its Graphics page since 1.9.4, off by default; since 1.9.9 clancy.exe filters at 16x on an NVIDIA card with CLANCY_ANISOTROPY unset, and there also makes the wrapping trilinear samplers anisotropic), priority above normal and the Games task (both on, its launcher's defaults since 1.9), and from its variable list the card budget, CPU cores, shader build threads, Anti-Lag 2, the MFG unlocker and GPU crash data. Gone since v1.6.5: the Darner mouse camera switch (CLANCY_MNK; Darner's input layer was removed for larp's own 1:1 mouse camera in 248d74b and 161d5cf, and clancy.exe no longer reads it). Left to F10: upscaler and mode, sharpening, frame generation and its backend, ray reconstruction, resolution, exposure, texture detail, V-Sync, HDR, button prompts, controls, DualSense triggers, first person, crowd and traffic density, heat haze (a row since 1.10) and the performance panel. Since 1.11 clancy.exe takes the window's mode at the start from F10's one Display mode row (windowed, borderless, full screen) where no variable sets it, moving the old Borderless fullscreen option of settings.ini into that row once; XSEmu sets neither CLANCY_DISPLAY_MODE nor CLANCY_BORDERLESS, so the row is left to F10 as the old option was. Not offered: CLANCY_DISPLAY_MODE and CLANCY_MONITOR (the launcher docks the window), CLANCY_NO_MODS (XSEmu deploys only the mods a game has on), CLANCY_METRICS, the native keyboard and mouse mod (CLANCY_CONTROLS=pad with truekeys), its Prepare shaders (a CLANCY_PRELOAD=1 run, for which the launcher has no progress parser) and its GPU timeout tool (clancy.exe tdr, a system registry change as administrator that takes effect after a restart). Its launcher's PS5 Pro profile (since 1.9.3) writes the game's own options into settings.ini, so it is left to F10 too. Its launcher's warnings before Play since 1.9.4 (the game's package files missing, renamed or not beside its program, and Fullscreen with HDR on in the title's settings.ini) start nothing and are not repeated here; since 1.9.9 it also refuses Play on an NVIDIA GeForce GTX (by the card's name; its README supports RTX 20 or newer only), while clancy.exe checks only the card's capabilities, so here the note says it and Play is not blocked. Since 1.9.3 clancy.exe writes the game's photos to CLANCY_PHOTOS, else %USERPROFILE%\\Pictures\\Clancy, which is left as it is; since 1.10 it also copies the in-game phone's photos there (CLANCY_PHONE_PHOTOS, on). New in 1.10 with every variable unset, and left so here: F10's upscaler and its mode change while playing (CLANCY_UPSCALER_LIVE), the card's memory is reserved for the game on a card under 10 GiB or with a card budget under that (CLANCY_VRAM_RESERVE=auto), AMD cards run the seven ray-walk passes' own translations in place of their replacements (CLANCY_RT_WALK_REPLACE) and Intel cards have device-removed data on (CLANCY_D3D12_DRED). New in 1.11 with every variable unset, and left so here: smaller card heaps on a card under 10 GB or with a card budget under that (CLANCY_SMALL_HEAPS), the translated shaders' code let go from the PC's memory once the start's pipelines are made (CLANCY_RELEASE_SHADER_CODE), MSAA resolves Direct3D 12 refuses skipped (CLANCY_RESOLVE_CHECK), the replacements' ray query hit reads behind the hit test (CLANCY_RT_HIT_GUARD; 0 runs shader-replace\\unguarded), MVFG sized by the motion vectors (CLANCY_MVFG_MOTION_GRID) and the game's constant heap watched in the log (CLANCY_CONSTANT_HEAP_WATCH); the other new names (a card budget that follows the system's, packed render targets, geometry chunks, the shader cache's fast write) are off unless set. CLANCY_RESIDENCY_VIEW_HEAPS is refused since 1.11.",
+        "add-ons: since v1.9.0 Clancy's store answers (crates/clancy-hle/src/modules/xstore.rs at the tag; it and config.rs are unchanged from v1.9.1 to v1.11.0, and apps/clancy/src/run.rs still hands store.owned to it at the start) hold the game's own licence valid and a durable add-on licence valid only when its store ID is in store.owned, which crates/clancy-core/src/config.rs reads from CLANCY_OWNED when set, else from [store] owned of a clancy.toml (looked for beside bin\\, in bin\\, beside and in the data folder and in the working folder; none is in the package and nothing here writes one), else empty. The author's launcher sets CLANCY_OWNED only from two add-on switches and a list of its own, all off and empty by default (play.rs at v1.11.0). Here CLANCY_OWNED is cleared and never set, so every add-on licence is invalid, with an empty list of entitled products.",
         "saves: data\\<title id>\\saves\\<XUID 0009000000000001>\\<SCID>\\, the container layout every larp build keeps (crates/clancy-hle/src/runtime.rs, modules/xgamesave.rs), under CLANCY_DATA_DIR; SaveTransfer reads it from that variable. A standalone install keeps data\\ beside the package (RunnerDetect: the folder with Clancy Launcher.exe) and cache\\ there or where its launcher's cache_dir says, and clancy.exe started without its launcher uses %LOCALAPPDATA%\\clancy\\data, which RunnerDetect also lists. Its launcher keeps the game folder as game_dir in launcher.ini.",
-        "cache: since 1.7.6 a translated shader's key is the translator manifest's epoch for that program, else the translator's own sources (docs/shader-cache.md), and its launcher says when a version translates the shaders again, so no clearOnVersionChange.",
+        "cache: since 1.7.6 a translated shader's key is the translator manifest's epoch for that program, else the translator's own sources (docs/shader-cache.md), and its launcher says when a version translates the shaders again (1.11 translates 155 programs again, the ray tracing resolve passes, by their epochs), so no clearOnVersionChange.",
         "mods: before the game starts clancy.exe loads every .dll and .asi in <package>\\mods (also bin\\mods and %LOCALAPPDATA%\\clancy\\mods; subfolders are not read; a name ending .off is skipped; CLANCY_NO_MODS=1 turns it off; apps/clancy/src/mods.rs), so plugins go flat into {installDir}/mods; it reads the game only from the folder it is given, so game-file mods play from the linked folder.",
-        "setup: nvidia-shader-heap.cmd runs clancy.exe nv-profile --mb 2048 as administrator, a driver profile \"Clancy (shader heap)\" for clancy.exe, and nv-profile --remove deletes it (exit 0 done, 1 failed; nv-profile alone only prints the setting, so there is no check), unchanged at v1.10.0.",
+        "setup: nvidia-shader-heap.cmd runs clancy.exe nv-profile --mb 2048 as administrator, a driver profile \"Clancy (shader heap)\" for clancy.exe, and nv-profile --remove deletes it (exit 0 done, 1 failed; nv-profile alone only prints the setting, so there is no check), unchanged at v1.11.0.",
         "linux: its author's Linux package (README-LINUX.md, a test build) runs the same clancy.exe through Proton (vkd3d-proton, which reads no D3D12SDKPath, so bin\\D3D12 is unused there) with umu-run; its linux/setup.sh puts the same Windows SDK d3dcompiler_47.dll into the prefix over the 2013 one, and its linux/run.sh sets VKD3D_CONFIG=pipeline_library_app_cache, the NVIDIA variables and shader cache below, and on AMD AMD_VULKAN_ICD=RADV, PROTON_FSR4_UPGRADE=1 (where the Proton has it) and CLANCY_AMD_GLASS_PREPASS=1 (the glass prepass is left out only for AMD's Windows compiler, which RADV is not). Experimental; the NVIDIA driver profile is skipped there, as Proton's driver has none.",
         "recommendFor is left out: its README asks for a DirectX 12 Ultimate card (RX 6000, RTX 20, Arc; since 1.9.9 no NVIDIA GeForce GTX, GTX 16 included) and was tested on an RX 7800 XT, so it does not target one vendor."
       ],
@@ -3862,7 +3862,7 @@
         {
           "name": "Clancy",
           "licence": "GPL-3.0-or-later",
-          "url": "https://github.com/ka1qux/clancy-larp/blob/v1.10.0/LICENSE",
+          "url": "https://github.com/ka1qux/clancy-larp/blob/v1.11.0/LICENSE",
           "from": "runner",
           "note": "Its NOTICE names the parts it builds on."
         },
@@ -3875,14 +3875,14 @@
         {
           "name": "D3D12 Memory Allocator",
           "licence": "MIT",
-          "url": "https://github.com/ka1qux/clancy-larp/blob/3caa9354638fe3e30b107dfd763d697edcc90e64/crates/clancy-gpu/d3d12ma/LICENSE.txt",
+          "url": "https://github.com/ka1qux/clancy-larp/blob/5f759833b88acff6acec06dfa9a7ebbbf49d8352/crates/clancy-gpu/d3d12ma/LICENSE.txt",
           "from": "package",
           "note": "Built into clancy.exe."
         },
         {
           "name": "NVIDIA Image Scaling",
           "licence": "MIT",
-          "url": "https://github.com/ka1qux/clancy-larp/blob/3caa9354638fe3e30b107dfd763d697edcc90e64/crates/clancy-gpu/src/nis/LICENSE.txt",
+          "url": "https://github.com/ka1qux/clancy-larp/blob/5f759833b88acff6acec06dfa9a7ebbbf49d8352/crates/clancy-gpu/src/nis/LICENSE.txt",
           "from": "package",
           "note": "Built into clancy.exe."
         },
@@ -3896,21 +3896,21 @@
         {
           "name": "fast-bcpack",
           "licence": "MIT",
-          "url": "https://github.com/ka1qux/clancy-larp/blob/3caa9354638fe3e30b107dfd763d697edcc90e64/NOTICE",
+          "url": "https://github.com/ka1qux/clancy-larp/blob/5f759833b88acff6acec06dfa9a7ebbbf49d8352/NOTICE",
           "from": "package",
           "note": "Built into clancy.exe since 1.9.6; its licence is in the package's NOTICE."
         },
         {
           "name": "Barlow font",
           "licence": "OFL-1.1",
-          "url": "https://github.com/ka1qux/clancy-larp/blob/3caa9354638fe3e30b107dfd763d697edcc90e64/apps/clancy-launcher/assets/fonts/OFL.txt",
+          "url": "https://github.com/ka1qux/clancy-larp/blob/5f759833b88acff6acec06dfa9a7ebbbf49d8352/apps/clancy-launcher/assets/fonts/OFL.txt",
           "from": "package",
           "note": "Built into Clancy Launcher.exe, which XSEmu Launcher does not run."
         },
         {
           "name": "Rust crates built into clancy.exe and Clancy Launcher.exe",
           "licence": "Each crate's own licence, not recorded per crate",
-          "url": "https://github.com/ka1qux/clancy-larp/blob/v1.10.0/Cargo.lock",
+          "url": "https://github.com/ka1qux/clancy-larp/blob/v1.11.0/Cargo.lock",
           "from": "package",
           "note": "Its Cargo.lock lists them."
         },
@@ -4148,17 +4148,17 @@
           "archiveSha256": "274a51d063f1e66dc4a529af80e52e5f9de382be3f045b84f0560d76b277f417"
         },
         {
-          "url": "https://raw.githubusercontent.com/ka1qux/clancy-larp/3caa9354638fe3e30b107dfd763d697edcc90e64/crates/clancy-gpu/d3d12ma/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/ka1qux/clancy-larp/5f759833b88acff6acec06dfa9a7ebbbf49d8352/crates/clancy-gpu/d3d12ma/LICENSE.txt",
           "sha256": "5478a2f36b736e13dd3250b9c71a4ab521bc327fb9d112a92c647bf3e69ddb68",
           "to": "licenses/D3D12MemoryAllocator-LICENSE.txt"
         },
         {
-          "url": "https://raw.githubusercontent.com/ka1qux/clancy-larp/3caa9354638fe3e30b107dfd763d697edcc90e64/crates/clancy-gpu/src/nis/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/ka1qux/clancy-larp/5f759833b88acff6acec06dfa9a7ebbbf49d8352/crates/clancy-gpu/src/nis/LICENSE.txt",
           "sha256": "62207f1c0fae72800ea7d28ee108e7dbeb852dde20b00c70fc7b0d235e19e46d",
           "to": "licenses/NVIDIAImageScaling-LICENSE.txt"
         },
         {
-          "url": "https://raw.githubusercontent.com/ka1qux/clancy-larp/3caa9354638fe3e30b107dfd763d697edcc90e64/apps/clancy-launcher/assets/fonts/OFL.txt",
+          "url": "https://raw.githubusercontent.com/ka1qux/clancy-larp/5f759833b88acff6acec06dfa9a7ebbbf49d8352/apps/clancy-launcher/assets/fonts/OFL.txt",
           "sha256": "186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f",
           "to": "licenses/Barlow-OFL.txt"
         },
@@ -4190,6 +4190,7 @@
         "CLANCY_ALIAS_EVICT",
         "CLANCY_ALIAS_INIT",
         "CLANCY_ALIAS_OWN",
+        "CLANCY_ALIAS_PACK_BEST",
         "CLANCY_ALIAS_POOL_DUMP",
         "CLANCY_ALIAS_REUSE",
         "CLANCY_ALIAS_SHARE",
@@ -4237,6 +4238,7 @@
         "CLANCY_CAPTURE_FRAMES",
         "CLANCY_CAPTURE_WORLD",
         "CLANCY_CAPTURE_WORLD_EVERY",
+        "CLANCY_CARD_BUDGET_FOLLOW",
         "CLANCY_CARD_TIMES",
         "CLANCY_CARD_TIMES_CSV",
         "CLANCY_CLAMP_HDR",
@@ -4249,6 +4251,7 @@
         "CLANCY_COMMIT_RETRY",
         "CLANCY_COMPILER_GUARD",
         "CLANCY_COMPILE_LANES",
+        "CLANCY_CONSTANT_HEAP_WATCH",
         "CLANCY_CONTACT",
         "CLANCY_CONTROLS",
         "CLANCY_CONTROLS_INI",
@@ -4344,6 +4347,7 @@
         "CLANCY_GAME_DIR",
         "CLANCY_GAME_EXE",
         "CLANCY_GBUFFER_DUMP",
+        "CLANCY_GEOMETRY_CHUNK_MB",
         "CLANCY_GI_REFLECT_FIX",
         "CLANCY_GPU_DETILE",
         "CLANCY_GPU_TIMING",
@@ -4449,6 +4453,7 @@
         "CLANCY_MOUSE_CAMERA_SENS",
         "CLANCY_MOUSE_INVERT_Y",
         "CLANCY_MOUSE_SENS",
+        "CLANCY_MVFG_MOTION_GRID",
         "CLANCY_MVFG_OFF",
         "CLANCY_NAME",
         "CLANCY_NAME_OBJECTS",
@@ -4562,11 +4567,13 @@
         "CLANCY_REFLEX_WARP_TEST_YAW",
         "CLANCY_REFLEX_WARP_TRANSLATION",
         "CLANCY_RELAUNCHED_FROM",
+        "CLANCY_RELEASE_SHADER_CODE",
         "CLANCY_RELEASE_VERSION",
         "CLANCY_RESIDENCY_ALIAS_POOL",
         "CLANCY_RESIDENCY_PRIORITY",
         "CLANCY_RESIDENCY_VIEW_HEAPS",
         "CLANCY_RESOLUTION",
+        "CLANCY_RESOLVE_CHECK",
         "CLANCY_RETIRE_HOLD",
         "CLANCY_RETIRE_HOLD_HEAPS",
         "CLANCY_ROOT",
@@ -4576,6 +4583,7 @@
         "CLANCY_RT_DROP_CLEAR",
         "CLANCY_RT_FAST_BUILD",
         "CLANCY_RT_GATHER_BARRIER",
+        "CLANCY_RT_HIT_GUARD",
         "CLANCY_RT_HOLD_FRAMES",
         "CLANCY_RT_HW_PROBE",
         "CLANCY_RT_NO_HITS",
@@ -4603,6 +4611,7 @@
         "CLANCY_SHADER_",
         "CLANCY_SHADER_BARRIER_DEDUP",
         "CLANCY_SHADER_BOUNDED_LOOPS",
+        "CLANCY_SHADER_CACHE_FAST_WRITE",
         "CLANCY_SHADER_DOM_LOADS",
         "CLANCY_SHADER_GUARDED",
         "CLANCY_SHADER_HOIST",
@@ -4674,6 +4683,7 @@
         "CLANCY_TEST_GBV",
         "CLANCY_TEST_REMOVE_DEVICE",
         "CLANCY_TEST_RESET_CAMERA_EXPECTED",
+        "CLANCY_TEST_SWITCH",
         "CLANCY_TEST_TITLE_DENOISERS",
         "CLANCY_TEXHEAP_COMPACT",
         "CLANCY_TEXHEAP_EMPTY_MIN_MS",
@@ -4916,7 +4926,7 @@
           "key": "cardBudget",
           "label": "Card memory budget",
           "category": "performance",
-          "description": "--card-budget: the video memory Clancy goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Since 1.10 a budget under 10 GB also has Clancy reserve that much of the card's memory for the game. Default: the card's own.",
+          "description": "--card-budget: the video memory Clancy goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Since 1.10 a budget under 10 GB also has Clancy reserve that much of the card's memory for the game, and since 1.11 use the smaller heaps and render target sharing of a card that size. Default: the card's own.",
           "choices": [
             {"label": "Default (the card's)", "value": ""},
             {"label": "4 GB", "value": "4096"},
