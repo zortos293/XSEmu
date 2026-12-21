@@ -800,6 +800,35 @@ void TestRunners::larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn()
     for (const char* name : {"LARP_RESOLUTION", "LARP_CONFIG", "LARP_SKIP_NV_PROFILE_PROMPT", "LARP_SHADER_REPLACE"})
         QVERIFY2(l->clearEnvironment.contains(QString::fromLatin1(name)), name);
     QCOMPARE(declared.count(QStringLiteral("LARP_OWNED")), 1);
+
+    // an install copied into XSEmu brings its lmb.toml into app\: the first run carries it to the file --config
+    // names, and never over what F10 saved there since
+    const QString packaged = QDir(l->dataDir()).filePath(QStringLiteral("app/lmb.toml"));
+    const QString used = QDir(l->dataDir()).filePath(QStringLiteral("lmb.toml"));
+    QFile::remove(used);
+    QVERIFY(QDir().mkpath(QFileInfo(packaged).absolutePath()));
+    const QByteArray saved("[graphics]\nupscaler = \"dlss\"\n[keys]\nmenu = \"F10\"\n");
+    {
+        QFile f(packaged);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(saved);
+    }
+    QCOMPARE(l->writeConfig(lockhart), QString());
+    QFile carried(used);
+    QVERIFY(carried.open(QIODevice::ReadOnly));
+    QCOMPARE(carried.readAll(), saved);
+    carried.close();
+    {
+        QFile f(packaged);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("[graphics]\nupscaler = \"fsr\"\n");
+    }
+    QCOMPARE(l->writeConfig(lockhart), QString());
+    QVERIFY(carried.open(QIODevice::ReadOnly));
+    QCOMPARE(carried.readAll(), saved);
+    carried.close();
+    QFile::remove(used);
+    QFile::remove(packaged);
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own
