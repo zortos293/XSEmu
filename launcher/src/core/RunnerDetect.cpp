@@ -83,11 +83,12 @@ bool vodkaRdnaPackage(const QString& pkg)
     return has(pkg, QStringLiteral("vodka-launcher.exe")) && (has(pkg, QStringLiteral("play.ps1")) || says(pkg, QStringLiteral("README.md"), QStringLiteral("vodka-rdna")));
 }
 
-// larp-more-better's package: larp's layout (bin\larp.exe, launcher.cmd) with a BUILD.txt naming it; larp
-// (GIMZZY) builds on it and keeps its own COPYRIGHT-GIMZZY.txt
+// larp-more-better's package: larp's layout (bin\larp.exe, launcher.cmd) with a BUILD.txt naming it, or from
+// v0.8.0 a bin\BUILD.txt naming LarpMoreBetter; larp (GIMZZY) builds on it and keeps its own COPYRIGHT-GIMZZY.txt
 bool larpMoreBetterPackage(const QString& pkg)
 {
-    return says(pkg, QStringLiteral("BUILD.txt"), QStringLiteral("larp-more-better")) && !has(pkg, QStringLiteral("COPYRIGHT-GIMZZY.txt"));
+    return (says(pkg, QStringLiteral("BUILD.txt"), QStringLiteral("larp-more-better")) || says(pkg, QStringLiteral("bin/BUILD.txt"), QStringLiteral("LarpMoreBetter")))
+        && !has(pkg, QStringLiteral("COPYRIGHT-GIMZZY.txt"));
 }
 
 // One "key = value" line's value in an ini or toml file (quotes and doubled backslashes undone); empty
@@ -206,13 +207,31 @@ void placeHome(Install& found, const Places& places)
         if (isDir(cache) && pathKey(cache) != pathKey(QDir(found.home).filePath(QStringLiteral("cache"))))
             found.cache = clean(cache);
     } else if (found.runnerId == QLatin1String("larp-more-better")) {
-        // bin\launch.ps1 (bin\tracks.ps1): data\ beside the package; the shader cache shared by every install,
-        // %LOCALAPPDATA%\larp-epoch3-frontier\cache-v06, else cache-v06\ in the package
-        const QString shared = localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("larp-epoch3-frontier/cache-v06"));
-        const QString own = QDir(found.folder).filePath(QStringLiteral("cache-v06"));
-        const QString cache = isDir(shared) ? shared : isDir(own) ? own : QString();
-        if (!cache.isEmpty())
-            found.cache = clean(cache);
+        // data\ beside the package. The shader cache: from v0.8.0 its larp-launcher.exe's, the folder lmb.toml's
+        // cache_dir names, else %LOCALAPPDATA%\larp-more-better\cache-<cache_slot> (one per shader epoch, as an older
+        // epoch's translations are of no use to it); before, bin\launch.ps1's (bin\tracks.ps1),
+        // %LOCALAPPDATA%\larp-epoch3-frontier\cache-v06, shared by every install, else cache-v06\ in the package
+        const QString lmb = QDir(found.folder).filePath(QStringLiteral("lmb.toml"));
+        QStringList caches;
+        if (QFileInfo(lmb).isFile()) {
+            const QString named = clean(readSetting(lmb, QStringLiteral("cache_dir")));
+            static const QRegularExpression epoch(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"));
+            const QString slot = readSetting(lmb, QStringLiteral("cache_slot"));
+            if (QDir::isAbsolutePath(named))
+                caches << named;
+            if (!localAppData.isEmpty() && epoch.match(slot).hasMatch() && !slot.endsWith(QLatin1Char('.')))
+                caches << QDir(localAppData).filePath(QStringLiteral("larp-more-better/cache-") + slot);
+        } else {
+            if (!localAppData.isEmpty())
+                caches << QDir(localAppData).filePath(QStringLiteral("larp-epoch3-frontier/cache-v06"));
+            caches << QDir(found.folder).filePath(QStringLiteral("cache-v06"));
+        }
+        for (const QString& cache : std::as_const(caches)) {
+            if (isDir(cache)) {
+                found.cache = clean(cache);
+                break;
+            }
+        }
     } else if (found.runnerId == QLatin1String("darner")) {
         // DARNER_HOME's default; its first start moves %LOCALAPPDATA%\victory there
         const QString darner = localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("darner"));
@@ -245,7 +264,7 @@ QString readJsonGameDir(const QString& file)
     return clean(QJsonDocument::fromJson(f.read(1 << 20)).object().value(QStringLiteral("paths")).toObject().value(QStringLiteral("gameDir")).toString());
 }
 
-// vodka-rdna's play.txt: the game's program, on its first line; larp-more-better's game-dir.txt: the game's folder
+// vodka-rdna's play.txt: the game's program, on its first line; larp-more-better's game-dir.txt (before v0.8.0): the game's folder
 QString readFirstLine(const QString& file)
 {
     QFile f(file);
@@ -257,7 +276,7 @@ QString readFirstLine(const QString& file)
     return clean(line);
 }
 
-// game_dir in larp's options.ini and Clancy's launcher.ini; GameDir in jaxe's jaxe.ini
+// game_dir in larp's options.ini, Clancy's launcher.ini and larp-more-better's lmb.toml; GameDir in jaxe's jaxe.ini
 QString readGameDir(const QString& file)
 {
     const QString value = readSetting(file, QStringLiteral("game_dir"));
@@ -457,10 +476,11 @@ int RunnerDetect::saveCount(const QString& data)
 
 QString RunnerDetect::configuredGame(const QString& folder)
 {
-    // options.ini: larp's scripts; launcher.ini: Clancy's own launcher; jaxe.ini: jaxe's;
-    // launcher-config.json: VODKA's and vodka-rdna's; play.txt: vodka-rdna's play.ps1; game-dir.txt:
-    // larp-more-better's launchers
-    for (const QString& file : {QStringLiteral("options.ini"), QStringLiteral("launcher.ini"), QStringLiteral("jaxe.ini"), QStringLiteral("data/victory.toml"), QStringLiteral("victory.toml")}) {
+    // options.ini: larp's scripts; launcher.ini: Clancy's own launcher; jaxe.ini: jaxe's; lmb.toml: larp-more-better's
+    // from v0.8.0; launcher-config.json: VODKA's and vodka-rdna's; play.txt: vodka-rdna's play.ps1; game-dir.txt:
+    // larp-more-better's launchers before v0.8.0
+    for (const QString& file : {QStringLiteral("options.ini"), QStringLiteral("launcher.ini"), QStringLiteral("jaxe.ini"), QStringLiteral("lmb.toml"),
+                                QStringLiteral("data/victory.toml"), QStringLiteral("victory.toml")}) {
         const QString root = gameRoot(readGameDir(QDir(folder).filePath(file)));
         if (!root.isEmpty())
             return root;
