@@ -101,7 +101,7 @@ private slots:
     void vodkaLaunchesAsItsAuthorsLauncher();
     void vodkaRdnaLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
-    void larpMoreBetterLaunchesAsItsLaunchScriptAndClaimsNoAddOn();
+    void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void larpGimzzyLaunchesAsItsPackage();
     void victoryLite();
@@ -722,13 +722,12 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
         QVERIFY2(s.variable != QLatin1String("JAXE_OWNED_ADDONS"), qPrintable(s.key));
 }
 
-// larp-more-better starts the way its package's bin\launch.ps1 does with the options.ini it ships: only its own
-// LARP_* variables, the budgets before "--" and nothing for the title (the intro is skipped through
-// LARP_SKIP_INTRO), DLSS frame generation through Streamline, the script's fixed values, and where the script
-// decides by hardware, larp.exe left to make the same choice (LARP_RT_OWN_COMPACTION, LARP_SUBRENDER_WORKERS).
-// LARP_OWNED, which the script sets only from an add-on list that ships empty, never reaches it, even when the
-// launcher's own environment holds it.
-void TestRunners::larpMoreBetterLaunchesAsItsLaunchScriptAndClaimsNoAddOn()
+// larp-more-better starts the way its package's larp-launcher.exe --play does: larp.exe run with --config naming
+// lmb.toml (in the runner's folder) and --progress-file, the budgets before "--" and nothing for the title after it;
+// only the cache and data folders, large pages and the variables its own choices set. Everything else is lmb.toml's,
+// which larp.exe reads itself, so no 0.6 launch-plan value is forced any more. LARP_OWNED is none, which names no
+// add-on, so neither lmb.toml nor the launcher's own environment can claim one.
+void TestRunners::larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn()
 {
     const RunnerSpec* l = Runners::find(QStringLiteral("larp-more-better"));
     QVERIFY(l);
@@ -737,22 +736,31 @@ void TestRunners::larpMoreBetterLaunchesAsItsLaunchScriptAndClaimsNoAddOn()
     const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
     const auto lockhart = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
     const auto anaconda = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
+    const QString home = QDir::toNativeSeparators(l->homeDir());
+    const QStringList files{QStringLiteral("--config"), home + QStringLiteral("\\lmb.toml"), QStringLiteral("--progress-file"),
+                            home + QStringLiteral("\\logs\\prewarm-progress.json")};
     const QStringList start{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console")};
-    QCOMPARE(l->runArguments(lockhart, {}, {}), (start + QStringList{QStringLiteral("series-s")}));
-    QCOMPARE(l->runArguments(anaconda, {{QStringLiteral("skipIntro"), false}},
+    QCOMPARE(l->runArguments(lockhart, {}, {}), (start + QStringList{QStringLiteral("series-s")} + files + QStringList{QStringLiteral("--")}));
+    QCOMPARE(l->runArguments(anaconda, {{QStringLiteral("lowRam"), true}},
                              {{QStringLiteral("streamBudget"), QStringLiteral("3000")}, {QStringLiteral("cardBudget"), QStringLiteral("8192")}}),
-             (start + QStringList{QStringLiteral("series-x"), QStringLiteral("--stream-budget"), QStringLiteral("3000"), QStringLiteral("--card-budget"), QStringLiteral("8192")}));
+             (start + QStringList{QStringLiteral("series-x")} + files
+              + QStringList{QStringLiteral("--stream-budget"), QStringLiteral("3000"), QStringLiteral("--card-budget"), QStringLiteral("8192"), QStringLiteral("--")}));
 
     qputenv("LARP_OWNED", "9PN4LLBR8RCH");
     qputenv("LARP_RESOLUTION", "3840x2160");
-    qputenv("LARP_RT_OWN_COMPACTION", "1");
+    qputenv("LARP_CONFIG", "C:/elsewhere/lmb.toml");
+    qputenv("LARP_SKIP_NV_PROFILE_PROMPT", "1");
     qputenv("LARP_SHADER_REPLACE", "C:/elsewhere/shader-replace");
     const QProcessEnvironment defaults = l->processEnvironment(lockhart, {}, false);
-    const QProcessEnvironment chosen = l->processEnvironment(lockhart, {{QStringLiteral("skipIntro"), false}, {QStringLiteral("streamline"), false}, {QStringLiteral("lowRam"), true}},
-                                                             false, {{QStringLiteral("xessFrameGeneration"), QStringLiteral("3")}, {QStringLiteral("systemMemory"), QStringLiteral("1")}});
+    const QProcessEnvironment chosen = l->processEnvironment(lockhart, {{QStringLiteral("lowRam"), true}}, false,
+                                                             {{QStringLiteral("introVideos"), QStringLiteral("0")},
+                                                              {QStringLiteral("hdrOutput"), QStringLiteral("0")},
+                                                              {QStringLiteral("xessFrameGeneration"), QStringLiteral("3")},
+                                                              {QStringLiteral("systemMemory"), QStringLiteral("1")}});
     qunsetenv("LARP_OWNED");
     qunsetenv("LARP_RESOLUTION");
-    qunsetenv("LARP_RT_OWN_COMPACTION");
+    qunsetenv("LARP_CONFIG");
+    qunsetenv("LARP_SKIP_NV_PROFILE_PROMPT");
     qunsetenv("LARP_SHADER_REPLACE");
     QStringList declared;
     for (const auto& [name, value] : l->environment)
@@ -763,38 +771,35 @@ void TestRunners::larpMoreBetterLaunchesAsItsLaunchScriptAndClaimsNoAddOn()
     }
     for (const RunnerSpec::Setting& s : l->settings)
         declared << s.variable;
+    QStringList larpDefaults;
+    for (const QString& name : defaults.keys()) {
+        if (name.startsWith(QLatin1String("LARP_")))
+            larpDefaults << name;
+    }
+    larpDefaults.sort();
+    QCOMPARE(larpDefaults, (QStringList{QStringLiteral("LARP_CACHE_DIR"), QStringLiteral("LARP_DATA_DIR"), QStringLiteral("LARP_HDR_SHOTS"),
+                                        QStringLiteral("LARP_OWNED"), QStringLiteral("LARP_SCREENSHOTS")}));
     for (const QProcessEnvironment& env : {defaults, chosen}) {
         for (const QString& name : env.keys()) {
             if (name.startsWith(QLatin1String("LARP_")))
                 QVERIFY2(declared.contains(name), qPrintable(name));
         }
-        for (const char* name : {"LARP_OWNED", "LARP_RESOLUTION", "LARP_RT_OWN_COMPACTION", "LARP_SUBRENDER_WORKERS"})
+        QCOMPARE(env.value(QStringLiteral("LARP_OWNED")), QStringLiteral("none"));
+        for (const char* name : {"LARP_RESOLUTION", "LARP_CONFIG", "LARP_SKIP_NV_PROFILE_PROMPT", "LARP_SHADER_REPLACE"})
             QVERIFY2(!env.contains(QString::fromLatin1(name)), name);
-        QCOMPARE(env.value(QStringLiteral("LARP_SHADER_REPLACE")), QStringLiteral("off"));
-        QCOMPARE(env.value(QStringLiteral("LARP_TTAS_SPIN_CAP")), QStringLiteral("1024"));
-        QCOMPARE(env.value(QStringLiteral("LARP_SWAPCHAIN_BUFFERS")), QStringLiteral("3"));
     }
-    const auto inInstall = [l](const QString& path) { return QDir::toNativeSeparators(QDir(l->installDir()).filePath(path)); };
-    const auto native = [](QString value) { return QDir::toNativeSeparators(value.replace(QLatin1Char('\\'), QLatin1Char('/'))); };
-    QCOMPARE(native(defaults.value(QStringLiteral("LARP_DLSS_PATH"))), inInstall(QStringLiteral("bin/dlss")));
-    QCOMPARE(native(defaults.value(QStringLiteral("LARP_STREAMLINE_DIR"))), inInstall(QStringLiteral("bin/streamline")));
-    QCOMPARE(native(defaults.value(QStringLiteral("LARP_DATA_DIR"))), QDir::toNativeSeparators(QDir(l->homeDir()).filePath(QStringLiteral("data"))));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_SKIP_INTRO")), QStringLiteral("1"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_FG_BACKEND")), QStringLiteral("streamline"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_DLSS_PRESET")), QStringLiteral("k"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_WEATHER_FIX")), QStringLiteral("1"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_PREWARM_TIER")), QStringLiteral("full"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_KEEP_LASTING_PIPELINES")), QStringLiteral("0"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_STREAM_POOL_12G")), QStringLiteral("0"));
-    QVERIFY(!defaults.contains(QStringLiteral("LARP_XESS_FG")) && !defaults.contains(QStringLiteral("LARP_HDR")));
-    QVERIFY(!chosen.contains(QStringLiteral("LARP_SKIP_INTRO")) && !chosen.contains(QStringLiteral("LARP_FG_BACKEND")));
-    QCOMPARE(chosen.value(QStringLiteral("LARP_XESS_FG")), QStringLiteral("3"));
+    QCOMPARE(QDir::toNativeSeparators(defaults.value(QStringLiteral("LARP_DATA_DIR"))), QDir::toNativeSeparators(QDir(l->homeDir()).filePath(QStringLiteral("data"))));
+    QCOMPARE(defaults.value(QStringLiteral("MIMALLOC_ALLOW_LARGE_OS_PAGES")), QStringLiteral("1"));
+    QCOMPARE(chosen.value(QStringLiteral("MIMALLOC_ALLOW_LARGE_OS_PAGES")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_LOW_MEMORY")), QStringLiteral("1"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_PREWARM_TIER")), QStringLiteral("essential"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_SKIP_INTRO")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_HDR")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_XESS_FG")), QStringLiteral("3"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_KEEP_LASTING_PIPELINES")), QStringLiteral("1"));
-    QCOMPARE(chosen.value(QStringLiteral("MIMALLOC_PURGE_DELAY")), QStringLiteral("10"));
-    for (const char* name : {"LARP_OWNED", "LARP_RT_OWN_COMPACTION", "LARP_SUBRENDER_WORKERS", "LARP_RESOLUTION"})
-        QVERIFY2(l->clearEnvironment.contains(QString::fromLatin1(name)) || declared.contains(QString::fromLatin1(name)), name);
-    QVERIFY(!declared.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
+    for (const char* name : {"LARP_RESOLUTION", "LARP_CONFIG", "LARP_SKIP_NV_PROFILE_PROMPT", "LARP_SHADER_REPLACE"})
+        QVERIFY2(l->clearEnvironment.contains(QString::fromLatin1(name)), name);
+    QCOMPARE(declared.count(QStringLiteral("LARP_OWNED")), 1);
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own

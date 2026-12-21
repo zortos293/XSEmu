@@ -139,7 +139,7 @@ private slots:
     void vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFetches();
     void vodkaRdnaIsItsAuthorsGitHubPackageWithEveryFileItsLauncherFetches();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
-    void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithXessAndItsLicences();
+    void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
     void everyBuiltInSwitchAndChoiceNamesAKnownCategory();
 
@@ -1696,11 +1696,12 @@ void TestRunnerCatalog::jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLice
     QCOMPARE(jaxe.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
 }
 
-// larp-more-better's release zip carries its third-party DLLs but leaves XeSS to its launch script, which
-// downloads it from Intel's release when XeSS frame generation is asked for, and leaves out several licences:
-// the catalog fetches both, each licence beside its part. Its pin moves only while that launch script stays
-// the same, its asset's name carries the version, and it is for every GPU without being recommended for one.
-void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithXessAndItsLicences()
+// larp-more-better's release zip carries its third-party DLLs, XeSS's included from v0.8.0, but leaves out several
+// licences: the catalog fetches each beside its part. Its pin moves only while the list of what it bundles stays the
+// same, its asset's name carries the version, and it is for every GPU without being recommended for one. It starts
+// larp.exe with lmb.toml in the runner's folder, as its own launcher starts it with the one beside itself, and sets
+// LARP_OWNED to none, which no add-on is, so that lmb.toml cannot claim one.
+void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences()
 {
     const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
     const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("larp-more-better"); });
@@ -1711,15 +1712,20 @@ void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithXe
     QCOMPARE(lmb.source.kind, RunnerSpec::Source::Kind::GitHub);
     QCOMPARE(lmb.source.url, QStringLiteral("https://github.com/larp-more-better/larp-more-better"));
     QCOMPARE(lmb.licence, QStringLiteral("GPL-3.0-or-later"));
-    QCOMPARE(lmb.assetName, QStringLiteral("larp-more-better-%1-universal.zip").arg(lmb.releaseTag));
+    QVERIFY(lmb.releaseTag.startsWith(QLatin1Char('v')));
+    QCOMPARE(lmb.assetName, QStringLiteral("LarpMoreBetter-%1.zip").arg(lmb.releaseTag.mid(1)));
     QCOMPARE(lmb.downloadUrl(), QStringLiteral("https://github.com/larp-more-better/larp-more-better/releases/download/%1/%2").arg(lmb.releaseTag, lmb.assetName));
     QCOMPARE(lmb.badge, QStringLiteral("All GPUs"));
     for (const char* gpu : {"NVIDIA", "AMD", "Intel"})
         QVERIFY2(lmb.summary.contains(QLatin1String(gpu)), gpu);
     QCOMPARE(lmb.recommendFor, RunnerSpec::Vendor::Any);
     QCOMPARE(lmb.executable, QStringLiteral("bin/larp.exe"));
-    for (const char* file : {"bin/larp.exe", "bin/launch.ps1"})
+    for (const char* file : {"bin/larp.exe", "bin/legal/THIRD-PARTY.txt"})
         QVERIFY2(std::any_of(lmb.fileSha256.cbegin(), lmb.fileSha256.cend(), [file](const auto& f) { return f.first == QLatin1String(file); }), file);
+    QVERIFY(lmb.launchArgs.contains(QStringLiteral("--config")));
+    QCOMPARE(lmb.launchArgs.value(lmb.launchArgs.indexOf(QStringLiteral("--config")) + 1), QStringLiteral("{runnerDir}\\lmb.toml"));
+    QCOMPARE(lmb.launchArgs.last(), QStringLiteral("--"));
+    QCOMPARE(lmb.clearOnVersionChange, (QStringList{QStringLiteral("{runnerDir}/cache/shaders"), QStringLiteral("{runnerDir}/cache/pipelines")}));
 
     QSet<QString> places;
     for (const RunnerSpec::Fetch& f : lmb.fetches) {
@@ -1727,24 +1733,25 @@ void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithXe
         QVERIFY2(!places.contains(f.to), qPrintable(f.to));
         places.insert(f.to);
         QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
+        QVERIFY2(!f.to.endsWith(QLatin1String(".dll")), qPrintable(f.to)); // the package carries every DLL, XeSS's too
         if (f.to.startsWith(QLatin1String("bin/xess/")))
             QVERIFY2(f.url.startsWith(QLatin1String("https://github.com/intel/xess/releases/download/")), qPrintable(f.url));
     }
-    // what launch.ps1's Get-Xess puts in bin\xess, and a licence beside each part the package carries without one
-    for (const char* file : {"bin/xess/libxess_fg.dll", "bin/xess/libxell.dll", "bin/xess/LICENSE-XeSS.txt", "bin/D3D12/LICENSE.txt", "bin/fsr/license.md",
+    // a licence beside each part the package carries without one
+    for (const char* file : {"bin/xess/LICENSE-XeSS.txt", "bin/xess/third-party-programs.txt", "bin/D3D12/LICENSE.txt", "bin/fsr/license.md",
                              "bin/dlss/LICENSE.txt", "bin/SDL3-LICENSE.txt", "licenses/libdeflate-COPYING.txt", "licenses/opus-COPYING.txt",
                              "licenses/D3D12MemoryAllocator-LICENSE.txt", "licenses/NVIDIAImageScaling-LICENSE.txt", "licenses/RenoDX-LICENSE.txt"})
         QVERIFY2(places.contains(QString::fromLatin1(file)), file);
-    QVERIFY(!places.contains(QStringLiteral("bin/xess/libxess.dll"))); // Get-Xess takes only frame generation's two
 
     QVERIFY(!lmb.terms.isEmpty());
     QCOMPARE(lmb.terms.first().name, QStringLiteral("larp-more-better"));
     QVERIFY(std::any_of(lmb.terms.cbegin(), lmb.terms.cend(), [](const RunnerSpec::Term& t) {
-        return t.from == RunnerSpec::Term::From::Fetch && t.name.startsWith(QLatin1String("Intel XeSS"));
+        return t.from == RunnerSpec::Term::From::Package && t.name.startsWith(QLatin1String("Intel XeSS"));
     }));
     QVERIFY(std::none_of(lmb.terms.cbegin(), lmb.terms.cend(), [](const RunnerSpec::Term& t) { return t.unknown(); }));
 
-    // every switch and choice has its own category in the catalog itself, not Other by default
+    // every switch and choice has its own category in the catalog itself, not Other by default; the pin moves only
+    // while the package's list of its parts stays the same
     const QJsonArray runners = QJsonDocument::fromJson(RunnerCatalog::builtIn()).object().value(QStringLiteral("runners")).toArray();
     const auto raw = std::find_if(runners.begin(), runners.end(), [](const QJsonValue& r) { return r.toObject().value(QStringLiteral("id")) == QLatin1String("larp-more-better"); });
     QVERIFY(raw != runners.end());
@@ -1754,6 +1761,7 @@ void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithXe
         for (const QJsonValue& row : rows)
             QVERIFY2(row.toObject().contains(QStringLiteral("category")), qPrintable(row.toObject().value(QStringLiteral("key")).toString()));
     }
+    QCOMPARE(raw->toObject().value(QStringLiteral("fetchLists")).toArray(), (QJsonArray{QStringLiteral("bin/legal/THIRD-PARTY.txt")}));
 
     QStringList set;
     for (const auto& [name, value] : lmb.environment)
@@ -1764,10 +1772,12 @@ void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithXe
     }
     for (const RunnerSpec::Setting& s : lmb.settings)
         set << s.variable;
-    for (const char* name : {"LARP_CACHE_DIR", "LARP_DATA_DIR", "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_STREAMLINE_DIR", "LARP_SKIP_INTRO", "LARP_XESS_FG"})
+    for (const char* name : {"LARP_CACHE_DIR", "LARP_DATA_DIR", "MIMALLOC_ALLOW_LARGE_OS_PAGES", "LARP_SKIP_INTRO", "LARP_HDR", "LARP_XESS_FG"})
         QVERIFY2(set.contains(QString::fromLatin1(name)), name);
-    QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
-    QVERIFY(lmb.clearEnvironment.contains(QStringLiteral("LARP_OWNED")));
+    for (const char* name : {"LARP_DLSS_PATH", "LARP_STREAMLINE_DIR", "LARP_FG_BACKEND", "LARP_RESOLUTION"})
+        QVERIFY2(!set.contains(QString::fromLatin1(name)), name);
+    QVERIFY(lmb.environment.contains(qMakePair(QStringLiteral("LARP_OWNED"), QStringLiteral("none"))));
+    QCOMPARE(set.count(QStringLiteral("LARP_OWNED")), 1);
     for (const QString& name : lmb.clearEnvironment) {
         QVERIFY2(name.startsWith(QLatin1String("LARP_")), qPrintable(name));
         QVERIFY2(!set.contains(name), qPrintable(name));
