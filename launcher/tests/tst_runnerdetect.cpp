@@ -596,6 +596,32 @@ private slots:
         for (const auto& home : found.saves)
             data << home.data;
         QCOMPARE(data, QStringList{shared + u"/data"_s});
+
+        // from v0.8.0 the package has no launcher.cmd and no game-dir.txt: its bin\BUILD.txt names LarpMoreBetter, and
+        // the lmb.toml its launcher writes beside it names the game folder and the shader cache's epoch, whose cache is
+        // %LOCALAPPDATA%\larp-more-better\cache-<epoch>, never the 0.6 one
+        const QString current = at(u"Downloads/LarpMoreBetter-0.8.0"_s);
+        QVERIFY(put(current + u"/bin/larp.exe"_s, "larp stand-in 0.8"));
+        QVERIFY(put(current + u"/larp-launcher.exe"_s, ""));
+        QVERIFY(put(current + u"/bin/BUILD.txt"_s, "LarpMoreBetter 0.8.0 for Windows x64\nversion=0.8.0\n"));
+        const QString newGame = at(u"F/Elsewhere/lmb8/game"_s);
+        QVERIFY(game(newGame));
+        const QByteArray gameDir = QDir::toNativeSeparators(newGame).replace(QLatin1Char('\\'), u"\\\\"_s).toUtf8();
+        QVERIFY(put(current + u"/lmb.toml"_s, "[meta]\ngame_dir = \"" + gameDir + "\"\ncache_dir = \"\"\ncache_slot = \"v080-a\"\nold_cache_dir = \"C:\\\\old\"\n"));
+        QVERIFY(save(current + u"/data"_s, slot(u"slot_2"_s, "larp-more-better")));
+        found = RunnerDetect::scan(places, specs());
+        const auto* fresh = byId(found, u"larp-more-better"_s, current);
+        QVERIFY(fresh);
+        QCOMPARE(fresh->home, current);
+        QVERIFY(fresh->cache.isEmpty()); // its epoch's cache is not there yet, and the 0.6 one is of no use to it
+        QVERIFY(put(places.localAppData + u"/larp-more-better/cache-v080-a/shaders/a.bin"_s, "shader"));
+        found = RunnerDetect::scan(places, specs());
+        fresh = byId(found, u"larp-more-better"_s, current);
+        QVERIFY(fresh);
+        QCOMPARE(fresh->cache, places.localAppData + u"/larp-more-better/cache-v080-a"_s);
+        QCOMPARE(fresh->saves, 1);
+        QVERIFY(found.games.contains(newGame));
+        QVERIFY(!byId(found, u"larp-amd"_s, current));
     }
 
     // jaxe's launcher keeps the saves in data\ beside its package up to v2026.12.17.2; from v2026.12.17.3 on
