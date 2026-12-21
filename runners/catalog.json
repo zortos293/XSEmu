@@ -11889,15 +11889,15 @@
       "name": "Darner",
       "comments": [
         "Darner: VIctory-NVIDIA under its new name, from the same author, since the GitHub repository went under a DMCA block (HTTP 451, 2026-12-01). Since about 2026-12-10 its releases are built on a new base (NOTICE.md: LarpCity's larp, branch main at 0fb659f67, GPL-3.0-or-later, renamed; the earlier Darner's features carried over as CARRY.md lists): darner.exe, DARNER_* variables, its home in DARNER_HOME. The new base reads no VICTORY_* name and has no play subcommand and no --set option any more (apps/darner/src/play.rs is gone), so the launch, the switches and the settings below are the new base's.",
-        "Codeberg's TrustNo1-Coder/Darner and the CodeFloe home after it are gone (HTTP 404). Its author's repository is TrustNo1/Darner on the community mirror. The pin, v2026.12.18.02 (published 2026-12-19 02:14 UTC, commit f37cfa58), is its newest release (checked 2026-12-19; it releases several times a day); its one asset, darner.exe (50,323,968 bytes), was hashed by downloading it, as the forge publishes no digest. The entry was last checked by hand at v2026.12.18.02, after v2026.12.17.01. An update a mirror lists is marked Unverified, and pin_runners.py leaves a pin a mirror answered for to a person.",
+        "Codeberg's TrustNo1-Coder/Darner and the CodeFloe home after it are gone (HTTP 404). Its author's repository is TrustNo1/Darner on the community mirror. The pin, v2026.12.20.01 (published 2026-12-20 21:27 UTC, commit 73905b83), is its newest release (checked 2026-12-21; it releases several times a day); its one asset, darner.exe (50,489,856 bytes), was hashed by downloading it, as the forge publishes no digest. The entry was last checked by hand at v2026.12.20.01, after v2026.12.18.02. An update a mirror lists is marked Unverified, and pin_runners.py leaves a pin a mirror answered for to a person.",
         "mirrors: none. tyr0nsur/Darner, the unofficial GitHub copy listed until 2026-12-16, was taken down on GitHub on 2026-12-15 after a takedown notice (HTTP 451). The community mirror's copy of its Codeberg home is not listed either: it stops at v2026.12.01.02, so it cannot serve a pin of the new base.",
-        "darner.exe is the whole release: built into it, kept deflated since v2026.12.17.01 (apps/darner/src/packed.rs), are the Agility SDK 1.620.2's D3D12Core.dll, the same bytes as before, with Microsoft's licence text (written into D3D12\\ beside it at each start, apps/darner/src/agility.rs) and compiled replacement shaders made from the game's own shader programs (written into shader-replace\\<bundle> under DARNER_HOME unless DARNER_SHADER_REPLACE names a folder); also built in, since v2026.12.15.01 a save made in the game, its author's own in the game's save format, unedited (tools/bench-kit/save, crates/darner-hle/src/optimise.rs: written only when its F1 settings advisor runs its benchmark, into the hidden Benchmark profile's own saves folder under DARNER_DATA_DIR, never into a player's saves), since v2026.12.16.01 54 pictures for the game's achievements, shown on the achievements page it adds to the game's pause menu, and since v2026.12.17.01 that page's background picture (SumoNoir's Meritline icons, byte for byte its icons/1.png to 54.png, and its pause-hub-background.rgb as a 1920 x 1080 PNG, used by its NOTICE.md with their owner's permission and under no licence; crates/darner-hle/build.rs builds them in from outside its repository; Meritline's trophy and Xbox and PlayStation button pictures are text in its source, credited in its NOTICE.md), and since v2026.12.17.01 its trainer's list of the game's weapon names and ids, text in its source taken from the names.json of Menyoo DX12 v4.1.3's release (crates/darner-hle/src/trainer/weapons.rs; Menyoo's licence notice puts that file under neither its MIT part nor its proprietary core, so its licence is not stated), four default profile pictures in its repository (apps/darner/src/profile_pick/defaults.bgra), D3D12 Memory Allocator and NVIDIA Image Scaling (MIT, crates/darner-gpu), and since v2026.12.18.02 the multiplayer of Menyoo DX12 v4.3.2 for its F1 Online tab (MIT, byte for byte Menyoo's LICENSE in each crate's LICENSE-MIT; NOTICE.md: crates/darner-mp and crates/darner-mp-relay are its protocol and relay crates renamed, crates/darner-coop the parts of its co-op engine the multiplayer reaches, with that release's address table for the game's build, rvas-1.0.2.1.json; its build.rs builds in no names catalogue). Since v2026.12.17.01 it no longer carries NVIDIA's nvngx_dlssnr.dll 310.9.16 (276,162,560 bytes; apps/darner/build.rs, unchanged at v2026.12.18.02, builds it in only when DARNER_EMBED_DLSS5=1, and v2026.12.18.02's darner.exe is 50,323,968 bytes): the experimental DLSS 5 row of its F1 menu loads that file from beside darner.exe, else from a dlss5-compat\\ folder an earlier release wrote, through Darner's own darner_nvngx.dll forwarder, still built in (crates/darner-gpu/src/dlss/neural.rs). Its release page sends players to a chat channel for it; it is in no public NVIDIA SDK and its terms are not known, so it is neither fetched nor listed here, and the row stays off unless a player puts the file in {installDir}. An update installs a new {installDir}, so a dlss5-compat\\ an earlier version wrote stays with the rollback copy.",
-        "fetches: what darner.exe would download itself (darner get-dlss, darner get-fsr, and the offer at a start, which asks only in a console: a start without one, as here, only says what is missing). NVIDIA's from Streamline v2.14.16's zip, the members its get-nvidia-sdks.ps1 keeps (sl.interposer, sl.common, sl.dlss, sl.dlss_g, sl.reflex, sl.pcl, nvngx_dlss, nvngx_dlssg and nvngx_dlssd 310.9.16, with Streamline's licence and the DLSS, Reflex and NIS licence files), into dlss\\; AMD's FidelityFX SDK v2.4.0 signed loader, upscaler and frame generation, the files whose SHA-256 darner.exe checks, with AMD's license.md, into fsr\\; and the licences of what it compiles in under MIT, D3D12 Memory Allocator, NVIDIA Image Scaling and since v2026.12.18.02 Menyoo DX12 (its LICENSE at v4.3.2, commit 1590bf0d), into licenses\\, as darner.exe carries none of them. DARNER_DLSS_PATH and DARNER_STREAMLINE_DIR name dlss\\ and DARNER_FSR_PATH names fsr\\, so they are used and the start's offer is not needed (since v2026.12.15.01 a start under Wine with no console asks in a Yes/No box, which therefore never shows here). With that Streamline runtime complete, DLSS frame generation goes through Streamline on Windows by default since v2026.12.15.01 (DARNER_FG_BACKEND unset; under Wine it stays on Darner's own NGX path); its F1 menu still turns frame generation on. The Wine fetch of get-dlss now takes nvngx_dlssd.dll too, which is fetched here already.",
-        "the launch is the one its author's launchers (docs/launchers/*.bat at the tag) and its double-click start use: darner.exe run <exe> --console series-s|series-x --execute. Its launchers also set DARNER_DISPLAY_MODE=borderless (Borderless fullscreen below; the window is docked here), DARNER_PRELOAD_THREADS=high and the controls of each one's input mode (Controls below). Its FULL package's launch.ps1 clears every inherited DARNER_* variable first: clearEnvironment is every DARNER_* name in its source and docs at the tag (a quoted name in a .rs file, or a name in backticks in docs\\) but those set here; v2026.12.18.02 adds 3 since v2026.12.17.01 (DARNER_ACTIONS_IN_MENUS, DARNER_FG_PRESENT_QUEUE and DARNER_LOG_HUD) and removes none; docs/launchers\\ is unchanged. Since v2026.12.17.01 a DARNER_* line in menu_style.ini (beside the game's settings.ini) is set at the start for a variable the start leaves unset (apps/darner/src/run.rs, docs/environment-variables.md), so every variable set here wins over that file.",
+        "darner.exe is the whole release: built into it, kept deflated since v2026.12.17.01 (apps/darner/src/packed.rs), are the Agility SDK 1.620.2's D3D12Core.dll, the same bytes as before, with Microsoft's licence text (written into D3D12\\ beside it at each start, apps/darner/src/agility.rs; its build carries them only when DARNER_D3D12_DIR names them, apps/darner/build.rs, and v2026.12.18.02's darner.exe was built without them, which v2026.12.20.01's release notes put right: its darner.exe carries both, found deflated in it byte for byte) and compiled replacement shaders made from the game's own shader programs (written into shader-replace\\<bundle> under DARNER_HOME unless DARNER_SHADER_REPLACE names a folder); also built in, since v2026.12.15.01 a save made in the game, its author's own in the game's save format, unedited (tools/bench-kit/save, crates/darner-hle/src/optimise.rs: written only when its F1 settings advisor runs its benchmark, into the hidden Benchmark profile's own saves folder under DARNER_DATA_DIR, never into a player's saves), and since v2026.12.17.01 its trainer's list of the game's weapon names and ids, text in its source taken from the names.json of Menyoo DX12 v4.1.3's release (crates/darner-hle/src/trainer/weapons.rs; Menyoo's licence notice puts that file under neither its MIT part nor its proprietary core, so its licence is not stated), four default profile pictures in its repository (apps/darner/src/profile_pick/defaults.bgra), D3D12 Memory Allocator and NVIDIA Image Scaling (MIT, crates/darner-gpu), since v2026.12.18.02 the multiplayer of Menyoo DX12 v4.3.2 for its F1 Online tab (MIT, byte for byte Menyoo's LICENSE in each crate's LICENSE-MIT; NOTICE.md: crates/darner-mp and crates/darner-mp-relay are its protocol and relay crates renamed, crates/darner-coop the parts of its co-op engine the multiplayer reaches, with that release's address table for the game's build, rvas-1.0.2.1.json; its build.rs builds in no names catalogue), and since v2026.12.20.01 its texture decoder's BC2 constants and reconstruction, adapted from Xbox2Windows at commit d049001a (MIT, its licence text in Darner's THIRD-PARTY-NOTICES.md; crates/darner-formats/src/bcpack_bc2_tables.rs; Xbox2Windows' GitHub repository answers HTTP 451). The Meritline pictures for the game's achievements that v2026.12.16.01 to v2026.12.18.02 carried (SumoNoir's, under no licence) are not in v2026.12.20.01's darner.exe: crates/darner-hle/build.rs builds them in only from a folder outside its repository, and this release's darner.exe holds no 128 x 128 or 1920 x 1080 PNG, so its achievements page reads them from %LOCALAPPDATA%\\darner\\Achievements\\icons or draws a mark (crates/darner-hle/src/achievements/icons.rs). Meritline's code for the achievements and the pause menu entries, and its trophy and Xbox and PlayStation button pictures, which are text in Darner's source, are built in (MIT, Meritline at commit 5659723, NOTICE.md). Since v2026.12.17.01 it no longer carries NVIDIA's nvngx_dlssnr.dll 310.9.16 (276,162,560 bytes; apps/darner/build.rs, unchanged at v2026.12.20.01, builds it in only when DARNER_EMBED_DLSS5=1, and v2026.12.20.01's darner.exe is 50,489,856 bytes, with no PE file in it but darner_nvngx.dll): the experimental DLSS 5 row of its F1 menu loads that file from beside darner.exe, else from a dlss5-compat\\ folder an earlier release wrote, through Darner's own darner_nvngx.dll forwarder, still built in (crates/darner-gpu/src/dlss/neural.rs). Its release page sends players to a chat channel for it; it is in no public NVIDIA SDK and its terms are not known, so it is neither fetched nor listed here, and the row stays off unless a player puts the file in {installDir}. An update installs a new {installDir}, so a dlss5-compat\\ an earlier version wrote stays with the rollback copy. NVIDIA's Frame Warp runtime, nvngx_latewarp.dll, which its Frame Warp row needs (with DLSS frame generation too since v2026.12.20.01), is likewise in no public SDK, neither carried nor downloaded, and not fetched here. SDL3.dll, which its NOTICE.md since v2026.12.20.01 says the release package carries beside darner.exe, is not in the release (docs/releases.md: darner.exe alone), and darner.exe does not download it: it loads it only if it is there (crates/darner-hle/src/modules/gameinput/sdl.rs), for rumble and extra buttons of other pads, so it is not fetched here and pads are read through XInput and Darner's own readers.",
+        "fetches: what darner.exe would download itself (darner get-dlss, darner get-fsr, and the offer at a start, which asks only in a console: a start without one, as here, only says what is missing). NVIDIA's from Streamline v2.14.16's zip, the members its get-nvidia-sdks.ps1 keeps (sl.interposer, sl.common, sl.dlss, sl.dlss_g, sl.reflex, sl.pcl, nvngx_dlss, nvngx_dlssg and nvngx_dlssd 310.9.16, with Streamline's licence and the DLSS, Reflex and NIS licence files), into dlss\\; AMD's FidelityFX SDK v2.4.0 signed loader, upscaler and frame generation, the files whose SHA-256 darner.exe checks, with AMD's license.md, into fsr\\; and the licences of what it compiles in under MIT, D3D12 Memory Allocator, NVIDIA Image Scaling, since v2026.12.18.02 Menyoo DX12 (its LICENSE at v4.3.2, commit 1590bf0d), Meritline (its LICENSE at commit 5659723) and since v2026.12.20.01 Xbox2Windows' BC2 constants (Darner's THIRD-PARTY-NOTICES.md at commit 73905b83, which holds that licence, from its forge, as Xbox2Windows' own repository is blocked), into licenses\\, as darner.exe carries none of them. The files darner.exe downloads are unchanged at v2026.12.20.01 (no URL in its source changed, and apps/darner/scripts and apps/darner/src/sdk_offer.rs are as at v2026.12.18.02). DARNER_DLSS_PATH and DARNER_STREAMLINE_DIR name dlss\\ and DARNER_FSR_PATH names fsr\\, so they are used and the start's offer is not needed (since v2026.12.15.01 a start under Wine with no console asks in a Yes/No box, which therefore never shows here). With that Streamline runtime complete, DLSS frame generation goes through Streamline on Windows by default since v2026.12.15.01 (DARNER_FG_BACKEND unset; under Wine it stays on Darner's own NGX path); its F1 menu still turns frame generation on. The Wine fetch of get-dlss now takes nvngx_dlssd.dll too, which is fetched here already.",
+        "the launch is the one its author's launchers (docs/launchers/*.bat at the tag) and its double-click start use: darner.exe run <exe> --console series-s|series-x --execute. Its launchers also set DARNER_DISPLAY_MODE=borderless (Borderless fullscreen below; the window is docked here), DARNER_PRELOAD_THREADS=high and the controls of each one's input mode (Controls below). Its FULL package's launch.ps1 clears every inherited DARNER_* variable first: clearEnvironment is every DARNER_* name in its source and docs at the tag (a quoted name in a .rs file, or a name in backticks in docs\\) but those set here; v2026.12.20.01 adds 15 since v2026.12.18.02 (DARNER_ANISO, DARNER_AUTO_TEXTURE_DROP, DARNER_BCPACK_CASES, DARNER_BCPACK_TABLES, DARNER_DS_TRIGGER_STRENGTH_LEFT and _RIGHT, DARNER_HDR_FULL_FRAME_NITS, DARNER_HDR_MIN_NITS, DARNER_LICM_CBUF, DARNER_LOG_KEYPAD, DARNER_MAP_CURSOR_STAGE, DARNER_MOVREL_WATERFALL, DARNER_PAUSE_ENTRIES, DARNER_REFLECT_SKIP and DARNER_SHARPEN_AT) and removes none; docs/launchers\\ and the run subcommand's arguments are unchanged. Since v2026.12.17.01 a DARNER_* line in menu_style.ini (beside the game's settings.ini) is set at the start for a variable the start leaves unset (apps/darner/src/run.rs, docs/environment-variables.md), so every variable set here wins over that file.",
         "environment: DARNER_HOME, DARNER_CACHE_DIR and DARNER_DATA_DIR keep what it writes in its own runner folder, except the achievements' progress and pins, which it keeps in %LOCALAPPDATA%\\darner\\Achievements whatever they say (crates/darner-hle/src/achievements.rs, since v2026.12.16.01; its F1 switch DARNER_ACHIEVEMENTS=0, not set here, keeps nothing); F12's screenshots go into screenshots under DARNER_HOME unless its F1 menu picks Pictures\\Darner, Videos\\Captures or another folder (DARNER_SCREENSHOT_DIR, crates/darner-hle/src/modules/display.rs, since v2026.12.17.01); a variable set by a launcher wins over the folders its F1 menu picks (crates/darner-core/src/folders.rs). The cache is cache-next, its own default name, because earlier Darner builds keep other formats under cache (crates/darner-core/src/config.rs); what they left in {runnerDir}/cache is not read. DARNER_MFG_UNLOCKER=0 and DARNER_FORCE_MFG_RTX40=0 keep the MFG unlocker off, and with DARNER_MFG_UNLOCKER_DLL cleared it loads no outside unlocker DLL; a variable set at the start wins over the F1 menu's choice (its menu shows the row as fixed by it). DARNER_UPDATE_CHECK=0 stops the request it sends at each start for the newest release's name (apps/darner/src/update_check.rs): XSEmu offers its updates.",
-        "add-ons: its store answers (crates/darner-hle/src/modules/xstore.rs, unchanged at v2026.12.18.02) take an add-on as owned when DARNER_DLC_OWNED names it (1 or all: every one; unset or 0: none, the default) or when the purchase ledger of its Offline Store (data\\<title id>\\darner-store\\<user>\\purchases.json under DARNER_DATA_DIR) records it, and the store's Unlock writes that ledger only while DARNER_OFFLINE_STORE is on (off by default). The environment above sets DARNER_DLC_OWNED=0 and DARNER_OFFLINE_STORE=0, which win over its F1 menu's Console add-ons owned row and over a line for either in menu_style.ini, so no add-on is claimed and none can be unlocked; no switch here turns either on.",
-        "switches and settings: its F1 menu's rows with their variables (docs/environment-variables.md at the tag), passed only when chosen, so what its F1 menu saved applies otherwise; a variable wins over the menu. Renamed since the old base: the frame rate cap is DARNER_FRAME_RATE (DARNER_FRAME_INTERVAL_US is gone), sharpening is DARNER_SHARPENING (DARNER_SHARPEN is gone), and the FPS line and the mouse capture are now on by default, so their switches turn them off; those have new keys. DARNER_PIPELINE_BOOK and DARNER_HOST_WAVE are no longer read and are not set. Since v2026.12.15.01 an unset DARNER_DLSS_PRESET asks preset K at native resolution (DLAA) and M otherwise. New F1 rows since v2026.12.14.08 (NVIDIA Frame Warp's reach, No stick acceleration for mouse, button prompts that follow the last device used, the settings advisor's benchmark) are left to F1, and so are those since v2026.12.15.01 (Expert mode, the menu's text size and place, the controller bindings' export and import); its ReBAR row is on unless F1 turns it off since v2026.12.16.01 (DARNER_GPU_UPLOAD, not set here). New F1 rows since v2026.12.16.03 (the menu's layout and graphs, the screenshot folder, HDR paper white and peak brightness, the achievements switch, mapping a generic controller's buttons) are left to F1 too; the render thread priority boost (DARNER_RECORD_SIDE, F1's Power rows) is off by default since v2026.12.17.01. Since v2026.12.18.01 its Bars beside the pause menu and map row is a live row (DARNER_PAUSE_BARS, not set here), and since v2026.12.18.02 its frame generation's dedicated present queue is off unless DARNER_FG_PRESENT_QUEUE=1 (not set here). Since v2026.12.18.02 its F1 Online tab (Menyoo DX12's multiplayer, crates/darner-hle/src/online.rs) connects nothing until the player hosts or joins there: hosting listens on UDP port 7788 (the port in online.ini beside settings.ini) and asks the router to forward it through UPnP or NAT-PMP, a room code goes through Menyoo DX12's public relays, and the multiplayer keeps its files in online\\ beside settings.ini; no variable turns the tab off, so it is left to F1. F4 shows or hides the FPS line until the next start, and F12 saves a screenshot. The settings file is the game's settings.ini in its data folder; the earlier darner-settings.txt is not read, so nothing is carried over from VIctory-NVIDIA any more.",
-        "preload: darner.exe preload <exe> translates every shader earlier runs listed, then builds their pipelines in processes of their own, with the game's settings applied first (apps/darner/src/preload.rs); stopped, the next one goes on from there. Its progress lines are unchanged at v2026.12.18.02 (apps/darner/src/preload.rs is as at v2026.12.15.01, whose only change was the retry line between rounds, which the parser does not read).",
+        "add-ons: its store answers (crates/darner-hle/src/modules/xstore.rs and offline_store.rs, unchanged at v2026.12.20.01) take an add-on as owned when DARNER_DLC_OWNED names it (1 or all: every one; unset or 0: none, the default) or when the purchase ledger of its Offline Store (data\\<title id>\\darner-store\\<user>\\purchases.json under DARNER_DATA_DIR) records it, and the store's Unlock writes that ledger only while DARNER_OFFLINE_STORE is on (off by default). The environment above sets DARNER_DLC_OWNED=0 and DARNER_OFFLINE_STORE=0, which win over its F1 menu's Console add-ons owned row and over a line for either in menu_style.ini, so no add-on is claimed and none can be unlocked; no switch here turns either on.",
+        "switches and settings: its F1 menu's rows with their variables (docs/environment-variables.md at the tag), passed only when chosen, so what its F1 menu saved applies otherwise; a variable wins over the menu. Renamed since the old base: the frame rate cap is DARNER_FRAME_RATE (DARNER_FRAME_INTERVAL_US is gone), sharpening is DARNER_SHARPENING (DARNER_SHARPEN is gone), and the FPS line and the mouse capture are now on by default, so their switches turn them off; those have new keys. DARNER_PIPELINE_BOOK and DARNER_HOST_WAVE are no longer read and are not set. Since v2026.12.15.01 an unset DARNER_DLSS_PRESET asks preset K at native resolution (DLAA) and M otherwise. New F1 rows since v2026.12.14.08 (NVIDIA Frame Warp's reach, No stick acceleration for mouse, button prompts that follow the last device used, the settings advisor's benchmark) are left to F1, and so are those since v2026.12.15.01 (Expert mode, the menu's text size and place, the controller bindings' export and import); its ReBAR row is on unless F1 turns it off since v2026.12.16.01 (DARNER_GPU_UPLOAD, not set here). New F1 rows since v2026.12.16.03 (the menu's layout and graphs, the screenshot folder, HDR paper white and peak brightness, the achievements switch, mapping a generic controller's buttons) are left to F1 too; the render thread priority boost (DARNER_RECORD_SIDE, F1's Power rows) is off by default since v2026.12.17.01. Since v2026.12.18.01 its Bars beside the pause menu and map row is a live row (DARNER_PAUSE_BARS, not set here), and since v2026.12.18.02 its frame generation's dedicated present queue is off unless DARNER_FG_PRESENT_QUEUE=1 (not set here). New F1 rows since v2026.12.20.01 (Anisotropic filtering, DARNER_ANISO; Pause menu entries, DARNER_PAUSE_ENTRIES; L2 and R2 trigger strength of a DualSense) are left to F1 too, and its automatic texture drop is off unless DARNER_AUTO_TEXTURE_DROP=1 (not set here). Since v2026.12.18.02 its F1 Online tab (Menyoo DX12's multiplayer, crates/darner-hle/src/online.rs) connects nothing until the player hosts or joins there: hosting listens on UDP port 7788 (the port in online.ini beside settings.ini) and asks the router to forward it through UPnP or NAT-PMP, a room code goes through Menyoo DX12's public relays, and the multiplayer keeps its files in online\\ beside settings.ini; no variable turns the tab off, so it is left to F1. F4 shows or hides the FPS line until the next start, and F12 saves a screenshot. The settings file is the game's settings.ini in its data folder; the earlier darner-settings.txt is not read, so nothing is carried over from VIctory-NVIDIA any more.",
+        "preload: darner.exe preload <exe> translates every shader earlier runs listed, then builds their pipelines in processes of their own, with the game's settings applied first (apps/darner/src/preload.rs); stopped, the next one goes on from there. Its progress lines are unchanged at v2026.12.20.01 (apps/darner/src/preload.rs changes only how a short list of pipelines is spread over the processes, at_once; its lines and apps/darner/src/preload/ are as at v2026.12.18.02). The new \"start the game when done\" box is in the preload window of a start (apps/darner/src/preload_ui.rs, opened only from apps/darner/src/preload/start.rs), not in darner.exe preload.",
         "mods: before the game starts it loads every .dll and .asi in <darner.exe's folder>\\mods, the folder above it and %LOCALAPPDATA%\\darner\\mods (apps/darner/src/mods.rs; DARNER_NO_MODS=1, cleared here, turns it off; .asi files beside a ViceHook.dll are left to it), so plugins go into {installDir}/mods; it mounts the folder it is given as the game, so game-file mods play from the linked folder."
       ],
       "author": "TrustNo1-Coder",
@@ -11926,10 +11926,11 @@
           "note": "Built into darner.exe: its author's own save, for its settings advisor's benchmark, written only into that benchmark's own profile. It carries no licence of its own."
         },
         {
-          "name": "Achievement pictures from Meritline",
-          "licence": "unknown",
+          "name": "Meritline achievements",
+          "licence": "MIT",
+          "url": "https://github.com/iamdopamine/Meritline/blob/5659723c3b9466b90a3fd159650ccdd4e4f2eba2/LICENSE",
           "from": "package",
-          "note": "Built into darner.exe: SumoNoir's 54 pictures for the game's achievements, which show the game's own characters and places, and the achievements page's background picture; Darner says they are used with their owner's permission. They carry no licence of their own."
+          "note": "Built into darner.exe: SumoNoir's achievements code and its pause menu's trophy and button pictures; its licence is fetched into the licenses folder. The achievement pictures themselves are not in this release."
         },
         {
           "name": "Microsoft DirectX 12 Agility SDK 1.620.2",
@@ -11960,9 +11961,16 @@
           "note": "Built into darner.exe for its F1 Online tab: Menyoo DX12 v4.3.2's multiplayer; its licence is fetched into the licenses folder."
         },
         {
+          "name": "Xbox2Windows BC2 texture constants",
+          "licence": "MIT",
+          "url": "https://git.gtahub.st/TrustNo1/Darner/src/tag/v2026.12.20.01/THIRD-PARTY-NOTICES.md",
+          "from": "package",
+          "note": "Built into darner.exe: its texture decoder's BC2 constants and reconstruction, adapted from Xbox2Windows; the licence, in Darner's third-party notices, is fetched into the licenses folder."
+        },
+        {
           "name": "Rust crates built into darner.exe",
           "licence": "Each crate's own licence, not recorded per crate",
-          "url": "https://git.gtahub.st/TrustNo1/Darner/src/tag/v2026.12.18.02/Cargo.lock",
+          "url": "https://git.gtahub.st/TrustNo1/Darner/src/tag/v2026.12.20.01/Cargo.lock",
           "from": "package",
           "note": "Its Cargo.lock lists them."
         },
@@ -11992,7 +12000,7 @@
           "from": "fetch"
         }
       ],
-      "note": "Starts as the console picked for the game, Series S unless it is changed. darner.exe carries Microsoft's Direct3D 12 Agility SDK and compiled replacement shaders made from game files; it writes them beside itself when it starts. It also carries pictures for the game's achievements, under no licence. It also carries a save made in the game, written only into a profile of its own when its settings advisor runs a benchmark. XSEmu Launcher fetches NVIDIA's DLSS and Streamline files and AMD's FSR files, the versions the runner itself would download, so DLSS, its frame generation and FSR work. Its experimental DLSS 5 file is no longer in darner.exe, and XSEmu does not fetch it. Its F1 Online tab connects only when you host or join a session there. Its MFG unlocker stays off, paid add-ons are never claimed and its offline store stays off. Its update check is turned off: XSEmu offers its updates.",
+      "note": "Starts as the console picked for the game, Series S unless it is changed. darner.exe carries Microsoft's Direct3D 12 Agility SDK and compiled replacement shaders made from game files; it writes them beside itself when it starts. It also carries a save made in the game, written only into a profile of its own when its settings advisor runs a benchmark. XSEmu Launcher fetches NVIDIA's DLSS and Streamline files and AMD's FSR files, the versions the runner itself would download, so DLSS, its frame generation and FSR work. Its experimental DLSS 5 file is no longer in darner.exe, and XSEmu does not fetch it. Its F1 Online tab connects only when you host or join a session there. Its MFG unlocker stays off, paid add-ons are never claimed and its offline store stays off. Its update check is turned off: XSEmu offers its updates.",
       "recommendFor": "nvidia",
       "recommendWhy": "Darner (formerly the TrustNo1 NVIDIA fork) is tuned for NVIDIA RTX GPUs",
       "linux": {
@@ -12143,6 +12151,16 @@
           "url": "https://raw.githubusercontent.com/joeplenty/menyoo-dx12/1590bf0d28b115b13d28248074e4411a63e4dec0/LICENSE",
           "sha256": "dbcfb4ac7a761861e1697d83a87a226b9e4958d12dfdfff929bba19064e6861e",
           "to": "licenses/MenyooDX12-LICENSE.txt"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/iamdopamine/Meritline/5659723c3b9466b90a3fd159650ccdd4e4f2eba2/LICENSE",
+          "sha256": "0b8a87f046e3731609ff9ca1b49c1a679b99472b8bda5a4f478b39e80fb52b03",
+          "to": "licenses/Meritline-LICENSE.txt"
+        },
+        {
+          "url": "https://git.gtahub.st/api/v1/repos/TrustNo1/Darner/raw/THIRD-PARTY-NOTICES.md?ref=73905b83d24e93ca57fdd71950a1e8101b939ac2",
+          "sha256": "9667615d0b656befaf1ab20e6616e20d9f41ce82a7cbfead9c182e6e4f965174",
+          "to": "licenses/Darner-THIRD-PARTY-NOTICES.md"
         }
       ],
       "executable": "darner.exe",
@@ -12191,15 +12209,19 @@
         "DARNER_AMBIENT_SPECULAR_BOUND",
         "DARNER_AMBIENT_SPECULAR_FILL",
         "DARNER_AMD_GLASS_PREPASS",
+        "DARNER_ANISO",
         "DARNER_ASK_WHY",
         "DARNER_ASPECT",
         "DARNER_ASYNC_SUBMIT",
         "DARNER_AUDIO_HEAP_LOCK",
         "DARNER_AUDIO_LOCK",
+        "DARNER_AUTO_TEXTURE_DROP",
         "DARNER_A_B1",
         "DARNER_B",
         "DARNER_BAKE_FLUSH_NARROW",
+        "DARNER_BCPACK_CASES",
         "DARNER_BCPACK_OLD_BC7",
+        "DARNER_BCPACK_TABLES",
         "DARNER_BENCH_CSV",
         "DARNER_BENCH_ROUTE",
         "DARNER_BENCH_ROUTE_CAMERA",
@@ -12266,6 +12288,8 @@
         "DARNER_DS_TRIGGERS",
         "DARNER_DS_TRIGGER_RUMBLE",
         "DARNER_DS_TRIGGER_STRENGTH",
+        "DARNER_DS_TRIGGER_STRENGTH_LEFT",
+        "DARNER_DS_TRIGGER_STRENGTH_RIGHT",
         "DARNER_DUALSENSE",
         "DARNER_DUMP_DRAW_BYTES",
         "DARNER_DUMP_TARGETS",
@@ -12316,7 +12340,9 @@
         "DARNER_HAPTICS_GAIN_DB",
         "DARNER_HAPTICS_LOG",
         "DARNER_HDR",
+        "DARNER_HDR_FULL_FRAME_NITS",
         "DARNER_HDR_MAX_NITS",
+        "DARNER_HDR_MIN_NITS",
         "DARNER_HDR_PAPER_WHITE",
         "DARNER_HEAPS_GIVE_BACK",
         "DARNER_HEAP_AHEAD",
@@ -12359,6 +12385,7 @@
         "DARNER_KNOWN_SHADERS",
         "DARNER_LANGUAGE",
         "DARNER_LEAVE_OUT",
+        "DARNER_LICM_CBUF",
         "DARNER_LIST_BENCH_DIR",
         "DARNER_LIST_BENCH_MODE",
         "DARNER_LIVE_TEST_SWITCH",
@@ -12366,9 +12393,11 @@
         "DARNER_LOG",
         "DARNER_LOG_FILE",
         "DARNER_LOG_HUD",
+        "DARNER_LOG_KEYPAD",
         "DARNER_LONG_FRAMES",
         "DARNER_LOOP_REPORT",
         "DARNER_LOW_COMMIT_MB",
+        "DARNER_MAP_CURSOR_STAGE",
         "DARNER_MAP_DRAG_INVERT",
         "DARNER_MAP_DRAG_SENS",
         "DARNER_MAP_MOUSE",
@@ -12409,6 +12438,7 @@
         "DARNER_MOUSE_SENS",
         "DARNER_MOVIE_GATE",
         "DARNER_MOVIE_GATE_SCENE",
+        "DARNER_MOVREL_WATERFALL",
         "DARNER_MVFG_OFF",
         "DARNER_NAME_OBJECTS",
         "DARNER_NARROW_BARRIERS",
@@ -12467,6 +12497,7 @@
         "DARNER_PANEL_SMALL_DETAIL",
         "DARNER_PANEL_SPECS",
         "DARNER_PAUSE_BARS",
+        "DARNER_PAUSE_ENTRIES",
         "DARNER_PAUSE_IDLE_FPS",
         "DARNER_PAUSE_IDLE_SECS",
         "DARNER_PERF_OVERLAY",
@@ -12537,6 +12568,7 @@
         "DARNER_RECORD_RING_MB",
         "DARNER_RECORD_SIDE",
         "DARNER_RECORD_TOGGLE_GB",
+        "DARNER_REFLECT_SKIP",
         "DARNER_REFLEX",
         "DARNER_REFLEX_SLEEP",
         "DARNER_RELAUNCHED_FROM",
@@ -12570,6 +12602,7 @@
         "DARNER_SHADER_REPLACE",
         "DARNER_SHADER_SAVE",
         "DARNER_SHARPENER",
+        "DARNER_SHARPEN_AT",
         "DARNER_SKIP_BINK",
         "DARNER_SKIP_INTRO",
         "DARNER_SKIP_PIPELINES",
