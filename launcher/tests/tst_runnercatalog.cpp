@@ -1700,7 +1700,8 @@ void TestRunnerCatalog::jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLice
 // licences: the catalog fetches each beside its part. Its pin moves only while the list of what it bundles stays the
 // same, its asset's name carries the version, and it is for every GPU without being recommended for one. It starts
 // larp.exe with lmb.toml in the runner's folder, as its own launcher starts it with the one beside itself, and sets
-// LARP_OWNED to none, which no add-on is, so that lmb.toml cannot claim one.
+// LARP_OWNED to none, which no add-on is, so that lmb.toml cannot claim one. Its driver profile step sets only the shader heap, as
+// its own launcher and larp.exe do from v0.8.1.
 void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences()
 {
     const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
@@ -1784,7 +1785,7 @@ void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithIt
     }
     QCOMPARE(lmb.setup.size(), 1);
     QCOMPARE(lmb.setup.first().gpu, RunnerSpec::Vendor::Nvidia);
-    QCOMPARE(lmb.setup.first().apply.args, (QStringList{QStringLiteral("nv-profile"), QStringLiteral("--mb"), QStringLiteral("2048")}));
+    QCOMPARE(lmb.setup.first().apply.args, (QStringList{QStringLiteral("nv-profile"), QStringLiteral("--mb"), QStringLiteral("2048"), QStringLiteral("--heap-only")}));
     QCOMPARE(lmb.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
 }
 
