@@ -136,8 +136,8 @@ private slots:
     void clancyIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFetches();
     void termsAreReadAndABrokenOneLeavesTheEntryOut();
     void everyBuiltInRunnerListsTheTermsItsFilesComeUnder();
-    void vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFetches();
-    void vodkaRdnaIsItsAuthorsGitHubPackageWithEveryFileItsLauncherFetches();
+    void vodkaIsItsAuthorsPackageFromTheCommunityMirrorWithTheFilesItsLauncherFetches();
+    void vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEveryFileItsLauncherFetches();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
     void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
@@ -1506,16 +1506,23 @@ void TestRunnerCatalog::everyBuiltInRunnerListsTheTermsItsFilesComeUnder()
 
 // VODKA's release zip leaves the third-party DLLs to its own launcher; the catalog fetches the same pinned
 // files into the package with each licence beside them, and LARP_OWNED, which names add-ons owned, is
-// cleared and never set.
-void TestRunnerCatalog::vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFetches()
+// cleared and never set. GitHub withholds its repository, so its home is the author's copy on the community
+// mirror, GitHub's is asked after it, and nothing it fetches comes from GitHub's.
+void TestRunnerCatalog::vodkaIsItsAuthorsPackageFromTheCommunityMirrorWithTheFilesItsLauncherFetches()
 {
     const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
     const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("vodka"); });
     QVERIFY(it != c.runners.end());
     const RunnerSpec& vodka = *it;
-    QCOMPARE(vodka.repo, QStringLiteral("skuza-oss/vodka"));
-    QVERIFY(vodka.fromGitHub() && vodka.assetUrl.isEmpty()); // GitHub's own release download
-    QCOMPARE(vodka.source.url, QStringLiteral("https://github.com/skuza-oss/vodka"));
+    QCOMPARE(vodka.repo, QStringLiteral("skuza/vodka"));
+    QCOMPARE(vodka.forge, QStringLiteral("https://git.gtahub.st"));
+    QVERIFY(!vodka.fromGitHub() && vodka.assetUrl.isEmpty());
+    QCOMPARE(vodka.source.url, QStringLiteral("https://git.gtahub.st/skuza/vodka"));
+    QCOMPARE(vodka.source.label, QStringLiteral("the community mirror"));
+    QCOMPARE(vodka.downloadUrls(), (QStringList{QStringLiteral("https://git.gtahub.st/skuza/vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag),
+                                                QStringLiteral("https://github.com/skuza-oss/vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag)}));
+    for (const RunnerSpec::Fetch& f : vodka.fetches)
+        QVERIFY2(!f.url.contains(QLatin1String("skuza-oss/vodka")), qPrintable(f.url));
     QCOMPARE(vodka.licence, QStringLiteral("GPL-3.0-or-later"));
     QCOMPARE(vodka.assetName, QStringLiteral("vodka-win64.zip"));
     QCOMPARE(vodka.recommendFor, RunnerSpec::Vendor::Any);
@@ -1567,16 +1574,22 @@ void TestRunnerCatalog::vodkaIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFet
 // vodka-rdna's release zip carries neither VODKA's replacement shaders nor any third-party DLL: the catalog
 // fetches what its launcher and get-runtimes.ps1 download, the shaders out of VODKA's own release zip and the
 // runtimes from their publishers, each licence beside its files. Its pin moves only while the files inside its
-// zip that list those fetches stay the same, and it is AMD's without being recommended for any card.
-void TestRunnerCatalog::vodkaRdnaIsItsAuthorsGitHubPackageWithEveryFileItsLauncherFetches()
+// zip that list those fetches stay the same, and it is AMD's without being recommended for any card. GitHub
+// withholds its repository and VODKA's, so both come from their copies on the community mirror, with
+// GitHub's asked after its own.
+void TestRunnerCatalog::vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEveryFileItsLauncherFetches()
 {
     const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
     const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("vodka-rdna"); });
     QVERIFY(it != c.runners.end());
     const RunnerSpec& rdna = *it;
     QCOMPARE(rdna.repo, QStringLiteral("VGLALALA/vodka-rdna"));
-    QVERIFY(rdna.fromGitHub() && rdna.assetUrl.isEmpty());
-    QCOMPARE(rdna.source.url, QStringLiteral("https://github.com/VGLALALA/vodka-rdna"));
+    QCOMPARE(rdna.forge, QStringLiteral("https://git.gtahub.st"));
+    QVERIFY(!rdna.fromGitHub() && rdna.assetUrl.isEmpty());
+    QCOMPARE(rdna.source.url, QStringLiteral("https://git.gtahub.st/VGLALALA/vodka-rdna"));
+    QCOMPARE(rdna.source.label, QStringLiteral("the community mirror"));
+    QCOMPARE(rdna.downloadUrls(), (QStringList{QStringLiteral("https://git.gtahub.st/VGLALALA/vodka-rdna/releases/download/%1/vodka-rdna-win64.zip").arg(rdna.releaseTag),
+                                               QStringLiteral("https://github.com/VGLALALA/vodka-rdna/releases/download/%1/vodka-rdna-win64.zip").arg(rdna.releaseTag)}));
     QCOMPARE(rdna.licence, QStringLiteral("GPL-3.0-or-later"));
     QCOMPARE(rdna.assetName, QStringLiteral("vodka-rdna-win64.zip"));
     QCOMPARE(rdna.badge, QStringLiteral("AMD Radeon"));
@@ -1591,12 +1604,13 @@ void TestRunnerCatalog::vodkaRdnaIsItsAuthorsGitHubPackageWithEveryFileItsLaunch
     int shaders = 0;
     for (const RunnerSpec::Fetch& f : rdna.fetches) {
         QVERIFY2(f.url.startsWith(QLatin1String("https://")), qPrintable(f.url));
+        QVERIFY2(!f.url.contains(QLatin1String("skuza-oss/vodka")) && !f.url.contains(QLatin1String("github.com/VGLALALA")) && !f.url.contains(QLatin1String("githubusercontent.com/VGLALALA")), qPrintable(f.url));
         QVERIFY2(!places.contains(f.to), qPrintable(f.to));
         places.insert(f.to);
         QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
         if (f.to.startsWith(QLatin1String("shader-replace/"))) {
             ++shaders;
-            QVERIFY2(f.url.startsWith(QLatin1String("https://github.com/skuza-oss/vodka/releases/download/")), qPrintable(f.url));
+            QVERIFY2(f.url.startsWith(QLatin1String("https://git.gtahub.st/skuza/vodka/releases/download/")), qPrintable(f.url));
             QCOMPARE(f.member, f.to);
         }
     }
