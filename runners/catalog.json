@@ -10164,15 +10164,15 @@
       "author": "larp-more-better",
       "repo": "larp-more-better/larp-more-better",
       "comments": [
-        "larp-more-better (GitHub larp-more-better/larp-more-better, created 2026-12-10, its own repository and not a GitHub fork) is GPL-3.0-or-later (its LICENSE and Cargo workspace licence). Its CREDITS.md calls it a branch of CuddlyBlanket's larp frontier (its 0.6 branch from commit 3355eda, hosted on the community mirror, not a fork there either), whose README says it is built on larp (gamingwithhomie/larp, since renamed larpcity/larp). That repository and its GitHub forks were removed on 2026-12-15 after a takedown notice (GitHub answers 451), and larp (Community) and larp (AMD) were withdrawn with them. larp-more-better carries the same engine (crates larp-gpu, larp-hle, larp-shader, LARP_* variables, larp's save layout), and v0.8.0 adds code its CREDITS.md and bin\\legal\\THIRD-PARTY.txt credit to other GPL builds of larp (VODKA's shader passes and fixes, Beer's weather module and raw reflections) and to DualSense haptics projects, so a notice that names it would remove it the same way: it stayed up only because it is not a fork. It is catalogued at the user's word (2026-12-17). Its releases on GitHub: v0.6.0, v0.6.3 and v0.8.0, none a pre-release, and v0.7.0-experimental, v0.7.0-hotfix1 and v0.7.0-hotfix2, all three pre-releases, which the pin never takes (v0.6.1 and v0.6.2 are only on its community mirror copy, which splits each zip into parts, so that copy cannot be a mirror). The launcher installs v0.8.0 (2026-12-20, GitHub's Latest): LarpMoreBetter-0.8.0.zip, 227,458,816 bytes; GitHub's SHA-256 digest, the release's LarpMoreBetter-0.8.0.SHA256SUMS.txt and its notes agree, checked by downloading it. From v0.8.0 the asset is named LarpMoreBetter-<version>.zip (larp-more-better-v<version>-universal.zip before); scripts/pin_runners.py takes the one name of that shape in a newer release. The release's third asset, enable-large-pages.ps1, is not installed or run: it asks for Windows' administrator prompt and grants the player's account the \"Lock pages in memory\" right that 2 MB large pages need (-Revoke takes it away); its launcher offers the same only as a button (Experimental / Tools), never on its own.",
-        "the zip wraps its 38 files in one folder, LarpMoreBetter-0.8.0\\, which the launcher's install steps into. In it: bin\\larp.exe (built for x86-64-v3 from engine commit 4f79012, as bin\\BUILD.txt says) and bin\\larp-znver5.exe (the same for AMD Zen 5, which its launcher picks on such a CPU; XSEmu always starts bin\\larp.exe, which runs on any CPU with AVX2), larp-launcher.exe (its Rust desktop launcher, launcher\\ in the source at the tag, launcher commit f2d40e6) and recomplauncher.json, which names larp-launcher.exe --play as the way to start it. v0.8.0 dropped every script the 0.6 packages carried (launcher.cmd, bin\\launch.ps1, setup.ps1 and the rest), options.ini and bindings.ini: its launcher and F10 share one settings file, lmb.toml, which neither ships. Bundled, each byte-identical to its publisher's file: the Agility SDK 1.620.2's D3D12Core.dll (bin\\D3D12, now without the debug layer), SDL3 3.4.20, NVIDIA DLSS 310.9.16 (super resolution and frame generation now only in bin\\streamline, where larp.exe looks after bin\\dlss, which keeps ray reconstruction: crates\\larp-gpu\\src\\dlss.rs model_folders), Streamline 2.14.16 with its licence texts, AMD FidelityFX SDK 2.4.0's signed DLLs (bin\\fsr), Intel's XeSS SDK 3.0.2 (libxess.dll, libxess_fg.dll and libxell.dll in bin\\xess, each the file in Intel's zip) and the VC++ runtime 14.50; bin\\legal\\ holds its licence and THIRD-PARTY.txt. No replacement shader (bin\\shader-replace\\MANIFEST.json lists none) and no game file. XSEmu Launcher runs neither larp-launcher.exe nor enable-large-pages.ps1.",
-        "fetches: the licence texts the package leaves out, each beside its part: XeSS SDK 3.0.2's LICENSE.txt (as LICENSE-XeSS.txt) and third-party-programs.txt in bin\\xess, from Intel's zip (the package carries the DLLs now, so they are no longer fetched); the Agility SDK's LICENSE and LICENSE-CODE; AMD's license.md; DLSS's LICENSE.txt; SDL3's LICENSE.txt; and into licenses\\ those of the parts built into larp.exe (libdeflate, Opus, D3D12 Memory Allocator with its notices, NVIDIA Image Scaling, RenoDX and the Inter font), from the source at the tag where it has them. Each was downloaded from its publisher and matched; the first install downloads Intel's 77 MB zip, the 35 MB Agility package and SDL's 1 MB zip for them. Not fetched: what its launcher downloads only when the player asks (VISE, from its Mods page, and its own updates), and nvngx_dlssnr.dll for DLSS neural rendering, which is off by default and which the player puts in bin\\dlssnr.",
+        "larp-more-better (GitHub larp-more-better/larp-more-better, created 2026-12-10, its own repository and not a GitHub fork) is GPL-3.0-or-later (its LICENSE and Cargo workspace licence). Its CREDITS.md calls it a branch of CuddlyBlanket's larp frontier (its 0.6 branch from commit 3355eda, hosted on the community mirror, not a fork there either), whose README says it is built on larp (gamingwithhomie/larp, since renamed larpcity/larp). That repository and its GitHub forks were removed on 2026-12-15 after a takedown notice (GitHub answers 451), and larp (Community) and larp (AMD) were withdrawn with them. larp-more-better carries the same engine (crates larp-gpu, larp-hle, larp-shader, LARP_* variables, larp's save layout), and v0.8.0 and v0.8.1 add code its CREDITS.md and bin\\legal\\THIRD-PARTY.txt credit to other GPL builds of larp (VODKA's shader passes, fixes and texture streaming repair, Beer's weather module, raw reflections and depth-bias scaling) and to DualSense haptics projects, so a notice that names it would remove it the same way: it stayed up only because it is not a fork. It is catalogued at the user's word (2026-12-17). Its releases on GitHub: v0.6.0, v0.6.3, v0.8.0 and v0.8.1, none a pre-release, and v0.7.0-experimental, v0.7.0-hotfix1 and v0.7.0-hotfix2, all three pre-releases, which the pin never takes (v0.6.1 and v0.6.2 are only on its community mirror copy, which splits each zip into parts, so that copy cannot be a mirror). The launcher installs v0.8.1 (2026-12-21, GitHub's Latest): LarpMoreBetter-0.8.1.zip, 227,701,264 bytes; GitHub's SHA-256 digest, the release's LarpMoreBetter-0.8.1.SHA256SUMS.txt and its notes agree, checked by downloading it. From v0.8.0 the asset is named LarpMoreBetter-<version>.zip (larp-more-better-v<version>-universal.zip before); scripts/pin_runners.py takes the one name of that shape in a newer release. v0.8.1 also publishes LarpMoreBetter-0.8.1-dropin-from-0.8.0.zip, only the files that changed, for unpacking over a v0.8.0 folder; the launcher installs the whole zip. v0.8.0's release also had enable-large-pages.ps1, which asks for Windows' administrator prompt and grants the player's account the \"Lock pages in memory\" right that 2 MB large pages need; from v0.8.1 larp-launcher.exe does the same itself, behind a button (Experimental / Tools) and one administrator prompt, never on its own (launcher\\apps\\larp-launcher\\src\\large_pages.rs). XSEmu does neither.",
+        "the zip wraps its 38 files in one folder, LarpMoreBetter-0.8.1\\, which the launcher's install steps into. In it: bin\\larp.exe (built for x86-64-v3 from engine commit ec5b73a, as bin\\BUILD.txt says) and bin\\larp-znver5.exe (the same for AMD Zen 5, which its launcher picks on such a CPU; XSEmu always starts bin\\larp.exe, which runs on any CPU with AVX2), larp-launcher.exe (its Rust desktop launcher, launcher\\ in the source at the tag, launcher commit 258ed19; neither build commit is in its GitHub repository, whose tag v0.8.1 is commit 82a3657) and recomplauncher.json, which names larp-launcher.exe --play as the way to start it. v0.8.0 dropped every script the 0.6 packages carried (launcher.cmd, bin\\launch.ps1, setup.ps1 and the rest), options.ini and bindings.ini: its launcher and F10 share one settings file, lmb.toml, which neither ships. Bundled, each byte-identical to its publisher's file: the Agility SDK 1.620.2's D3D12Core.dll (bin\\D3D12, now without the debug layer), SDL3 3.4.20, NVIDIA DLSS 310.9.16 (super resolution and frame generation now only in bin\\streamline, where larp.exe looks after bin\\dlss, which keeps ray reconstruction: crates\\larp-gpu\\src\\dlss.rs model_folders), Streamline 2.14.16 with its licence texts, AMD FidelityFX SDK 2.4.0's signed DLLs (bin\\fsr), Intel's XeSS SDK 3.0.2 (libxess.dll, libxess_fg.dll and libxell.dll in bin\\xess, each the file in Intel's zip) and the VC++ runtime 14.50; bin\\legal\\ holds its licence and THIRD-PARTY.txt. No replacement shader (bin\\shader-replace\\MANIFEST.json lists none) and no game file. v0.8.1 changed only larp.exe, larp-znver5.exe, larp-launcher.exe, bin\\BUILD.txt, bin\\version.json, bin\\SHA256SUMS.txt and the shader-replace manifest's version: every other file, bin\\legal\\THIRD-PARTY.txt and each bundled DLL included, is v0.8.0's byte for byte, compared file by file. XSEmu Launcher does not run larp-launcher.exe.",
+        "fetches: the licence texts the package leaves out, each beside its part: XeSS SDK 3.0.2's LICENSE.txt (as LICENSE-XeSS.txt) and third-party-programs.txt in bin\\xess, from Intel's zip (the package carries the DLLs now, so they are no longer fetched); the Agility SDK's LICENSE and LICENSE-CODE; AMD's license.md; DLSS's LICENSE.txt; SDL3's LICENSE.txt; and into licenses\\ those of the parts built into larp.exe (libdeflate, Opus, D3D12 Memory Allocator with its notices, NVIDIA Image Scaling, RenoDX and the Inter font), from the source at the tag where it has them. Each was downloaded from its publisher and matched; the first install downloads Intel's 77 MB zip, the 35 MB Agility package and SDL's 1 MB zip for them. Not fetched: what its launcher downloads only when the player asks (VISE, from its Mods page; from v0.8.1 Universal MFG-Unlocker 1.7.3 into bin\\mfg, offered on RTX 20 and 30 cards, launcher\\apps\\larp-launcher\\src\\mfg_unlocker.rs; and its own updates), and nvngx_dlssnr.dll for DLSS neural rendering, which is off by default and which the player puts in bin\\dlssnr. Without MFG-Unlocker, larp.exe leaves DLSS frame generation through Streamline off on RTX 20 and 30 cards, where Auto picks FSR's (crates\\larp-settings-core\\src\\pipeline.rs frame_generation, from v0.8.1).",
         "fetchLists: bin\\legal\\THIRD-PARTY.txt lists every part the package bundles or builds in, with its version. scripts/pin_runners.py moves the pin to a newer release only while it hashes the same; a release that changes it is left for a person, who audits this entry's terms and fetches with the pin. The launch is compiled into larp-launcher.exe (launcher\\apps\\larp-launcher\\src\\launch.rs at the tag), which every release rebuilds, so, as for Clancy, a person audits the launch at each pin.",
-        "the launch is larp-launcher.exe --play's at v0.8.0 (launch.rs prepare and args_v07, frontier.rs v07_env): run <the game's program> --execute --console series-x|series-s --config <lmb.toml> --progress-file <logs\\prewarm-progress.json>, then --stream-budget and --card-budget when set, then -- with nothing for the title. Every other setting is lmb.toml's: larp.exe reads it at its start (apps\\larp\\src\\run.rs menu_choices) and sets each one's variable unless the environment already has it, with the settings registry's default for each key the file leaves out, a missing file included (crates\\larp-hle\\src\\settings\\lmb_config.rs). Here lmb.toml is in the runner's folder, so what F10 saves survives an update; its launcher keeps it beside itself. Environment, as v07_env sets it: LARP_CACHE_DIR and LARP_DATA_DIR (in the runner's folder here) and MIMALLOC_ALLOW_LARGE_OS_PAGES=1 (2 MB large pages where Windows grants them; 0 with Low RAM), on an environment with every LARP_* name taken out, as this entry clears every LARP_* name in the source at v0.8.0 or v0.6.3. Screenshots and HDR captures go to the runner's folder (LARP_SCREENSHOTS, LARP_HDR_SHOTS), not into the package. Each switch and choice here sets a variable larp.exe reads at its start; where lmb.toml has the same setting, the variable wins for that start (larp.exe lets the environment win over lmb.toml; F10 can still change it during play), and at Default it sets nothing, so lmb.toml or larp.exe's own default decides. Not followed: its launcher's leaving large pages off with 16 GB of RAM or less (on here unless Low RAM is on), its first-start setup (the game folder, a quality preset by video memory), its checks before a start (Windows' GPU preference and Game Bar entries for larp.exe, the health warnings), its AMD Zen 5 build, its presets (--profile) and its mod manager's Clean launch.",
+        "the launch is larp-launcher.exe --play's at v0.8.1, its command line unchanged from v0.8.0 (launch.rs prepare and args_v07, frontier.rs v07_env): run <the game's program> --execute --console series-x|series-s --config <lmb.toml> --progress-file <logs\\prewarm-progress.json>, then --stream-budget and --card-budget when set, then -- with nothing for the title. Every other setting is lmb.toml's: larp.exe reads it at its start (apps\\larp\\src\\run.rs menu_choices) and sets each one's variable unless the environment already has it, with the settings registry's default for each key the file leaves out, a missing file included (crates\\larp-hle\\src\\settings\\lmb_config.rs). Here lmb.toml is in the runner's folder, so what F10 saves survives an update; its launcher keeps it beside itself. Environment, as v07_env sets it: LARP_CACHE_DIR and LARP_DATA_DIR (in the runner's folder here) and MIMALLOC_ALLOW_LARGE_OS_PAGES=1 (2 MB large pages where Windows grants them; 0 with Low RAM), on an environment with every LARP_* name taken out, as this entry clears every LARP_* name in the source at v0.8.1, v0.8.0 or v0.6.3. v0.8.1's v07_env also sets LARP_RR_RT_BLEND=off and, where raw reflections are asked without DLSS ray reconstruction, LARP_RR_RAW=0; larp.exe now does both itself from lmb.toml (crates\\larp-hle\\src\\settings\\lmb_config.rs resolve, settings\\boot.rs beer_rr_env), so the entry sets neither. Its MFG-Unlocker variables need that unlocker installed, which it is not here. Screenshots and HDR captures go to the runner's folder (LARP_SCREENSHOTS, LARP_HDR_SHOTS), not into the package. Each switch and choice here sets a variable larp.exe reads at its start; where lmb.toml has the same setting, the variable wins for that start (larp.exe lets the environment win over lmb.toml; F10 can still change it during play), and at Default it sets nothing, so lmb.toml or larp.exe's own default decides. Not followed: its launcher's leaving large pages off with 16 GB of RAM or less (on here unless Low RAM is on), its first-start setup (the game folder, a quality preset by video memory), its checks before a start (Windows' GPU preference and Game Bar entries for larp.exe, the health warnings), its AMD Zen 5 build, its presets (--profile), its mod manager's Clean launch, and from v0.8.1 its pagefile fix and the cache slot it locks while carrying the pipeline catalog to a new shader epoch.",
         "carrySettings: an install copied into XSEmu (Find existing installs, Copy) brings its lmb.toml into app\\ beside larp-launcher.exe, where its launcher keeps it; before the first run the launcher copies it to {runnerDir}\\lmb.toml, the file --config names, so the player's F10 settings and keys come along. It copies only while {runnerDir}\\lmb.toml is missing, so an update or a later run never replaces what F10 saved there. A fresh install has no app\\lmb.toml (the package ships none), and an install adopted in place already reads its own (its {runnerDir} is the package's folder).",
-        "settings since v0.6.3, whose rows followed options.ini: Skip intro videos and HDR10 were switches that set a variable while on and nothing while off, so off would now leave lmb.toml's value in place; they are choices with new keys (Intro videos, HDR), at Default lmb.toml's (intro skipped, HDR off). Frame generation through Streamline is gone: F10's Frame generation backend owns it (Auto by default). Ultrawide size is gone: F10's output size has the ultrawide and 16:10 sizes, and larp.exe ignores LARP_RESOLUTION while F10 holds a size or matches the monitor (crates\\larp-hle\\src\\settings.rs use_saved_output). The 0.6 launch plan's fixed values are gone: v0.8.0's larp.exe has its own defaults, and its launcher sets none of them. Defaults that moved: the DLSS preset follows the quality mode (K through Balanced, M for Performance, L for Ultra Performance; dlss.rs); experimental ray tracing is on only when asked (rtultra.rs); the 12 GB streaming pool is on by default with 14 GiB of video memory or more (pager.rs); pipelines are all kept with more than 32 GB of RAM (crates\\larp-gpu\\src\\pipeline\\make.rs); CPU placement is automatic (placement.rs); DualSense haptics are 8 dB, 0 with the PS5 haptics (haptics.rs); XeSS frame generation is F10's choice. Low RAM sets what lmb.toml's low_memory = on sets (LOW_MEMORY_VARS, LARP_LOW_MEMORY=1, essential prewarm) and turns large pages off, as its launcher does.",
-        "add-ons: LARP_OWNED names the add-ons larp.exe calls owned (crates\\larp-hle\\src\\modules\\xstore.rs; unset or empty, only the game's own package licence is valid and every add-on is not owned). From v0.8.0 larp.exe also sets it itself from lmb.toml's [addons] (two switches and a list of IDs, all off by default, shown only in its launcher), unless the environment already has it (lmb_config.rs build_startup_plan and resolve); its launcher sets it only through lmb.toml. So the entry sets LARP_OWNED=none, which names no add-on (the store compares each add-on's store ID with the names given), and keeps an lmb.toml edited by hand or copied from another install from claiming any; before v0.8.0 it was cleared and never set.",
-        "setup: larp.exe nv-profile --mb 2048 puts a 2048 MiB shader heap (driver setting 0x001ABC0F) for larp.exe and the larp-znver5.exe beside it into a driver profile \"Larp (shader heap)\", as administrator; v0.8.0 asks 2048 on every NVIDIA card (the 1024 for cards with 8 GB is gone), and with LARP_CACHE_DIR unset, as for this step, also points NVIDIA's shader cache at %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06\\dxcache, up to 16 GB. Its launcher offers it as a button; larp.exe itself checks at every start and, below 2048 MiB, asks in a dialog whether to set it now (one administrator prompt, then it starts itself again) or go on (apps\\larp\\src\\nvprofile.rs guard_startup_shader_heap), so the step here is that fix ahead of Play. nv-profile --remove refuses while LARP_CACHE_DIR is set unless --force is given, hence --force. Mods: larp.exe's own loader (apps/larp/src/mods.rs) loads every .dll and .asi in mods\\ beside bin\\, in bin\\mods and in %LOCALAPPDATA%\\larp\\mods, after the title is mapped, as at v0.6.3. clearOnVersionChange: the cache keeps larp's layout (shaders\\, pipelines\\, dstorage\\ and images\\ under LARP_CACHE_DIR, apps\\larp\\src\\run.rs); v0.8.0's new shader compiler rebuilds every shader once, so the translated shaders and pipelines are emptied when the installed version changes, as for larp. Find existing installs knows its packages by bin\\BUILD.txt naming LarpMoreBetter (BUILD.txt naming larp-more-better before v0.8.0), reads the game folder from lmb.toml's game_dir (game-dir.txt before), keeps data\\ beside the package and finds the shader cache lmb.toml names, else %LOCALAPPDATA%\\larp-more-better\\cache-<its shader epoch> (cache-v080-a for v0.8.0), else the 0.6 one, %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06."
+        "settings since v0.6.3, whose rows followed options.ini: Skip intro videos and HDR10 were switches that set a variable while on and nothing while off, so off would now leave lmb.toml's value in place; they are choices with new keys (Intro videos, HDR), at Default lmb.toml's (intro skipped, HDR off). Frame generation through Streamline is gone: F10's Frame generation backend owns it (Auto by default). Ultrawide size is gone: F10's output size has the ultrawide and 16:10 sizes, and larp.exe ignores LARP_RESOLUTION while F10 holds a size or matches the monitor (crates\\larp-hle\\src\\settings.rs use_saved_output). The 0.6 launch plan's fixed values are gone: v0.8.0's larp.exe has its own defaults, and its launcher sets none of them. Defaults that moved: the DLSS preset follows the quality mode (K through Balanced, M for Performance, L for Ultra Performance; dlss.rs); experimental ray tracing is on only when asked (rtultra.rs); the 12 GB streaming pool is on by default with 14 GiB of video memory or more (pager.rs); pipelines are all kept with more than 32 GB of RAM (crates\\larp-gpu\\src\\pipeline\\make.rs); CPU placement is automatic (placement.rs); DualSense haptics are 8 dB, 0 with the PS5 haptics (haptics.rs); XeSS frame generation is F10's choice. New in v0.8.1 and left to F10: DualSense PS5 feel (Auto, on only with a Sony pad attached at the start, so an Xbox pad gets the game's own rumble; LARP_DS_PS5_FEEL), FG camera mode, MVFG as a frame generation backend and the VRAM cap, which larp.exe now applies itself (LARP_CARD_BUDGET_PERCENT); sharpening now defaults to CAS and the controller's first-person shortcut to off (crates\\larp-settings-core\\src\\registry.rs). Low RAM sets what lmb.toml's low_memory = on sets (LOW_MEMORY_VARS, LARP_LOW_MEMORY=1, essential prewarm) and turns large pages off, as its launcher does.",
+        "add-ons: LARP_OWNED names the add-ons larp.exe calls owned (crates\\larp-hle\\src\\modules\\xstore.rs; unset or empty, only the game's own package licence is valid and every add-on is not owned). From v0.8.0 larp.exe also sets it itself from lmb.toml's [addons] (two switches and a list of IDs, all off by default, shown only in its launcher), unless the environment already has it (lmb_config.rs build_startup_plan and resolve); its launcher sets it only through lmb.toml. At v0.8.1 xstore.rs and the [addons] code are v0.8.0's; a LARP_OWNED under lmb.toml's [overrides] never replaces the environment's either, and an empty one unsets it, which claims none too (lmb_config.rs resolve). So the entry sets LARP_OWNED=none, which names no add-on (the store compares each add-on's store ID with the names given), and keeps an lmb.toml edited by hand or copied from another install from claiming any; before v0.8.0 it was cleared and never set.",
+        "setup: larp.exe nv-profile --mb 2048 --heap-only puts a 2048 MiB shader heap (driver setting 0x001ABC0F) for larp.exe and the larp-znver5.exe beside it into a driver profile \"Larp (shader heap)\", as administrator, on every NVIDIA card. --heap-only is new in v0.8.1, and its launcher's button (launcher\\apps\\larp-launcher\\src\\nv_heap.rs nv_profile_install_args) and larp.exe's own fix both pass it: it leaves NVIDIA's shader disk cache as it is, where --mb 2048 alone, this step before v0.8.1, also pointed it at %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06\\dxcache, up to 16 GB, while LARP_CACHE_DIR was unset; a profile written so keeps that until Remove. larp.exe itself checks at every start and, below 2048 MiB, asks in a dialog whether to set it now (one administrator prompt, then it starts itself again) or go on (apps\\larp\\src\\nvprofile.rs guard_startup_shader_heap), so the step here is that fix ahead of Play. nv-profile --remove deletes the whole profile; it refuses while LARP_CACHE_DIR is set unless --force is given, hence --force. Mods: larp.exe's own loader (apps/larp/src/mods.rs) loads every .dll and .asi in mods\\ beside bin\\, in bin\\mods and in %LOCALAPPDATA%\\larp\\mods, after the title is mapped, as at v0.6.3. clearOnVersionChange: the cache keeps larp's layout (shaders\\, pipelines\\, dstorage\\ and images\\ under LARP_CACHE_DIR, apps\\larp\\src\\run.rs). larp.exe keys each translated shader by the translator that made it (crates\\larp-gpu\\src\\shader_cache.rs), so it never serves another build's, and its launcher keeps one cache folder per shader epoch (cache-<epoch>). Here the cache is one folder for every version, so the translated shaders and pipelines are emptied when the installed version changes, as for larp, so that a new epoch's do not pile onto the old ones. v0.8.1 keeps v0.8.0's epoch (v080-a, the same shader hash in bin\\version.json), so moving from v0.8.0 here rebuilds the shaders once, where its own drop-in update keeps them. Find existing installs knows its packages by bin\\BUILD.txt naming LarpMoreBetter (BUILD.txt naming larp-more-better before v0.8.0), reads the game folder from lmb.toml's game_dir (game-dir.txt before), keeps data\\ beside the package and finds the shader cache lmb.toml names, else %LOCALAPPDATA%\\larp-more-better\\cache-<its shader epoch> (cache-v080-a for v0.8.0 and v0.8.1), else the 0.6 one, %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06."
       ],
       "summary": "A larp descendant in one build for every GPU (NVIDIA RTX 20 and newer, AMD RX 6000 and newer, Intel Arc early) that translates every shader on the PC with no replacement shaders: DLSS with ray reconstruction and frame generation, multi frame generation up to 6x on RTX 40, FSR and XeSS with their frame generation, HDR10, ultrawide and 16:10 sizes up to 5120x2160, mouse and keyboard beside a controller, DualSense triggers and haptics, and a weather fix.",
       "badge": "All GPUs",
@@ -10181,7 +10181,7 @@
         {
           "name": "larp-more-better",
           "licence": "GPL-3.0-or-later",
-          "url": "https://github.com/larp-more-better/larp-more-better/blob/b72e757d06fc753f4b14d074ceba1b18c1233a79/LICENSE",
+          "url": "https://github.com/larp-more-better/larp-more-better/blob/82a3657af3d76bd4daaa305663344a59ff32d8b5/LICENSE",
           "from": "runner",
           "note": "A branch of larp frontier, itself built on larp, under the same licence, with code from other GPL builds of larp. Its package also carries its own launcher, which XSEmu does not run."
         },
@@ -10246,14 +10246,14 @@
         {
           "name": "D3D12 Memory Allocator",
           "licence": "MIT",
-          "url": "https://github.com/larp-more-better/larp-more-better/blob/b72e757d06fc753f4b14d074ceba1b18c1233a79/crates/larp-gpu/d3d12ma/LICENSE.txt",
+          "url": "https://github.com/larp-more-better/larp-more-better/blob/82a3657af3d76bd4daaa305663344a59ff32d8b5/crates/larp-gpu/d3d12ma/LICENSE.txt",
           "from": "package",
           "note": "Built into larp.exe; its licence and notices are fetched into the licenses folder."
         },
         {
           "name": "libdeflate 1.27",
           "licence": "MIT",
-          "url": "https://github.com/larp-more-better/larp-more-better/blob/b72e757d06fc753f4b14d074ceba1b18c1233a79/third-party/libdeflate-1.27/COPYING",
+          "url": "https://github.com/larp-more-better/larp-more-better/blob/82a3657af3d76bd4daaa305663344a59ff32d8b5/third-party/libdeflate-1.27/COPYING",
           "from": "package",
           "note": "Built into larp.exe."
         },
@@ -10267,14 +10267,14 @@
         {
           "name": "RenoDX",
           "licence": "MIT",
-          "url": "https://github.com/larp-more-better/larp-more-better/blob/b72e757d06fc753f4b14d074ceba1b18c1233a79/shaders/hdr/renodx/LICENSE",
+          "url": "https://github.com/larp-more-better/larp-more-better/blob/82a3657af3d76bd4daaa305663344a59ff32d8b5/shaders/hdr/renodx/LICENSE",
           "from": "package",
           "note": "Its tone mapping in larp.exe's HDR shaders."
         },
         {
           "name": "Inter font",
           "licence": "OFL-1.1",
-          "url": "https://github.com/larp-more-better/larp-more-better/blob/b72e757d06fc753f4b14d074ceba1b18c1233a79/crates/larp-ui/assets/fonts/Inter-LICENSE.txt",
+          "url": "https://github.com/larp-more-better/larp-more-better/blob/82a3657af3d76bd4daaa305663344a59ff32d8b5/crates/larp-ui/assets/fonts/Inter-LICENSE.txt",
           "from": "package",
           "note": "The menu font built into larp.exe."
         },
@@ -10295,7 +10295,7 @@
         {
           "name": "Rust crates built into larp.exe",
           "licence": "Each crate's own licence, not recorded per crate",
-          "url": "https://github.com/larp-more-better/larp-more-better/blob/b72e757d06fc753f4b14d074ceba1b18c1233a79/Cargo.lock",
+          "url": "https://github.com/larp-more-better/larp-more-better/blob/82a3657af3d76bd4daaa305663344a59ff32d8b5/Cargo.lock",
           "from": "package",
           "note": "Its Cargo.lock lists them, and launcher\\Cargo.lock those of larp-launcher.exe."
         },
@@ -10391,7 +10391,7 @@
           "archiveSha256": "368bed8b24e44ad9ea372990814f2343fcfb9e468abb7f8f4a3bc146c7304752"
         },
         {
-          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/b72e757d06fc753f4b14d074ceba1b18c1233a79/third-party/libdeflate-1.27/COPYING",
+          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/82a3657af3d76bd4daaa305663344a59ff32d8b5/third-party/libdeflate-1.27/COPYING",
           "sha256": "4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a",
           "to": "licenses/libdeflate-COPYING.txt"
         },
@@ -10401,27 +10401,27 @@
           "to": "licenses/opus-COPYING.txt"
         },
         {
-          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/b72e757d06fc753f4b14d074ceba1b18c1233a79/crates/larp-gpu/d3d12ma/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/82a3657af3d76bd4daaa305663344a59ff32d8b5/crates/larp-gpu/d3d12ma/LICENSE.txt",
           "sha256": "5478a2f36b736e13dd3250b9c71a4ab521bc327fb9d112a92c647bf3e69ddb68",
           "to": "licenses/D3D12MemoryAllocator-LICENSE.txt"
         },
         {
-          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/b72e757d06fc753f4b14d074ceba1b18c1233a79/crates/larp-gpu/d3d12ma/NOTICES.txt",
+          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/82a3657af3d76bd4daaa305663344a59ff32d8b5/crates/larp-gpu/d3d12ma/NOTICES.txt",
           "sha256": "7af18e6093af41d516228ffd65e782859bf2918931d8c3670c7ba8b74afa8288",
           "to": "licenses/D3D12MemoryAllocator-NOTICES.txt"
         },
         {
-          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/b72e757d06fc753f4b14d074ceba1b18c1233a79/crates/larp-gpu/src/nis/LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/82a3657af3d76bd4daaa305663344a59ff32d8b5/crates/larp-gpu/src/nis/LICENSE.txt",
           "sha256": "62207f1c0fae72800ea7d28ee108e7dbeb852dde20b00c70fc7b0d235e19e46d",
           "to": "licenses/NVIDIAImageScaling-LICENSE.txt"
         },
         {
-          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/b72e757d06fc753f4b14d074ceba1b18c1233a79/shaders/hdr/renodx/LICENSE",
+          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/82a3657af3d76bd4daaa305663344a59ff32d8b5/shaders/hdr/renodx/LICENSE",
           "sha256": "6de6df45ddfdb4ba99ef770a5d65988f73d0c10cb678550691054455e57dafa0",
           "to": "licenses/RenoDX-LICENSE.txt"
         },
         {
-          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/b72e757d06fc753f4b14d074ceba1b18c1233a79/crates/larp-ui/assets/fonts/Inter-LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/larp-more-better/larp-more-better/82a3657af3d76bd4daaa305663344a59ff32d8b5/crates/larp-ui/assets/fonts/Inter-LICENSE.txt",
           "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
           "to": "licenses/Inter-LICENSE.txt"
         }
@@ -10555,7 +10555,7 @@
           "key": "rtExperimental",
           "label": "Experimental ray tracing",
           "category": "graphics",
-          "description": "LARP_RT_EXPERIMENTAL: higher-resolution ray-traced lighting, off unless asked, because it can over-brighten some interior mirrors; v0.8.0's engine never turns it on by itself.",
+          "description": "LARP_RT_EXPERIMENTAL: higher-resolution ray-traced lighting, off unless asked, because it can over-brighten some interior mirrors; larp.exe never turns it on by itself.",
           "variable": "LARP_RT_EXPERIMENTAL",
           "choices": [{"label": "Off (default)", "value": ""}, {"label": "On", "value": "on"}]
         },
@@ -10740,11 +10740,11 @@
         {
           "key": "nvidiaProfile",
           "label": "NVIDIA driver profile",
-          "description": "The driver setting larp-more-better needs on an NVIDIA card against crashes with the graphics device removed (0x887A0005): a 2048 MiB shader heap (0x001ABC0F) in a driver profile \"Larp (shader heap)\" for larp.exe and larp-znver5.exe, up from the driver's 512 MiB, with NVIDIA's shader cache folder set to %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06\\dxcache. Its own larp.exe nv-profile --mb 2048 writes it as administrator; larp.exe checks it at every start and asks for it itself when it is missing. nv-profile --remove deletes the profile.",
+          "description": "The driver setting larp-more-better needs on an NVIDIA card against crashes with the graphics device removed (0x887A0005): a 2048 MiB shader heap (0x001ABC0F) in a driver profile \"Larp (shader heap)\" for larp.exe and larp-znver5.exe, up from the driver's 512 MiB, leaving NVIDIA's shader cache settings as they are. Its own larp.exe nv-profile --mb 2048 --heap-only writes it as administrator; larp.exe checks it at every start and asks for it itself when it is missing. nv-profile --remove deletes the profile.",
           "action": "Set NVIDIA driver profile",
           "undoAction": "Remove NVIDIA driver profile",
           "gpu": "nvidia",
-          "apply": {"args": ["nv-profile", "--mb", "2048"], "exitCodes": {"0": "done", "1": "failed"}},
+          "apply": {"args": ["nv-profile", "--mb", "2048", "--heap-only"], "exitCodes": {"0": "done", "1": "failed"}},
           "undo": {"args": ["nv-profile", "--remove", "--force"], "exitCodes": {"0": "done", "1": "failed"}},
           "elevate": "always"
         }
@@ -10919,6 +10919,7 @@
         "LARP_CUSTOM_FLAG",
         "LARP_CUSTOM_OPT",
         "LARP_CUSTOM_PIN",
+        "LARP_D16_BIAS",
         "LARP_D3D12_DEBUG",
         "LARP_D3D12_GBV",
         "LARP_D3D_BG_WORK",
@@ -11193,6 +11194,7 @@
         "LARP_JOIN_WAKE_LEAN",
         "LARP_JOIN_WAKE_MS",
         "LARP_JUNK",
+        "LARP_KEEP",
         "LARP_KEEP_GAME_TAA",
         "LARP_KEEP_GRAPHICS_PIPELINES",
         "LARP_KEEP_MIN_FREE_MB",
@@ -11689,6 +11691,7 @@
         "LARP_TEST_ASKED_OF_DLSS",
         "LARP_TEST_ASYNC_BLAS_DXR_CHILD",
         "LARP_TEST_ASYNC_BLAS_NVAPI_CHILD",
+        "LARP_TEST_BEER_RR",
         "LARP_TEST_BINDLESS_PAGING_CHILD",
         "LARP_TEST_BIND_CHILD",
         "LARP_TEST_BIND_DEEP",
@@ -11724,6 +11727,7 @@
         "LARP_TEST_LMB_HANDOFF",
         "LARP_TEST_METER_COUNTERS_CHILD",
         "LARP_TEST_MINI_PIX_AUTO_DUMP_CHILD",
+        "LARP_TEST_MVFG_BOOT",
         "LARP_TEST_P23_ALIAS_CASE",
         "LARP_TEST_PAD_ROUTE",
         "LARP_TEST_PARTICLE_DXBC_DIR",
@@ -11745,6 +11749,7 @@
         "LARP_TEST_PTLAS_FLIPS_CHILD",
         "LARP_TEST_R4_CLEAN_BOOT",
         "LARP_TEST_R4_LOCKS",
+        "LARP_TEST_RAW_BLEND_POLICY",
         "LARP_TEST_RAW_STAMP_AT_APPLY",
         "LARP_TEST_RAW_TEMPLATES",
         "LARP_TEST_RAW_THROUGH_GUARDS",
@@ -11756,6 +11761,8 @@
         "LARP_TEST_REQUIRE_NVAPI",
         "LARP_TEST_RR_PRESET_ORDER_CHILD",
         "LARP_TEST_RR_RAW_BOOT",
+        "LARP_TEST_RR_RAW_BOOT_RAYS",
+        "LARP_TEST_RR_RAW_BOOT_WORDS",
         "LARP_TEST_RR_RAW_NO_COMPACTION",
         "LARP_TEST_RR_RAW_ROUTE",
         "LARP_TEST_RR_RAW_SURFACE_SEQUENCE",
@@ -11774,6 +11781,7 @@
         "LARP_TEST_T4_DXR_CHILD",
         "LARP_TEST_UBER_CHILD",
         "LARP_TEST_UI_HALF_CHILD",
+        "LARP_TEST_ULTRA_GI_GUARDS",
         "LARP_TEST_UNIFIED_BOOT",
         "LARP_TEST_VRAM_SNAPSHOT_CHILD",
         "LARP_TEST_W5_RELOCATION_CHILD",
