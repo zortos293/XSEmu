@@ -959,10 +959,9 @@ class Vodka(unittest.TestCase):
                                 {"name": "SHA256SUMS.txt", "digest": "sha256:" + "cd" * 32}]}, **extra)
 
     def test_the_next_release_moves_the_pin_and_keeps_its_zip_name(self):
-        self.assertEqual(self.pin.repo, "skuza-oss/vodka")
+        self.assertEqual((self.pin.forge, self.pin.repo, self.pin.mirrors), ("https://git.gtahub.st", "skuza/vodka", (("", "skuza-oss/vodka"),)))
         self.assertEqual(self.pin.asset, "vodka-win64.zip")
         self.assertEqual(self.pin.executable, "vodka.exe")
-        self.assertEqual([repo for _, repo in self.pin.mirrors], ["skuza/vodka"])
         moved = pin_runners.decide(self.pin, self.release(self.next_tag))
         self.assertIsNotNone(moved)
         self.assertEqual(moved[:2], (self.next_tag, "ab" * 32))
@@ -1017,7 +1016,7 @@ class VodkaRdna(unittest.TestCase):
                                 {"name": "SHA256SUMS.txt", "digest": "sha256:" + "cd" * 32}]}, **extra)
 
     def test_the_next_release_moves_the_pin_and_keeps_its_zip_name(self):
-        self.assertEqual((self.pin.forge, self.pin.repo, self.pin.mirrors), ("", "VGLALALA/vodka-rdna", ()))
+        self.assertEqual((self.pin.forge, self.pin.repo, self.pin.mirrors), ("https://git.gtahub.st", "VGLALALA/vodka-rdna", (("", "VGLALALA/vodka-rdna"),)))
         self.assertEqual(self.pin.asset, "vodka-rdna-win64.zip")
         self.assertEqual(self.pin.executable, "vodka.exe")
         moved = pin_runners.decide(self.pin, self.release(self.next_tag))
