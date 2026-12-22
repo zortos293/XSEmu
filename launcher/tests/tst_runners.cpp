@@ -640,7 +640,8 @@ void TestRunners::vodkaRdnaLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 }
 
 // jaxe starts the way its author's jaxe.ps1 does (Start-Game, Get-Launch): only its own JAXE_* variables,
-// the shader, thread-priority, memory, present and submission options that launcher passes on every card, Anti-Lag 2,
+// the shader, thread-priority, memory, present and submission options that launcher passes on every card, the RX 6000
+// pixel shader guard its AMD crash fix asks for there (since v2026.12.22.1; jaxe.exe applies it only on RX 6000), Anti-Lag 2,
 // the rain fix and no heat haze on, 16x texture filtering off (its default since v2026.12.18.8), the
 // budgets before "--" and -skipToIIS after it by default, with the package's bench\save as the startup profile and
 // the package's quick save mod switched on (both its launcher's defaults since v2026.12.19.2). Its store claims two paid add-ons unless JAXE_OWNED_ADDONS=0, which that launcher leaves
@@ -680,8 +681,9 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     const QStringList always{QStringLiteral("JAXE_ASYNC_RESIDENT"), QStringLiteral("JAXE_CACHE_DIR"),    QStringLiteral("JAXE_DATA_DIR"),
                              QStringLiteral("JAXE_DLSS_PATH"),      QStringLiteral("JAXE_FEED_DIRECT"),  QStringLiteral("JAXE_FOLD_SENDS"),
                              QStringLiteral("JAXE_FSR_PATH"),       QStringLiteral("JAXE_MEMORY_ORPHANS"), QStringLiteral("JAXE_OWNED_ADDONS"),
-                             QStringLiteral("JAXE_PRESENT_CAP"),    QStringLiteral("JAXE_SEND_AS_PREPARED"), QStringLiteral("JAXE_SHADER_OPT"),
-                             QStringLiteral("JAXE_SUBMIT_AHEAD"),   QStringLiteral("JAXE_TITLE_PRIO_CLAMP"), QStringLiteral("JAXE_XESS_PATH")};
+                             QStringLiteral("JAXE_PRESENT_CAP"),    QStringLiteral("JAXE_RX6000_LIVE_LANES"), QStringLiteral("JAXE_SEND_AS_PREPARED"),
+                             QStringLiteral("JAXE_SHADER_OPT"),     QStringLiteral("JAXE_SUBMIT_AHEAD"),  QStringLiteral("JAXE_TITLE_PRIO_CLAMP"),
+                             QStringLiteral("JAXE_XESS_PATH")};
     QStringList withDefaults = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_PIPELINE_SMOOTH"),
                                                     QStringLiteral("JAXE_QUICKSAVE"), QStringLiteral("JAXE_RAIN_FIX"), QStringLiteral("JAXE_STARTUP_PROFILE")};
     withDefaults.sort();
@@ -693,6 +695,7 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     QCOMPARE(defaults.value(QStringLiteral("JAXE_MEMORY_ORPHANS")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_ANTILAG2")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_PRESENT_CAP")), QStringLiteral("1"));
+    QCOMPARE(defaults.value(QStringLiteral("JAXE_RX6000_LIVE_LANES")), QStringLiteral("1"));
     for (const char* name : {"JAXE_SUBMIT_AHEAD", "JAXE_SEND_AS_PREPARED", "JAXE_FOLD_SENDS", "JAXE_ASYNC_RESIDENT"})
         QVERIFY2(defaults.value(QString::fromLatin1(name)) == QLatin1String("1"), name);
     QVERIFY(!defaults.contains(QStringLiteral("JAXE_ANISOTROPY")));
