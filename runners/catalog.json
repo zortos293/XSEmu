@@ -10336,11 +10336,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "v0.8.0",
-      "assetName": "LarpMoreBetter-0.8.0.zip",
-      "assetSha256": "b258ed956be4346b0cfeba69b39c643eb77f33552e16ce46c1cae800beed3e52",
+      "releaseTag": "v0.8.1",
+      "assetName": "LarpMoreBetter-0.8.1.zip",
+      "assetSha256": "4366518eda1362ad040477a591da75699098dbb70355e000490974cc29d7c724",
       "fileSha256": {
-        "bin/larp.exe": "12c17dc434baf0dc7b891d3336075752ce72767dcef81ea2d850ec0432a64ed9",
+        "bin/larp.exe": "b5c223483973cadf346830588501bda7d236e008aa8fbc70b55db7ea39efda3d",
         "bin/legal/THIRD-PARTY.txt": "b40ee8b68e20f9d6ab7ede712c97fb0b3eb56969e340bc6c6bba65ecfe4ae2ff"
       },
       "fetchLists": ["bin/legal/THIRD-PARTY.txt"],
