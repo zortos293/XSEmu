@@ -1200,6 +1200,18 @@ class Jaxe(unittest.TestCase):
         self.assertEqual(asked, [])
         self.assertIsNone(pin_runners.decide(self.pin, release))
 
+    def test_a_release_of_its_native_linux_build_never_moves_the_windows_pin(self):
+        for number in (self.pin.tag, self.next_tag):
+            tag = "linux-" + number
+            assets = [{"id": 2, "name": f"jaxe-{tag}.tar.xz", "size": 10, "digest": "sha256:" + "cd" * 32,
+                       "browser_download_url": f"https://github.com/JaxeMaster/Jaxe/releases/download/{tag}/jaxe-{tag}.tar.xz"},
+                      {"id": 3, "name": "SHA256SUMS.txt", "size": 98, "digest": "sha256:" + "ef" * 32,
+                       "browser_download_url": f"https://github.com/JaxeMaster/Jaxe/releases/download/{tag}/SHA256SUMS.txt"}]
+            release = {"id": 1, "tag_name": tag, "draft": False, "prerelease": False, "assets": assets}
+            self.assertIsNone(pin_runners.matching_asset(self.pin, release), tag)
+            self.assertIsNone(pin_runners.decide(self.pin, release), tag)
+        self.assertIn("the layout changed", pin_runners.refusal(self.pin, release))
+
     def test_a_change_to_its_fetches_is_not_a_pin_change(self):
         after = copy.deepcopy(self.catalog)
         entry(after, "jaxe")["fetches"][0]["url"] = "https://example.org/other.nupkg"
