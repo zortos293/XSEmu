@@ -835,9 +835,11 @@ void TestRunners::larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn()
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own
-// CLANCY_* variables, the fetched runtimes' folders named, the priority switches on by default and the stream
-// budget after the console. CLANCY_OWNED, which that launcher sets from add-on switches of its own and which its
-// store reads as owned add-ons, never reaches it, even when the launcher's own environment holds it.
+// CLANCY_* variables, the fetched runtimes' folders named, the priority switch on by default (the Games task is
+// clancy.exe's own default, so only its Off is passed) and the stream budget after the console. Intel's XeSS
+// library is left as Intel made it (CLANCY_XESS_FG_UNLOCK=0). CLANCY_OWNED, which that launcher sets from add-on
+// switches of its own and which its store reads as owned add-ons, never reaches it, even when the launcher's own
+// environment holds it.
 void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 {
     const RunnerSpec* c = Runners::find(QStringLiteral("clancy"));
@@ -856,7 +858,9 @@ void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     qputenv("CLANCY_SHADER_REPLACE", "C:/elsewhere/shader-replace");
     const QProcessEnvironment defaults = c->processEnvironment(lockhart, {}, false);
     const QProcessEnvironment chosen = c->processEnvironment(lockhart, {{QStringLiteral("sdlPads"), true}, {QStringLiteral("priority"), false}}, false,
-                                                             {{QStringLiteral("opacityMicromaps"), QStringLiteral("0")}});
+                                                             {{QStringLiteral("opacityMicromaps"), QStringLiteral("0")},
+                                                              {QStringLiteral("gamesTask"), QStringLiteral("0")},
+                                                              {QStringLiteral("framePacing"), QStringLiteral("off")}});
     qunsetenv("CLANCY_OWNED");
     qunsetenv("CLANCY_SHADER_REPLACE");
     auto clancyNames = [](const QProcessEnvironment& env) {
@@ -868,16 +872,19 @@ void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
         return names;
     };
     const QStringList always{QStringLiteral("CLANCY_CACHE_DIR"), QStringLiteral("CLANCY_DATA_DIR"), QStringLiteral("CLANCY_DLSS_PATH"), QStringLiteral("CLANCY_FSR_PATH"),
-                             QStringLiteral("CLANCY_XESS_PATH")};
-    QStringList byDefault = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_MMCSS"), QStringLiteral("CLANCY_PRIORITY")};
+                             QStringLiteral("CLANCY_XESS_PATH"), QStringLiteral("CLANCY_XESS_FG_UNLOCK")};
+    QStringList byDefault = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_PRIORITY")};
     byDefault.sort();
     QCOMPARE(clancyNames(defaults), byDefault);
     QCOMPARE(defaults.value(QStringLiteral("CLANCY_PRIORITY")), QStringLiteral("above_normal"));
-    QStringList withChoices = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_MMCSS"), QStringLiteral("CLANCY_RT_OMM"),
-                                                   QStringLiteral("CLANCY_SDL_PATH")};
+    QCOMPARE(defaults.value(QStringLiteral("CLANCY_XESS_FG_UNLOCK")), QStringLiteral("0"));
+    QStringList withChoices = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_MMCSS"), QStringLiteral("CLANCY_PACING"),
+                                                   QStringLiteral("CLANCY_RT_OMM"), QStringLiteral("CLANCY_SDL_PATH")};
     withChoices.sort();
     QCOMPARE(clancyNames(chosen), withChoices);
     QCOMPARE(chosen.value(QStringLiteral("CLANCY_RT_OMM")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("CLANCY_MMCSS")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("CLANCY_PACING")), QStringLiteral("off"));
     const auto inInstall = [c](const QString& path) { return QDir::toNativeSeparators(QDir(c->installDir()).filePath(path)); };
     const auto native = [](QString value) { return QDir::toNativeSeparators(value.replace(QLatin1Char('\\'), QLatin1Char('/'))); };
     QCOMPARE(native(chosen.value(QStringLiteral("CLANCY_SDL_PATH"))), inInstall(QStringLiteral("bin/sdl")));
