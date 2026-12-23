@@ -641,7 +641,8 @@ void TestRunners::vodkaRdnaLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 
 // jaxe starts the way its author's jaxe.ps1 does (Start-Game, Get-Launch): only its own JAXE_* variables,
 // the shader, thread-priority, memory, present and submission options that launcher passes on every card, the RX 6000
-// pixel shader guard its AMD crash fix asks for there (since v2026.12.22.1; jaxe.exe applies it only on RX 6000), Anti-Lag 2,
+// pixel shader guard its AMD crash fix asks for there (since v2026.12.22.1; jaxe.exe applies it only on RX 6000), the low-memory
+// guard it passes on NVIDIA cards (since v2026.12.23.1; jaxe.exe applies it only on NVIDIA), Anti-Lag 2,
 // the rain fix and no heat haze on, 16x texture filtering off (its default since v2026.12.18.8), the
 // budgets before "--" and -skipToIIS after it by default, with the package's bench\save as the startup profile and
 // the package's quick save mod switched on (both its launcher's defaults since v2026.12.19.2). Its store claims two paid add-ons unless JAXE_OWNED_ADDONS=0, which that launcher leaves
@@ -684,8 +685,9 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
                              QStringLiteral("JAXE_PRESENT_CAP"),    QStringLiteral("JAXE_RX6000_LIVE_LANES"), QStringLiteral("JAXE_SEND_AS_PREPARED"),
                              QStringLiteral("JAXE_SHADER_OPT"),     QStringLiteral("JAXE_SUBMIT_AHEAD"),  QStringLiteral("JAXE_TITLE_PRIO_CLAMP"),
                              QStringLiteral("JAXE_XESS_PATH")};
-    QStringList withDefaults = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_PIPELINE_SMOOTH"),
-                                                    QStringLiteral("JAXE_QUICKSAVE"), QStringLiteral("JAXE_RAIN_FIX"), QStringLiteral("JAXE_STARTUP_PROFILE")};
+    QStringList withDefaults = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_NVIDIA_MESH_GUARD"),
+                                                    QStringLiteral("JAXE_PIPELINE_SMOOTH"), QStringLiteral("JAXE_QUICKSAVE"), QStringLiteral("JAXE_RAIN_FIX"),
+                                                    QStringLiteral("JAXE_STARTUP_PROFILE")};
     withDefaults.sort();
     QCOMPARE(jaxeNames(defaults), withDefaults);
     QCOMPARE(defaults.value(QStringLiteral("JAXE_OWNED_ADDONS")), QStringLiteral("0"));
@@ -696,6 +698,7 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     QCOMPARE(defaults.value(QStringLiteral("JAXE_ANTILAG2")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_PRESENT_CAP")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_RX6000_LIVE_LANES")), QStringLiteral("1"));
+    QCOMPARE(defaults.value(QStringLiteral("JAXE_NVIDIA_MESH_GUARD")), QStringLiteral("1"));
     for (const char* name : {"JAXE_SUBMIT_AHEAD", "JAXE_SEND_AS_PREPARED", "JAXE_FOLD_SENDS", "JAXE_ASYNC_RESIDENT"})
         QVERIFY2(defaults.value(QString::fromLatin1(name)) == QLatin1String("1"), name);
     QVERIFY(!defaults.contains(QStringLiteral("JAXE_ANISOTROPY")));
@@ -711,7 +714,8 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     const QProcessEnvironment plain = j->processEnvironment(lockhart, {{QStringLiteral("skipIntro"), false}, {QStringLiteral("quicksave"), false}}, false);
     QVERIFY(!plain.contains(QStringLiteral("JAXE_STARTUP_PROFILE")) && !plain.contains(QStringLiteral("JAXE_QUICKSAVE")));
     QStringList withChoices = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_EVEN_PACING"), QStringLiteral("JAXE_FRAME_GENERATION"),
-                                                   QStringLiteral("JAXE_FRAME_GENERATOR"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_QUICKSAVE"), QStringLiteral("JAXE_RAIN_FIX"),
+                                                   QStringLiteral("JAXE_FRAME_GENERATOR"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_NVIDIA_MESH_GUARD"),
+                                                   QStringLiteral("JAXE_QUICKSAVE"), QStringLiteral("JAXE_RAIN_FIX"),
                                                    QStringLiteral("JAXE_STARTUP_PROFILE"), QStringLiteral("JAXE_UPSCALER")};
     withChoices.sort();
     QCOMPARE(jaxeNames(chosen), withChoices);
@@ -835,9 +839,11 @@ void TestRunners::larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn()
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own
-// CLANCY_* variables, the fetched runtimes' folders named, the priority switches on by default and the stream
-// budget after the console. CLANCY_OWNED, which that launcher sets from add-on switches of its own and which its
-// store reads as owned add-ons, never reaches it, even when the launcher's own environment holds it.
+// CLANCY_* variables, the fetched runtimes' folders named, the priority switch on by default (the Games task is
+// clancy.exe's own default, so only its Off is passed) and the stream budget after the console. Intel's XeSS
+// library is left as Intel made it (CLANCY_XESS_FG_UNLOCK=0). CLANCY_OWNED, which that launcher sets from add-on
+// switches of its own and which its store reads as owned add-ons, never reaches it, even when the launcher's own
+// environment holds it.
 void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 {
     const RunnerSpec* c = Runners::find(QStringLiteral("clancy"));
@@ -856,7 +862,9 @@ void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     qputenv("CLANCY_SHADER_REPLACE", "C:/elsewhere/shader-replace");
     const QProcessEnvironment defaults = c->processEnvironment(lockhart, {}, false);
     const QProcessEnvironment chosen = c->processEnvironment(lockhart, {{QStringLiteral("sdlPads"), true}, {QStringLiteral("priority"), false}}, false,
-                                                             {{QStringLiteral("opacityMicromaps"), QStringLiteral("0")}});
+                                                             {{QStringLiteral("opacityMicromaps"), QStringLiteral("0")},
+                                                              {QStringLiteral("gamesTask"), QStringLiteral("0")},
+                                                              {QStringLiteral("framePacing"), QStringLiteral("off")}});
     qunsetenv("CLANCY_OWNED");
     qunsetenv("CLANCY_SHADER_REPLACE");
     auto clancyNames = [](const QProcessEnvironment& env) {
@@ -868,16 +876,19 @@ void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
         return names;
     };
     const QStringList always{QStringLiteral("CLANCY_CACHE_DIR"), QStringLiteral("CLANCY_DATA_DIR"), QStringLiteral("CLANCY_DLSS_PATH"), QStringLiteral("CLANCY_FSR_PATH"),
-                             QStringLiteral("CLANCY_XESS_PATH")};
-    QStringList byDefault = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_MMCSS"), QStringLiteral("CLANCY_PRIORITY")};
+                             QStringLiteral("CLANCY_XESS_PATH"), QStringLiteral("CLANCY_XESS_FG_UNLOCK")};
+    QStringList byDefault = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_PRIORITY")};
     byDefault.sort();
     QCOMPARE(clancyNames(defaults), byDefault);
     QCOMPARE(defaults.value(QStringLiteral("CLANCY_PRIORITY")), QStringLiteral("above_normal"));
-    QStringList withChoices = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_MMCSS"), QStringLiteral("CLANCY_RT_OMM"),
-                                                   QStringLiteral("CLANCY_SDL_PATH")};
+    QCOMPARE(defaults.value(QStringLiteral("CLANCY_XESS_FG_UNLOCK")), QStringLiteral("0"));
+    QStringList withChoices = always + QStringList{QStringLiteral("CLANCY_DISPLAY_SIZE"), QStringLiteral("CLANCY_MMCSS"), QStringLiteral("CLANCY_PACING"),
+                                                   QStringLiteral("CLANCY_RT_OMM"), QStringLiteral("CLANCY_SDL_PATH")};
     withChoices.sort();
     QCOMPARE(clancyNames(chosen), withChoices);
     QCOMPARE(chosen.value(QStringLiteral("CLANCY_RT_OMM")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("CLANCY_MMCSS")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("CLANCY_PACING")), QStringLiteral("off"));
     const auto inInstall = [c](const QString& path) { return QDir::toNativeSeparators(QDir(c->installDir()).filePath(path)); };
     const auto native = [](QString value) { return QDir::toNativeSeparators(value.replace(QLatin1Char('\\'), QLatin1Char('/'))); };
     QCOMPARE(native(chosen.value(QStringLiteral("CLANCY_SDL_PATH"))), inInstall(QStringLiteral("bin/sdl")));
