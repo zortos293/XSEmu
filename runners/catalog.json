@@ -3992,10 +3992,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2.0.0",
-      "assetName": "Clancy-2.0.0.zip",
-      "assetSha256": "5ee3d9c5ea2595b72cc43b8ccd78a7afb1e5ded8c2e8e0f874bf68eb16fa510c",
-      "fileSha256": {"bin/clancy.exe": "3410bb0a5d5450065298419aac055979d9b2589591ed5d117c46ae6c1e183b27"},
+      "releaseTag": "v2.0.1",
+      "assetName": "Clancy-2.0.1.zip",
+      "assetSha256": "5762fa56d92268db5525719c82ff09b1a0ba3af6acb412ff274968a38bac077e",
+      "fileSha256": {"bin/clancy.exe": "1b7dff7aa9edfeb5ea4540ae374a19fb52c7a2ff9c6e69f462f24a79eb1f5d8b"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -9390,10 +9390,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.23.1",
-      "assetName": "jaxe-v2026.12.23.1.zip",
-      "assetSha256": "2c468c46858f1b01272f63f5578553f6379d1831b6ea1f0b46a0cb29460ebc37",
-      "fileSha256": {"bin/jaxe.exe": "55eebb83335518cc24953aa4f26d075d758e1a48b5e948d7ddf05efb7fe10285"},
+      "releaseTag": "v2026.12.23.3",
+      "assetName": "jaxe-v2026.12.23.3.zip",
+      "assetSha256": "67de645ea0ac52cc08f81a474f3c70bf0c8cd36ac530a625f1f63c3ef646c3a3",
+      "fileSha256": {"bin/jaxe.exe": "a8368129ed13a88d4e35297b9327cbd47bbc395534f186f5064a4fd5b13159a9"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.621.0/microsoft.direct3d.d3d12.1.621.0.nupkg",
