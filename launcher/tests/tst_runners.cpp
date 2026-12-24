@@ -512,8 +512,8 @@ void TestRunners::larpLaunchesAsItsRelease()
 // VODKA starts the way its author's launcher does (launcher/src-tauri/src/process/environment.rs): only its
 // own LARP_* variables, the fetched runtimes' folders named (XeSS's too), the budgets before "--" and
 // -skipToIIS after it by default, and LARP_DLSS_INT8_FG=1 unless its switch is off, as that launcher sets it
-// with DLSS INT8 on RTX 20 and 30 since v0.8.0. LARP_OWNED, which that launcher sets from two add-on switches
-// of its own, never reaches it.
+// with DLSS INT8 on RTX 20 and 30 since v0.8.0, and LARP_WINDOW_MEMORY=0, as XSEmu docks its window. LARP_OWNED,
+// which that launcher sets from two add-on switches of its own, never reaches it.
 void TestRunners::vodkaLaunchesAsItsAuthorsLauncher()
 {
     const RunnerSpec* v = Runners::find(QStringLiteral("vodka"));
@@ -534,7 +534,7 @@ void TestRunners::vodkaLaunchesAsItsAuthorsLauncher()
     qputenv("LARP_MFG_UNLOCKER", "C:/elsewhere/MFGUnlocker.dll");
     const QProcessEnvironment defaults = v->processEnvironment(lockhart, {}, false);
     const QProcessEnvironment chosen = v->processEnvironment(lockhart, {{QStringLiteral("mfgUnlocker"), true}}, false,
-                                                             {{QStringLiteral("dlssInt8"), QStringLiteral("auto-precision")}});
+                                                             {{QStringLiteral("dlssInt8"), QStringLiteral("auto-precision")}, {QStringLiteral("rrPreset"), QStringLiteral("F")}});
     const QProcessEnvironment noInt8Fg = v->processEnvironment(lockhart, {{QStringLiteral("int8FrameGen"), false}}, false);
     qunsetenv("LARP_OWNED");
     qunsetenv("LARP_RT");
@@ -549,8 +549,9 @@ void TestRunners::vodkaLaunchesAsItsAuthorsLauncher()
     };
     const QStringList always{QStringLiteral("LARP_CACHE_DIR"),      QStringLiteral("LARP_DATA_DIR"), QStringLiteral("LARP_DLSS_INT8_DIR"),
                              QStringLiteral("LARP_DLSS_PATH"),      QStringLiteral("LARP_FSR_PATH"), QStringLiteral("LARP_MNK_BINDINGS"),
-                             QStringLiteral("LARP_STREAMLINE_DIR"), QStringLiteral("LARP_XESS_PATH")};
+                             QStringLiteral("LARP_STREAMLINE_DIR"), QStringLiteral("LARP_WINDOW_MEMORY"), QStringLiteral("LARP_XESS_PATH")};
     QCOMPARE(larpNames(noInt8Fg), always);
+    QCOMPARE(noInt8Fg.value(QStringLiteral("LARP_WINDOW_MEMORY")), QStringLiteral("0"));
     QStringList byDefault = always + QStringList{QStringLiteral("LARP_DLSS_INT8_FG")};
     byDefault.sort();
     QCOMPARE(larpNames(defaults), byDefault);
@@ -561,11 +562,12 @@ void TestRunners::vodkaLaunchesAsItsAuthorsLauncher()
     QCOMPARE(native(defaults.value(QStringLiteral("LARP_STREAMLINE_DIR"))), inInstall(QStringLiteral("streamline")));
     QCOMPARE(native(defaults.value(QStringLiteral("LARP_XESS_PATH"))), inInstall(QStringLiteral("xess")));
     QCOMPARE(native(defaults.value(QStringLiteral("LARP_MNK_BINDINGS"))), QDir::toNativeSeparators(QDir(v->homeDir()).filePath(QStringLiteral("bindings.ini"))));
-    QStringList withChoices = byDefault + QStringList{QStringLiteral("LARP_DLSS_INT8"), QStringLiteral("LARP_MFG_UNLOCKER")};
+    QStringList withChoices = byDefault + QStringList{QStringLiteral("LARP_DLSS_INT8"), QStringLiteral("LARP_MFG_UNLOCKER"), QStringLiteral("LARP_RR_PRESET")};
     withChoices.sort();
     QCOMPARE(larpNames(chosen), withChoices);
     QCOMPARE(native(chosen.value(QStringLiteral("LARP_MFG_UNLOCKER"))), inInstall(QStringLiteral("mfg/MFGUnlocker.dll")));
     QCOMPARE(chosen.value(QStringLiteral("LARP_DLSS_INT8")), QStringLiteral("auto-precision"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_RR_PRESET")), QStringLiteral("F"));
     QVERIFY(v->clearEnvironment.contains(QStringLiteral("LARP_OWNED")));
 }
 
@@ -641,9 +643,11 @@ void TestRunners::vodkaRdnaLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 
 // jaxe starts the way its author's jaxe.ps1 does (Start-Game, Get-Launch): only its own JAXE_* variables,
 // the shader, thread-priority, memory, present and submission options that launcher passes on every card, the RX 6000
-// pixel shader guard its AMD crash fix asks for there (since v2026.12.22.1; jaxe.exe applies it only on RX 6000), the low-memory
+// pixel shader guard and texture edge protection its AMD crash fix asks for there (since v2026.12.22.1 and v2026.12.23.3; jaxe.exe
+// applies both only on RX 6000), the low-memory
 // guard it passes on NVIDIA cards (since v2026.12.23.1; jaxe.exe applies it only on NVIDIA), Anti-Lag 2,
-// the rain fix and no heat haze on, 16x texture filtering off (its default since v2026.12.18.8), the
+// the rain fix and no heat haze on, 16x texture filtering and the speckle filter off (its defaults since v2026.12.18.8 and
+// v2026.12.23.3), the
 // budgets before "--" and -skipToIIS after it by default, with the package's bench\save as the startup profile and
 // the package's quick save mod switched on (both its launcher's defaults since v2026.12.19.2). Its store claims two paid add-ons unless JAXE_OWNED_ADDONS=0, which that launcher leaves
 // unset by default: here it is always 0, even when the launcher's own environment says otherwise.
@@ -682,7 +686,8 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     const QStringList always{QStringLiteral("JAXE_ASYNC_RESIDENT"), QStringLiteral("JAXE_CACHE_DIR"),    QStringLiteral("JAXE_DATA_DIR"),
                              QStringLiteral("JAXE_DLSS_PATH"),      QStringLiteral("JAXE_FEED_DIRECT"),  QStringLiteral("JAXE_FOLD_SENDS"),
                              QStringLiteral("JAXE_FSR_PATH"),       QStringLiteral("JAXE_MEMORY_ORPHANS"), QStringLiteral("JAXE_OWNED_ADDONS"),
-                             QStringLiteral("JAXE_PRESENT_CAP"),    QStringLiteral("JAXE_RX6000_LIVE_LANES"), QStringLiteral("JAXE_SEND_AS_PREPARED"),
+                             QStringLiteral("JAXE_PRESENT_CAP"),    QStringLiteral("JAXE_RX6000_LIVE_LANES"), QStringLiteral("JAXE_RX6000_QUAD_EDGES"),
+                             QStringLiteral("JAXE_SEND_AS_PREPARED"),
                              QStringLiteral("JAXE_SHADER_OPT"),     QStringLiteral("JAXE_SUBMIT_AHEAD"),  QStringLiteral("JAXE_TITLE_PRIO_CLAMP"),
                              QStringLiteral("JAXE_XESS_PATH")};
     QStringList withDefaults = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_NVIDIA_MESH_GUARD"),
@@ -698,6 +703,10 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     QCOMPARE(defaults.value(QStringLiteral("JAXE_ANTILAG2")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_PRESENT_CAP")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_RX6000_LIVE_LANES")), QStringLiteral("1"));
+    QCOMPARE(defaults.value(QStringLiteral("JAXE_RX6000_QUAD_EDGES")), QStringLiteral("1"));
+    QVERIFY(!defaults.contains(QStringLiteral("JAXE_RX6000_GLASS_OPT")));
+    QVERIFY(!defaults.contains(QStringLiteral("JAXE_MOTION_DENOISE")));
+    QCOMPARE(j->processEnvironment(lockhart, {{QStringLiteral("speckleFilter"), true}}, false).value(QStringLiteral("JAXE_MOTION_DENOISE")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_NVIDIA_MESH_GUARD")), QStringLiteral("1"));
     for (const char* name : {"JAXE_SUBMIT_AHEAD", "JAXE_SEND_AS_PREPARED", "JAXE_FOLD_SENDS", "JAXE_ASYNC_RESIDENT"})
         QVERIFY2(defaults.value(QString::fromLatin1(name)) == QLatin1String("1"), name);
