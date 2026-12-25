@@ -934,7 +934,8 @@ def main(argv: list[str]) -> int:
             else:
                 release = latest_release(pin, args.api, token)
         except urllib.error.HTTPError as error:
-            if error.code in RUN_ENDING_STATUS:
+            from_forge = not pin.index and urllib.parse.urlsplit(error.url or "").hostname != urllib.parse.urlsplit(args.api).hostname
+            if error.code in RUN_ENDING_STATUS and not from_forge:
                 raise  # a bad token or a rate limit says nothing about this runner: the job goes red
             # one repository refused (a DMCA block's 451, a forge's 5xx): the others still get asked
             print(f"skip {pin.label()}: {urllib.parse.urlsplit(error.url or '').hostname or 'its forge'} answered HTTP {error.code}")

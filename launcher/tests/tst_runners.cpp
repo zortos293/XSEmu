@@ -1451,16 +1451,18 @@ void TestRunners::darnerRunner()
     QCOMPARE(dn->runArguments(anaconda, {}, {}), start + QStringList{QStringLiteral("series-x")});
 
     // its environment: DARNER_* only, its folders in its runner folder, NVIDIA's and AMD's fetched files
-    // named, MFG unlocker, add-on claims, the offline store and the update check off whatever the
-    // launcher's own environment says, and stray names that would move its folders or load a DLL kept out
+    // named, MFG unlocker, add-on claims, the offline store and the update check off and the classic
+    // start kept whatever the launcher's own environment says, and stray names that would move its
+    // folders or load a DLL kept out
     qputenv("DARNER_DLC_OWNED", "all");
+    qputenv("DARNER_ENGINE", "native");
     qputenv("DARNER_OFFLINE_STORE", "1");
     qputenv("DARNER_MFG_UNLOCKER", "1");
     qputenv("DARNER_MFG_UNLOCKER_DLL", "C:/elsewhere/winmm.dll");
     qputenv("DARNER_HOME_PICKED", "1");
     qputenv("DARNER_PIPELINE_CACHE_DIR", "C:/elsewhere/pipelines");
     const QProcessEnvironment env = dn->processEnvironment(tokens, {}, false);
-    for (const char* name : {"DARNER_DLC_OWNED", "DARNER_OFFLINE_STORE", "DARNER_MFG_UNLOCKER", "DARNER_MFG_UNLOCKER_DLL", "DARNER_HOME_PICKED", "DARNER_PIPELINE_CACHE_DIR"})
+    for (const char* name : {"DARNER_DLC_OWNED", "DARNER_ENGINE", "DARNER_OFFLINE_STORE", "DARNER_MFG_UNLOCKER", "DARNER_MFG_UNLOCKER_DLL", "DARNER_HOME_PICKED", "DARNER_PIPELINE_CACHE_DIR"})
         qunsetenv(name);
     const QString runnerDir = QDir::toNativeSeparators(Paths::runnerDir(dn->id));
     QCOMPARE(env.value(QStringLiteral("DARNER_HOME")), runnerDir);
@@ -1474,6 +1476,7 @@ void TestRunners::darnerRunner()
     QCOMPARE(native(env.value(QStringLiteral("DARNER_FSR_PATH"))), inInstall(QStringLiteral("fsr")));
     for (const char* name : {"DARNER_DLC_OWNED", "DARNER_OFFLINE_STORE", "DARNER_MFG_UNLOCKER", "DARNER_FORCE_MFG_RTX40", "DARNER_UPDATE_CHECK"})
         QVERIFY2(env.value(QLatin1String(name)) == QStringLiteral("0"), name);
+    QCOMPARE(env.value(QStringLiteral("DARNER_ENGINE")), QStringLiteral("classic"));
     QVERIFY(!env.contains(QStringLiteral("DARNER_MFG_UNLOCKER_DLL")));
     QVERIFY(!env.contains(QStringLiteral("DARNER_HOME_PICKED")));
     QVERIFY(!env.contains(QStringLiteral("DARNER_PIPELINE_CACHE_DIR")));
