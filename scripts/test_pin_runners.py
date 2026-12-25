@@ -704,6 +704,16 @@ class Mirrors(unittest.TestCase):
         self.assertIn("bump sandbar: v0.3.0 -> v0.4.0", out)
         self.assertEqual(asked, [self.PRIMARY, self.GITEA, self.COPY])
 
+    def test_a_gitea_home_s_403_when_no_home_answers_skips_the_runner_and_not_the_run(self):
+        pin = pin_runners.read_pins(WITH_MIRRORS)[0]
+        refused = pin_runners.urllib.error.HTTPError("https://git.example.net/api/v1/repos/a/b/releases/latest", 403, "No", email.message.Message(), None)
+        with tempfile.TemporaryDirectory() as d:
+            source = write_catalog(d, WITH_MIRRORS)
+            out = io.StringIO()
+            with mock.patch.object(pin_runners, "latest_release", side_effect=refused), contextlib.redirect_stdout(out):
+                pin_runners.main(["--file", str(source), "--api", "https://api.github.com"])
+        self.assertIn(f"skip {pin.label()}: git.example.net answered HTTP 403", out.getvalue())
+
     def test_a_rate_limit_no_mirror_answers_past_still_ends_the_run(self):
         with self.assertRaises(pin_runners.urllib.error.HTTPError):
             self.run_main({}, refuse={self.PRIMARY: 403, self.GITEA: 503, self.COPY: 403})
