@@ -24,7 +24,8 @@ moves the pin to it when, and only when, nothing else has to change:
     and does not sort above it, as when a repository changes its tag scheme, is reported for a person
     to check rather than called current),
   * the newest release is not a pre-release, neither by the forge's flag nor by its tag (a part of the
-    tag after the version such as rc.1, beta2 or test1: v1.3.1-rc.1 published without the flag), and
+    tag after the version such as rc.1, beta2 or test1: v1.3.1-rc.1 published without the flag, or
+    vodka-continued-1.1.0-rc.1 when the tag names the project before its version), and
     is not a version the runner lists in brokenVersions (a release its author withdrew, or a test build).
 
 A runner's Linux package (its `linux` block's own releaseTag, assetName and assetSha256, from the same
@@ -286,9 +287,14 @@ VERSION = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$")
 PRERELEASE_WORD = re.compile(r"(?:rc|alpha|beta|pre|preview|test|dev|nightly|snapshot)\d*", re.IGNORECASE)
 
 
+# The project's name before the version in a tag such as vodka-continued-1.0.2 or amd-4.7.3.
+NAMED_TAG = re.compile(r"^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z][A-Za-z0-9]*)*-(?=\d)")
+
+
 def prerelease_word(tag: str) -> str:
     """The word that makes `tag` read as a pre-release, else empty."""
-    match = VERSION.fullmatch(tag.strip())
+    tag = tag.strip()
+    match = VERSION.fullmatch(tag) or VERSION.fullmatch(NAMED_TAG.sub("", tag, count=1))
     if not match or not match.group(2):
         return ""
     return next((word for word in re.split(r"[.-]", match.group(2)) if PRERELEASE_WORD.fullmatch(word)), "")
