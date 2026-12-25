@@ -542,6 +542,62 @@ private slots:
         QCOMPARE(data.size(), 2);
     }
 
+    // Vodka Continued's package is found by its own program, vodka-continued.exe, beside its own launcher. That
+    // launcher keeps VODKA's app id, so its home is VODKA's app data folder, whose config names the game folder,
+    // or beside it when its config is there (a portable install). A VODKA folder it was unpacked over, as its
+    // README asks, is one install, found as Vodka Continued with that home.
+    void findsVodkaContinued()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        RunnerDetect::Places places;
+        places.shallow = {at(u"Downloads"_s)};
+        places.appData = at(u"AppData/Roaming"_s);
+        places.localAppData = at(u"AppData/Local"_s);
+        const QString continued = at(u"Downloads/vodka-continued"_s);
+        const QString over = at(u"Downloads/vodka"_s);
+        const QString portable = at(u"Downloads/vodka-continued-portable"_s);
+        for (const QString& pkg : {continued, over, portable}) {
+            QVERIFY(put(pkg + u"/vodka-continued.exe"_s, "vodka-continued stand-in"));
+            QVERIFY(put(pkg + u"/vodka-continued-launcher.exe"_s, ""));
+        }
+        QVERIFY(put(over + u"/vodka.exe"_s, "vodka stand-in"));
+        QVERIFY(put(over + u"/vodka-launcher.exe"_s, ""));
+        const QString launcherGame = at(u"F/Elsewhere/continued/game"_s);
+        QVERIFY(game(launcherGame));
+        const QJsonObject paths{{u"gameDir"_s, QDir::toNativeSeparators(launcherGame)}};
+        QVERIFY(put(places.appData + u"/app.skuza.vodka/launcher-config.json"_s, QJsonDocument(QJsonObject{{u"paths"_s, paths}}).toJson()));
+        QVERIFY(save(places.appData + u"/app.skuza.vodka/data"_s, slot(u"slot_1"_s, "continued")));
+        QVERIFY(put(portable + u"/launcher-config.json"_s, "{}"));
+        QVERIFY(save(portable + u"/data"_s, slot(u"slot_2"_s, "portable")));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        QCOMPARE(found.installs.size(), 3);
+        const auto* c = byId(found, u"vodka-continued"_s, continued);
+        QVERIFY(c);
+        QCOMPARE(c->program, continued);
+        QCOMPARE(c->executable, continued + u"/vodka-continued.exe"_s);
+        QCOMPARE(c->home, places.appData + u"/app.skuza.vodka"_s);
+        QCOMPARE(c->saves, 1);
+        const auto* o = byId(found, u"vodka-continued"_s, over);
+        QVERIFY(o);
+        QCOMPARE(o->home, places.appData + u"/app.skuza.vodka"_s);
+        QCOMPARE(o->executable, over + u"/vodka-continued.exe"_s);
+        QVERIFY(!byId(found, u"vodka"_s));
+        const auto* p = byId(found, u"vodka-continued"_s, portable);
+        QVERIFY(p);
+        QCOMPARE(p->home, portable);
+        QCOMPARE(p->saves, 1);
+        QVERIFY(found.games.contains(launcherGame));
+        QStringList data;
+        for (const auto& home : found.saves)
+            data << home.data;
+        QVERIFY(data.contains(places.appData + u"/app.skuza.vodka/data"_s));
+        QVERIFY(data.contains(portable + u"/data"_s));
+        QCOMPARE(data.size(), 2);
+    }
+
     // larp-more-better's package is larp's layout (bin\larp.exe, launcher.cmd) with a BUILD.txt naming it, and
     // is found as itself, not as larp (AMD), whose packages also carry launcher.cmd. Its launchers keep the game
     // folder in game-dir.txt and the saves in data\ beside it, and one shader cache for every install in

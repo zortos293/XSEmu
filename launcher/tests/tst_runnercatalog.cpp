@@ -138,6 +138,7 @@ private slots:
     void everyBuiltInRunnerListsTheTermsItsFilesComeUnder();
     void vodkaIsItsAuthorsPackageFromHisCopyOnTheCommunityMirrorWithTheFilesItsLauncherFetches();
     void vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEveryFileItsLauncherFetches();
+    void vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorWithItsShadersAndTheFilesItsLauncherFetches();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
     void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
@@ -1177,7 +1178,7 @@ void TestRunnerCatalog::theLinuxBlockIsReadAndForLinuxAppliesIt()
     QCOMPARE(twice.assetName, onLinux.assetName);
     QCOMPARE(twice.disclaimer, onLinux.disclaimer);
 
-    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "jaxe", "larp-more-better", "sandbar", "darner"}) {
+    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "jaxe", "larp-more-better", "sandbar", "darner"}) {
         const RunnerSpec r = byId(id);
         QCOMPARE(r.linuxBuild.support, S::Experimental);
         const RunnerSpec l = r.forLinux();
@@ -1657,6 +1658,86 @@ void TestRunnerCatalog::vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEv
     QCOMPARE(rdna.setup.size(), 1);
     QCOMPARE(rdna.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
     QCOMPARE(rdna.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
+}
+
+// Vodka Continued's release zip carries its replacement shaders but no third-party DLL: the catalog fetches what
+// its launcher and get-runtimes.ps1 download from their publishers, each licence beside its files, and the
+// libdeflate and Opus licences from its own repository; nothing comes from VODKA's homes, which are gone. Its only
+// home is the community mirror, whose name is shown instead of its host. LARP_OWNED is cleared and never set.
+void TestRunnerCatalog::vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorWithItsShadersAndTheFilesItsLauncherFetches()
+{
+    const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("vodka-continued"); });
+    QVERIFY(it != c.runners.end());
+    const RunnerSpec& vc = *it;
+    QCOMPARE(vc.name, QStringLiteral("Vodka Continued"));
+    QCOMPARE(vc.repo, QStringLiteral("ClemEsBot1/vodka-continued"));
+    QCOMPARE(vc.forge, QStringLiteral("https://git.gtahub.st"));
+    QVERIFY(!vc.fromGitHub() && vc.assetUrl.isEmpty());
+    QCOMPARE(vc.source.url, QStringLiteral("https://git.gtahub.st/ClemEsBot1/vodka-continued"));
+    QCOMPARE(vc.source.label, QStringLiteral("the community mirror"));
+    QVERIFY(vc.releaseTag.startsWith(QLatin1String("vodka-continued-")));
+    QCOMPARE(vc.downloadUrls(), QStringList{QStringLiteral("https://git.gtahub.st/ClemEsBot1/vodka-continued/releases/download/%1/vodka-continued-win64.zip").arg(vc.releaseTag)});
+    QCOMPARE(vc.licence, QStringLiteral("GPL-3.0-or-later"));
+    QCOMPARE(vc.assetName, QStringLiteral("vodka-continued-win64.zip"));
+    QCOMPARE(vc.badge, QStringLiteral("NVIDIA"));
+    QVERIFY(vc.summary.contains(QStringLiteral("VODKA")));
+    QCOMPARE(vc.recommendFor, RunnerSpec::Vendor::Any);
+    QCOMPARE(vc.executable, QStringLiteral("vodka-continued.exe"));
+    for (const char* file : {"vodka-continued.exe", "scripts/get-runtimes.ps1"})
+        QVERIFY2(std::any_of(vc.fileSha256.cbegin(), vc.fileSha256.cend(), [file](const auto& f) { return f.first == QLatin1String(file); }), file);
+
+    QSet<QString> places;
+    for (const RunnerSpec::Fetch& f : vc.fetches) {
+        QVERIFY2(f.url.startsWith(QLatin1String("https://")), qPrintable(f.url));
+        QVERIFY2(!f.url.contains(QLatin1String("skuza")) && !f.url.contains(QLatin1String("vodka.build")), qPrintable(f.url));
+        QVERIFY2(!f.to.startsWith(QLatin1String("shader-replace/")), qPrintable(f.to));
+        QVERIFY2(!places.contains(f.to), qPrintable(f.to));
+        places.insert(f.to);
+        QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
+        if (f.to.startsWith(QLatin1String("licenses/")))
+            QVERIFY2(f.url.startsWith(QLatin1String("https://git.gtahub.st/api/v1/repos/ClemEsBot1/vodka-continued/raw/")), qPrintable(f.url));
+    }
+    // what runtimes.rs installs, in the folders process/environment.rs points vodka-continued.exe at
+    for (const char* dll : {"D3D12/D3D12Core.dll", "SDL3.dll", "dlss/nvngx_dlss.dll", "dlss/nvngx_dlssd.dll", "dlss-int8/dlssg_sm86.dll",
+                            "dlss-int8/dlssg_sm86/runtime/nvngx_dlssg.dll", "streamline/sl.interposer.dll", "streamline/sl.common.dll",
+                            "streamline/sl.dlss_g.dll", "streamline/sl.reflex.dll", "streamline/sl.pcl.dll", "streamline/nvngx_dlssg.dll",
+                            "mfg/MFGUnlocker.dll", "fsr/amd_fidelityfx_loader_dx12.dll", "fsr/amd_fidelityfx_upscaler_dx12.dll",
+                            "fsr/amd_fidelityfx_framegeneration_dx12.dll", "xess/libxess.dll", "xess/libxess_fg.dll", "xess/libxell.dll"})
+        QVERIFY2(places.contains(QString::fromLatin1(dll)), dll);
+    for (const char* folder : {"D3D12/", "dlss/", "dlss-int8/", "streamline/", "mfg/", "fsr/", "xess/", "sdl3-", "licenses/libdeflate", "licenses/opus"}) {
+        QVERIFY2(std::any_of(places.cbegin(), places.cend(), [folder](const QString& to) {
+                     return to.startsWith(QLatin1String(folder)) && (to.contains(QLatin1String("icense"), Qt::CaseInsensitive) || to.contains(QLatin1String("COPYING")));
+                 }),
+                 folder);
+    }
+    QVERIFY(!vc.terms.isEmpty());
+    QCOMPARE(vc.terms.first().name, QStringLiteral("Vodka Continued"));
+    QVERIFY(std::any_of(vc.terms.cbegin(), vc.terms.cend(), [](const RunnerSpec::Term& t) {
+        return t.from == RunnerSpec::Term::From::Package && t.name.contains(QStringLiteral("shaders")) && t.unknown();
+    }));
+    for (const RunnerSpec::Term& t : vc.terms)
+        QVERIFY2(!t.url.contains(QLatin1String("skuza")), qPrintable(t.url));
+
+    QStringList set;
+    for (const auto& [name, value] : vc.environment)
+        set << name;
+    for (const RunnerSpec::Option& o : vc.options) {
+        for (const auto& [name, value] : o.environment)
+            set << name;
+    }
+    for (const RunnerSpec::Setting& s : vc.settings)
+        set << s.variable;
+    for (const char* name : {"LARP_CACHE_DIR", "LARP_DATA_DIR", "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_XESS_PATH", "LARP_STREAMLINE_DIR", "LARP_DLSS_INT8_DIR",
+                             "LARP_ALIAS_SHARE", "LARP_TRIM_EMPTY_PAGES", "LARP_KIND_LOOKUP_GUARD", "LARP_SHADOW_SMOOTHING"})
+        QVERIFY2(set.contains(QString::fromLatin1(name)), name);
+    QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
+    QVERIFY(vc.clearEnvironment.contains(QStringLiteral("LARP_OWNED")));
+    for (const QString& name : vc.clearEnvironment)
+        QVERIFY2(name.startsWith(QLatin1String("LARP_")), qPrintable(name));
+    QCOMPARE(vc.setup.size(), 1);
+    QCOMPARE(vc.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
+    QCOMPARE(vc.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
 }
 
 // jaxe's package carries its third-party DLLs but not their licences, and leaves XeSS to its own

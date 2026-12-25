@@ -903,7 +903,10 @@ class OneReleaseForEveryPlatform(unittest.TestCase):
             self.assertEqual(out.count("pre-release"), 3, tag)
         self.assertEqual(pin_runners.prerelease_word("v2026.12.06-amd-4.3-test1"), "test1")
         self.assertEqual(pin_runners.prerelease_word("v1.3.0-amd-rc.2"), "rc")
-        for plain in ("v1.3.1", "v2026.12.06-amd-4.5.1", "v1.2.3-linux.1", "2026.12.06"):
+        self.assertEqual(pin_runners.prerelease_word("vodka-continued-1.1.0-rc.1"), "rc")
+        self.assertEqual(pin_runners.prerelease_word("amd-4.7.4-beta2"), "beta2")
+        for plain in ("v1.3.1", "v2026.12.06-amd-4.5.1", "v1.2.3-linux.1", "2026.12.06", "vodka-continued-1.0.2", "amd-4.7.3",
+                      "v0.9.2-vram.1.2.3"):
             self.assertEqual(pin_runners.prerelease_word(plain), "", plain)
 
     def test_a_linux_block_change_beyond_its_pin_values_is_not_narrow(self):
@@ -1086,6 +1089,77 @@ class VodkaRdna(unittest.TestCase):
         after = copy.deepcopy(self.catalog)
         entry(after, "vodka-rdna")["fetches"][0]["url"] = "https://example.org/other.zip"
         self.assertFalse(pin_runners.change_is_pins(text(self.catalog), text(after)))
+
+
+class VodkaContinued(unittest.TestCase):
+    """The catalog's own Vodka Continued pin: its tags name the project before the version
+    (vodka-continued-1.0.2), its zip keeps one name, a tag of the repository's older scheme
+    (v0.9.2-vram.1.2.3, whose asset is vodka-win64.zip) is never its pin, nor is a pre-release by its
+    flag or by a word after the version, and the runtime list in its zip (fetchLists) holds the pin."""
+
+    def setUp(self):
+        self.catalog = runner_catalog.load()
+        self.pin = next(p for p in pin_runners.read_pins(self.catalog) if p.runner_id == "vodka-continued")
+        prefix, _, version = self.pin.tag.rpartition("-")
+        number = version.split(".")
+        self.next_tag = prefix + "-" + ".".join(number[:-1] + [str(int(number[-1]) + 1)])
+        self.next_minor = prefix + "-" + ".".join([number[0], str(int(number[1]) + 1), "0"])
+
+    def release(self, tag: str, asset: str = "vodka-continued-win64.zip", **extra) -> dict:
+        return dict({"tag_name": tag, "draft": False, "prerelease": False,
+                     "assets": [{"name": asset, "digest": "sha256:" + "ab" * 32},
+                                {"name": "vodka-continued-linux-x86_64.tar.gz", "digest": "sha256:" + "ef" * 32},
+                                {"name": "SHA256SUMS.txt", "digest": "sha256:" + "cd" * 32}]}, **extra)
+
+    def test_the_next_release_moves_the_pin_and_keeps_its_zip_name(self):
+        self.assertEqual((self.pin.forge, self.pin.repo, self.pin.mirrors), ("https://git.gtahub.st", "ClemEsBot1/vodka-continued", ()))
+        self.assertTrue(self.pin.tag.startswith("vodka-continued-"))
+        self.assertEqual(self.pin.asset, "vodka-continued-win64.zip")
+        self.assertEqual(self.pin.executable, "vodka-continued.exe")
+        for tag in (self.next_tag, self.next_minor):
+            moved = pin_runners.decide(self.pin, self.release(tag))
+            self.assertIsNotNone(moved, tag)
+            self.assertEqual(moved[:2], (tag, "ab" * 32))
+            self.assertEqual(pin_runners.matching_asset(self.pin, self.release(tag))["name"], "vodka-continued-win64.zip")
+
+    def test_a_pre_release_is_never_its_pin(self):
+        self.assertIsNone(pin_runners.decide(self.pin, self.release(self.next_tag, prerelease=True)))
+        self.assertIsNone(pin_runners.decide(self.pin, self.release(self.next_tag, draft=True)))
+        for tag in (self.next_minor + "-rc.1", self.next_tag + "-beta2", self.next_tag + "-test1"):
+            self.assertIsNone(pin_runners.decide(self.pin, self.release(tag)), tag)
+            self.assertIn("reads as a pre-release", pin_runners.refusal(self.pin, self.release(tag)))
+
+    def test_its_older_tag_scheme_is_never_its_pin(self):
+        for tag in ("v0.9.2-vram.1.2.3", "v0.9.2-vram.1.2.4", "v0.9.2"):
+            self.assertFalse(pin_runners.is_newer(tag, self.pin.tag), tag)
+            for asset in ("vodka-win64.zip", "vodka-continued-win64.zip"):
+                self.assertIsNone(pin_runners.decide(self.pin, self.release(tag, asset)), tag)
+            self.assertIn("does not sort above the pin", pin_runners.refusal(self.pin, self.release(tag, "vodka-win64.zip")))
+        # an older-scheme tag that sorts above by its numbers still names the older asset, so the pin stays
+        newer_old_scheme = self.release("v1.2.0-vram.1.3.0", "vodka-win64.zip")
+        self.assertIsNone(pin_runners.decide(self.pin, newer_old_scheme))
+        self.assertIn("has no vodka-continued-win64.zip", pin_runners.refusal(self.pin, newer_old_scheme))
+
+    def test_a_newer_release_moves_while_its_runtime_list_stays_and_is_left_when_it_changes(self):
+        self.assertEqual(self.pin.fetch_lists, ("scripts/get-runtimes.ps1",))
+        for script, moves in ((self.pin.inner_files["scripts/get-runtimes.ps1"], True), ("12" * 32, False)):
+            inner = dict(self.pin.inner_files, **{"vodka-continued.exe": "ef" * 32, "scripts/get-runtimes.ps1": script})
+            with tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(pin_runners, "latest_release", return_value=self.release(self.next_tag)), \
+                    mock.patch.object(pin_runners, "moved_inner_files", return_value=inner), \
+                    mock.patch.object(pin_runners, "checksum_disagrees", return_value=None):
+                path = write_catalog(d, self.catalog)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(pin_runners.main(["--file", str(path), "--only", "vodka-continued", "--write"]), 0)
+                after = json.loads(path.read_text(encoding="utf-8"))
+            if moves:
+                self.assertEqual(entry(after, "vodka-continued")["releaseTag"], self.next_tag)
+                self.assertEqual(entry(after, "vodka-continued")["assetName"], "vodka-continued-win64.zip")
+                self.assertTrue(pin_runners.change_is_pins(text(self.catalog), text(after)))
+            else:
+                self.assertEqual(after, self.catalog)
+                self.assertIn(f"skip vodka-continued: {self.next_tag} is newer, but it changes scripts/get-runtimes.ps1", out.getvalue())
 
 
 class LarpMoreBetter(unittest.TestCase):
