@@ -1515,6 +1515,8 @@ void TestRunnerCatalog::vodkaIsItsAuthorsPackageFromHisCopyOnTheCommunityMirrorW
     const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("vodka"); });
     QVERIFY(it != c.runners.end());
     const RunnerSpec& vodka = *it;
+    // withdrawn after its author took down every home: recommended for nothing, installed copies keep playing
+    QVERIFY(vodka.withdrawn.contains(QLatin1String("can no longer be installed")) && vodka.replacedBy.isEmpty());
     QCOMPARE(vodka.repo, QStringLiteral("skuza/vodka"));
     QCOMPARE(vodka.forge, QStringLiteral("https://git.gtahub.st"));
     QVERIFY(!vodka.fromGitHub() && vodka.assetUrl.isEmpty());
@@ -1585,6 +1587,8 @@ void TestRunnerCatalog::vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEv
     const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("vodka-rdna"); });
     QVERIFY(it != c.runners.end());
     const RunnerSpec& rdna = *it;
+    // withdrawn with VODKA, whose release its shaders come from
+    QVERIFY(rdna.withdrawn.contains(QLatin1String("VODKA")) && rdna.replacedBy.isEmpty());
     QCOMPARE(rdna.repo, QStringLiteral("VGLALALA/vodka-rdna"));
     QCOMPARE(rdna.forge, QStringLiteral("https://git.gtahub.st"));
     QVERIFY(!rdna.fromGitHub() && rdna.assetUrl.isEmpty());

@@ -959,6 +959,7 @@ class Vodka(unittest.TestCase):
 
     def setUp(self):
         self.catalog = runner_catalog.load()
+        entry(self.catalog, "vodka").pop("withdrawn")  # its pin as it read before it was withdrawn
         self.pin = next(p for p in pin_runners.read_pins(self.catalog) if p.runner_id == "vodka")
         number = self.pin.tag[1:].split(".")
         self.next_tag = "v" + ".".join(number[:-1] + [str(int(number[-1]) + 1)])
@@ -1016,6 +1017,7 @@ class VodkaRdna(unittest.TestCase):
 
     def setUp(self):
         self.catalog = runner_catalog.load()
+        entry(self.catalog, "vodka-rdna").pop("withdrawn")  # its pin as it read before it was withdrawn
         self.pin = next(p for p in pin_runners.read_pins(self.catalog) if p.runner_id == "vodka-rdna")
         number = self.pin.tag[1:].split(".")
         self.next_tag = "v" + ".".join(number[:-1] + [str(int(number[-1]) + 1)])
@@ -1403,6 +1405,12 @@ class RealCatalog(unittest.TestCase):
         updated = pin_runners.rewrite(real, [(pin, pin.tag + ".1", "ab" * 32)])
         self.assertTrue(narrow(real, updated))
         self.assertEqual(len(changed_lines(real, updated)), 2)
+
+    def test_withdrawn_runners_are_not_looked_at(self):
+        real = runner_catalog.load()
+        withdrawn = {r["id"] for r in real["runners"] if r.get("withdrawn")}
+        self.assertTrue({"vodka", "vodka-rdna"} <= withdrawn)
+        self.assertFalse(withdrawn & {p.runner_id for p in pin_runners.read_pins(real)})
 
 
 if __name__ == "__main__":
