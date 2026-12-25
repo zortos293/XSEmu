@@ -1522,7 +1522,12 @@ void TestRunnerCatalog::vodkaIsItsAuthorsPackageFromHisCopyOnTheCommunityMirrorW
     QCOMPARE(vodka.source.label, QStringLiteral("the community mirror"));
     QCOMPARE(vodka.downloadUrls(), (QStringList{QStringLiteral("https://git.gtahub.st/skuza/vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag),
                                                 QStringLiteral("https://git.vodka.build/skuza/vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag),
-                                                QStringLiteral("https://github.com/skuza-oss/vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag)}));
+                                                QStringLiteral("https://git.gtahub.st/github/git.vodka.build--skuza--vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag),
+                                                QStringLiteral("https://github.com/skuza-oss/vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag),
+                                                QStringLiteral("https://git.gtahub.st/github/skuza-oss--vodka/releases/download/%1/vodka-win64.zip").arg(vodka.releaseTag)}));
+    // its author's homes are gone, so what it fetches comes from the community mirror's copy of them
+    for (const RunnerSpec::Fetch& f : vodka.fetches)
+        QVERIFY2(!f.url.contains(QLatin1String("/skuza/vodka")), qPrintable(f.url));
     for (const RunnerSpec::Fetch& f : vodka.fetches)
         QVERIFY2(!f.url.contains(QLatin1String("skuza-oss/vodka")), qPrintable(f.url));
     QCOMPARE(vodka.licence, QStringLiteral("GPL-3.0-or-later"));
@@ -1612,7 +1617,7 @@ void TestRunnerCatalog::vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEv
         QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
         if (f.to.startsWith(QLatin1String("shader-replace/"))) {
             ++shaders;
-            QVERIFY2(f.url.startsWith(QLatin1String("https://git.gtahub.st/skuza/vodka/releases/download/")), qPrintable(f.url));
+            QVERIFY2(f.url.startsWith(QLatin1String("https://git.gtahub.st/github/skuza-oss--vodka/releases/download/")), qPrintable(f.url));
             QCOMPARE(f.member, f.to);
         }
     }
