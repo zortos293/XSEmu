@@ -558,6 +558,54 @@ fn a_64_lane_program_with_cross_half_operations_runs_as_pairs() {
     check("wave64-pairs", &t);
 }
 
+/// The same operations in a group of one console wave run as halves that exchange, and are valid. A
+/// group of two console waves, whose waves may part at a whole-mask test, and a lane permutation stay in pairs.
+#[test]
+fn a_single_wave_groups_cross_half_operations_run_as_halves_that_exchange() {
+    use Item::*;
+    use Op::*;
+    use Operand::*;
+    let items = || {
+        vec![
+            vop(VCmpGtU32, ValuEnc::Vopc, 0, &[Int(40), Vgpr(0)]),
+            Branch(SCbranchVccz, "end"),
+            vop(VReadfirstlaneB32, ValuEnc::Vop1, 6, &[Vgpr(0)]),
+            vop(VReadlaneB32, ValuEnc::Vop3, 7, &[Vgpr(0), Literal(40)]),
+            vop(VWritelaneB32, ValuEnc::Vop3, 1, &[Sgpr(7), Int(33)]),
+            vop(VMbcntLoU32B32, ValuEnc::Vop3, 2, &[VccLo, Int(0)]),
+            vop(VMbcntHiU32B32, ValuEnc::Vop3, 2, &[VccHi, Vgpr(2)]),
+            sop1(SBcnt1I32B64, Sgpr(8), VccLo),
+            vop(VAddNcU32, ValuEnc::Vop2, 3, &[Sgpr(8), Vgpr(2)]),
+            Label("end"),
+            Item::I(sopp(SEndpgm, 0)),
+        ]
+    };
+    let native = |items: Vec<Item>, threads: u32| {
+        let mut p = cs(assemble(items), 0);
+        p.wave = Wave::W64;
+        p.io = StageIo::Cs(ComputeIo { rsrc2: 1 << 7 | 2 << 11, threads: [threads, 1, 1] });
+        p
+    };
+    let exchanged = |p: &NativeProgram| {
+        let StageIo::Cs(io) = &p.io else { unreachable!() };
+        super::exchanges(&Program::build(&p.code, p.stage, p.wave).unwrap(), io, p.lds_bytes)
+    };
+    let one = native(items(), 64);
+    assert!(exchanged(&one));
+    let halves = translate(&one).unwrap();
+    check("wave64-exchanged", &halves);
+    assert!(!exchanged(&native(items(), 128)), "two console waves");
+    let mut permuted = items();
+    permuted.insert(
+        2,
+        Item::I(inst(
+            DsBpermuteB32,
+            Fields::Ds(crate::isa::Ds { offset0: 0, offset1: 0, gds: false, addr: 0, data0: 1, data1: 0, vdst: 4 }),
+        )),
+    );
+    assert!(!exchanged(&native(permuted, 64)), "a lane permutation");
+}
+
 /// `v_nop` and its kind carry a hash in their fields, modifiers included; they translate to nothing.
 #[test]
 fn an_operand_free_operation_ignores_its_hashed_fields() {
@@ -606,8 +654,37 @@ fn every_form_runs_as_pairs() {
             let mut p = cs([first.encode(), code].concat(), 4);
             p.wave = Wave::W64;
             assert_eq!(layout(&Program::build(&p.code, p.stage, p.wave).unwrap()), Layout::Pairs);
-            let t = translate(&p).unwrap_or_else(|e| panic!("{}-{n}: {e}", op.name()));
+            let t = super::translate_with(&p, &[], true, None, &[], None, &Known::default())
+                .unwrap_or_else(|e| panic!("{}-{n}: {e}", op.name()));
             check(&format!("pairs-{}-{n}", op.name()), &t);
+            done += 1;
+        }
+    }
+    assert!(done > 300, "{done}");
+}
+
+/// The same forms behind a `v_readfirstlane`, in a group of one console wave, run as halves that exchange: each passes
+/// the validator.
+#[test]
+fn every_form_runs_as_halves_that_exchange() {
+    let mut done = 0;
+    for &op in Op::ALL {
+        for (n, form) in crate::isa::sample_forms(op).into_iter().enumerate() {
+            let mut code = form.encode();
+            code.extend(sopp(Op::SEndpgm, 0).encode());
+            if translate(&cs(code.clone(), 4)).is_err() {
+                continue;
+            }
+            let Item::I(first) = vop(Op::VReadfirstlaneB32, ValuEnc::Vop1, 100, &[Operand::Vgpr(0)]) else { unreachable!() };
+            let mut p = cs([first.encode(), code].concat(), 4);
+            p.wave = Wave::W64;
+            let StageIo::Cs(io) = &p.io else { unreachable!() };
+            let program = Program::build(&p.code, p.stage, p.wave).unwrap();
+            if !super::exchanges(&program, io, p.lds_bytes) {
+                continue;
+            }
+            let t = translate(&p).unwrap_or_else(|e| panic!("{}-{n}: {e}", op.name()));
+            check(&format!("exchanged-{}-{n}", op.name()), &t);
             done += 1;
         }
     }

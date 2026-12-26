@@ -355,7 +355,10 @@ impl Case {
         Some(match (self.stage(), self.wave) {
             (HwStage::Ps, Wave::W64) => Layout::Lower,
             (HwStage::Ps, _) => Layout::Wave32,
-            _ => layout(&program),
+            _ => match (layout(&program), &self.native().io) {
+                (Layout::Pairs, StageIo::Cs(io)) if crate::translate::exchanges(&program, io, self.native().lds_bytes) => Layout::Halves,
+                (l, _) => l,
+            },
         })
     }
 
