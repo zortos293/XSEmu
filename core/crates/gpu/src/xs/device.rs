@@ -68,6 +68,8 @@ pub struct Device {
     pub chunks: Chunks,
     /// The host heaps small placed textures share.
     pub small: SmallHeaps,
+    /// The host device's creation calls that take a castable list, where the host takes format-list casting.
+    pub casting: Option<ID3D12Device10>,
     pub views: HostViews,
     /// The bindless heap and the address directory translated shaders reach title memory through.
     pub bindless: Arc<Bindless>,
@@ -203,7 +205,7 @@ impl Device {
         // The placement waits out any page remap and is made without the raw views held, so descriptor syncs don't
         // wait behind either.
         let _placing = super::resource::placing();
-        let r = match Resource::placed_at(device, address, *desc, 0, None) {
+        let r = match Resource::placed_at(device, address, *desc, 0, None, &[]) {
             Ok(r) => ComPtr::new(r),
             Err(e) => {
                 eprintln!("xsemu-core: d3d12_xs: no resource behind a placed raw view at {address:#x}: {e}");
@@ -309,6 +311,7 @@ impl Device {
         let bindless = Arc::new(Bindless::new(&gpu.device, HEAP_DESCRIPTORS).map_err(|e| e.code().0)?);
         let frames = Frames::new().map_err(|e| e.code().0)?;
         let queues = Arc::new(Queues::default());
+        let casting = super::casting::device10(&gpu.device);
         Ok(Device {
             fields: DeviceFields { null_constant_buffer: null_cb.base(), reserved },
             gpu,
@@ -318,6 +321,7 @@ impl Device {
             lists: Pools::default(),
             chunks: Chunks::new(queues.clone()),
             small: SmallHeaps::default(),
+            casting,
             views,
             bindless,
             frames,
@@ -759,19 +763,8 @@ unsafe extern "system" fn create_committed(
     iid: *const Guid,
     out: *mut *mut c_void,
 ) -> Hresult {
-    #[allow(clippy::redundant_closure_call)]
-    let hr: Hresult = (move || -> Hresult {
-        // SAFETY: the title's descriptions, or null.
-        let (Some(heap), Some(desc)) = (unsafe { heap.as_ref() }, unsafe { desc.as_ref() }) else { return E_INVALIDARG };
-        // SAFETY: as above.
-        let clear = unsafe { clear.as_ref() };
-        let in_title_memory = || allocation(p, desc);
-        hand_resource(
-            Resource::committed(me(p), *heap, D3D12_HEAP_FLAGS(heap_flags as i32), *desc, state, clear, in_title_memory),
-            iid,
-            out,
-        )
-    })();
+    // SAFETY: the title's inputs, with no castable formats.
+    let hr = unsafe { committed_castable(p, heap, heap_flags, desc, state, clear, &[], iid, out) };
     // SAFETY: the title's inputs, read only to describe a failure.
     super::failures::failed(hr, "ID3D12Device::CreateCommittedResource/CreateCommittedResourceX", || {
         format!(
@@ -786,6 +779,44 @@ unsafe extern "system" fn create_committed(
             out
         )
     })
+}
+
+/// [`create_committed`]'s work, the texture castable to the title's `castable` formats (DXGI).
+#[allow(clippy::too_many_arguments)]
+unsafe fn committed_castable(
+    p: This,
+    heap: *const D3D12_HEAP_PROPERTIES,
+    heap_flags: u32,
+    desc: *const D3D12_RESOURCE_DESC,
+    state: u32,
+    clear: *const D3D12_CLEAR_VALUE,
+    castable: &[u32],
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    // SAFETY: the title's descriptions, or null.
+    let (Some(heap), Some(desc)) = (unsafe { heap.as_ref() }, unsafe { desc.as_ref() }) else { return E_INVALIDARG };
+    // SAFETY: as above.
+    let clear = unsafe { clear.as_ref() };
+    let in_title_memory = || allocation(p, desc);
+    hand_resource(
+        Resource::committed(me(p), *heap, D3D12_HEAP_FLAGS(heap_flags as i32), *desc, state, clear, castable, in_title_memory),
+        iid,
+        out,
+    )
+}
+
+/// The title's castable formats: `count` DXGI formats at `formats`.
+///
+/// # Safety
+///
+/// `formats` holds `count` formats, or is null.
+unsafe fn castable_formats<'a>(count: u32, formats: *const u32) -> &'a [u32] {
+    if count == 0 || formats.is_null() {
+        return &[];
+    }
+    // SAFETY: as the caller says.
+    unsafe { std::slice::from_raw_parts(formats, count as usize) }
 }
 
 /// `CreatePlacedResourceX(address, desc, state, clear, iid, out)`: a resource at a title address.
@@ -808,7 +839,7 @@ unsafe extern "system" fn create_placed_x(
         // SAFETY: as above.
         let clear = unsafe { clear.as_ref() };
         let _placing = super::resource::placing();
-        hand_resource(Resource::placed_at(me(p), address, *desc, state, clear), iid, out)
+        hand_resource(Resource::placed_at(me(p), address, *desc, state, clear, &[]), iid, out)
     })();
     // SAFETY: the title's inputs, read only to describe a failure.
     super::failures::failed(hr, "ID3D12Device::CreatePlacedResourceX", || {
@@ -967,15 +998,17 @@ unsafe extern "system" fn create_committed3(
     layout: u32,
     clear: *const D3D12_CLEAR_VALUE,
     _session: *mut c_void,
-    _castable_count: u32,
-    _castable: *const u32,
+    castable_count: u32,
+    castable: *const u32,
     iid: *const Guid,
     out: *mut *mut c_void,
 ) -> Hresult {
     #[allow(clippy::redundant_closure_call)]
     let hr: Hresult = (move || -> Hresult {
+        // SAFETY: the title's list of castable formats.
+        let castable = unsafe { castable_formats(castable_count, castable) };
         // SAFETY: the description starts with the PC's.
-        unsafe { create_committed(p, heap, heap_flags, desc.cast(), states::state_of_layout(layout), clear, iid, out) }
+        unsafe { committed_castable(p, heap, heap_flags, desc.cast(), states::state_of_layout(layout), clear, castable, iid, out) }
     })();
     // SAFETY: the title's inputs, read only to describe a failure.
     super::failures::failed(hr, "ID3D12Device::CreateCommittedResource3", || {
@@ -988,8 +1021,8 @@ unsafe extern "system" fn create_committed3(
             layout,
             clear,
             _session,
-            _castable_count,
-            _castable,
+            castable_count,
+            castable,
             (!iid.is_null()).then(|| unsafe { iid.read_unaligned() }),
             out
         )
@@ -1006,15 +1039,17 @@ unsafe extern "system" fn create_placed2(
     desc: *const ResourceDesc1,
     layout: u32,
     clear: *const D3D12_CLEAR_VALUE,
-    _castable_count: u32,
-    _castable: *const u32,
+    castable_count: u32,
+    castable: *const u32,
     iid: *const Guid,
     out: *mut *mut c_void,
 ) -> Hresult {
     #[allow(clippy::redundant_closure_call)]
     let hr: Hresult = (move || -> Hresult {
+        // SAFETY: the title's list of castable formats.
+        let castable = unsafe { castable_formats(castable_count, castable) };
         // SAFETY: the description starts with the PC's.
-        unsafe { create_placed(p, heap, offset, desc.cast(), states::state_of_layout(layout), clear, iid, out) }
+        unsafe { placed_castable(p, heap, offset, desc.cast(), states::state_of_layout(layout), clear, castable, iid, out) }
     })();
     // SAFETY: the title's inputs, read only to describe a failure.
     super::failures::failed(hr, "ID3D12Device::CreatePlacedResource2", || {
@@ -1026,8 +1061,8 @@ unsafe extern "system" fn create_placed2(
             (!desc.is_null()).then(|| unsafe { desc.read_unaligned() }),
             layout,
             clear,
-            _castable_count,
-            _castable,
+            castable_count,
+            castable,
             (!iid.is_null()).then(|| unsafe { iid.read_unaligned() }),
             out
         )
@@ -1656,20 +1691,8 @@ unsafe extern "system" fn create_placed(
     iid: *const Guid,
     out: *mut *mut c_void,
 ) -> Hresult {
-    #[allow(clippy::redundant_closure_call)]
-    let hr: Hresult = (move || -> Hresult {
-        // SAFETY: the title's heap pointer and description, or null.
-        let (Some(heap), Some(desc)) = (unsafe { downcast::<Heap>(heap) }, unsafe { desc.as_ref() }) else { return E_INVALIDARG };
-        let bytes = allocation(p, desc).0;
-        let Some(address) = heap.inner.address(offset, bytes) else {
-            eprintln!("xsemu-core: d3d12_xs: a placed resource of {bytes:#x} bytes at {offset:#x} is past its heap's end");
-            return E_INVALIDARG;
-        };
-        // SAFETY: the title's clear value, or null.
-        let clear = unsafe { clear.as_ref() };
-        let _placing = super::resource::placing();
-        hand_resource(Resource::placed_at(me(p), address, *desc, state, clear), iid, out)
-    })();
+    // SAFETY: the title's inputs, with no castable formats.
+    let hr = unsafe { placed_castable(p, heap, offset, desc, state, clear, &[], iid, out) };
     // SAFETY: the title's inputs, read only to describe a failure.
     super::failures::failed(hr, "ID3D12Device::CreatePlacedResource", || {
         format!(
@@ -1684,6 +1707,32 @@ unsafe extern "system" fn create_placed(
             out
         )
     })
+}
+
+/// [`create_placed`]'s work, the texture castable to the title's `castable` formats (DXGI).
+#[allow(clippy::too_many_arguments)]
+unsafe fn placed_castable(
+    p: This,
+    heap: *mut c_void,
+    offset: u64,
+    desc: *const D3D12_RESOURCE_DESC,
+    state: u32,
+    clear: *const D3D12_CLEAR_VALUE,
+    castable: &[u32],
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    // SAFETY: the title's heap pointer and description, or null.
+    let (Some(heap), Some(desc)) = (unsafe { downcast::<Heap>(heap) }, unsafe { desc.as_ref() }) else { return E_INVALIDARG };
+    let bytes = allocation(p, desc).0;
+    let Some(address) = heap.inner.address(offset, bytes) else {
+        eprintln!("xsemu-core: d3d12_xs: a placed resource of {bytes:#x} bytes at {offset:#x} is past its heap's end");
+        return E_INVALIDARG;
+    };
+    // SAFETY: the title's clear value, or null.
+    let clear = unsafe { clear.as_ref() };
+    let _placing = super::resource::placing();
+    hand_resource(Resource::placed_at(me(p), address, *desc, state, clear, castable), iid, out)
 }
 
 #[allow(clippy::too_many_arguments)]

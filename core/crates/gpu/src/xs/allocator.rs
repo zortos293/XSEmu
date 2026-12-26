@@ -336,7 +336,7 @@ fn place(device: &ComPtr<Device>, base: u64, bytes: u64) -> windows::core::Resul
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         ..Default::default()
     };
-    let buffer = ComPtr::new(Resource::placed_at(device.clone(), base, desc, super::states::GENERIC_READ, None)?);
+    let buffer = ComPtr::new(Resource::placed_at(device.clone(), base, desc, super::states::GENERIC_READ, None, &[])?);
     if !register(&buffer) {
         return Err(windows::core::Error::new(
             windows::core::HRESULT(super::com::E_OUTOFMEMORY),

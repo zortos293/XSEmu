@@ -300,7 +300,10 @@ fn the_graphics_list_sends_every_packet_method_to_its_table() {
 
 mod resources {
     use windows::Win32::Graphics::Direct3D12::*;
-    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_UINT,
+        DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+    };
 
     use windows::core::Interface;
 
@@ -879,6 +882,215 @@ mod resources {
         // SAFETY: the method's shape, one subresource.
         unsafe { footprints(d.as_raw(), &desc, 0, 1, 0, &mut layout, std::ptr::null_mut(), &mut row_bytes, std::ptr::null_mut()) };
         assert_eq!((layout.Footprint.Format, row_bytes), (shared_exponent, 256), "the title's format's rows");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A 4x4 32-bit texture in `format` shaders write (the UAV flag), in barrier layout `layout`, made with
+    /// `CreateCommittedResource3` and the title's castable list `castable`.
+    fn written_r32(d: &Unknown, format: DXGI_FORMAT, layout: u32, castable: &[DXGI_FORMAT]) -> Unknown {
+        type F = unsafe extern "system" fn(
+            *mut c_void,
+            *const D3D12_HEAP_PROPERTIES,
+            u32,
+            *const D3D12_RESOURCE_DESC1,
+            u32,
+            *const D3D12_CLEAR_VALUE,
+            *mut c_void,
+            u32,
+            *const DXGI_FORMAT,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult;
+        let f: F = call(d.as_raw(), "CreateCommittedResource3");
+        let desc = D3D12_RESOURCE_DESC1 {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: 4,
+            Height: 4,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let props = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let mut out = std::ptr::null_mut();
+        let (count, list) = (castable.len() as u32, castable.as_ptr());
+        // SAFETY: CreateCommittedResource3's shape, the PC's description starting as the console's.
+        take(
+            unsafe {
+                f(d.as_raw(), &props, 0, &desc, layout, std::ptr::null(), std::ptr::null_mut(), count, list, &IID_RESOURCE, &mut out)
+            },
+            out,
+        )
+    }
+
+    #[test]
+    fn a_32_bit_integer_texture_shaders_write_is_read_back_through_a_shared_exponent_view() {
+        use crate::formats::dxgi;
+        let Some(d) = title_device() else { return };
+        let device = crate::xs::entry::tests::host_device().unwrap();
+        if crate::xs::casting::device10(&device).is_none() {
+            println!("SKIPPED: the host lacks format-list casting (D3D12_OPTIONS12.RelaxedFormatCastingSupported)");
+            return;
+        }
+        let shared_exponent = u32::from(dxgi::format(67).unwrap().gfx10);
+        const COMMON: u32 = 0;
+        const UNORDERED_ACCESS: u32 = 3;
+        let listed = written_r32(&d, DXGI_FORMAT_R32_UINT, COMMON, &[DXGI_FORMAT_R32_FLOAT]);
+        let (viewed, _, _) = crate::xs::resource::target_at(gpu_address(&listed), false).unwrap();
+        assert_eq!(viewed.host_format, 42);
+        assert_eq!(viewed.castable.formats().collect::<Vec<_>>(), [41, 67], "the title's list and the shared exponent pair");
+        assert_eq!(dxgi::view_format_cast(22, viewed.host_format, viewed.castable), Some(41));
+        let started_written = written_r32(&d, DXGI_FORMAT_R32_UINT, UNORDERED_ACCESS, &[DXGI_FORMAT_R32_FLOAT]);
+        let (viewed, _, _) = crate::xs::resource::target_at(gpu_address(&started_written), false).unwrap();
+        assert!(viewed.castable.is_empty(), "made in UNORDERED_ACCESS: legacy barriers interop only with the COMMON layout");
+
+        for format in [DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_TYPELESS] {
+            let rt = written_r32(&d, format, COMMON, &[]);
+            let (viewed, _, _) = crate::xs::resource::target_at(gpu_address(&rt), false).unwrap();
+            assert_eq!(viewed.host_format, format.0 as u32);
+            assert_eq!(
+                dxgi::view_format_cast(shared_exponent, viewed.host_format, viewed.castable),
+                Some(67),
+                "{format:?}: not a null view"
+            );
+            let texture = host_resource(&rt);
+
+            let texels: Vec<u32> = (0..16u32).map(|i| (i + 1) | (2 * i + 3) << 9 | (256 + i) << 18 | (15 + i % 4) << 27).collect();
+            let decoded: Vec<[f32; 3]> = texels
+                .iter()
+                .map(|&t| {
+                    let scale = 2f32.powi((t >> 27) as i32 - 24);
+                    [(t & 0x1ff) as f32 * scale, (t >> 9 & 0x1ff) as f32 * scale, (t >> 18 & 0x1ff) as f32 * scale]
+                })
+                .collect();
+            let source = format!(
+                "static const uint texels[16] = {{ {} }};
+            RWTexture2D<uint> written : register(u0);
+            Texture2D<float3> read : register(t0);
+            RWByteAddressBuffer result : register(u1);
+            [numthreads(4, 4, 1)] void write(uint3 id : SV_DispatchThreadID) {{ written[id.xy] = texels[id.y * 4 + id.x]; }}
+            [numthreads(4, 4, 1)] void back(uint3 id : SV_DispatchThreadID) {{
+                result.Store3((id.y * 4 + id.x) * 12, asuint(read.Load(int3(id.xy, 0))));
+            }}",
+                texels.iter().map(|t| format!("{t}u")).collect::<Vec<_>>().join(", ")
+            );
+            let table = |kind, offset| D3D12_DESCRIPTOR_RANGE {
+                RangeType: kind,
+                NumDescriptors: 1,
+                BaseShaderRegister: 0,
+                RegisterSpace: 0,
+                OffsetInDescriptorsFromTableStart: offset,
+            };
+            let ranges = [table(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 0), table(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1)];
+            let params = [
+                D3D12_ROOT_PARAMETER {
+                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                    Anonymous: D3D12_ROOT_PARAMETER_0 {
+                        DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 2, pDescriptorRanges: ranges.as_ptr() },
+                    },
+                    ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+                },
+                D3D12_ROOT_PARAMETER {
+                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,
+                    Anonymous: D3D12_ROOT_PARAMETER_0 { Descriptor: D3D12_ROOT_DESCRIPTOR { ShaderRegister: 1, RegisterSpace: 0 } },
+                    ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+                },
+            ];
+            let root = crate::d3d::root_signature(
+                &device,
+                &D3D12_ROOT_SIGNATURE_DESC { NumParameters: 2, pParameters: params.as_ptr(), ..Default::default() },
+            )
+            .unwrap();
+            let pipeline = |entry: &str| -> ID3D12PipelineState {
+                let cs = crate::shader::compile(&source, entry, "cs_5_1").unwrap();
+                let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    // SAFETY: a bitwise copy of the root signature without AddRef, alive for this call.
+                    pRootSignature: unsafe { std::mem::transmute_copy(&root) },
+                    CS: D3D12_SHADER_BYTECODE { pShaderBytecode: cs.as_ptr().cast(), BytecodeLength: cs.len() },
+                    ..Default::default()
+                };
+                // SAFETY: every pointer in the description is alive for the call.
+                unsafe { device.CreateComputePipelineState(&desc) }.unwrap()
+            };
+            let (write, back) = (pipeline("write"), pipeline("back"));
+            let bytes = 16 * 12;
+            let out = {
+                let mut r: Option<ID3D12Resource> = None;
+                let desc = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, ..crate::d3d::buffer_desc(bytes) };
+                let heap = crate::d3d::heap(D3D12_HEAP_TYPE_DEFAULT);
+                // SAFETY: valid descriptions and out pointer.
+                unsafe {
+                    device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, None, &mut r)
+                }
+                .unwrap();
+                r.unwrap()
+            };
+            let readback = crate::d3d::buffer(&device, D3D12_HEAP_TYPE_READBACK, bytes, D3D12_RESOURCE_STATE_COPY_DEST).unwrap();
+            // SAFETY: valid descriptions; every resource and view lives until the GPU is done.
+            unsafe {
+                let heap: ID3D12DescriptorHeap = device
+                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                        NumDescriptors: 2,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        NodeMask: 0,
+                    })
+                    .unwrap();
+                let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
+                let first = heap.GetCPUDescriptorHandleForHeapStart();
+                let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                    Format: DXGI_FORMAT_R32_UINT,
+                    ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+                    ..Default::default()
+                };
+                device.CreateUnorderedAccessView(&texture, None, Some(&uav), first);
+                let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                    Format: DXGI_FORMAT(67),
+                    ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+                    Shader4ComponentMapping: crate::xs::translate::DEFAULT_MAPPING,
+                    Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
+                };
+                device.CreateShaderResourceView(&texture, Some(&srv), D3D12_CPU_DESCRIPTOR_HANDLE { ptr: first.ptr + step });
+
+                let queue: ID3D12CommandQueue = device
+                    .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+                    .unwrap();
+                let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+                let l: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, &write).unwrap();
+                l.SetDescriptorHeaps(&[Some(heap.clone())]);
+                l.SetComputeRootSignature(&root);
+                l.SetComputeRootDescriptorTable(0, heap.GetGPUDescriptorHandleForHeapStart());
+                l.SetComputeRootUnorderedAccessView(1, out.GetGPUVirtualAddress());
+                l.ResourceBarrier(&[crate::d3d::transition(&texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
+                l.Dispatch(1, 1, 1);
+                l.ResourceBarrier(&[crate::d3d::transition(
+                    &texture,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                )]);
+                l.SetPipelineState(&back);
+                l.Dispatch(1, 1, 1);
+                l.ResourceBarrier(&[crate::d3d::transition(&out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                l.CopyBufferRegion(&readback, 0, &out, 0, bytes);
+                l.ResourceBarrier(&[crate::d3d::transition(
+                    &texture,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_COMMON,
+                )]);
+                l.Close().unwrap();
+                queue.ExecuteCommandLists(&[Some(l.cast().unwrap())]);
+                let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+                queue.Signal(&fence, 1).unwrap();
+                fence.SetEventOnCompletion(1, windows::Win32::Foundation::HANDLE::default()).unwrap();
+                let mut at: *mut c_void = std::ptr::null_mut();
+                readback.Map(0, None, Some(&mut at)).unwrap();
+                let read: Vec<[f32; 3]> = std::slice::from_raw_parts(at.cast::<[f32; 3]>(), 16).to_vec();
+                readback.Unmap(0, None);
+                assert_eq!(read, decoded, "{format:?}: the integers written, read as shared-exponent colours");
+            }
+        }
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 
