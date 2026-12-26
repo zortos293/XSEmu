@@ -14556,9 +14556,9 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2026.12.24.04",
+      "releaseTag": "v2026.12.25.01",
       "assetName": "darner.exe",
-      "assetSha256": "64cec5aa7c476107e2d587d13bf756a59e80d450c0685ce7af4323a53981e1de",
+      "assetSha256": "8d4682890b4eab29722c6bb5cee10222394f2304fcde1ff04b975e34741ddc95",
       "fetches": [
         {
           "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
