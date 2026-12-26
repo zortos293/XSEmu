@@ -17,6 +17,7 @@ pub mod device;
 #[cfg(windows)]
 pub mod dispatch;
 pub mod formats;
+pub mod nvprofile;
 #[cfg(windows)]
 pub mod present;
 #[cfg(windows)]
