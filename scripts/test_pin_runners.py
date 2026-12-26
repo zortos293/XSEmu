@@ -159,6 +159,14 @@ class Decide(unittest.TestCase):
         self.assertIsNone(pin_runners.decide(pin, RELEASE))
         self.assertIn("brokenVersions", pin_runners.refusal(pin, RELEASE))
 
+    def test_a_held_pin_is_never_moved_and_says_why(self):
+        held = catalog(dict(NV, pinHeld="newer releases need a launcher release"), DEXNOM)
+        pin = pin_runners.read_pins(held)[0]
+        self.assertEqual(pin.held, "newer releases need a launcher release")
+        self.assertIsNone(pin_runners.decide(pin, RELEASE))
+        self.assertIn("pinHeld): newer releases need a launcher release", pin_runners.refusal(pin, RELEASE))
+        self.assertIsNone(pin_runners.refusal(pin, dict(RELEASE, tag_name=pin.tag)))
+
     def test_the_same_or_an_older_release_is_not_taken(self):
         same = dict(RELEASE, tag_name="v2026.11.28.03")
         older = dict(RELEASE, tag_name="v2026.11.27.09")
@@ -888,6 +896,19 @@ class OneReleaseForEveryPlatform(unittest.TestCase):
         self.assertEqual((amd["assetName"], amd["fileSha256"]),
                          ("larp-v1.3.1-amd-windows-amd-FULL.zip", {LARP_EXE: hashlib.sha256(b"amd").hexdigest()}))
         self.assertTrue(pin_runners.change_is_pins(text(LARP_PACKAGES), written))
+
+    def test_a_held_runner_keeps_its_windows_and_linux_pins(self):
+        held = dict(COMMUNITY, pinHeld="a person moves it")
+        with tempfile.TemporaryDirectory() as d:
+            source = write_catalog(d, catalog(held))
+            out = io.StringIO()
+            with mock.patch.object(pin_runners, "fetch_latest", return_value=self.release("v1.3.1")), \
+                 mock.patch.object(pin_runners.urllib.request, "urlopen", self.download), contextlib.redirect_stdout(out):
+                pin_runners.main(["--file", str(source), "--write"])
+            self.assertEqual(json.loads(source.read_text()), catalog(held))
+        for label in ("larp-community", "larp-community (linux)"):
+            self.assertIn(f"skip {label}: v1.3.1 is newer, but the pin is held (pinHeld): a person moves it", out.getvalue())
+        self.assertIn("nothing to bump", out.getvalue())
 
     def test_a_release_without_the_linux_package_leaves_only_the_linux_pin(self):
         out, written = self.run_main(self.release("v1.3.1", kinds=("windows-FULL", "amd-windows-amd-FULL")))

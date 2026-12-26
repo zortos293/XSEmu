@@ -1716,6 +1716,10 @@ void TestRunnerCatalog::vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorW
     QVERIFY(std::any_of(vc.terms.cbegin(), vc.terms.cend(), [](const RunnerSpec::Term& t) {
         return t.from == RunnerSpec::Term::From::Package && t.name.contains(QStringLiteral("shaders")) && t.unknown();
     }));
+    QVERIFY(std::any_of(vc.terms.cbegin(), vc.terms.cend(), [](const RunnerSpec::Term& t) {
+        return t.from == RunnerSpec::Term::From::Package && t.name.contains(QStringLiteral("FidelityFX")) && t.licence == QLatin1String("MIT");
+    }));
+    QVERIFY(places.contains(QStringLiteral("fsr/LICENSE.md")));
     for (const RunnerSpec::Term& t : vc.terms)
         QVERIFY2(!t.url.contains(QLatin1String("skuza")), qPrintable(t.url));
 

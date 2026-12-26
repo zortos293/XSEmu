@@ -632,7 +632,8 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
         QCOMPARE(chosen.value(QString::fromLatin1(name)), QStringLiteral("0"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_FRAME_RATE")), QStringLiteral("25"));
     QCOMPARE(native(chosen.value(QStringLiteral("LARP_MFG_UNLOCKER"))), inInstall(QStringLiteral("mfg/MFGUnlocker.dll")));
-    for (const char* name : {"LARP_OWNED", "LARP_ALIAS_SHARE", "LARP_KIND_LOOKUP_GUARD", "LARP_TRIM_EMPTY_PAGES", "LARP_SHADOW_SMOOTHING"})
+    for (const char* name : {"LARP_OWNED", "LARP_ALIAS_SHARE", "LARP_KIND_LOOKUP_GUARD", "LARP_TRIM_EMPTY_PAGES", "LARP_SHADOW_SMOOTHING", "LARP_FG_CAR_FIX",
+                             "LARP_FG_EDGE_FIX", "LARP_PSO_FIRST_BIND_LOCK", "LARP_RESIDENCY_TITLE_HEAP", "LARP_4K_UI_PLANE"})
         QVERIFY2(v->clearEnvironment.contains(QString::fromLatin1(name)), name);
     QStringList declared;
     for (const auto& [name, value] : v->environment)
