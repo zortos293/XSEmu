@@ -26,7 +26,9 @@ moves the pin to it when, and only when, nothing else has to change:
   * the newest release is not a pre-release, neither by the forge's flag nor by its tag (a part of the
     tag after the version such as rc.1, beta2 or test1: v1.3.1-rc.1 published without the flag, or
     vodka-continued-1.1.0-rc.1 when the tag names the project before its version), and
-    is not a version the runner lists in brokenVersions (a release its author withdrew, or a test build).
+    is not a version the runner lists in brokenVersions (a release its author withdrew, or a test build),
+  * the runner sets no pinHeld: the reason a person gave for keeping the pin where it is, as when newer
+    releases need a launcher release first; it holds the Linux pin too, and is reported with the release.
 
 A runner's Linux package (its `linux` block's own releaseTag, assetName and assetSha256, from the same
 repository) is a pin of its own under the same rules, asked of the same newest release: when that
@@ -138,6 +140,7 @@ class Pin:
     broken: tuple[str, ...] = ()  # brokenVersions, lowercased: never a pin
     part: str = ""  # the catalog block the pin is in: "" the runner's own (Windows), "linux" its linux block
     fetch_lists: tuple[str, ...] = ()  # fetchLists: fileSha256 paths that must hash the same for the pin to move
+    held: str = ""  # pinHeld: why a person keeps the pin where it is; empty: it moves under the rules
 
     def label(self) -> str:
         return f"{self.runner_id} ({self.part})" if self.part else self.runner_id
@@ -201,6 +204,11 @@ def _fetch_lists(value) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _held(values: dict) -> str:
+    held = values.get("pinHeld")
+    return held.strip() if isinstance(held, str) else ""
+
+
 def mirror_index(values: dict) -> str:
     """The index.json beside the {tag} folders of a runner with no Git home (a source archive with no
     commit, or a release asset with no repo, its assetUrl holding {tag}); empty for any other runner."""
@@ -234,6 +242,7 @@ def _linux_pin(values: dict) -> Pin | None:
         copy_from=_copy_from(values.get("copyFiles")),
         mirrors=_mirrors(values.get("mirrors")),
         part="linux",
+        held=_held(values),
     )
 
 
@@ -264,6 +273,7 @@ def read_pins(catalog: dict) -> list[Pin]:
                     mirrors=_mirrors(values.get("mirrors")),
                     broken=tuple(v.lower() for v in values.get("brokenVersions") or [] if isinstance(v, str)),
                     fetch_lists=_fetch_lists(values.get("fetchLists")),
+                    held=_held(values),
                 )
             )
         if linux:
@@ -521,7 +531,7 @@ def decide(pin: Pin, release: dict | None) -> tuple[str, str, str] | None:
     tag = str(release.get("tag_name", "")).strip()
     if not tag or release.get("draft") or not is_newer(tag, pin.tag) or (pin.pins_inner_files and not pin.inner_files):
         return None
-    if release.get("prerelease") or prerelease_word(tag) or tag.lower() in pin.broken:
+    if release.get("prerelease") or prerelease_word(tag) or tag.lower() in pin.broken or pin.held:
         return None
     asset = matching_asset(pin, release)
     if asset is None or not ASSET.fullmatch(str(asset.get("name", ""))):
@@ -560,6 +570,8 @@ def refusal(pin: Pin, release: dict | None) -> str | None:
         return f"{tag} reads as a pre-release ({word}), so it is never a pin"
     if tag.lower() in pin.broken:
         return f"{tag} is listed in brokenVersions, so it is never a pin"
+    if pin.held:
+        return f"{tag} is newer, but the pin is held (pinHeld): {pin.held}"
     if pin.pins_inner_files and not pin.inner_files:
         return f"{tag} is newer, but the pin's fileSha256 is not all plain paths with SHA-256s, so only a person can move it"
     assets = release.get("assets") or []
