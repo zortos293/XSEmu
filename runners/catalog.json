@@ -5764,6 +5764,14 @@
           "description": "LARP_D3D12_DRED=1: Direct3D's device-removed data, so a crash names the command it stopped at in VODKA's log. Costs some performance; off by default, as in VODKA's own launcher.",
           "on": false,
           "environment": ["LARP_D3D12_DRED=1"]
+        },
+        {
+          "key": "paidAddons",
+          "label": "Paid add-ons as owned",
+          "category": "gameplay",
+          "description": "LARP_OWNED=9PN4LLBR8RCH,9PLVSSH8849X: vodka.exe tells the title it owns these two Store add-ons, so the content the paid editions unlock is open in-game. VODKA's own launcher offers the same two switches in its settings, under advanced. The title reads ownership only at start, so a change takes a fresh start. Off by default.",
+          "on": false,
+          "environment": ["LARP_OWNED=9PN4LLBR8RCH,9PLVSSH8849X"]
         }
       ],
       "settings": [
