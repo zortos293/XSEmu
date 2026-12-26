@@ -74,6 +74,7 @@ private slots:
     void corePercentAndWindowsNames();
     void coreMarkerFailureRestoresInactiveSnapshot();
     void victoryOrderRecoveryAndWrite();
+    void victoryBlobCount();
     void victoryHashesExactEncodedNames();
     void victoryCorruptManifest_data();
     void victoryCorruptManifest();
@@ -238,6 +239,28 @@ void TestSaveStore::victoryOrderRecoveryAndWrite()
     QCOMPARE(get(path + u"/v11/1"_s), "replacement");
     QCOMPARE(get(path + u"/v10/0"_s), sample().blobs.value(kHeader));
     QCOMPARE(get(path + u"/v11.new/manifest"_s), "unfinished");
+}
+
+void TestSaveStore::victoryBlobCount()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto path = root.path() + kVictoryPlayer + u"/v1"_s;
+    QVERIFY(victoryFixture(path));
+    const auto count = path + u"/blobs"_s;
+    QVERIFY(put(count, QByteArray::fromHex("02000000")));
+    QString error;
+    const auto read = SaveStore::read(root.path(), Format::Victory, kPlayer, &error);
+    QVERIFY2(read, qPrintable(error));
+    QCOMPARE(read->blobs, sample().blobs);
+
+    QVERIFY(put(count, QByteArray::fromHex("01000000")));
+    QVERIFY(!SaveStore::read(root.path(), Format::Victory, kPlayer, &error));
+    QVERIFY(put(count, QByteArray::fromHex("0200")));
+    QVERIFY(!SaveStore::read(root.path(), Format::Victory, kPlayer, &error));
+    QVERIFY(put(count, QByteArray::fromHex("02000000")));
+    QVERIFY(put(path + u"/extra"_s, "unexpected"));
+    QVERIFY(!SaveStore::read(root.path(), Format::Victory, kPlayer, &error));
 }
 
 void TestSaveStore::victoryHashesExactEncodedNames()
