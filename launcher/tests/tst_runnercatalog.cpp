@@ -139,6 +139,7 @@ private slots:
     void vodkaIsItsAuthorsPackageFromHisCopyOnTheCommunityMirrorWithTheFilesItsLauncherFetches();
     void vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEveryFileItsLauncherFetches();
     void vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorWithItsShadersAndTheFilesItsLauncherFetches();
+    void tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLauncherFetchesAndItsClassicVersionOnly();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
     void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
@@ -1178,7 +1179,7 @@ void TestRunnerCatalog::theLinuxBlockIsReadAndForLinuxAppliesIt()
     QCOMPARE(twice.assetName, onLinux.assetName);
     QCOMPARE(twice.disclaimer, onLinux.disclaimer);
 
-    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "jaxe", "larp-more-better", "sandbar", "darner"}) {
+    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "tequila", "jaxe", "larp-more-better", "sandbar", "darner"}) {
         const RunnerSpec r = byId(id);
         QCOMPARE(r.linuxBuild.support, S::Experimental);
         const RunnerSpec l = r.forLinux();
@@ -1746,6 +1747,100 @@ void TestRunnerCatalog::vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorW
     QCOMPARE(vc.setup.size(), 1);
     QCOMPARE(vc.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
     QCOMPARE(vc.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
+}
+
+// Tequila's release zip on GitHub carries its replacement shaders and its native version but no third-party DLL for
+// tequila.exe: the catalog fetches what its launcher and get-runtimes.ps1 download from their publishers, each licence
+// beside its files, and the licences of what tequila.exe and its launcher build in from its tag or their publishers.
+// The community mirror's read-only copy of the repository is its mirror. It always starts the classic version
+// (LARP_ENGINE=classic), never the program the native version makes from the game's files. No add-on is claimed.
+void TestRunnerCatalog::tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLauncherFetchesAndItsClassicVersionOnly()
+{
+    const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("tequila"); });
+    QVERIFY(it != c.runners.end());
+    const RunnerSpec& t = *it;
+    QCOMPARE(t.name, QStringLiteral("Tequila"));
+    QCOMPARE(t.repo, QStringLiteral("recompdev/tequila"));
+    QVERIFY(t.fromGitHub() && t.assetUrl.isEmpty());
+    QCOMPARE(t.source.url, QStringLiteral("https://github.com/recompdev/tequila"));
+    QCOMPARE(t.source.label, QStringLiteral("GitHub"));
+    QCOMPARE(t.mirrors.size(), 1);
+    QCOMPARE(t.mirrors.first().forge, QStringLiteral("https://git.gtahub.st"));
+    QCOMPARE(t.mirrors.first().repo, QStringLiteral("github/recompdev--tequila"));
+    QCOMPARE(t.downloadUrls(), (QStringList{QStringLiteral("https://github.com/recompdev/tequila/releases/download/%1/tequila-win64.zip").arg(t.releaseTag),
+                                            QStringLiteral("https://git.gtahub.st/github/recompdev--tequila/releases/download/%1/tequila-win64.zip").arg(t.releaseTag)}));
+    QCOMPARE(t.licence, QStringLiteral("GPL-3.0-or-later"));
+    QCOMPARE(t.assetName, QStringLiteral("tequila-win64.zip"));
+    QVERIFY(t.badge.contains(QStringLiteral("NVIDIA RTX")));
+    QVERIFY(t.summary.contains(QStringLiteral("NVIDIA RTX")) && t.summary.contains(QStringLiteral("VODKA")));
+    QCOMPARE(t.recommendFor, RunnerSpec::Vendor::Any);
+    QVERIFY(!t.isBrokenVersion(t.releaseTag));
+    QCOMPARE(t.executable, QStringLiteral("tequila.exe"));
+    for (const char* file : {"tequila.exe", "scripts/get-runtimes.ps1"})
+        QVERIFY2(std::any_of(t.fileSha256.cbegin(), t.fileSha256.cend(), [file](const auto& f) { return f.first == QLatin1String(file); }), file);
+
+    QSet<QString> places;
+    for (const RunnerSpec::Fetch& f : t.fetches) {
+        QVERIFY2(f.url.startsWith(QLatin1String("https://")), qPrintable(f.url));
+        QVERIFY2(!f.url.contains(QLatin1String("skuza")) && !f.url.contains(QLatin1String("gtahub.st")), qPrintable(f.url));
+        QVERIFY2(!f.to.startsWith(QLatin1String("shader-replace/")) && !f.to.startsWith(QLatin1String("native/")), qPrintable(f.to));
+        QVERIFY2(!places.contains(f.to), qPrintable(f.to));
+        places.insert(f.to);
+        QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
+    }
+    // what runtimes.rs installs, in the folders process.rs points tequila.exe at; not Frame Warp or the neural rendering models
+    for (const char* dll : {"D3D12/D3D12Core.dll", "SDL3.dll", "dlss/nvngx_dlss.dll", "dlss/nvngx_dlssd.dll", "dlss-int8/dlssg_sm86.dll",
+                            "dlss-int8/dlssg_sm86/runtime/nvngx_dlssg.dll", "streamline/sl.interposer.dll", "streamline/sl.common.dll",
+                            "streamline/sl.dlss_g.dll", "streamline/sl.reflex.dll", "streamline/sl.pcl.dll", "streamline/nvngx_dlssg.dll",
+                            "mfg/MFGUnlocker.dll", "fsr/amd_fidelityfx_loader_dx12.dll", "fsr/amd_fidelityfx_upscaler_dx12.dll",
+                            "fsr/amd_fidelityfx_framegeneration_dx12.dll", "xess/libxess.dll", "xess/libxess_fg.dll", "xess/libxell.dll"})
+        QVERIFY2(places.contains(QString::fromLatin1(dll)), dll);
+    for (const char* left : {"dlss/nvngx_latewarp.dll", "dlss/nvngx_dlssnr.dll", "dlss-nr-compat/nvngx_dlssnr.dll"})
+        QVERIFY2(!places.contains(QString::fromLatin1(left)), left);
+    for (const char* folder : {"D3D12/", "dlss/", "dlss-int8/", "streamline/", "mfg/", "fsr/", "xess/", "sdl3-"}) {
+        QVERIFY2(std::any_of(places.cbegin(), places.cend(), [folder](const QString& to) {
+                     return to.startsWith(QLatin1String(folder)) && to.contains(QLatin1String("icense"), Qt::CaseInsensitive);
+                 }),
+                 folder);
+    }
+    for (const char* licence : {"licenses/NIS-LICENSE.txt", "licenses/Unbounded-OFL.txt", "licenses/Archivo-OFL.txt", "licenses/Yellowtail-LICENSE.txt"})
+        QVERIFY2(places.contains(QString::fromLatin1(licence)), licence);
+    QVERIFY(!t.terms.isEmpty());
+    QCOMPARE(t.terms.first().name, QStringLiteral("Tequila"));
+    QCOMPARE(t.terms.first().from, RunnerSpec::Term::From::Runner);
+    QVERIFY(std::any_of(t.terms.cbegin(), t.terms.cend(), [](const RunnerSpec::Term& term) {
+        return term.from == RunnerSpec::Term::From::Package && term.name.contains(QStringLiteral("shaders")) && term.unknown();
+    }));
+    // its native folder, which XSEmu never starts, is in the package and so in the terms
+    QVERIFY(std::any_of(t.terms.cbegin(), t.terms.cend(), [](const RunnerSpec::Term& term) {
+        return term.from == RunnerSpec::Term::From::Package && term.name.contains(QStringLiteral("native")) && term.licence == QLatin1String("GPL-3.0-or-later");
+    }));
+    for (const RunnerSpec::Term& term : t.terms) {
+        QVERIFY2(!term.url.contains(QLatin1String("gtahub.st")), qPrintable(term.url));
+        if (term.from == RunnerSpec::Term::From::Fetch && term.url.contains(QLatin1String("MFG-Unlocker")))
+            QVERIFY2(term.url.contains(QLatin1String("/v1.8.2/")), qPrintable(term.url));
+    }
+
+    QStringList set;
+    for (const auto& [name, value] : t.environment)
+        set << name;
+    for (const RunnerSpec::Option& o : t.options) {
+        for (const auto& [name, value] : o.environment)
+            set << name;
+    }
+    for (const RunnerSpec::Setting& s : t.settings)
+        set << s.variable;
+    QVERIFY(std::any_of(t.environment.cbegin(), t.environment.cend(), [](const auto& e) {
+        return e.first == QLatin1String("LARP_ENGINE") && e.second == QLatin1String("classic");
+    }));
+    QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
+    QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("DURABLE")));
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "LARP_ENGINE"})
+        QVERIFY2(t.clearEnvironment.contains(QString::fromLatin1(name)), name);
+    QCOMPARE(t.setup.size(), 1);
+    QCOMPARE(t.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
+    QCOMPARE(t.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
 }
 
 // jaxe's package carries its third-party DLLs but not their licences, and leaves XeSS to its own

@@ -1183,6 +1183,62 @@ class VodkaContinued(unittest.TestCase):
                 self.assertIn(f"skip vodka-continued: {self.next_tag} is newer, but it changes scripts/get-runtimes.ps1", out.getvalue())
 
 
+class Tequila(unittest.TestCase):
+    """The catalog's own Tequila pin: GitHub with the community mirror's read-only copy as its mirror, one zip name
+    in every release, a pre-release never its pin (by its flag, or by a word after the version as in its own
+    v0.3.0-pre), and the runtime list in its zip (fetchLists) holds the pin when it changes."""
+
+    def setUp(self):
+        self.catalog = runner_catalog.load()
+        self.pin = next(p for p in pin_runners.read_pins(self.catalog) if p.runner_id == "tequila")
+        number = self.pin.tag[1:].split(".")
+        self.next_tag = "v" + ".".join(number[:-1] + [str(int(number[-1]) + 1)])
+        self.next_minor = "v" + ".".join([number[0], str(int(number[1]) + 1), "0"])
+
+    def release(self, tag: str, asset: str = "tequila-win64.zip", **extra) -> dict:
+        return dict({"tag_name": tag, "draft": False, "prerelease": False,
+                     "assets": [{"name": asset, "digest": "sha256:" + "ab" * 32},
+                                {"name": "SHA256SUMS.txt", "digest": "sha256:" + "cd" * 32}]}, **extra)
+
+    def test_the_next_release_moves_the_pin_and_keeps_its_zip_name(self):
+        self.assertEqual((self.pin.forge, self.pin.repo), ("", "recompdev/tequila"))
+        self.assertEqual(len(self.pin.mirrors), 1)
+        self.assertEqual(self.pin.asset, "tequila-win64.zip")
+        self.assertEqual(self.pin.executable, "tequila.exe")
+        for tag in (self.next_tag, self.next_minor):
+            moved = pin_runners.decide(self.pin, self.release(tag))
+            self.assertIsNotNone(moved, tag)
+            self.assertEqual(moved[:2], (tag, "ab" * 32))
+
+    def test_a_pre_release_is_never_its_pin(self):
+        self.assertIsNone(pin_runners.decide(self.pin, self.release(self.next_tag, prerelease=True)))
+        self.assertIsNone(pin_runners.decide(self.pin, self.release(self.next_tag, draft=True)))
+        for tag in (self.next_minor + "-pre", self.next_tag + "-rc.1"):
+            self.assertIsNone(pin_runners.decide(self.pin, self.release(tag)), tag)
+            self.assertIn("reads as a pre-release", pin_runners.refusal(self.pin, self.release(tag)))
+
+    def test_a_newer_release_moves_while_its_runtime_list_stays_and_is_left_when_it_changes(self):
+        self.assertEqual(self.pin.fetch_lists, ("scripts/get-runtimes.ps1",))
+        for script, moves in ((self.pin.inner_files["scripts/get-runtimes.ps1"], True), ("12" * 32, False)):
+            inner = dict(self.pin.inner_files, **{"tequila.exe": "ef" * 32, "scripts/get-runtimes.ps1": script})
+            with tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(pin_runners, "latest_release", return_value=self.release(self.next_tag)), \
+                    mock.patch.object(pin_runners, "moved_inner_files", return_value=inner), \
+                    mock.patch.object(pin_runners, "checksum_disagrees", return_value=None):
+                path = write_catalog(d, self.catalog)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(pin_runners.main(["--file", str(path), "--only", "tequila", "--write"]), 0)
+                after = json.loads(path.read_text(encoding="utf-8"))
+            if moves:
+                self.assertEqual(entry(after, "tequila")["releaseTag"], self.next_tag)
+                self.assertEqual(entry(after, "tequila")["fileSha256"]["tequila.exe"], "ef" * 32)
+                self.assertTrue(pin_runners.change_is_pins(text(self.catalog), text(after)))
+            else:
+                self.assertEqual(after, self.catalog)
+                self.assertIn(f"skip tequila: {self.next_tag} is newer, but it changes scripts/get-runtimes.ps1", out.getvalue())
+
+
 class LarpMoreBetter(unittest.TestCase):
     """The catalog's own larp-more-better pin: its zip's name carries the plain version (and so does the one
     folder in it), the next release's zip of the same shape takes its place beside the release's checksum file and
