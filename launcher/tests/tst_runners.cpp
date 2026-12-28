@@ -577,8 +577,9 @@ void TestRunners::vodkaLaunchesAsItsAuthorsLauncher()
 // tag, VODKA v0.9.2's with the program's new name): only its own LARP_* variables, the fetched runtimes' folders
 // named, the budgets before "--" and -skipToIIS after it. Its own switches are left unset at their defaults
 // (sharing render target memory by the card, freeing empty pages, the title screen fix, F10's smooth lamp
-// shadows) and set only when chosen. LARP_OWNED, which that launcher sets from two add-on switches of its own,
-// never reaches it, even when the launcher's own environment holds it.
+// shadows, Resizable BAR) and set only when chosen. LARP_OWNED, which that launcher sets from two add-on switches
+// of its own, never reaches it, even when the launcher's own environment holds it, and neither does the other add-on
+// variable its second renderer reads.
 void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 {
     const RunnerSpec* v = Runners::find(QStringLiteral("vodka-continued"));
@@ -595,14 +596,16 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
              (start + QStringList{QStringLiteral("series-x"), QStringLiteral("--stream-budget"), QStringLiteral("2500"), QStringLiteral("--card-budget"), QStringLiteral("8192")}));
 
     qputenv("LARP_OWNED", "9PN4LLBR8RCH");
+    qputenv("LARP_XSTORE_LOCAL_DURABLE_IDS", "9PN4LLBR8RCH");
     qputenv("LARP_ALIAS_SHARE", "1");
     qputenv("LARP_KIND_LOOKUP_GUARD", "0");
     const QProcessEnvironment defaults = v->processEnvironment(lockhart, {}, false);
     const QProcessEnvironment chosen = v->processEnvironment(lockhart, {{QStringLiteral("mfgUnlocker"), true}}, false,
                                                              {{QStringLiteral("aliasShare"), QStringLiteral("0")}, {QStringLiteral("trimEmptyPages"), QStringLiteral("0")},
                                                               {QStringLiteral("kindLookupGuard"), QStringLiteral("0")}, {QStringLiteral("shadowSmoothing"), QStringLiteral("0")},
-                                                              {QStringLiteral("frameRate"), QStringLiteral("25")}});
+                                                              {QStringLiteral("frameRate"), QStringLiteral("25")}, {QStringLiteral("resizableBar"), QStringLiteral("off")}});
     qunsetenv("LARP_OWNED");
+    qunsetenv("LARP_XSTORE_LOCAL_DURABLE_IDS");
     qunsetenv("LARP_ALIAS_SHARE");
     qunsetenv("LARP_KIND_LOOKUP_GUARD");
     auto larpNames = [](const QProcessEnvironment& env) {
@@ -625,15 +628,18 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     QCOMPARE(native(defaults.value(QStringLiteral("LARP_XESS_PATH"))), inInstall(QStringLiteral("xess")));
     QCOMPARE(native(defaults.value(QStringLiteral("LARP_DATA_DIR"))), QDir::toNativeSeparators(QDir(v->homeDir()).filePath(QStringLiteral("data"))));
     QStringList withChoices = byDefault + QStringList{QStringLiteral("LARP_ALIAS_SHARE"), QStringLiteral("LARP_FRAME_RATE"), QStringLiteral("LARP_KIND_LOOKUP_GUARD"),
-                                                      QStringLiteral("LARP_MFG_UNLOCKER"), QStringLiteral("LARP_SHADOW_SMOOTHING"), QStringLiteral("LARP_TRIM_EMPTY_PAGES")};
+                                                      QStringLiteral("LARP_MFG_UNLOCKER"), QStringLiteral("LARP_RESIZABLE_BAR"), QStringLiteral("LARP_SHADOW_SMOOTHING"),
+                                                      QStringLiteral("LARP_TRIM_EMPTY_PAGES")};
     withChoices.sort();
     QCOMPARE(larpNames(chosen), withChoices);
     for (const char* name : {"LARP_ALIAS_SHARE", "LARP_KIND_LOOKUP_GUARD", "LARP_SHADOW_SMOOTHING", "LARP_TRIM_EMPTY_PAGES"})
         QCOMPARE(chosen.value(QString::fromLatin1(name)), QStringLiteral("0"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_FRAME_RATE")), QStringLiteral("25"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_RESIZABLE_BAR")), QStringLiteral("off"));
     QCOMPARE(native(chosen.value(QStringLiteral("LARP_MFG_UNLOCKER"))), inInstall(QStringLiteral("mfg/MFGUnlocker.dll")));
-    for (const char* name : {"LARP_OWNED", "LARP_ALIAS_SHARE", "LARP_KIND_LOOKUP_GUARD", "LARP_TRIM_EMPTY_PAGES", "LARP_SHADOW_SMOOTHING", "LARP_FG_CAR_FIX",
-                             "LARP_FG_EDGE_FIX", "LARP_PSO_FIRST_BIND_LOCK", "LARP_RESIDENCY_TITLE_HEAP", "LARP_4K_UI_PLANE"})
+    for (const char* name : {"LARP_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "LARP_ALIAS_SHARE", "LARP_KIND_LOOKUP_GUARD", "LARP_TRIM_EMPTY_PAGES",
+                             "LARP_SHADOW_SMOOTHING", "LARP_FG_CAR_FIX", "LARP_FG_EDGE_FIX", "LARP_PSO_FIRST_BIND_LOCK", "LARP_RESIDENCY_TITLE_HEAP",
+                             "LARP_4K_UI_PLANE", "LARP_RESIZABLE_BAR", "LARP_ANTI_LAG", "LARP_STEREO_AUDIO", "LARP_NATIVE_RADEON"})
         QVERIFY2(v->clearEnvironment.contains(QString::fromLatin1(name)), name);
     QStringList declared;
     for (const auto& [name, value] : v->environment)
