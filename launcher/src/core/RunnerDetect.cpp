@@ -190,6 +190,14 @@ void placeHome(Install& found, const Places& places)
         const QString vodka = appData.isEmpty() ? QString() : QDir(appData).filePath(app);
         if (!has(found.folder, QStringLiteral("launcher-config.json")) && isDir(QDir(vodka).filePath(QStringLiteral("data"))))
             found.home = vodka;
+    } else if (found.runnerId == QLatin1String("tequila")) {
+        // its launcher's LARP_DATA_DIR: data\ beside it when a portable marker or its launcher-config.json
+        // is there, else data\ in its app data folder
+        const QString tequila = appData.isEmpty() ? QString() : QDir(appData).filePath(QStringLiteral("app.tequila.launcher"));
+        const bool portable = has(found.folder, QStringLiteral("launcher-config.json")) || has(found.folder, QStringLiteral("tequila-portable.txt"))
+                           || has(found.folder, QStringLiteral("vodka-portable.txt"));
+        if (!portable && isDir(QDir(tequila).filePath(QStringLiteral("data"))))
+            found.home = tequila;
     } else if (found.runnerId == QLatin1String("jaxe")) {
         // its launcher keeps data\ beside the package, or from v2026.12.17.3 on in %LOCALAPPDATA%\jaxe (the
         // data\ beside the package is copied there at its first start), and one shader cache for every jaxe
@@ -478,7 +486,7 @@ int RunnerDetect::saveCount(const QString& data)
 QString RunnerDetect::configuredGame(const QString& folder)
 {
     // options.ini: larp's scripts; launcher.ini: Clancy's own launcher; jaxe.ini: jaxe's; lmb.toml: larp-more-better's
-    // from v0.8.0; launcher-config.json: VODKA's, vodka-rdna's and Vodka Continued's; play.txt: vodka-rdna's play.ps1; game-dir.txt:
+    // from v0.8.0; launcher-config.json: VODKA's, vodka-rdna's, Vodka Continued's and Tequila's; play.txt: vodka-rdna's play.ps1; game-dir.txt:
     // larp-more-better's launchers before v0.8.0
     for (const QString& file : {QStringLiteral("options.ini"), QStringLiteral("launcher.ini"), QStringLiteral("jaxe.ini"), QStringLiteral("lmb.toml"),
                                 QStringLiteral("data/victory.toml"), QStringLiteral("victory.toml")}) {
@@ -658,6 +666,8 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
                  QDir(places.appData).filePath(QStringLiteral("app.skuza.vodka/data")));
         addSaves(r, seenSaves, QStringLiteral("vodka-rdna in %1").arg(QDir::toNativeSeparators(QDir(places.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna")))),
                  QDir(places.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna/data")));
+        addSaves(r, seenSaves, QStringLiteral("Tequila in %1").arg(QDir::toNativeSeparators(QDir(places.appData).filePath(QStringLiteral("app.tequila.launcher")))),
+                 QDir(places.appData).filePath(QStringLiteral("app.tequila.launcher/data")));
     }
     // before %LOCALAPPDATA%'s larp\, which on Linux is this same folder
     if (!places.larpLinuxHome.isEmpty())
@@ -678,6 +688,8 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
                  QDir(prefix.appData).filePath(QStringLiteral("app.skuza.vodka/data")));
         addSaves(r, seenSaves, QStringLiteral("vodka-rdna in %1").arg(QDir(prefix.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna"))),
                  QDir(prefix.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna/data")));
+        addSaves(r, seenSaves, QStringLiteral("Tequila in %1").arg(QDir(prefix.appData).filePath(QStringLiteral("app.tequila.launcher"))),
+                 QDir(prefix.appData).filePath(QStringLiteral("app.tequila.launcher/data")));
         for (const QString& folder : {QStringLiteral("victory"), QStringLiteral("darner"), QStringLiteral("clancy"), QStringLiteral("larp"), QStringLiteral("jaxe")}) {
             const QString home = QDir(prefix.localAppData).filePath(folder);
             addSaves(r, seenSaves, QStringLiteral("A runner's saves in %1").arg(home), QDir(home).filePath(QStringLiteral("data")));

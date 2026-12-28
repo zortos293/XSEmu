@@ -598,6 +598,52 @@ private slots:
         QCOMPARE(data.size(), 2);
     }
 
+    // Tequila's package is found by its own program, tequila.exe. Its launcher's home is %APPDATA%\app.tequila.launcher,
+    // whose config names the game folder, or the package folder when a portable marker or its config is beside it.
+    void findsTequila()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        RunnerDetect::Places places;
+        places.shallow = {at(u"Downloads"_s)};
+        places.appData = at(u"AppData/Roaming"_s);
+        places.localAppData = at(u"AppData/Local"_s);
+        const QString installed = at(u"Downloads/tequila"_s);
+        const QString portable = at(u"Downloads/tequila-portable"_s);
+        for (const QString& pkg : {installed, portable}) {
+            QVERIFY(put(pkg + u"/tequila.exe"_s, "tequila stand-in"));
+            QVERIFY(put(pkg + u"/tequila-launcher.exe"_s, ""));
+        }
+        const QString launcherGame = at(u"F/Elsewhere/tequila/game"_s);
+        QVERIFY(game(launcherGame));
+        const QJsonObject paths{{u"gameDir"_s, QDir::toNativeSeparators(launcherGame)}};
+        QVERIFY(put(places.appData + u"/app.tequila.launcher/launcher-config.json"_s, QJsonDocument(QJsonObject{{u"paths"_s, paths}}).toJson()));
+        QVERIFY(save(places.appData + u"/app.tequila.launcher/data"_s, slot(u"slot_1"_s, "tequila")));
+        QVERIFY(put(portable + u"/tequila-portable.txt"_s, ""));
+        QVERIFY(save(portable + u"/data"_s, slot(u"slot_2"_s, "portable")));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        QCOMPARE(found.installs.size(), 2);
+        const auto* t = byId(found, u"tequila"_s, installed);
+        QVERIFY(t);
+        QCOMPARE(t->program, installed);
+        QCOMPARE(t->executable, installed + u"/tequila.exe"_s);
+        QCOMPARE(t->home, places.appData + u"/app.tequila.launcher"_s);
+        QCOMPARE(t->saves, 1);
+        const auto* p = byId(found, u"tequila"_s, portable);
+        QVERIFY(p);
+        QCOMPARE(p->home, portable);
+        QCOMPARE(p->saves, 1);
+        QVERIFY(found.games.contains(launcherGame));
+        QStringList data;
+        for (const auto& home : found.saves)
+            data << home.data;
+        QVERIFY(data.contains(places.appData + u"/app.tequila.launcher/data"_s));
+        QVERIFY(data.contains(portable + u"/data"_s));
+        QCOMPARE(data.size(), 2);
+    }
+
     // larp-more-better's package is larp's layout (bin\larp.exe, launcher.cmd) with a BUILD.txt naming it, and
     // is found as itself, not as larp (AMD), whose packages also carry launcher.cmd. Its launchers keep the game
     // folder in game-dir.txt and the saves in data\ beside it, and one shader cache for every install in
