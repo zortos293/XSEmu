@@ -3992,10 +3992,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v2.1.0",
-      "assetName": "Clancy-2.1.0.zip",
-      "assetSha256": "7f5512a30d0d8023c8eb6c7b316a2d01867549e213a75aac06226beaf3462020",
-      "fileSha256": {"bin/clancy.exe": "a53002be27e42c8a5f82f7982a913ebc5998a129d846dced310a594f779322a6"},
+      "releaseTag": "v3.0.0",
+      "assetName": "Clancy-3.0.0.zip",
+      "assetSha256": "92bad7a2828111974a50be0fff1e649d30302365889f352d5910cbadc6c2f483",
+      "fileSha256": {"bin/clancy.exe": "e4956a007184a275db38e528224ce756ab89d2b6fc9435ef55716397a6414d7d"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
