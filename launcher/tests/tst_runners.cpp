@@ -106,6 +106,7 @@ private slots:
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void larpGimzzyLaunchesAsItsPackage();
+    void larpGimzzyOffersItsLaunchersSettings();
     void victoryLite();
     void victoryRunnersDisableOwnPreload();
     void runnerRuntimeOnWindows10();
@@ -1222,7 +1223,7 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     const auto lockhart = g->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
     const auto anaconda = g->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
     const QStringList start{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console")};
-    QCOMPARE(g->runArguments(lockhart, {{QStringLiteral("streamBudget"), true}}, {}),
+    QCOMPARE(g->runArguments(lockhart, {}, {{QStringLiteral("streamBudget"), QStringLiteral("2000")}}),
              (start + QStringList{QStringLiteral("series-s"), QStringLiteral("--stream-budget"), QStringLiteral("2000"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
     QCOMPARE(g->runArguments(anaconda, {{QStringLiteral("skipIntro"), false}}, {}), (start + QStringList{QStringLiteral("series-x")}));
 
@@ -1246,10 +1247,10 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     qputenv("LARP_TILED_SHADOWS", "full");
     qputenv("LARP_NR_PAIR", "a:b");
     const QProcessEnvironment defaults = g->processEnvironment(lockhart, {}, false);
-    const QProcessEnvironment chosen = g->processEnvironment(lockhart, {{QStringLiteral("controllerOnly"), true}, {QStringLiteral("skipShaderWait"), true},
-                                                                        {QStringLiteral("ultraGraphics"), true}, {QStringLiteral("keyboardDriving"), false},
+    const QProcessEnvironment chosen = g->processEnvironment(lockhart, {{QStringLiteral("skipShaderWait"), true}, {QStringLiteral("keyboardDriving"), false},
                                                                         {QStringLiteral("detailedLog"), true}}, false,
                                                              {{QStringLiteral("resolution"), QStringLiteral("3440x1440")}, {QStringLiteral("rayTracing"), QStringLiteral("reduced")},
+                                                              {QStringLiteral("controls"), QStringLiteral("pad")}, {QStringLiteral("graphics"), QStringLiteral("ultra")},
                                                               {QStringLiteral("recordingThreads"), QStringLiteral("5")}, {QStringLiteral("frameRate"), QStringLiteral("40")}});
     const QProcessEnvironment rows = g->processEnvironment(lockhart, {{QStringLiteral("hdr10"), true}, {QStringLiteral("firstPerson"), true},
                                                                        {QStringLiteral("mfgUnlocker"), true}}, false,
@@ -1302,7 +1303,7 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     QCOMPARE(slow.value(QStringLiteral("LARP_MATERIAL_READS")), QStringLiteral("0"));
     QCOMPARE(slow.value(QStringLiteral("LARP_LISTS_IN_AIR")), QStringLiteral("256"));
     QCOMPARE(larpNames(slow).size(), atDefaults.size() + 28);
-    // the mouse and keyboard play beside a controller unless Controller only is on (V5 reads LARP_CONTROLS=pad)
+    // the mouse and keyboard play beside a controller unless Input mode is controller only (V6 reads LARP_CONTROLS=pad)
     QVERIFY(!defaults.contains(QStringLiteral("LARP_CONTROLS")));
     QVERIFY(g->clearEnvironment.contains(QStringLiteral("LARP_NR_PAIR")) && g->clearEnvironment.contains(QStringLiteral("LARP_DIRECT_NR")));
     const QString bin = QDir(g->installDir()).filePath(QStringLiteral("Gimzzy-Larp1/bin"));
@@ -1337,6 +1338,93 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     // a clean driver install removes the NVIDIA setting: it is checked before every Play
     QCOMPARE(g->setup.size(), 1);
     QVERIFY(g->setup.first().checkEveryPlay);
+}
+
+// Its own launcher's startup choices and F10's rows that take a variable: each row's default sets nothing, so
+// larp.exe's own default and F10's saved choice stand, and each choice reaches the run as the variable or argument
+// larp.exe reads.
+void TestRunners::larpGimzzyOffersItsLaunchersSettings()
+{
+    const RunnerSpec* g = Runners::find(QStringLiteral("larp-gimzzy"));
+    QVERIFY(g);
+    const auto lockhart = g->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    QSet<QString> optionKeys;
+    for (const RunnerSpec::Option& o : g->options) {
+        optionKeys << o.key;
+        QVERIFY2(!o.environment.isEmpty() || !o.arguments.isEmpty(), qPrintable(o.key));
+    }
+    // the old switches are choices now, with every value its launcher offers
+    for (const char* gone : {"streamBudget", "ultraGraphics", "controllerOnly"})
+        QVERIFY2(!optionKeys.contains(QString::fromLatin1(gone)), gone);
+    for (const RunnerSpec::Setting& s : g->settings) {
+        QCOMPARE(s.values.first(), QString());
+        QVERIFY2(s.labels.first().startsWith(QLatin1String("Default (")), qPrintable(s.key));
+        QVERIFY2(s.values.size() >= 2 && s.labels.size() == s.values.size(), qPrintable(s.key));
+        QVERIFY2(s.variable.startsWith(QLatin1String("LARP_")) || !s.runnerArguments.isEmpty(), qPrintable(s.key));
+    }
+    // at their defaults the new rows add nothing to the run
+    const QProcessEnvironment defaults = g->processEnvironment(lockhart, {}, false);
+    for (const char* name : {"LARP_UPSCALER", "LARP_FRAME_GENERATOR", "LARP_FOV", "LARP_DOF", "LARP_ALIAS_OWN", "LARP_ALIAS_SHARE", "LARP_RAIN_FIX",
+                             "LARP_DS_LIGHTBAR", "LARP_VEHICLE_AUTO_CENTER", "LARP_KEPT_MIPS_MB", "LARP_CONTROLS", "LARP_GRAPHICS", "LARP_LANGUAGE",
+                             "LARP_RT_ULTRA", "LARP_REFLEX", "LARP_PIPELINE_SYNC", "LARP_MIXED_INPUT", "LARP_FIRST_PERSON_KEY", "LARP_LISTS_IN_AIR"})
+        QVERIFY2(!defaults.contains(QString::fromLatin1(name)), name);
+    QCOMPARE(g->runArguments(lockhart, {}, {}), (QStringList{QStringLiteral("run"), QDir::toNativeSeparators(QStringLiteral("/g/Game.exe")), QStringLiteral("--execute"),
+                                                       QStringLiteral("--console"), QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
+
+    const QVariantMap picked{{QStringLiteral("graphics"), QStringLiteral("low vram")},    {QStringLiteral("upscaler"), QStringLiteral("dlss-rr")},
+                             {QStringLiteral("upscalerMode"), QStringLiteral("quality")}, {QStringLiteral("frameGeneration"), QStringLiteral("3x")},
+                             {QStringLiteral("frameGenerator"), QStringLiteral("mvfg")},  {QStringLiteral("rrPreset"), QStringLiteral("E")},
+                             {QStringLiteral("rtUltra"), QStringLiteral("off")},          {QStringLiteral("exposure"), QStringLiteral("+0.5")},
+                             {QStringLiteral("fieldOfView"), QStringLiteral("110")},      {QStringLiteral("crowdDensity"), QStringLiteral("50")},
+                             {QStringLiteral("textureCache"), QStringLiteral("4096")},    {QStringLiteral("reflex"), QStringLiteral("boost")},
+                             {QStringLiteral("memorySaver"), QStringLiteral("0")},        {QStringLiteral("controls"), QStringLiteral("mnk")},
+                             {QStringLiteral("prompts"), QStringLiteral("playstation")},  {QStringLiteral("drivingCamera"), QStringLiteral("0")},
+                             {QStringLiteral("leftStickSpeed"), QStringLiteral("1.5")},   {QStringLiteral("dsLightbar"), QStringLiteral("0000FF")},
+                             {QStringLiteral("dsHapticsStrength"), QStringLiteral("14")}, {QStringLiteral("dsTriggersCars"), QStringLiteral("-2")},
+                             {QStringLiteral("menuLanguage"), QStringLiteral("de")},      {QStringLiteral("streamBudget"), QStringLiteral("3000")}};
+    const QHash<QString, bool> switched{{QStringLiteral("noDepthOfField"), true}, {QStringLiteral("noWaterDotFix"), true},
+                                        {QStringLiteral("waterColourFix"), true}, {QStringLiteral("rainFixOff"), true},
+                                        {QStringLiteral("f6ToGame"), true},       {QStringLiteral("noPipelineSync"), true},
+                                        {QStringLiteral("noMixedInput"), true},   {QStringLiteral("dsNoSpeaker"), true},
+                                        {QStringLiteral("vsync"), true},          {QStringLiteral("noPerfAlerts"), true}};
+    const QProcessEnvironment chosen = g->processEnvironment(lockhart, switched, false, picked);
+    const QList<QPair<const char*, const char*>> want{
+        {"LARP_GRAPHICS", "low vram"},     {"LARP_UPSCALER", "dlss-rr"},        {"LARP_UPSCALER_SCALE", "quality"},  {"LARP_FRAME_GENERATION", "3x"},
+        {"LARP_FRAME_GENERATOR", "mvfg"},  {"LARP_DLSS_RR_PRESET", "E"},        {"LARP_RT_ULTRA", "off"},            {"LARP_EXPOSURE", "+0.5"},
+        {"LARP_FOV", "110"},               {"LARP_CROWD_DENSITY", "50"},        {"LARP_KEPT_MIPS_MB", "4096"},       {"LARP_REFLEX", "boost"},
+        {"LARP_MEMORY_SAVER", "0"},        {"LARP_CONTROLS", "mnk"},            {"LARP_PROMPTS", "playstation"},     {"LARP_VEHICLE_AUTO_CENTER", "0"},
+        {"LARP_LEFT_STICK_SENS", "1.5"},   {"LARP_DS_LIGHTBAR", "0000FF"},      {"LARP_HAPTICS_GAIN_DB", "14"},      {"LARP_DS_FORCE_CARS", "-2"},
+        {"LARP_LANGUAGE", "de"},           {"LARP_DOF", "0"},                   {"LARP_ALIAS_OWN", "none"},          {"LARP_ALIAS_SHARE", "0"},
+        {"LARP_RAIN_FIX", "0"},            {"LARP_FIRST_PERSON_KEY", "off"},    {"LARP_PIPELINE_SYNC", "0"},         {"LARP_MIXED_INPUT", "0"},
+        {"LARP_DS_SPEAKER", "0"},          {"LARP_VSYNC", "1"},                 {"LARP_PERF_ALERTS", "0"}};
+    for (const auto& [name, value] : want)
+        QVERIFY2(chosen.value(QString::fromLatin1(name)) == QString::fromLatin1(value), name);
+    QCOMPARE(chosen.value(QStringLiteral("LARP_OWNED")), QStringLiteral("none"));
+    // the stream budget is larp.exe's own argument, before the title's
+    const QStringList args = g->runArguments(lockhart, {}, picked);
+    QCOMPARE(args.indexOf(QStringLiteral("--stream-budget")) + 1, args.indexOf(QStringLiteral("3000")));
+    QVERIFY(args.indexOf(QStringLiteral("3000")) < args.indexOf(QStringLiteral("--")));
+
+    // Engine optimizations: Memory keeps the three memory shortcuts; with Speedups off as well it is Off
+    const QProcessEnvironment memory = g->processEnvironment(lockhart, {{QStringLiteral("speedupsMemory"), true}}, false);
+    const QProcessEnvironment off = g->processEnvironment(lockhart, {{QStringLiteral("speedupsOff"), true}}, false);
+    const QProcessEnvironment both = g->processEnvironment(lockhart, {{QStringLiteral("speedupsOff"), true}, {QStringLiteral("speedupsMemory"), true}}, false);
+    QCOMPARE(memory.value(QStringLiteral("LARP_LISTS_IN_AIR")), QStringLiteral("256"));
+    QCOMPARE(memory.value(QStringLiteral("LARP_DRAW_BORROW_FED")), QStringLiteral("0"));
+    QCOMPARE(memory.value(QStringLiteral("LARP_MATERIAL_READS")), QStringLiteral("0"));
+    for (const char* kept : {"LARP_UPLOAD_POOL", "LARP_MIPS_READ_POOL", "LARP_TEXHEAP_FAST_SEARCH"})
+        QVERIFY2(!memory.contains(QString::fromLatin1(kept)), kept);
+    QStringList offNames, bothNames, memoryNames;
+    for (const QString& n : off.keys())
+        offNames << n + QLatin1Char('=') + off.value(n);
+    for (const QString& n : both.keys())
+        bothNames << n + QLatin1Char('=') + both.value(n);
+    for (const QString& n : memory.keys()) {
+        if (!defaults.contains(n))
+            memoryNames << n;
+    }
+    QCOMPARE(bothNames, offNames);
+    QCOMPARE(memoryNames.size(), 25);
 }
 
 // VIctory-LITE publishes no release, so it is a pinned commit built on this PC, and its switches come

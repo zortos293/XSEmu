@@ -345,11 +345,12 @@
       "comments": [
         "larp (GIMZZY) is GIMZZY's modified larp, version 6 (its tag V6, released 2026-12-28 20:57 UTC, commit d357c2c, not a pre-release), GPL-3.0-or-later (V6's COPYRIGHT-GIMZZY.txt no longer has the section 7(b) attribution term 2.0.0's to 5.2.1's had). GIMZZY publishes releases and source on a Gitea forge, https://git.gtahub.st/gimzzy/GimzzyLarp (GPL-3.0-or-later, not a fork); Buildwatch's #builds, 4.0.0's source, no longer carries a release, so source.url is the forge. Checked 2026-12-29: V6 is its newest release (the forge's release list), and the forge's main is the tag. V6 replaces the zip with an installer: the release's assets are Gimzzy-Larp-V6-Setup.exe (91,596,999 bytes, sha256 44e0335c36ed4ed58a59782f6ec8488d5a07c8fbb8a2120bb26e4a8d0994aea0, the SHA-256 its .sha256 asset names, whose .sha256.sig verifies with the Ed25519 update key the release's SOURCE.txt names) and GimzzyLarpV6.zip (92,269,581 bytes, sha256 57a3024eeb6e46baf1b6b6e622a6bccd943b3fa8fb8b98102aa96f876504ca67), which holds only notices and a second build of the installer from the tag with a patch to its launcher's self-update (SOURCE-CHANGES.patch; its README says it has no signed checksum). Both installers are NSIS archives of the same 42 files, built from the same source: Gimzzy-Larp-V6-Setup.exe's programs from commit 5281b00, whose tree is the tag's byte for byte (the second parent of the tag's merge; Gimzzy Launcher.exe names it), and its larp.exe and the zip installer's differ only in build paths. V6 still plays the way V5 did: its engine bin\\larp.exe runs the title's own executable in its own process (run <exe> --execute, v6/engine/apps/larp/src/main.rs), with no step that builds a program from the game's files (larp-recomp replaces some of the title's functions in that process at its start). XSEmu hosts it in its R2 bucket xsemu-runners under gimzzy/{tag}/ (2.0.0 to 5.2.1 stay in their folders) as GimzzyLarpV6-xsemu.zip (184,249,507 bytes): every file Gimzzy-Larp-V6-Setup.exe installs, read out of it as data and byte-identical, laid out as its setup.ps1 installs them under Gimzzy-Larp1\\ (next comment), with its pair.json (the installer's list of those files and their SHA-256s, each checked), bin\\nvidia-profile.ps1 added from the tag's v6/launcher/bin/ (comment on the driver setting) and XSEMU-PACKAGE.txt saying so; not the installer itself, nor its setup.ps1, which besides copying checks for WebView2 and .NET 8 (what Gimzzy Launcher.exe needs), makes the profile folders in %APPDATA%\\GimzzyLarp and the shortcuts and records the install. Beside it is GimzzyLarp-V6-source.zip, the forge's archive of the tag V6 unchanged (63,661,129 bytes, sha256 4e2dd5ca8d7f11c4656e287ab803eaaee0b27d4112babe81593cd8e3a7d690e4, the same files as git archive of the tag; its shaders\\replace\\ HLSL, made from one title's own shader programs, included). gimzzy/index.json lists the source as the version's \"source\" file. The forge's release cannot be the pin (an installer), so the daily bump moves this runner only from index.json, after a person adds a version there.",
         "the package is one folder, Gimzzy-Larp1\\, the name 2.0.0's to 5.2.1's had, so an installed copy of any of them and the launch, setup and plugin paths below stay the same across an update, a rollback and a catalog refresh before the update. Its 44 files: the installer's 42 (pair.json among them), bin\\nvidia-profile.ps1 and XSEMU-PACKAGE.txt. Under bin\\: larp.exe (the V6 engine, v6/engine at the tag, GIMZZY's changes on larp-more-better); D3D12\\ (the Agility SDK 1.621.0 with its licence); dlss\\ and streamline\\ (NVIDIA DLSS 310.9.16, Streamline 2.14.16 and Reflex, each with NVIDIA's licence texts; the same files as 5.2.1's); fsr\\ (AMD FidelityFX 4.1.2.4555); SDL3 3.4.20 and the VC++ 14.50 runtime; bindings.ini (5.2.1's, unchanged); default-settings.ini (below); larp-launcher-cmd.exe, GIMZZY's component helper, which the launcher window runs for its Mods and Updates pages. At the root: Gimzzy Launcher.exe, GIMZZY's new launcher window (Tauri on the installed WebView2, apps/launcher-tauri at the tag), which starts larp.exe itself (below); bridge\\Profile.dll, its .NET 8 profile bridge (needs an installed .NET 8 runtime; none is carried); LICENSE (the GPL), COPYRIGHT-GIMZZY.txt and THIRD-PARTY.txt, which now holds the licence texts of what larp.exe builds in, so XSEmu adds no licenses\\ folder any more: D3D12 Memory Allocator, NVIDIA Image Scaling, RenoDX, libdeflate 1.27, Opus (the prebuilt opus.lib, the same file as V5-1's, 1.5.2) and the opus-pure 0.2.4 decoder (BSD-3-Clause), the Plus Jakarta Sans 2.071, Inter 4.001 and Google Sans 14.000 fonts (OFL-1.1, built into its menus), Google Material Symbols Rounded 2.989 (Apache-2.0, its menu icons) and every Rust crate of the three programs. Gone since 5.2.1: bin\\shader-replace\\ (the 162 compiled replacement shaders made from game files; V6's launcher sets LARP_SHADER_REPLACE=0 unless its Shader pack choice, off by default, is on, and the installer carries no pack), components.toml (the components catalog is now built into larp.exe and larp-launcher-cmd.exe, catalog/v1/components.toml at the tag, revision 6), extra-env.txt, launch.ps1, menu.ps1 and the other scripts, GimzzyLarp.exe (the WPF launcher, with .NET, WPF-UI and Material Design in XAML), KEYBOARD.txt and the tools\\ .cmd files. The launcher runs none of the author's programs and scripts but nvidia-profile.ps1 (below).",
-        "the launch is the one Gimzzy Launcher.exe's Play starts the title with (apps/launcher-tauri/src/main.rs, run_engine, and options.rs at the tag; the tag's v6/launcher/bin/launch.ps1 is not in the installer), as V6's larp.exe reads it: every LARP_* variable cleared; LARP_CACHE_DIR, LARP_DATA_DIR (saves in its <title id>\\saves, as before); run <exe> --execute, --console series-s for a Series S, --stream-budget <MB> when chosen, then -- and -skipToIIS while its Intro video row is off (GIMZZY's default-settings.ini has it off). Always: LARP_TILED_SHADOWS=stripped, LARP_SHADER_TUNE_JSON=off, LARP_W4_EARLY_COUNTS=0, LARP_MESH_GUARD_MERGE=0 and LARP_SMART_SPLIT=0 (\"the five rendering exclusions\" of V5-1's script, kept in every mode), LARP_SHADER_REPLACE=0 (no shader pack), LARP_PIPELINE_WAIT_MS=8 unless pipelines are skipped, LARP_AUDIO_BUFFER_MS=250 (\"V6's shipped value\", against crackle) and LARP_MNK_BINDINGS naming bin\\bindings.ini. Its Engine optimizations choice (All, the default; Memory; Off) turns the other 20 of V5-1's flicker switches and seven more, LARP_LIGHTING_GATES, LARP_WAVEC_BARRIERS, LARP_DIRECT_THREADS, LARP_INPLACE, LARP_DEPTH_STOPS, LARP_REFLEX_MIN_QUEUE and LARP_MATERIAL_READS, off with Memory (all but LARP_UPLOAD_POOL, LARP_MIPS_READ_POOL and LARP_TEXHEAP_FAST_SEARCH, the three memory ones) or Off (all of them), each with LARP_LISTS_IN_AIR=256: so V6 by default draws with the shortcuts V5-1 turned off against flicker, its notes listing flicker fixes; the speedupsOff option is its Off, as the old flickerFix option was close to, under a new key, and Memory is not offered. Its startup choices are as V5's options.ini switches were, each set only off its default: recording threads (LARP_SUBRENDER_WORKERS; by default larp.exe picks 5 up to 11 logical CPUs, 6 for 12 to 15, 8 from 16, crates/larp-core/src/thread_policy.rs, and the launcher sets 5 on an Intel Core Ultra, which Recording threads offers), Wait for pipelines = Skip (LARP_PIPELINE_WAIT=0, and no LARP_PIPELINE_WAIT_MS, only once the cache holds a pipeline list; the skipShaderWait option does so the first start too and sets LARP_PIPELINE_WAIT_MS=0, which larp.exe reads as unset), detailed log (LARP_LOG=info,larp=trace and LARP_CARD_TIMES=1), graphics (LARP_GRAPHICS: ultra, performance, low, low vram or 60 fps; the ultraGraphics option keeps ultra and the rest are F10's), ray tracing (LARP_RAY_TRACING: reduced or off) and keyboard = off (only leaves LARP_MNK_BINDINGS unset; the controllerOnly option's LARP_CONTROLS=pad still turns the mouse and keyboard off, crates/larp-hle/src/modules/gameinput/mouse.rs). Its Startup FPS (60 by default) is written into settings.ini's frame-rate cap before each start, not passed as LARP_FRAME_RATE, which still wins over F10 when set (crates/larp-gpu/src/frame.rs: 1 to 1000, or 0 and unlimited for none; the Frame rate setting). larp.exe still reads keyboard driving only as controls.ini's keyboard_driving or LARP_KEYBOARD_DRIVING=1, not bindings.ini's KeyboardDriving = 1, so the keyboardDriving option stays on by default. LARP_RESOLUTION takes V6's 13 sizes (crates/larp-game/src/settings.rs), so Resolution offers those. LARP_OWNED: V6's larp.exe owns no add-on when it is unset (crates/larp-hle/src/modules/xstore.rs, owned_ids_from: unset or empty is no id, so every add-on licence asked is invalid and the game's own stays valid), but Gimzzy Launcher.exe sets it: from its addons.json, else an owned_addons or LARP_OWNED line in its options.ini or env.ini, else two paid add-ons' ids, enabled (apps/launcher-tauri/src/addons.rs, load), so V6's own launcher claims both add-ons when the player has said nothing; a 4.0.0 copy still installed also takes them when it is unset. The launcher sets LARP_OWNED=none, an id no add-on has, which claims nothing in any version. Not taken over from Gimzzy Launcher.exe: LARP_UI_LANGUAGE (its language choice; larp.exe's own default), LARP_CONTROLS_INI (its controls.ini; larp.exe's default beside LARP_DATA_DIR), LARP_COMPONENTS_HOME, LARP_CATALOG_HOME and LARP_DISABLED_MODS (its component and mod library), LARP_NR_OFF and the DLSS NR variables (the optional NR engine, which the package does not carry), its mod library's LARP_NO_MODS=1 with LARP_LOCAL_MOD_FILES (the plugins it approved; mods below), LARP_UI_DRAFT, LARP_PGO_STOP_FILE and LARP_SESSION_METRICS (its live settings draft, its close button and its session history), its env.ini (a player's own LARP_* lines), the frame cap and LARP_RESOLUTION=default for the ultrawide mod, its components prepare before each start (applies what its Updates page staged), the restored runtime libraries, the save copy before each start (the last five, in save-backups beside the saves), the restart on exit code 199 (F10 > Restart now, so the game just closes), the log rotation and crash explanations, and its first start's settings.ini from bin\\default-settings.ini (GIMZZY's picks for F10: DLSS RR with 2x frame generation, MFG Unlocker on where its DLL is there, a 4 GB texture cache, field of view 110%, DLSS model K and more, with fg_dilated, fg_jittered and water_fix turned off once): larp.exe applies a saved switch row over the environment (apps/larp/src/run.rs, menu_choices), so it would override the DLSS model and first-person choices below and load the MFG Unlocker the launcher fetches and keeps off by default; larp.exe's own defaults apply instead. The weather fix is on unless LARP_WEATHER_FIX or LARP_WEATHER is 0, off, false or no (apps/larp/src/weather.rs), and Memory Saver is auto (LARP_MEMORY_SAVER). The cache and data live in the runner's own folder, not in %APPDATA%\\GimzzyLarp (a scan finds saves there, and the Saves page reads them as a source). F10's choices are kept in settings.ini beside the title's storage in LARP_DATA_DIR; a row with a variable of its own is fixed by that variable when it is set, and a switch row saved in F10 sets its variable at the next start over the launcher's. clearEnvironment is every LARP_* name in larp (AMD)'s source, in the 2.0.0, 3.0.0 and 4.0.0 larp.exe's strings, in 4.0.0's to V5-1's source and scripts and in V6's v6/engine, apps/launcher-tauri and catalog source but the ones set here, since V6's launcher clears them all.",
+        "the launch is the one Gimzzy Launcher.exe's Play starts the title with (apps/launcher-tauri/src/main.rs, run_engine, and options.rs at the tag; the tag's v6/launcher/bin/launch.ps1 is not in the installer), as V6's larp.exe reads it: every LARP_* variable cleared; LARP_CACHE_DIR, LARP_DATA_DIR (saves in its <title id>\\saves, as before); run <exe> --execute, --console series-s for a Series S, --stream-budget <MB> when chosen, then -- and -skipToIIS while its Intro video row is off (GIMZZY's default-settings.ini has it off). Always: LARP_TILED_SHADOWS=stripped, LARP_SHADER_TUNE_JSON=off, LARP_W4_EARLY_COUNTS=0, LARP_MESH_GUARD_MERGE=0 and LARP_SMART_SPLIT=0 (\"the five rendering exclusions\" of V5-1's script, kept in every mode), LARP_SHADER_REPLACE=0 (no shader pack), LARP_PIPELINE_WAIT_MS=8 unless pipelines are skipped, LARP_AUDIO_BUFFER_MS=250 (\"V6's shipped value\", against crackle) and LARP_MNK_BINDINGS naming bin\\bindings.ini. Its Engine optimizations choice (All, the default; Memory; Off) turns the other 20 of V5-1's flicker switches and seven more, LARP_LIGHTING_GATES, LARP_WAVEC_BARRIERS, LARP_DIRECT_THREADS, LARP_INPLACE, LARP_DEPTH_STOPS, LARP_REFLEX_MIN_QUEUE and LARP_MATERIAL_READS, off with Memory (all but LARP_UPLOAD_POOL, LARP_MIPS_READ_POOL and LARP_TEXHEAP_FAST_SEARCH, the three memory ones) or Off (all of them), each with LARP_LISTS_IN_AIR=256: so V6 by default draws with the shortcuts V5-1 turned off against flicker, its notes listing flicker fixes; the speedupsOff option is its Off, as the old flickerFix option was close to, under a new key, and speedupsMemory its Memory (both on is Off). Its startup choices are as V5's options.ini switches were, each set only off its default: recording threads (LARP_SUBRENDER_WORKERS; by default larp.exe picks 5 up to 11 logical CPUs, 6 for 12 to 15, 8 from 16, crates/larp-core/src/thread_policy.rs, and the launcher sets 5 on an Intel Core Ultra, which Recording threads offers), Wait for pipelines = Skip (LARP_PIPELINE_WAIT=0, and no LARP_PIPELINE_WAIT_MS, only once the cache holds a pipeline list; the skipShaderWait option does so the first start too and sets LARP_PIPELINE_WAIT_MS=0, which larp.exe reads as unset), detailed log (LARP_LOG=info,larp=trace and LARP_CARD_TIMES=1), graphics (LARP_GRAPHICS: ultra, performance, low, low vram or 60 fps, all of them the Graphics setting's), ray tracing (LARP_RAY_TRACING: reduced or off) and keyboard = off (only leaves LARP_MNK_BINDINGS unset; Input mode's LARP_CONTROLS=pad, F10's Input mode, still turns the mouse and keyboard off, crates/larp-hle/src/modules/gameinput/mouse.rs). Its Startup FPS (60 by default) is written into settings.ini's frame-rate cap before each start, not passed as LARP_FRAME_RATE, which still wins over F10 when set (crates/larp-gpu/src/frame.rs: 1 to 1000, or 0 and unlimited for none; the Frame rate setting). larp.exe still reads keyboard driving only as controls.ini's keyboard_driving or LARP_KEYBOARD_DRIVING=1, not bindings.ini's KeyboardDriving = 1, so the keyboardDriving option stays on by default. LARP_RESOLUTION takes V6's 13 sizes (crates/larp-game/src/settings.rs), so Resolution offers those. LARP_OWNED: V6's larp.exe owns no add-on when it is unset (crates/larp-hle/src/modules/xstore.rs, owned_ids_from: unset or empty is no id, so every add-on licence asked is invalid and the game's own stays valid), but Gimzzy Launcher.exe sets it: from its addons.json, else an owned_addons or LARP_OWNED line in its options.ini or env.ini, else two paid add-ons' ids, enabled (apps/launcher-tauri/src/addons.rs, load), so V6's own launcher claims both add-ons when the player has said nothing; a 4.0.0 copy still installed also takes them when it is unset. The launcher sets LARP_OWNED=none, an id no add-on has, which claims nothing in any version. Not taken over from Gimzzy Launcher.exe: LARP_UI_LANGUAGE (its language choice; larp.exe's own default), LARP_CONTROLS_INI (its controls.ini; larp.exe's default beside LARP_DATA_DIR), LARP_COMPONENTS_HOME, LARP_CATALOG_HOME and LARP_DISABLED_MODS (its component and mod library), LARP_NR_OFF and the DLSS NR variables (the optional NR engine, which the package does not carry), its mod library's LARP_NO_MODS=1 with LARP_LOCAL_MOD_FILES (the plugins it approved; mods below), LARP_UI_DRAFT, LARP_PGO_STOP_FILE and LARP_SESSION_METRICS (its live settings draft, its close button and its session history), its env.ini (a player's own LARP_* lines), the frame cap and LARP_RESOLUTION=default for the ultrawide mod, its components prepare before each start (applies what its Updates page staged), the restored runtime libraries, the save copy before each start (the last five, in save-backups beside the saves), the restart on exit code 199 (F10 > Restart now, so the game just closes), the log rotation and crash explanations, and its first start's settings.ini from bin\\default-settings.ini (GIMZZY's picks for F10: DLSS RR with 2x frame generation, MFG Unlocker on where its DLL is there, a 4 GB texture cache, field of view 110%, DLSS model K and more, with fg_dilated, fg_jittered and water_fix turned off once): larp.exe applies a saved switch row over the environment (apps/larp/src/run.rs, menu_choices), so it would override the DLSS model and first-person choices below and load the MFG Unlocker the launcher fetches and keeps off by default; larp.exe's own defaults apply instead. The weather fix is on unless LARP_WEATHER_FIX or LARP_WEATHER is 0, off, false or no (apps/larp/src/weather.rs), and Memory Saver is auto (LARP_MEMORY_SAVER). The cache and data live in the runner's own folder, not in %APPDATA%\\GimzzyLarp (a scan finds saves there, and the Saves page reads them as a source). F10's choices are kept in settings.ini beside the title's storage in LARP_DATA_DIR; a row with a variable of its own is fixed by that variable when it is set, and a switch row saved in F10 sets its variable at the next start over the launcher's. clearEnvironment is every LARP_* name in larp (AMD)'s source, in the 2.0.0, 3.0.0 and 4.0.0 larp.exe's strings, in 4.0.0's to V5-1's source and scripts and in V6's v6/engine, apps/launcher-tauri and catalog source but the ones set here, since V6's launcher clears them all.",
         "the NVIDIA driver setting: bin\\nvidia-profile.ps1 (GIMZZY's, from the tag's v6/launcher/bin/, byte for byte the script 4.7 to 5.2.1 carried; V6's installer leaves it out, and Gimzzy Launcher.exe's driver check only reads the setting through larp.exe nv-profile and tells the player to run nvidia-profile.ps1 as administrator, apps/launcher-tauri/src/diagnostics.rs) sets NVIDIA driver setting 0x001abc0f to 0x40000000 for larp.exe through nvapi64.dll: in a profile \"GIMZZY\" it makes (4.0.0's script named it \"cnf\"), or in the profile that already holds larp.exe, keeping the old value with the profile's name in nvidia-profile-backup.txt beside bin\\ (a larger value is left as it is). That file is the step's state: an update carries it into the new copy and a rollback into the restored one, so Remove still finds it, and -Remove deletes the profile the backup names. -Status only reads (exit 0 set or no NVIDIA driver, 1 not set); a write or -Remove exits 0, or 2 on any error, a write without administrator rights included. setup runs -Status as the player before every Play (checkEveryPlay, as a clean driver install removes the setting), then the script itself as administrator through Windows' prompt on the player's word (elevate always), and -Remove the same way for its undo. V6's larp.exe nv-profile (apps/larp/src/nvprofile.rs) is not the step: without arguments it prints the heap and exits 0 whatever it is, and its --mb write also changes the NVIDIA shader cache's folder and size when LARP_CACHE_DIR is unset. Not taken over: the GPU check (Windows' graphics preference for larp.exe and the title), the shader cache folder choice (the cache is LARP_CACHE_DIR in the runner's own folder, which the Runners page moves), and its log, report and settings sharing pages, which work on %APPDATA%\\GimzzyLarp.",
         "warm-up: none. The first start compiles every pipeline while the title waits at its loading screen (\"The first start prepares your shaders\", V6's notes); Gimzzy Launcher.exe runs nothing before it. Play without waiting for pipelines plays at once instead.",
         "the cache is laid out as larp's (LARP_CACHE_DIR: shaders\\, pipelines\\, dstorage\\, images\\, the same in V6), so clearOnVersionChange empties the translated shaders and the pipeline blobs when the installed version changes, as for larp; V6's own installer gives it a new cache folder (cache\\V6), so nothing of 5.2.1's is kept there either.",
-        "cardBudget: larp.exe run's own --card-budget <MB>, as for larp, through runnerArguments. keys: V6's own (crates/larp-hle/src/modules/gameinput.rs and gameinput/mouse.rs: F10 the menu, F9 the panel, F7 first-person view, F6 frees the mouse, F5 on-foot keys in a vehicle, F8 the driving camera's centring, [ and ] the mouse speed, F11 puts a performance alert away and takes an HDR screenshot with HDR on, Ctrl+F12 a bug report bundle) and the package's bin\\bindings.ini as V6 reads it (5.2.1's file; two keys per action and chords are F10 > Keys's). mfgUnlocker: MFG Unlocker, off by default (on: LARP_MFG_UNLOCKER=on; V6 reads it as V5 did, apps/larp/src/mods.rs and crates/larp-gpu/src/mfg.rs: unset is auto, the engine's own RTX 40 unlock, and an external DLL in bin\\mfg loads only when it is on; its menu key is set to F7 where none is). speedupsOff, controllerOnly: off by default; keyboardDriving: on (above). The rest of F10's rows (upscalers, frame generators, Reflex, HDR and its tone mapping, field of view, densities, video memory, the DualSense rows and more) are left to F10.",
+        "cardBudget: larp.exe run's own --card-budget <MB>, as for larp, through runnerArguments. keys: V6's own (crates/larp-hle/src/modules/gameinput.rs and gameinput/mouse.rs: F10 the menu, F9 the panel, F7 first-person view, F6 frees the mouse, F5 on-foot keys in a vehicle, F8 the driving camera's centring, [ and ] the mouse speed, F11 puts a performance alert away and takes an HDR screenshot with HDR on, Ctrl+F12 a bug report bundle) and the package's bin\\bindings.ini as V6 reads it (5.2.1's file; two keys per action and chords are F10 > Keys's). mfgUnlocker: MFG Unlocker, off by default (on: LARP_MFG_UNLOCKER=on; V6 reads it as V5 did, apps/larp/src/mods.rs and crates/larp-gpu/src/mfg.rs: unset is auto, the engine's own RTX 40 unlock, and an external DLL in bin\\mfg loads only when it is on; its menu key is set to F7 where none is). speedupsOff, speedupsMemory: off by default; keyboardDriving: on (above). F10's rows that take a variable are offered too (next comment).",
+        "settings parity with V6's own launcher (checked 2026-12-29 against the tag's source, GimzzyLarp-V6-source.zip): Gimzzy Launcher.exe offers its startup choices (apps/launcher-tauri/src/options.rs: speedups all, memory or off; shader pack; stream budget; recording threads; shader wait; detailed log; graphics; ray tracing; keyboard; frame rate) and, on its Picture, HDR, Effects, Performance, Controls, DualSense, Keys, Misc, HUD & Interface, DLSS NR and Untested pages, every row of F10, which it writes into settings.ini through bridge\\Profile.dll (apps/launcher-win/native.json lists them). larp.exe reads a row's variable over settings.ini (crates/larp-game/src/settings.rs, Setting.env, and crates/larp-hle/src/settings.rs, env_value: a choice's own text), and a switch row of its own (Target::Switch) saved in F10 sets its variable at the start over the launcher's (apps/larp/src/run.rs, menu_choices), so every row here sets its variable only off its default: Default sets nothing and F10's choice stands; a row whose variable is not a switch row's holds F10's row while it is set, and its description says so. Changed: the streamBudget option (2000 only) is the Stream budget choice with its launcher's stops (2000 to 6000, the same key as other runners' stream budget, as a choice); ultraGraphics is the Graphics choice (all six presets); controllerOnly is Input mode (both, mouse and keyboard, controller only: F10's LARP_CONTROLS, under jaxe's key), so a game that had one of them on is back at its default once. Added: speedupsMemory (its Engine optimizations: Memory); the startup rows pipeline_sync (LARP_PIPELINE_SYNC=0), fg_backend, stretch and mixed_input (LARP_MIXED_INPUT=0); F10's upscaler (DLSS, DLSS RR, FSR or the title's own), upscaler mode, sharpening, the Ray Reconstruction mode and preset, frame generation and generator (DLSS, FSR, MVFG, Skodar), the ray tracing denoiser (LARP_RT_ULTRA, auto when unset), exposure, extra sharpening, colour boost, less yellow, anisotropy, texture bias, draw distance, crowd and traffic density, field of view and its first-person one, the HUD placement and scale, Reflex, texture detail, the video memory limit, the texture cache cap (LARP_KEPT_MIPS_MB, F10's Kept texture limit and Texture cache cap in one row), Memory Saver, CVV, even pacing, the Reflex limit, the present queue, heaps ahead, depth of field, the vignettes, dark edges, heat haze, the speckle filter, skipping the title's TAA, raw reflections, the water colour and water dot fixes, the black square guard, the two frame generation motion flags, V-Sync, the rain fix, performance alerts, the menu language (LARP_LANGUAGE, larp's own menus; not Gimzzy Launcher.exe's LARP_UI_LANGUAGE), the button icons, the driving camera, the mouse wheel, rumble, the cursor and keys with a pad, the sticks' speed and curve, Hold View, F6, mouse capture, true keys, and the DualSense rows (triggers, their strength, buzz, notch, brake click and per-vehicle steps, haptics, their strength, boost and softening, Bluetooth haptics, comfort, motor rumble and its boost, turbulence, quiet menus, light bar, speaker and its volume, police radio). Each default is larp.exe's own, as before (not bin\\default-settings.ini's first-start picks, comment above). Not offered: the window rows (fullscreen, window mode, monitor; the window is docked), Reflex 2 / Frame Warp and its reach, the XeSS and DittoSR upscalers and the XeSS and DittoSR frame generators (their files are not carried), the DLSS NR page (the NR engine is not carried), the shader pack (none is carried), the HDR tone mapping and grading rows (tone mapper, peak, scene and HUD white, full-frame nits, black floor and the RenoDX sliders: live picture tuning, left to F10's HDR page), the F9 panel's and F10 menu's looks, the DualSense debug log and pictures, LARP_OWNED (always none), and the mouse sensitivity and Y inversion: the package's bin\\bindings.ini sets Sensitivity and InvertY, which larp.exe reads over LARP_MOUSE_SENS and LARP_MOUSE_INVERT_Y (crates/larp-hle/src/modules/gameinput/mouse.rs, apply_scalar_options_from). The rows with no variable (the title's own quality fields on the Untested page, motion blur, gamma, TAA, the render scale, the screen effects, the F9 panel at start and the like) live only in settings.ini, which the launcher does not write; key bindings are bin\\bindings.ini's and F10 > Keys'.",
         "mods: with LARP_NO_MODS and LARP_LOCAL_MOD_FILES unset, V6's larp.exe loads every .dll and .asi in Gimzzy-Larp1\\mods, bin\\mods and %LOCALAPPDATA%\\larp\\mods (apps/larp/src/mods.rs, plan_installed_mods): proxy names (dxgi.dll, dinput8.dll, the XInput DLLs) early, the rest once the title image is ready. Gimzzy Launcher.exe instead sets LARP_NO_MODS=1 and names the plugins its Mods page approved in LARP_LOCAL_MOD_FILES; its game archive mods need ViceRPF, which the package does not carry. So a plugin is copied into Gimzzy-Larp1\\mods for the run and removed after it, as for 5.2.1. The game is read only from the folder it is given, so game-file mods play from the linked folder"
       ],
       "summary": "GIMZZY's larp, version 6: DLSS, FSR and XeSS upscaling with frame generation up to 6x, DLSS Ray Reconstruction, HDR10 with tone mapping controls, a first-person view, ultrawide and 16:10 sizes, a frame-rate cap to 240 or none, rebindable mouse and keyboard controls with two keys per action, DualSense and DualShock 4 support, a weather fix, and fixes for shadows, water, video memory and flicker.",
@@ -1839,22 +1840,6 @@
       ],
       "options": [
         {
-          "key": "streamBudget",
-          "label": "Lower stream budget (2000 MB)",
-          "category": "performance",
-          "description": "--stream-budget 2000: the title's budget for streamed textures and geometry, for a card whose memory fills (the VRAM row of the F9 panel). The title's own is 6236 MB as a Series X and 3977 MB as a Series S; it drops texture detail to fit.",
-          "on": false,
-          "arguments": ["--stream-budget", "2000"]
-        },
-        {
-          "key": "controllerOnly",
-          "label": "Controller only",
-          "category": "controls",
-          "description": "LARP_CONTROLS=pad: the mouse and keyboard are off for the run and only a controller plays; F10 > Controls cannot turn them back on while it is set. Off, they play beside a controller with the package's bin\\bindings.ini (F10 > Keys rebinds them; F6 frees the mouse pointer). To have them ignored only while a pad is plugged in, leave this off and use F10 > Controls > Ignore keys and mouse with a pad.",
-          "on": false,
-          "environment": ["LARP_CONTROLS=pad"]
-        },
-        {
           "key": "keyboardDriving",
           "label": "Keyboard driving",
           "category": "controls",
@@ -1908,14 +1893,6 @@
           ]
         },
         {
-          "key": "ultraGraphics",
-          "label": "Ultra graphics",
-          "category": "graphics",
-          "description": "LARP_GRAPHICS=ultra: the title's quality settings held at ultra and ray tracing on, except what F10 sets by hand. Costs a lot of frame rate. F10's Graphics row also offers performance, low, low vram and 60 fps.",
-          "on": false,
-          "environment": ["LARP_GRAPHICS=ultra"]
-        },
-        {
           "key": "detailedLog",
           "label": "Detailed log",
           "category": "other",
@@ -1954,6 +1931,368 @@
           "description": "LARP_MFG_UNLOCKER=on: loads MFG Unlocker 1.7.3 (dashdogy's mod, MIT), which the launcher puts in bin\\mfg from its author's release, the version the package's own Mods page offers as tested. It brings DLSS frame generation to RTX 30 and 20 through Streamline and opens its own menu with F7, which larp sets as its key where none is picked (F7 is also the first-person key). Off, it is not loaded, and RTX 40 cards still get the engine's own unlock to 6x. NVIDIA does not support what it does.",
           "on": false,
           "environment": ["LARP_MFG_UNLOCKER=on"]
+        },
+        {
+          "key": "speedupsMemory",
+          "label": "Memory speedups only",
+          "category": "performance",
+          "description": "Its launcher's Engine optimizations: Memory: the 24 drawing shortcuts of Speedups off turned off and at most 256 command lists in flight, keeping the three memory ones (LARP_UPLOAD_POOL, LARP_MIPS_READ_POOL, LARP_TEXHEAP_FAST_SEARCH). With Speedups off also on, it is Off. A change translates shaders again at the next start.",
+          "on": false,
+          "environment": [
+            "LARP_DRAW_BORROW_FED=0",
+            "LARP_DRAW_BYTE_VIEWS_CACHE=0",
+            "LARP_ASYNC_RESIDENT=0",
+            "LARP_OPT_COPY_BATCH=0",
+            "LARP_BARRIERS_SORTED_RT=0",
+            "LARP_RT_LEAN_BARRIERS=0",
+            "LARP_V2_NARROW_RT_BARRIERS=0",
+            "LARP_BUFOBJ_DIRTY_UPLOAD=0",
+            "LARP_DESC_READ_YIELD=0",
+            "LARP_MIPS_FAST_EMPTY_DRAIN=0",
+            "LARP_RT_FAST_READ=0",
+            "LARP_RT_LIVE_CACHE=0",
+            "LARP_RT_LIVE_CHUNKED=0",
+            "LARP_RT_PARALLEL_BLAS=0",
+            "LARP_RT_TRANSIENT_POOL=0",
+            "LARP_TEXEVENTS_OURS_ASYNC=0",
+            "LARP_WDDM_BATCH=0",
+            "LARP_LIGHTING_GATES=0",
+            "LARP_WAVEC_BARRIERS=0",
+            "LARP_DIRECT_THREADS=0",
+            "LARP_INPLACE=0",
+            "LARP_DEPTH_STOPS=0",
+            "LARP_REFLEX_MIN_QUEUE=0",
+            "LARP_MATERIAL_READS=0",
+            "LARP_LISTS_IN_AIR=256"
+          ]
+        },
+        {
+          "key": "noPipelineSync",
+          "label": "No pipeline sync",
+          "category": "performance",
+          "description": "LARP_PIPELINE_SYNC=0: does not wait for each new shader while playing, so it stutters less, but parts of the picture can show late or look wrong. Off, larp.exe waits for them (its default). On, it holds F10's Pipeline sync row for the run.",
+          "on": false,
+          "environment": ["LARP_PIPELINE_SYNC=0"]
+        },
+        {
+          "key": "evenPacing",
+          "label": "Even frame pacing",
+          "category": "performance",
+          "description": "LARP_EVEN_PACING=1: never starts a frame early to catch up, for less judder with frame generation. Applies at the start. F10's Even frame pacing row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_EVEN_PACING=1"]
+        },
+        {
+          "key": "reflexLimit",
+          "label": "Reflex frame limit",
+          "category": "performance",
+          "description": "LARP_REFLEX_LIMIT=1: Reflex holds the frame-rate cap, as NVIDIA asks with frame generation. Applies at the start. F10's Reflex frame limit row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_REFLEX_LIMIT=1"]
+        },
+        {
+          "key": "presentQueue",
+          "label": "Separate present queue",
+          "category": "performance",
+          "description": "LARP_PRESENT_QUEUE=1, experimental: shows frames on a queue of their own, so the title's next frame does not wait behind frame generation. May lower the delay; its author has not measured it, and it may glitch or crash. F10's Separate present queue row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_PRESENT_QUEUE=1"]
+        },
+        {
+          "key": "heapAhead",
+          "label": "Make GPU heaps ahead",
+          "category": "performance",
+          "description": "LARP_HEAP_AHEAD=1: fewer hitches, but memory use grows over a long session. F10's Make GPU heaps ahead row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_HEAP_AHEAD=1"]
+        },
+        {
+          "key": "noDepthOfField",
+          "label": "No depth of field",
+          "category": "graphics",
+          "description": "LARP_DOF=0: no depth-of-field blur, everything stays in focus. Off, the title's own blur (larp.exe's default). F10's Depth of field row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DOF=0"]
+        },
+        {
+          "key": "noAimVignette",
+          "label": "No aiming vignette",
+          "category": "graphics",
+          "description": "LARP_NO_AIM_VIGNETTE=1: no dark edges when aiming or moving fast. Applies at the start. F10's Aiming vignette row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_NO_AIM_VIGNETTE=1"]
+        },
+        {
+          "key": "noVignette",
+          "label": "Remove vignette",
+          "category": "graphics",
+          "description": "LARP_NO_VIGNETTE=1: no darkened screen corners. F10's Remove vignette row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_NO_VIGNETTE=1"]
+        },
+        {
+          "key": "noDarkEdges",
+          "label": "No dark screen edges",
+          "category": "graphics",
+          "description": "LARP_NO_DARK_EDGES=1, experimental: the top, bottom and sides of the picture are not darkened; if square blocks show, turn it off again. The shaders it changes are translated again once. F10's Dark screen edges row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_NO_DARK_EDGES=1"]
+        },
+        {
+          "key": "noHeatHaze",
+          "label": "No heat haze",
+          "category": "graphics",
+          "description": "LARP_NO_HEAT_HAZE=1, experimental: skips the heat shimmer, keeping the sky and atmosphere. The shaders it changes are translated again once. F10's Heat haze row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_NO_HEAT_HAZE=1"]
+        },
+        {
+          "key": "speckleFilter",
+          "label": "Speckle filter",
+          "category": "graphics",
+          "description": "LARP_SPECKLE_FILTER=1: cleans lone white or black dots (in dark rooms, reflections, glass) by comparing each pixel with those around it. Costs a little GPU time and can soften fine bright detail. Applies at the start. F10's Speckle filter row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_SPECKLE_FILTER=1"]
+        },
+        {
+          "key": "skipGameTaa",
+          "label": "Skip the game's TAA",
+          "category": "graphics",
+          "description": "LARP_BYPASS_GAME_TAA=1: the title's own anti-aliasing is off while DLSS or FSR upscales. May sharpen thin wires, but the camera's jitter goes with it. Applies at the start. F10's Skip the game's TAA row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_BYPASS_GAME_TAA=1"]
+        },
+        {
+          "key": "rawReflections",
+          "label": "Raw reflections for RR",
+          "category": "graphics",
+          "description": "LARP_REFLECTION_RAW=1: hands DLSS Ray Reconstruction the title's noisy reflections instead of its own denoised ones; grainy without Ray Reconstruction. Applies at the start. F10's Reflection denoiser off row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_REFLECTION_RAW=1"]
+        },
+        {
+          "key": "waterColourFix",
+          "label": "Water colour fix",
+          "category": "graphics",
+          "description": "LARP_ALIAS_SHARE=0: against coloured lines at the edges of water, each of the title's render targets keeps video memory of its own. Takes more video memory; off, the card decides (cards of 12 GB and less share). Applies at the start. F10's Water colour fix row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_ALIAS_SHARE=0"]
+        },
+        {
+          "key": "noWaterDotFix",
+          "label": "No water dot fix",
+          "category": "graphics",
+          "description": "LARP_ALIAS_OWN=none: turns off larp.exe's water dot fix, on by default (the copy of the scene water reads keeps about 20 MB of video memory of its own, against dots along the edge of water). Applies at the start. F10's Water dot fix row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_ALIAS_OWN=none"]
+        },
+        {
+          "key": "blackSquareGuard",
+          "label": "Black square guard",
+          "category": "graphics",
+          "description": "LARP_CLAMP_HDR=1: scrubs broken numbers from what the title's shaders write, which can show as black squares or flashes. A change makes the next start long. F10's Black square guard row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_CLAMP_HDR=1"]
+        },
+        {
+          "key": "fgDilatedMotion",
+          "label": "FG dilated motion",
+          "category": "graphics",
+          "description": "LARP_SLFG_DILATED=1: a motion flag for frame generation, to try against ghosting. Applies at the start. Off by default; its author's launcher turns it off once. F10's Frame gen: dilated motion row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_SLFG_DILATED=1"]
+        },
+        {
+          "key": "fgJitteredMotion",
+          "label": "FG jittered motion",
+          "category": "graphics",
+          "description": "LARP_SLFG_JITTERED=1: another motion flag for frame generation against ghosting. Applies at the start. Off by default; its author's launcher turns it off once. F10's Frame gen: jittered motion row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_SLFG_JITTERED=1"]
+        },
+        {
+          "key": "vsync",
+          "label": "V-Sync",
+          "category": "display",
+          "description": "LARP_VSYNC=1: frames wait for the screen's refresh so the picture does not tear, with frame generation too. Adds a little latency. Applies at the start. F10's V-Sync row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_VSYNC=1"]
+        },
+        {
+          "key": "stretch",
+          "label": "Stretch to the window",
+          "category": "display",
+          "description": "LARP_STRETCH=1: the picture fills the whole window instead of keeping its shape with bars. Off by default. On, it holds F10's Stretch to the window row for the run.",
+          "on": false,
+          "environment": ["LARP_STRETCH=1"]
+        },
+        {
+          "key": "invertWheel",
+          "label": "Invert mouse wheel",
+          "category": "controls",
+          "description": "LARP_WHEEL_SCROLL_INVERT=1: the mouse wheel scrolls the other way. F10 > Controls' choice, once saved, wins.",
+          "on": false,
+          "environment": ["LARP_WHEEL_SCROLL_INVERT=1"]
+        },
+        {
+          "key": "noRumble",
+          "label": "No rumble",
+          "category": "controls",
+          "description": "LARP_RUMBLE=0: the controller's vibration motors stay still (a DualSense's and DualShock 4's too). F10's Rumble row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_RUMBLE=0"]
+        },
+        {
+          "key": "cursorWithPad",
+          "label": "Keep cursor with a pad",
+          "category": "controls",
+          "description": "LARP_PAD_HIDES_CURSOR=0: the mouse cursor stays shown while a controller plays. Off, it hides until the mouse or a key is used (larp.exe's default). F10's Hide cursor on controller row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_PAD_HIDES_CURSOR=0"]
+        },
+        {
+          "key": "padMutesKeys",
+          "label": "Ignore keys with a pad",
+          "category": "controls",
+          "description": "LARP_KBM_IGNORE=1: while a controller is plugged in, the game gets nothing from the keyboard or mouse; F10 and F9 still work. F10's Ignore keys and mouse with a pad row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_KBM_IGNORE=1"]
+        },
+        {
+          "key": "leftStickQuadratic",
+          "label": "Left stick curve",
+          "category": "controls",
+          "description": "LARP_LEFT_STICK_CURVE=quadratic: small moves of the left stick are finer, the full push stays. Controller only, in play. Off, linear (larp.exe's default). F10's Left stick curve row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_LEFT_STICK_CURVE=quadratic"]
+        },
+        {
+          "key": "rightStickQuadratic",
+          "label": "Right stick curve",
+          "category": "controls",
+          "description": "LARP_RIGHT_STICK_CURVE=quadratic: small moves of the right stick are finer, the full push stays. Controller only, in play. Off, linear (larp.exe's default). F10's Right stick curve row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_RIGHT_STICK_CURVE=quadratic"]
+        },
+        {
+          "key": "holdViewFirstPerson",
+          "label": "Hold View for first person",
+          "category": "controls",
+          "description": "LARP_PAD_FIRST_PERSON_HOLD=1: holding View, Create or the touchpad button for half a second switches first person; a tap still cycles the views. F10's Hold View for first person row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_PAD_FIRST_PERSON_HOLD=1"]
+        },
+        {
+          "key": "f6ToGame",
+          "label": "F6 left to the game",
+          "category": "controls",
+          "description": "LARP_FIRST_PERSON_KEY=off: F6 no longer frees the mouse, so the game and mod menus that use F6 get it. Applies at the start. F10's First person key row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_FIRST_PERSON_KEY=off"]
+        },
+        {
+          "key": "noMouseCapture",
+          "label": "Don't hold the cursor",
+          "category": "controls",
+          "description": "LARP_MOUSE_CAPTURE=0: the cursor is not held inside the window while playing. Applies at the start. F10's Mouse capture row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_MOUSE_CAPTURE=0"]
+        },
+        {
+          "key": "trueKeys",
+          "label": "True keys",
+          "category": "controls",
+          "description": "LARP_TRUEKEYS=1, untested by its author in the game: adds the keyboard's and mouse's own input beside the emulated buttons and triggers; WASD and mouse look stay as they are. Applies at the start. F10's True keys row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_TRUEKEYS=1"]
+        },
+        {
+          "key": "dsNoTriggerBuzz",
+          "label": "No trigger buzz",
+          "category": "controls",
+          "description": "LARP_DS_TRIGGER_VIBRATION=0: a DualSense's triggers keep their resistance but no longer buzz (automatic fire, the engine). F10's Trigger buzz row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_TRIGGER_VIBRATION=0"]
+        },
+        {
+          "key": "dsNoSpeedNotch",
+          "label": "No speed limit notch",
+          "category": "controls",
+          "description": "LARP_DS_SPEED_LIMITER=0: in a car, R2 has no notch where the game asks for one, for a smooth pull. F10's Speed limit notch row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_SPEED_LIMITER=0"]
+        },
+        {
+          "key": "dsBrakeClick",
+          "label": "Brake click (L2)",
+          "category": "controls",
+          "description": "LARP_DS_BRAKE_POINT=1: in a vehicle, a click at 30 to 50% of L2 where the game sends no brake shape: brake up to it for a clean stop, past it to lock the wheels. F10's Brake click (L2) row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_BRAKE_POINT=1"]
+        },
+        {
+          "key": "dsHapticsSoftening",
+          "label": "Haptics softening",
+          "category": "controls",
+          "description": "LARP_DS_HAPTICS_TAME=1: holds loud haptic hits down and cuts the thumps under 30 Hz, so shots and crashes come softer. F10's Haptics softening row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_HAPTICS_TAME=1"]
+        },
+        {
+          "key": "dsBluetoothHaptics",
+          "label": "Haptics over Bluetooth",
+          "category": "controls",
+          "description": "LARP_DS_BT_HAPTICS=1: a DualSense's detailed haptics without its cable, a test: a weak or busy link can drop some. With the cable in, the cable is used. F10's Haptics over Bluetooth row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_BT_HAPTICS=1"]
+        },
+        {
+          "key": "dsQuietInMenus",
+          "label": "Quiet pad in menus",
+          "category": "controls",
+          "description": "LARP_DS_MENU_QUIET=1: no trigger effects, rumble or haptics on PlayStation pads in menus, the map, loading screens and the weapon wheel. F10's Quiet in menus row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_MENU_QUIET=1"]
+        },
+        {
+          "key": "dsNoSpeaker",
+          "label": "No controller speaker",
+          "category": "controls",
+          "description": "LARP_DS_SPEAKER=0: no sound from a DualSense's speaker. F10's Controller speaker row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_SPEAKER=0"]
+        },
+        {
+          "key": "dsNoPoliceRadio",
+          "label": "No police radio on pad",
+          "category": "controls",
+          "description": "LARP_DS_POLICE_RADIO=0: the police radio stays out of the controller's speaker. F10's Police radio on controller row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_DS_POLICE_RADIO=0"]
+        },
+        {
+          "key": "rainFixOff",
+          "label": "Rain fix off",
+          "category": "gameplay",
+          "description": "LARP_RAIN_FIX=0: turns off larp.exe's rain fix, on by default, which brings back missing rain in free roam (missions keep their own weather). Applies at the start. F10's Rain fix row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_RAIN_FIX=0"]
+        },
+        {
+          "key": "noPerfAlerts",
+          "label": "No performance alerts",
+          "category": "other",
+          "description": "LARP_PERF_ALERTS=0: no short warning at the top of the picture when the card's memory, the RAM and page file or shared GPU memory run out (F11 puts one away). Applies at the start. F10's Performance alerts row, once saved there, wins.",
+          "on": false,
+          "environment": ["LARP_PERF_ALERTS=0"]
+        },
+        {
+          "key": "noMixedInput",
+          "label": "No mixed input",
+          "category": "controls",
+          "description": "LARP_MIXED_INPUT=0: no automatic switching between the controller and the mouse and keyboard as each is used. Off, larp.exe switches unless Input mode is controller only, or as F10's Mixed input was saved; on, it holds that row for the run.",
+          "on": false,
+          "environment": ["LARP_MIXED_INPUT=0"]
         }
       ],
       "settings": [
@@ -2059,6 +2398,834 @@
             {"label": "L", "value": "L"}
           ],
           "variable": "LARP_DLSS_PRESET"
+        },
+        {
+          "key": "graphics",
+          "label": "Graphics",
+          "category": "graphics",
+          "description": "LARP_GRAPHICS: the title's quality settings held at a preset, except what F10 sets by hand: ultra (ray-traced shadows on; costs a lot of frame rate), performance, low, low vram or 60 fps, the startup choices of its author's launcher. Default, the console's own levels. Set here, it holds F10's Graphics row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (the console's)", "value": ""},
+            {"label": "Ultra", "value": "ultra"},
+            {"label": "Performance", "value": "performance"},
+            {"label": "Low", "value": "low"},
+            {"label": "Low video memory", "value": "low vram"},
+            {"label": "60 fps", "value": "60 fps"}
+          ],
+          "variable": "LARP_GRAPHICS"
+        },
+        {
+          "key": "upscaler",
+          "label": "Upscaler",
+          "category": "graphics",
+          "description": "LARP_UPSCALER: what upscales the picture: NVIDIA DLSS, DLSS with Ray Reconstruction, AMD FSR (FSR 4 on the AMD cards that have it, else 3.1), or the title's own, which renders at two thirds of the output size. Default: DLSS where the card has it, else FSR. Set here, it holds F10's Upscaler row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (DLSS, else FSR)", "value": ""},
+            {"label": "DLSS", "value": "dlss"},
+            {"label": "DLSS RR", "value": "dlss-rr"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "The title's own", "value": "off"}
+          ],
+          "variable": "LARP_UPSCALER"
+        },
+        {
+          "key": "upscalerMode",
+          "label": "Upscaler mode",
+          "category": "graphics",
+          "description": "LARP_UPSCALER_SCALE: the render size while DLSS or FSR upscales, each side a part of the output's: native 1, ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5 (larp.exe's default), ultra performance 0.333. Set here, it holds F10's Upscaler mode row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (performance)", "value": ""},
+            {"label": "Native", "value": "native"},
+            {"label": "Ultra quality", "value": "ultra quality"},
+            {"label": "Quality", "value": "quality"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Ultra performance", "value": "ultra performance"}
+          ],
+          "variable": "LARP_UPSCALER_SCALE"
+        },
+        {
+          "key": "upscalerSharpening",
+          "label": "Upscaler sharpening",
+          "category": "graphics",
+          "description": "LARP_SHARPENING: sharpening of the upscaled picture, 0.1 to 1: FSR's own under FSR, NVIDIA Image Scaling's under DLSS. Off by default. Set here, it holds F10's Upscaler sharpening row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "0.1", "value": "0.1"},
+            {"label": "0.2", "value": "0.2"},
+            {"label": "0.3", "value": "0.3"},
+            {"label": "0.4", "value": "0.4"},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.6", "value": "0.6"},
+            {"label": "0.7", "value": "0.7"},
+            {"label": "0.8", "value": "0.8"},
+            {"label": "0.9", "value": "0.9"},
+            {"label": "1", "value": "1"}
+          ],
+          "variable": "LARP_SHARPENING"
+        },
+        {
+          "key": "rrMode",
+          "label": "Ray Reconstruction mode",
+          "category": "graphics",
+          "description": "LARP_DLSS_RR_SCALE: the render scale while DLSS Ray Reconstruction is on. Default, as Upscaler mode. Set here, it holds F10's Ray Reconstruction mode row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (as Upscaler mode)", "value": ""},
+            {"label": "Native", "value": "native"},
+            {"label": "Quality", "value": "quality"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Performance", "value": "performance"},
+            {"label": "Ultra performance", "value": "ultra performance"}
+          ],
+          "variable": "LARP_DLSS_RR_SCALE"
+        },
+        {
+          "key": "rrPreset",
+          "label": "Ray Reconstruction preset",
+          "category": "graphics",
+          "description": "LARP_DLSS_RR_PRESET: the DLSS Ray Reconstruction model: F (larp.exe's default), E, D or NVIDIA's own pick. Set here, it holds F10's Ray Reconstruction preset row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (F)", "value": ""},
+            {"label": "E", "value": "E"},
+            {"label": "D", "value": "D"},
+            {"label": "NVIDIA's", "value": "default"}
+          ],
+          "variable": "LARP_DLSS_RR_PRESET"
+        },
+        {
+          "key": "frameGeneration",
+          "label": "Frame generation",
+          "category": "graphics",
+          "description": "LARP_FRAME_GENERATION: pictures generated between the title's frames, 2x to 6x (FSR makes one). Needs DLSS or FSR upscaling. Off by default. Set here, it holds F10's Frame generation row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "2x", "value": "2x"},
+            {"label": "3x", "value": "3x"},
+            {"label": "4x", "value": "4x"},
+            {"label": "5x", "value": "5x"},
+            {"label": "6x", "value": "6x"}
+          ],
+          "variable": "LARP_FRAME_GENERATION"
+        },
+        {
+          "key": "frameGenerator",
+          "label": "Frame generator",
+          "category": "graphics",
+          "description": "LARP_FRAME_GENERATOR: what generates those pictures: NVIDIA DLSS's, AMD FSR's, larp's own MVFG (any card, up to 6x) or Skodar (through NVIDIA Streamline's swap chain, from the next start). Default: DLSS where the card has it, else FSR. Set here, it holds F10's Frame generator row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (DLSS, else FSR)", "value": ""},
+            {"label": "DLSS", "value": "dlss"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "MVFG", "value": "mvfg"},
+            {"label": "Skodar", "value": "skodar"}
+          ],
+          "variable": "LARP_FRAME_GENERATOR"
+        },
+        {
+          "key": "rtUltra",
+          "label": "Ray tracing denoiser",
+          "category": "graphics",
+          "description": "LARP_RT_ULTRA: how ray-traced lighting is filtered: crisp and max sharpen it, off leaves the title's own. Default: auto, larp.exe's pick when F10 has none. F10's Ray tracing denoiser row is used only while this is at Default.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "Crisp", "value": "crisp"},
+            {"label": "Max", "value": "max"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_RT_ULTRA"
+        },
+        {
+          "key": "exposure",
+          "label": "Exposure",
+          "category": "graphics",
+          "description": "LARP_EXPOSURE: a brightness offset in EV for the finished picture, -2.0 to +2.0. Default 0.0. Set here, it holds F10's Exposure row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (0.0 EV)", "value": ""},
+            {"label": "-2.0", "value": "-2.0"},
+            {"label": "-1.5", "value": "-1.5"},
+            {"label": "-1.0", "value": "-1.0"},
+            {"label": "-0.75", "value": "-0.75"},
+            {"label": "-0.5", "value": "-0.5"},
+            {"label": "-0.25", "value": "-0.25"},
+            {"label": "+0.25", "value": "+0.25"},
+            {"label": "+0.5", "value": "+0.5"},
+            {"label": "+0.75", "value": "+0.75"},
+            {"label": "+1.0", "value": "+1.0"},
+            {"label": "+1.5", "value": "+1.5"},
+            {"label": "+2.0", "value": "+2.0"}
+          ],
+          "variable": "LARP_EXPOSURE"
+        },
+        {
+          "key": "extraSharpening",
+          "label": "Extra sharpening",
+          "category": "graphics",
+          "description": "LARP_LUMASHARPEN: sharpens the finished picture, under the interface. Off by default. Applies at the start. F10's Extra sharpening row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "Low", "value": "0.4"},
+            {"label": "Medium", "value": "0.8"},
+            {"label": "High", "value": "1.4"}
+          ],
+          "variable": "LARP_LUMASHARPEN"
+        },
+        {
+          "key": "colourBoost",
+          "label": "Colour boost",
+          "category": "graphics",
+          "description": "LARP_VIBRANCE: dull colours get stronger. Off by default. Applies at the start. F10's Colour boost row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "Low", "value": "0.15"},
+            {"label": "Medium", "value": "0.3"},
+            {"label": "High", "value": "0.5"}
+          ],
+          "variable": "LARP_VIBRANCE"
+        },
+        {
+          "key": "lessYellow",
+          "label": "Less yellow",
+          "category": "graphics",
+          "description": "LARP_COOLER_PICTURE: cools the whole picture against the title's yellow look, 1 to 10 the coolest; not for HDR. Default 0, the title's look. Applies at the start. F10's Less yellow (no HDR) row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (0)", "value": ""},
+            {"label": "1", "value": "1"},
+            {"label": "2", "value": "2"},
+            {"label": "3", "value": "3"},
+            {"label": "4", "value": "4"},
+            {"label": "5", "value": "5"},
+            {"label": "6", "value": "6"},
+            {"label": "7", "value": "7"},
+            {"label": "8", "value": "8"},
+            {"label": "9", "value": "9"},
+            {"label": "10", "value": "10"}
+          ],
+          "variable": "LARP_COOLER_PICTURE"
+        },
+        {
+          "key": "anisotropy",
+          "label": "Sharper far textures",
+          "category": "graphics",
+          "description": "LARP_ANISOTROPY: at least 8x or 16x texture filtering on angled surfaces. Costs a little speed. Default, the title's own. Applies at the start. F10's Sharper far textures row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (the title's)", "value": ""},
+            {"label": "8x", "value": "8"},
+            {"label": "16x", "value": "16"}
+          ],
+          "variable": "LARP_ANISOTROPY"
+        },
+        {
+          "key": "textureBias",
+          "label": "Texture LOD bias",
+          "category": "graphics",
+          "description": "LARP_TEXTURE_BIAS: the texture level bias under an upscaler, 0 to 2 levels softer; auto (larp.exe's default) sets it by the render scale. F10's Texture sharpness bias row can still change it while playing.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "0", "value": "0"},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1", "value": "1"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.5", "value": "1.5"},
+            {"label": "2", "value": "2"}
+          ],
+          "variable": "LARP_TEXTURE_BIAS"
+        },
+        {
+          "key": "drawDistance",
+          "label": "Draw distance",
+          "category": "graphics",
+          "description": "LARP_DRAW_SCALE: how far objects and grass keep their detail, as a part of the title's own; under 100% small objects also go sooner, which helps the processor most. Its author has not tried it in the game yet. Default 100%. Set here, it holds F10's Draw distance scale row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "20%", "value": "20"},
+            {"label": "30%", "value": "30"},
+            {"label": "40%", "value": "40"},
+            {"label": "50%", "value": "50"},
+            {"label": "60%", "value": "60"},
+            {"label": "70%", "value": "70"},
+            {"label": "80%", "value": "80"},
+            {"label": "90%", "value": "90"},
+            {"label": "125%", "value": "125"},
+            {"label": "150%", "value": "150"}
+          ],
+          "variable": "LARP_DRAW_SCALE"
+        },
+        {
+          "key": "crowdDensity",
+          "label": "Crowd density",
+          "category": "graphics",
+          "description": "LARP_CROWD_DENSITY: people on the streets, as a part of the title's own, to cut the processor's load. Its author has not tried it in the game yet. Default 100%. Set here, it holds F10's Crowd density row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "0%", "value": "0"},
+            {"label": "10%", "value": "10"},
+            {"label": "25%", "value": "25"},
+            {"label": "40%", "value": "40"},
+            {"label": "50%", "value": "50"},
+            {"label": "65%", "value": "65"},
+            {"label": "75%", "value": "75"},
+            {"label": "85%", "value": "85"},
+            {"label": "125%", "value": "125"},
+            {"label": "150%", "value": "150"}
+          ],
+          "variable": "LARP_CROWD_DENSITY"
+        },
+        {
+          "key": "trafficDensity",
+          "label": "Traffic density",
+          "category": "graphics",
+          "description": "LARP_TRAFFIC_DENSITY: road and parked vehicles, as a part of the title's own. Its author has not tried it in the game yet. Default 100%. Set here, it holds F10's Traffic density row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "0%", "value": "0"},
+            {"label": "10%", "value": "10"},
+            {"label": "25%", "value": "25"},
+            {"label": "40%", "value": "40"},
+            {"label": "50%", "value": "50"},
+            {"label": "65%", "value": "65"},
+            {"label": "75%", "value": "75"},
+            {"label": "85%", "value": "85"},
+            {"label": "125%", "value": "125"},
+            {"label": "150%", "value": "150"}
+          ],
+          "variable": "LARP_TRAFFIC_DENSITY"
+        },
+        {
+          "key": "fieldOfView",
+          "label": "Field of view",
+          "category": "display",
+          "description": "LARP_FOV: how wide the camera sees, as a part of the title's own (F10 takes 10% to 300%); aiming and scopes still zoom, and wider costs speed. Default 100%; its author's first-start settings pick 110%. Set here, it holds F10's Field of view row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "80%", "value": "80"},
+            {"label": "90%", "value": "90"},
+            {"label": "110%", "value": "110"},
+            {"label": "120%", "value": "120"},
+            {"label": "130%", "value": "130"},
+            {"label": "140%", "value": "140"},
+            {"label": "150%", "value": "150"}
+          ],
+          "variable": "LARP_FOV"
+        },
+        {
+          "key": "fieldOfViewFirstPerson",
+          "label": "First-person FOV",
+          "category": "display",
+          "description": "LARP_FOV_FIRST_PERSON: the same for the first-person view alone. Default, as Field of view. Its author has not tried it in the game yet. Set here, it holds F10's First-person field of view row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (as the camera)", "value": ""},
+            {"label": "80%", "value": "80"},
+            {"label": "90%", "value": "90"},
+            {"label": "110%", "value": "110"},
+            {"label": "120%", "value": "120"},
+            {"label": "130%", "value": "130"},
+            {"label": "140%", "value": "140"},
+            {"label": "150%", "value": "150"}
+          ],
+          "variable": "LARP_FOV_FIRST_PERSON"
+        },
+        {
+          "key": "hudPlacement",
+          "label": "HUD placement",
+          "category": "display",
+          "description": "LARP_HUD_PLACEMENT, experimental: where the radar sits at an ultrawide size, centred in 16:9 (the default) or at the screen's edges. Set here, it holds F10's HUD placement row for the run; Default leaves it to F10.",
+          "choices": [{"label": "Default (centred)", "value": ""}, {"label": "Screen edges", "value": "screen edges"}],
+          "variable": "LARP_HUD_PLACEMENT"
+        },
+        {
+          "key": "hudScale",
+          "label": "HUD scale",
+          "category": "display",
+          "description": "LARP_HUD_SCALE, experimental: the radar's size, anchored at the bottom left. Default 100%. Set here, it holds F10's HUD scale row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "50%", "value": "50%"},
+            {"label": "75%", "value": "75%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ],
+          "variable": "LARP_HUD_SCALE"
+        },
+        {
+          "key": "streamBudget",
+          "label": "Stream budget",
+          "category": "performance",
+          "description": "--stream-budget: the title's budget for streamed textures and geometry, for a card whose memory fills (the VRAM row of the F9 panel). The title's own is 6236 MB as a Series X and 3977 MB as a Series S; a lower one drops texture detail to fit, and one at or above it changes nothing. Its author's launcher offers 2000 to 6000.",
+          "choices": [
+            {"label": "Default (the title's)", "value": ""},
+            {"label": "2000 MB", "value": "2000"},
+            {"label": "3000 MB", "value": "3000"},
+            {"label": "4000 MB", "value": "4000"},
+            {"label": "5000 MB", "value": "5000"},
+            {"label": "6000 MB", "value": "6000"}
+          ],
+          "runnerArguments": ["--stream-budget", "{value}"]
+        },
+        {
+          "key": "reflex",
+          "label": "NVIDIA Reflex",
+          "category": "performance",
+          "description": "LARP_REFLEX: NVIDIA's low latency mode starts each frame as late as the card can take it, so what the pad does shows sooner; boost also holds the card at its highest clock. On by default. Set here, it holds F10's NVIDIA Reflex row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (on)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "Boost", "value": "boost"}
+          ],
+          "variable": "LARP_REFLEX"
+        },
+        {
+          "key": "textureDetail",
+          "label": "Texture detail",
+          "category": "performance",
+          "description": "LARP_TEXTURE_DETAIL: streamed textures one or two levels coarser than the title asks for; each level takes about three quarters off the nearest textures' video memory. For a card whose memory fills. Default full. Set here, it holds F10's Texture detail row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (full)", "value": ""},
+            {"label": "1 level down", "value": "1 level down"},
+            {"label": "2 levels down", "value": "2 levels down"}
+          ],
+          "variable": "LARP_TEXTURE_DETAIL"
+        },
+        {
+          "key": "vramLimit",
+          "label": "Video memory limit",
+          "category": "performance",
+          "description": "LARP_CARD_BUDGET_PERCENT: holds larp to a share of the card's own memory, 50% to 90%: kept textures and pools stay under it. Off by default. Set here, it holds F10's Video memory limit row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "90%", "value": "90"},
+            {"label": "85%", "value": "85"},
+            {"label": "80%", "value": "80"},
+            {"label": "75%", "value": "75"},
+            {"label": "70%", "value": "70"},
+            {"label": "65%", "value": "65"},
+            {"label": "60%", "value": "60"},
+            {"label": "55%", "value": "55"},
+            {"label": "50%", "value": "50"}
+          ],
+          "variable": "LARP_CARD_BUDGET_PERCENT"
+        },
+        {
+          "key": "textureCache",
+          "label": "Texture cache cap",
+          "category": "performance",
+          "description": "LARP_KEPT_MIPS_MB: the most video memory kept for textures no longer on screen; lower frees memory, and textures may load again when you come back (a very low cap can flicker the ground black). Default: no cap, the card's room decides; its author's first-start settings pick 4 GB. Applies at the start. F10's Texture cache cap row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (no cap)", "value": ""},
+            {"label": "1 GB", "value": "1024"},
+            {"label": "2 GB", "value": "2048"},
+            {"label": "3 GB", "value": "3072"},
+            {"label": "4 GB", "value": "4096"},
+            {"label": "6 GB", "value": "6144"}
+          ],
+          "variable": "LARP_KEPT_MIPS_MB"
+        },
+        {
+          "key": "memorySaver",
+          "label": "Memory Saver",
+          "category": "performance",
+          "description": "LARP_MEMORY_SAVER: gives unused system memory back sooner. Default auto: on with 32 GB of RAM or less. Applies at the start. F10's Memory Saver row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ],
+          "variable": "LARP_MEMORY_SAVER"
+        },
+        {
+          "key": "cpuVisibleVram",
+          "label": "CPU-visible VRAM",
+          "category": "performance",
+          "description": "LARP_CVV: NVAPI's CPU-visible video memory, for an NVIDIA card with Resizable BAR where D3D12's GPU upload heaps are missing. Auto (the default) and on use it only after checking for that; off never. Applies at the start. Set here, it holds F10's NVAPI CPU-Visible VRAM (CVV) row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_CVV"
+        },
+        {
+          "key": "fgPacing",
+          "label": "Frame generation pacing",
+          "category": "performance",
+          "description": "LARP_FG_BACKEND: who presents and paces DLSS's generated frames: larp's own pacer (the default) or NVIDIA Streamline (steadier frame times; its files are in the package's bin\\streamline). Applies at the start. F10's Frame generation pacing row is used only while this is at Default.",
+          "choices": [{"label": "Default (larp's own)", "value": ""}, {"label": "Streamline", "value": "streamline"}],
+          "variable": "LARP_FG_BACKEND"
+        },
+        {
+          "key": "controls",
+          "label": "Input mode",
+          "category": "controls",
+          "description": "LARP_CONTROLS: which input devices play: both (the default), only the mouse and keyboard, or only a controller (F10 > Controls cannot turn the others back on while it is set). The mouse and keyboard play with the package's bin\\bindings.ini (F10 > Keys rebinds them). To ignore them only while a pad is plugged in, use Ignore keys with a pad.",
+          "choices": [
+            {"label": "Default (both)", "value": ""},
+            {"label": "Mouse and keyboard", "value": "mnk"},
+            {"label": "Controller only", "value": "pad"}
+          ],
+          "variable": "LARP_CONTROLS"
+        },
+        {
+          "key": "prompts",
+          "label": "Button icons",
+          "category": "controls",
+          "description": "LARP_PROMPTS: the buttons the game shows: by the controller connected (auto, the default), Xbox, PlayStation or the keyboard's keys. Applies at the start. F10's Button icons row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "Xbox", "value": "xbox"},
+            {"label": "PlayStation", "value": "playstation"},
+            {"label": "Keys", "value": "keys"}
+          ],
+          "variable": "LARP_PROMPTS"
+        },
+        {
+          "key": "drivingCamera",
+          "label": "Driving camera",
+          "category": "controls",
+          "description": "LARP_VEHICLE_AUTO_CENTER: the camera in a vehicle: on, the title's own centring (the default); auto stays where the mouse put it for 1.5 s, then centres; off never centres. F8 switches it in play. Game build 1.0.2.1 only. F10's Driving camera row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (on)", "value": ""},
+            {"label": "Auto", "value": "auto"},
+            {"label": "Off", "value": "0"}
+          ],
+          "variable": "LARP_VEHICLE_AUTO_CENTER"
+        },
+        {
+          "key": "leftStickSpeed",
+          "label": "Left stick speed",
+          "category": "controls",
+          "description": "LARP_LEFT_STICK_SENS: below 100% a full push moves and steers less, above it gets there sooner; controller only, in play (menus, the map and wheels keep the full stick). Default 100%. F10's Left stick sensitivity row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "25%", "value": "0.25"},
+            {"label": "50%", "value": "0.5"},
+            {"label": "60%", "value": "0.6"},
+            {"label": "70%", "value": "0.7"},
+            {"label": "80%", "value": "0.8"},
+            {"label": "90%", "value": "0.9"},
+            {"label": "110%", "value": "1.1"},
+            {"label": "120%", "value": "1.2"},
+            {"label": "130%", "value": "1.3"},
+            {"label": "140%", "value": "1.4"},
+            {"label": "150%", "value": "1.5"},
+            {"label": "175%", "value": "1.75"},
+            {"label": "200%", "value": "2"}
+          ],
+          "variable": "LARP_LEFT_STICK_SENS"
+        },
+        {
+          "key": "rightStickSpeed",
+          "label": "Right stick speed",
+          "category": "controls",
+          "description": "LARP_RIGHT_STICK_SENS: below 100% a full push turns the camera less, above it gets there sooner; controller only, in play. Default 100%. F10's Right stick sensitivity row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "25%", "value": "0.25"},
+            {"label": "50%", "value": "0.5"},
+            {"label": "60%", "value": "0.6"},
+            {"label": "70%", "value": "0.7"},
+            {"label": "80%", "value": "0.8"},
+            {"label": "90%", "value": "0.9"},
+            {"label": "110%", "value": "1.1"},
+            {"label": "120%", "value": "1.2"},
+            {"label": "130%", "value": "1.3"},
+            {"label": "140%", "value": "1.4"},
+            {"label": "150%", "value": "1.5"},
+            {"label": "175%", "value": "1.75"},
+            {"label": "200%", "value": "2"}
+          ],
+          "variable": "LARP_RIGHT_STICK_SENS"
+        },
+        {
+          "key": "dsTriggers",
+          "label": "Adaptive triggers",
+          "category": "controls",
+          "description": "LARP_DS_TRIGGERS: the title's adaptive trigger effects on a DualSense. Default: on once a DualSense connects. F10's Adaptive triggers row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (with a DualSense)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ],
+          "variable": "LARP_DS_TRIGGERS"
+        },
+        {
+          "key": "dsTriggerStrength",
+          "label": "Trigger strength",
+          "category": "controls",
+          "description": "LARP_DS_TRIGGER_STRENGTH: how hard a DualSense's triggers push back: the title's own (strong, the default), or less; every effect stays, only weaker. F10's Trigger strength row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (strong)", "value": ""},
+            {"label": "Medium", "value": "medium"},
+            {"label": "Weak", "value": "weak"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_DS_TRIGGER_STRENGTH"
+        },
+        {
+          "key": "dsHaptics",
+          "label": "DualSense haptics",
+          "category": "controls",
+          "description": "LARP_DS_HAPTICS: the title's pad haptics through a DualSense's actuators (over USB; Bluetooth also needs Haptics over Bluetooth). Default auto. F10's Haptics row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ],
+          "variable": "LARP_DS_HAPTICS"
+        },
+        {
+          "key": "dsHapticsStrength",
+          "label": "Haptics strength",
+          "category": "controls",
+          "description": "LARP_HAPTICS_GAIN_DB: how strong the grip vibration from sound is: soft 0 dB, light +4, normal +8 (the default), strong +14. F10's Haptics strength row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (normal)", "value": ""},
+            {"label": "Soft", "value": "0"},
+            {"label": "Light", "value": "4"},
+            {"label": "Strong", "value": "14"}
+          ],
+          "variable": "LARP_HAPTICS_GAIN_DB"
+        },
+        {
+          "key": "dsHapticsBoost",
+          "label": "Haptics boost",
+          "category": "controls",
+          "description": "LARP_DS_HAPTICS_LIFT: lifts the quiet, steady haptics (an engine, the road) that are hardly felt; loud hits are never raised. Off by default. F10's Haptics boost row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "25%", "value": "25"},
+            {"label": "50%", "value": "50"},
+            {"label": "75%", "value": "75"},
+            {"label": "100%", "value": "100"},
+            {"label": "150%", "value": "150"},
+            {"label": "200%", "value": "200"}
+          ],
+          "variable": "LARP_DS_HAPTICS_LIFT"
+        },
+        {
+          "key": "dsComfort",
+          "label": "DualSense comfort",
+          "category": "controls",
+          "description": "LARP_DS_COMFORT: the share of all vibration the hand feels (the motors, the haptics and, half as much, the triggers' buzz), for long drives. Default 100%. F10's Comfort row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "90%", "value": "90"},
+            {"label": "80%", "value": "80"},
+            {"label": "70%", "value": "70"},
+            {"label": "60%", "value": "60"},
+            {"label": "50%", "value": "50"},
+            {"label": "35%", "value": "35"},
+            {"label": "25%", "value": "25"},
+            {"label": "10%", "value": "10"}
+          ],
+          "variable": "LARP_DS_COMFORT"
+        },
+        {
+          "key": "dsMotorRumble",
+          "label": "Motor rumble",
+          "category": "controls",
+          "description": "LARP_DS_RUMBLE_SCALE: the share of motor rumble on PlayStation pads; lower it to feel more of the haptics. Default 100%. F10's Motor rumble row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "75%", "value": "75"},
+            {"label": "50%", "value": "50"},
+            {"label": "25%", "value": "25"},
+            {"label": "0%", "value": "0"}
+          ],
+          "variable": "LARP_DS_RUMBLE_SCALE"
+        },
+        {
+          "key": "dsRumbleBoost",
+          "label": "Rumble boost",
+          "category": "controls",
+          "description": "LARP_DS_RUMBLE_BOOST: raises the weaker rumble of a PlayStation pad's two motors, each at most its full speed. Default 100%. F10's Rumble boost row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "150%", "value": "150"},
+            {"label": "200%", "value": "200"},
+            {"label": "300%", "value": "300"}
+          ],
+          "variable": "LARP_DS_RUMBLE_BOOST"
+        },
+        {
+          "key": "dsTurbulence",
+          "label": "Plane turbulence",
+          "category": "controls",
+          "description": "LARP_DS_TURBULENCE: in a plane, a low air rumble on the haptics while the left stick is held, stronger the further it is held. Off by default. F10's Plane turbulence row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "25%", "value": "25"},
+            {"label": "60%", "value": "60"},
+            {"label": "100%", "value": "100"},
+            {"label": "150%", "value": "150"},
+            {"label": "200%", "value": "200"}
+          ],
+          "variable": "LARP_DS_TURBULENCE"
+        },
+        {
+          "key": "dsLightbar",
+          "label": "Light bar",
+          "category": "controls",
+          "description": "LARP_DS_LIGHTBAR: a DualSense's light bar: the title's colours (the default), a fixed colour, or off. F10's Light bar row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (the title's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "Magenta", "value": "magenta"},
+            {"label": "Blue", "value": "0000FF"},
+            {"label": "Red", "value": "red"},
+            {"label": "Green", "value": "00FF00"},
+            {"label": "White", "value": "white"},
+            {"label": "Amber", "value": "amber"}
+          ],
+          "variable": "LARP_DS_LIGHTBAR"
+        },
+        {
+          "key": "dsSpeakerVolume",
+          "label": "Speaker volume",
+          "category": "controls",
+          "description": "LARP_DS_SPEAKER_PERCENT: a DualSense speaker's volume, 0% mutes it (F10 takes 0% to 200% in steps of 5). Default 100%. F10's Speaker volume row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (100%)", "value": ""},
+            {"label": "0%", "value": "0"},
+            {"label": "25%", "value": "25"},
+            {"label": "50%", "value": "50"},
+            {"label": "75%", "value": "75"},
+            {"label": "125%", "value": "125"},
+            {"label": "150%", "value": "150"},
+            {"label": "200%", "value": "200"}
+          ],
+          "variable": "LARP_DS_SPEAKER_PERCENT"
+        },
+        {
+          "key": "dsTriggersCars",
+          "label": "Triggers: cars",
+          "category": "controls",
+          "description": "LARP_DS_FORCE_CARS: steps added to the title's own trigger points on a DualSense (L2's brake point, R2's speed-limit notch) in a car. Default +0, the title's own. F10's Triggers: cars row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (+0)", "value": ""},
+            {"label": "+1", "value": "1"},
+            {"label": "+2", "value": "2"},
+            {"label": "+3", "value": "3"},
+            {"label": "+4", "value": "4"},
+            {"label": "+5", "value": "5"},
+            {"label": "-1", "value": "-1"},
+            {"label": "-2", "value": "-2"},
+            {"label": "-3", "value": "-3"},
+            {"label": "-4", "value": "-4"}
+          ],
+          "variable": "LARP_DS_FORCE_CARS"
+        },
+        {
+          "key": "dsTriggersMotorbikes",
+          "label": "Triggers: motorbikes",
+          "category": "controls",
+          "description": "LARP_DS_FORCE_MOTORBIKES: steps added to the title's own trigger points on a DualSense (L2's brake point, R2's speed-limit notch) in on a motorbike. Default +0, the title's own. F10's Triggers: motorbikes row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (+0)", "value": ""},
+            {"label": "+1", "value": "1"},
+            {"label": "+2", "value": "2"},
+            {"label": "+3", "value": "3"},
+            {"label": "+4", "value": "4"},
+            {"label": "+5", "value": "5"},
+            {"label": "-1", "value": "-1"},
+            {"label": "-2", "value": "-2"},
+            {"label": "-3", "value": "-3"},
+            {"label": "-4", "value": "-4"}
+          ],
+          "variable": "LARP_DS_FORCE_MOTORBIKES"
+        },
+        {
+          "key": "dsTriggersBoats",
+          "label": "Triggers: boats",
+          "category": "controls",
+          "description": "LARP_DS_FORCE_BOATS: steps added to the title's own trigger points on a DualSense (L2's brake point, R2's speed-limit notch) in a boat. Default +0, the title's own. F10's Triggers: boats row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (+0)", "value": ""},
+            {"label": "+1", "value": "1"},
+            {"label": "+2", "value": "2"},
+            {"label": "+3", "value": "3"},
+            {"label": "+4", "value": "4"},
+            {"label": "+5", "value": "5"},
+            {"label": "-1", "value": "-1"},
+            {"label": "-2", "value": "-2"},
+            {"label": "-3", "value": "-3"},
+            {"label": "-4", "value": "-4"}
+          ],
+          "variable": "LARP_DS_FORCE_BOATS"
+        },
+        {
+          "key": "dsTriggersPlanes",
+          "label": "Triggers: planes",
+          "category": "controls",
+          "description": "LARP_DS_FORCE_PLANES: steps added to the title's own trigger points on a DualSense (L2's brake point, R2's speed-limit notch) in a plane. Default +0, the title's own. F10's Triggers: planes row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (+0)", "value": ""},
+            {"label": "+1", "value": "1"},
+            {"label": "+2", "value": "2"},
+            {"label": "+3", "value": "3"},
+            {"label": "+4", "value": "4"},
+            {"label": "+5", "value": "5"},
+            {"label": "-1", "value": "-1"},
+            {"label": "-2", "value": "-2"},
+            {"label": "-3", "value": "-3"},
+            {"label": "-4", "value": "-4"}
+          ],
+          "variable": "LARP_DS_FORCE_PLANES"
+        },
+        {
+          "key": "dsTriggersBicycles",
+          "label": "Triggers: bicycles",
+          "category": "controls",
+          "description": "LARP_DS_FORCE_BICYCLES: steps added to the title's own trigger points on a DualSense (L2's brake point, R2's speed-limit notch) in on a bicycle. Default +0, the title's own. F10's Triggers: bicycles row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (+0)", "value": ""},
+            {"label": "+1", "value": "1"},
+            {"label": "+2", "value": "2"},
+            {"label": "+3", "value": "3"},
+            {"label": "+4", "value": "4"},
+            {"label": "+5", "value": "5"},
+            {"label": "-1", "value": "-1"},
+            {"label": "-2", "value": "-2"},
+            {"label": "-3", "value": "-3"},
+            {"label": "-4", "value": "-4"}
+          ],
+          "variable": "LARP_DS_FORCE_BICYCLES"
+        },
+        {
+          "key": "dsTriggersOnFoot",
+          "label": "Triggers: on foot",
+          "category": "controls",
+          "description": "LARP_DS_FOOT_FORCE: on foot (weapons, tools), a DualSense's trigger force against the title's own: -3 a quarter, +4 double. Default +0, the title's own. F10's Triggers: on foot row, once saved there, wins.",
+          "choices": [
+            {"label": "Default (+0)", "value": ""},
+            {"label": "+1", "value": "1"},
+            {"label": "+2", "value": "2"},
+            {"label": "+3", "value": "3"},
+            {"label": "+4", "value": "4"},
+            {"label": "-1", "value": "-1"},
+            {"label": "-2", "value": "-2"},
+            {"label": "-3", "value": "-3"}
+          ],
+          "variable": "LARP_DS_FOOT_FORCE"
+        },
+        {
+          "key": "menuLanguage",
+          "label": "Menu language",
+          "category": "other",
+          "description": "LARP_LANGUAGE: the language of larp's F10 menu, F9 panel and start-up advice (not the game's). Default, Windows' language where larp has it, else English. Set here, it holds F10's Language row for the run; Default leaves it to F10.",
+          "choices": [
+            {"label": "Default (Windows')", "value": ""},
+            {"label": "English", "value": "en"},
+            {"label": "German", "value": "de"},
+            {"label": "French", "value": "fr"},
+            {"label": "Polish", "value": "pl"},
+            {"label": "Turkish", "value": "tr"},
+            {"label": "Chinese (simplified)", "value": "zh-CN"},
+            {"label": "Chinese (traditional)", "value": "zh-TW"},
+            {"label": "Spanish", "value": "es"},
+            {"label": "Portuguese (Brazil)", "value": "pt-BR"},
+            {"label": "Russian", "value": "ru"}
+          ],
+          "variable": "LARP_LANGUAGE"
         }
       ],
       "setup": [
