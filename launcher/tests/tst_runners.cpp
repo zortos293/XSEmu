@@ -463,10 +463,11 @@ void TestRunners::precacheCapability()
 }
 
 // larp starts the way its author's release does (its launch.ps1): only its own LARP_* variables, a
-// Series S named, the stream budget before "--" (a switch listed ahead of Skip intro videos, so every
-// launcher puts it there), and the title's own -skipToIIS after it, last. Mouse and keyboard read the
-// package's bindings.ini, an output size is passed only when one is chosen, and the add-ons the
-// script would call owned (LARP_OWNED) never reach it, even from the launcher's own environment.
+// Series S named, a stream budget only when one is chosen (options.ini's stream_budget, default or a
+// number of MB) and before "--" with the card budget, and the title's own -skipToIIS after it, last.
+// Mouse and keyboard read the package's bindings.ini, an output size is passed only when one is
+// chosen, and neither the add-ons the script would call owned (LARP_OWNED) nor the F10 menu's own
+// variables, which would fix its rows, reach it, even from the launcher's own environment.
 void TestRunners::larpLaunchesAsItsRelease()
 {
     const RunnerSpec* l = Runners::find(QStringLiteral("larp"));
@@ -477,11 +478,25 @@ void TestRunners::larpLaunchesAsItsRelease()
     const auto lockhart = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
     const auto anaconda = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
     const QStringList start{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console")};
-    QCOMPARE(l->runArguments(lockhart, {{QStringLiteral("streamBudget"), true}}, {}),
-             (start + QStringList{QStringLiteral("series-s"), QStringLiteral("--stream-budget"), QStringLiteral("2000"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
-    QCOMPARE(l->runArguments(anaconda, {{QStringLiteral("skipIntro"), false}}, {}), (start + QStringList{QStringLiteral("series-x")}));
+    QCOMPARE(l->runArguments(lockhart, {}, {}), (start + QStringList{QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
+    // a Stream budget switch saved before it became a choice is the title's own budget again
+    QCOMPARE(l->runArguments(lockhart, {{QStringLiteral("streamBudget"), true}}, {{QStringLiteral("streamBudget"), QStringLiteral("true")}}),
+             (start + QStringList{QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
+    QCOMPARE(l->runArguments(lockhart, {}, {{QStringLiteral("streamBudget"), QStringLiteral("2500")}, {QStringLiteral("cardBudget"), QStringLiteral("8192")}}),
+             (start + QStringList{QStringLiteral("series-s"), QStringLiteral("--stream-budget"), QStringLiteral("2500"), QStringLiteral("--card-budget"), QStringLiteral("8192"),
+                                  QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
+    QCOMPARE(l->runArguments(anaconda, {{QStringLiteral("skipIntro"), false}}, {{QStringLiteral("streamBudget"), QStringLiteral("2000")}}),
+             (start + QStringList{QStringLiteral("series-x"), QStringLiteral("--stream-budget"), QStringLiteral("2000")}));
+    const auto stream = std::find_if(l->settings.cbegin(), l->settings.cend(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("streamBudget"); });
+    QVERIFY(stream != l->settings.cend());
+    QCOMPARE(stream->category, SettingCategory::Performance);
+    QCOMPARE(stream->values.first(), QString());
+    QVERIFY(stream->variable.isEmpty() && stream->arguments.isEmpty());
+    QVERIFY(std::none_of(l->options.cbegin(), l->options.cend(), [](const RunnerSpec::Option& o) { return o.key == QLatin1String("streamBudget"); }));
 
     qputenv("LARP_SHADER_REPLACE", "C:/elsewhere");
+    qputenv("LARP_UPSCALER", "fsr");
+    qputenv("LARP_REFLEX", "off");
     qputenv("LARP_FRAME_RATE", "30");
     qputenv("LARP_OWNED", "9PN4LLBR8RCH");
     qputenv("LARP_RESOLUTION", "3840x2160");
@@ -489,6 +504,8 @@ void TestRunners::larpLaunchesAsItsRelease()
     const QProcessEnvironment chosen = l->processEnvironment(lockhart, {{QStringLiteral("keyboard"), false}}, false,
                                                              {{QStringLiteral("frameRate"), QStringLiteral("30")}, {QStringLiteral("resolution"), QStringLiteral("2560x1440")}});
     qunsetenv("LARP_SHADER_REPLACE");
+    qunsetenv("LARP_UPSCALER");
+    qunsetenv("LARP_REFLEX");
     qunsetenv("LARP_FRAME_RATE");
     qunsetenv("LARP_OWNED");
     qunsetenv("LARP_RESOLUTION");
