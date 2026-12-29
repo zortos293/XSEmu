@@ -103,6 +103,7 @@ private slots:
     void vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
+    void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void larpMoreBetterOffersItsLaunchersSettingsAsVariables();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
@@ -920,6 +921,129 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     }
     for (const RunnerSpec::Setting& s : j->settings)
         QVERIFY2(s.variable != QLatin1String("JAXE_OWNED_ADDONS"), qPrintable(s.key));
+}
+
+// The rows jaxe's own launcher offers on its settings pages reach the run with its variables: its lens effects' Custom
+// rows, its Texture filtering levels, its Frame warp page (whose edge fill and overscan default to what the Frame warp
+// switch sets), its Shader optimizer, its upload choices, Older graphics cards, its AMD crash fix Off, Debug mode and the
+// radio on the mouse wheel. Each is off or unset by default, so a run with nothing chosen is the one above.
+void TestRunners::jaxeOffersItsLaunchersOwnRows()
+{
+    const RunnerSpec* j = Runners::find(QStringLiteral("jaxe"));
+    QVERIFY(j);
+    const auto tokens = j->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
+    const QStringList newOptions{QStringLiteral("crashFixOff"),    QStringLiteral("directObjects"),  QStringLiteral("directPieces"),
+                                 QStringLiteral("frameWarpWithFg"), QStringLiteral("noRadioScroll"), QStringLiteral("softBloom"),
+                                 QStringLiteral("preciseGlare"),    QStringLiteral("preciseBloom"),  QStringLiteral("steadyExposure"),
+                                 QStringLiteral("upscalerAutoExposure"), QStringLiteral("debugMode")};
+    for (const QString& key : newOptions) {
+        const auto it = std::find_if(j->options.cbegin(), j->options.cend(), [&key](const RunnerSpec::Option& o) { return o.key == key; });
+        QVERIFY2(it != j->options.cend(), qPrintable(key));
+        QVERIFY2(!it->on, qPrintable(key));
+    }
+    const QStringList newSettings{QStringLiteral("textureFiltering"),  QStringLiteral("starburstStrength"),  QStringLiteral("lensGhostStrength"),
+                                  QStringLiteral("frameWarpEdge"),     QStringLiteral("frameWarpOverscan"),  QStringLiteral("frameWarpStrength"),
+                                  QStringLiteral("frameWarpMaxTurn"),  QStringLiteral("frameWarpFov"),       QStringLiteral("frameWarpSmoothing"),
+                                  QStringLiteral("frameWarpStickSpeed"), QStringLiteral("shaderOptimizer"),  QStringLiteral("gpuUploads"),
+                                  QStringLiteral("uploadHeadroom"),    QStringLiteral("olderGraphicsCards")};
+    for (const QString& key : newSettings) {
+        const auto it = std::find_if(j->settings.cbegin(), j->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != j->settings.cend(), qPrintable(key));
+        QVERIFY2(!it->values.isEmpty() && it->values.first().isEmpty(), qPrintable(key));
+        QVERIFY2(it->category != SettingCategory::Other || key == QLatin1String("olderGraphicsCards"), qPrintable(key));
+    }
+
+    const QProcessEnvironment defaults = j->processEnvironment(tokens, {}, false);
+    for (const char* name : {"JAXE_STARBURST", "JAXE_LENS_GHOSTS", "JAXE_SOFT_BLOOM", "JAXE_GLARE_PRECISION", "JAXE_BLOOM_PRECISION",
+                             "JAXE_EXPOSURE_WAIT", "JAXE_UPSCALER_AUTO_EXPOSURE", "JAXE_ANISOTROPY", "JAXE_FRAME_WARP", "JAXE_FRAME_WARP_EDGE",
+                             "JAXE_FRAME_WARP_OVERSCAN", "JAXE_FRAME_WARP_STRENGTH", "JAXE_FRAME_WARP_WITH_FG", "JAXE_PROBE_OPT",
+                             "JAXE_OBJECT_DIRECT", "JAXE_PIECES_DIRECT", "JAXE_UPLOAD_RESERVE_MB", "JAXE_GPU_UPLOAD", "JAXE_LEGACY_GPU",
+                             "JAXE_RADIO_SCROLL", "JAXE_LOG", "JAXE_STACKS", "JAXE_PERF_LOG", "JAXE_CARD_TIMES", "JAXE_HEAP_FIRST_LANE"})
+        QVERIFY2(!defaults.contains(QString::fromLatin1(name)), name);
+    QCOMPARE(defaults.value(QStringLiteral("JAXE_FEED_DIRECT")), QStringLiteral("1"));
+
+    // Frame warp alone is its launcher's defaults; the Warp rows change them
+    const QProcessEnvironment warp = j->processEnvironment(tokens, {{QStringLiteral("frameWarp"), true}}, false);
+    QCOMPARE(warp.value(QStringLiteral("JAXE_FRAME_WARP_EDGE")), QStringLiteral("inpaint"));
+    QCOMPARE(warp.value(QStringLiteral("JAXE_FRAME_WARP_OVERSCAN")), QStringLiteral("4"));
+    const QProcessEnvironment tuned = j->processEnvironment(tokens, {{QStringLiteral("frameWarp"), true}, {QStringLiteral("frameWarpWithFg"), true}}, false,
+                                                            {{QStringLiteral("frameWarpEdge"), QStringLiteral("black")},
+                                                             {QStringLiteral("frameWarpOverscan"), QStringLiteral("0")},
+                                                             {QStringLiteral("frameWarpStrength"), QStringLiteral("75")},
+                                                             {QStringLiteral("frameWarpMaxTurn"), QStringLiteral("10")},
+                                                             {QStringLiteral("frameWarpFov"), QStringLiteral("60")},
+                                                             {QStringLiteral("frameWarpSmoothing"), QStringLiteral("0")},
+                                                             {QStringLiteral("frameWarpStickSpeed"), QStringLiteral("0")}});
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP")), QStringLiteral("1"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_WITH_FG")), QStringLiteral("1"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_EDGE")), QStringLiteral("black"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_OVERSCAN")), QStringLiteral("0"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_STRENGTH")), QStringLiteral("75"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_MAX_DEG")), QStringLiteral("10"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_FOV")), QStringLiteral("60"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_SMOOTH")), QStringLiteral("0"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_PAD_DPS")), QStringLiteral("0"));
+
+    // Soft lens effects sets all three; a strength picked here takes over from its value
+    const QProcessEnvironment lens = j->processEnvironment(tokens, {{QStringLiteral("softLensEffects"), true}}, false,
+                                                           {{QStringLiteral("starburstStrength"), QStringLiteral("25")}});
+    QCOMPARE(lens.value(QStringLiteral("JAXE_STARBURST")), QStringLiteral("25"));
+    QCOMPARE(lens.value(QStringLiteral("JAXE_LENS_GHOSTS")), QStringLiteral("50"));
+    QCOMPARE(lens.value(QStringLiteral("JAXE_SOFT_BLOOM")), QStringLiteral("1"));
+    const QProcessEnvironment custom = j->processEnvironment(tokens,
+                                                             {{QStringLiteral("softBloom"), true}, {QStringLiteral("preciseGlare"), true},
+                                                              {QStringLiteral("preciseBloom"), true}, {QStringLiteral("steadyExposure"), true},
+                                                              {QStringLiteral("upscalerAutoExposure"), true}},
+                                                             false, {{QStringLiteral("lensGhostStrength"), QStringLiteral("0")}});
+    QVERIFY(!custom.contains(QStringLiteral("JAXE_STARBURST")));
+    QCOMPARE(custom.value(QStringLiteral("JAXE_LENS_GHOSTS")), QStringLiteral("0"));
+    for (const char* name : {"JAXE_SOFT_BLOOM", "JAXE_GLARE_PRECISION", "JAXE_BLOOM_PRECISION", "JAXE_EXPOSURE_WAIT", "JAXE_UPSCALER_AUTO_EXPOSURE"})
+        QVERIFY2(custom.value(QString::fromLatin1(name)) == QLatin1String("1"), name);
+
+    // its 16x (all textures) is the switch; a level picked here counts over the switch's
+    const QProcessEnvironment filtered = j->processEnvironment(tokens, {}, false, {{QStringLiteral("textureFiltering"), QStringLiteral("8")}});
+    QCOMPARE(filtered.value(QStringLiteral("JAXE_ANISOTROPY")), QStringLiteral("8"));
+    QVERIFY(!filtered.contains(QStringLiteral("JAXE_ANISOTROPY_ALL")));
+    const QProcessEnvironment both = j->processEnvironment(tokens, {{QStringLiteral("anisotropy"), true}}, false, {{QStringLiteral("textureFiltering"), QStringLiteral("4")}});
+    QCOMPARE(both.value(QStringLiteral("JAXE_ANISOTROPY")), QStringLiteral("4"));
+    QCOMPARE(both.value(QStringLiteral("JAXE_ANISOTROPY_ALL")), QStringLiteral("1"));
+
+    // its AMD crash fix Off wins over On, and takes the RX 6000 guard the environment sets with it
+    const QProcessEnvironment noFix = j->processEnvironment(tokens, {{QStringLiteral("crashFixAll"), true}, {QStringLiteral("crashFixOff"), true}}, false);
+    QCOMPARE(noFix.value(QStringLiteral("JAXE_HEAP_FIRST_LANE")), QStringLiteral("0"));
+    QCOMPARE(noFix.value(QStringLiteral("JAXE_RX6000_LIVE_LANES")), QStringLiteral("0"));
+    QCOMPARE(noFix.value(QStringLiteral("JAXE_RX6000_QUAD_EDGES")), QStringLiteral("0"));
+
+    const QProcessEnvironment rest = j->processEnvironment(tokens,
+                                                           {{QStringLiteral("directObjects"), true}, {QStringLiteral("directPieces"), true},
+                                                            {QStringLiteral("noRadioScroll"), true}, {QStringLiteral("debugMode"), true}},
+                                                           false,
+                                                           {{QStringLiteral("shaderOptimizer"), QStringLiteral("base")},
+                                                            {QStringLiteral("gpuUploads"), QStringLiteral("0")},
+                                                            {QStringLiteral("uploadHeadroom"), QStringLiteral("1024")},
+                                                            {QStringLiteral("olderGraphicsCards"), QStringLiteral("experimental")}});
+    QCOMPARE(rest.value(QStringLiteral("JAXE_PROBE_OPT")), QStringLiteral("base"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_FEED_DIRECT")), QStringLiteral("0"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_UPLOAD_RESERVE_MB")), QStringLiteral("1024"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_LEGACY_GPU")), QStringLiteral("experimental"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_OBJECT_DIRECT")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_PIECES_DIRECT")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_RADIO_SCROLL")), QStringLiteral("0"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_LOG")), QStringLiteral("info,jaxe_gpu=debug,jaxe_hle=debug,jaxe=debug"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_D3D12_DRED")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_CARD_TIMES")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_PERF_LOG")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_STACKS")), QStringLiteral("120,600,1800"));
+
+    // Stream budget's Game's own asks for more than either console's pool, which jaxe.exe then keeps whole
+    const QStringList start{QStringLiteral("run"), QDir::toNativeSeparators(QStringLiteral("/g/Game.exe")), QStringLiteral("--execute"),
+                            QStringLiteral("--console"), QStringLiteral("series-x")};
+    QCOMPARE(j->runArguments(tokens, {{QStringLiteral("skipIntro"), false}}, {{QStringLiteral("streamBudget"), QStringLiteral("8192")}}),
+             (start + QStringList{QStringLiteral("--stream-budget"), QStringLiteral("8192")}));
+    const auto budget = std::find_if(j->settings.cbegin(), j->settings.cend(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("streamBudget"); });
+    QVERIFY(budget != j->settings.cend());
+    QCOMPARE(budget->labels.at(budget->values.indexOf(QStringLiteral("8192"))), QStringLiteral("Game's own"));
+    QVERIFY(budget->values.contains(QStringLiteral("1600")));
 }
 
 // larp-more-better starts the way its package's larp-launcher.exe --play does: larp.exe run with --config naming
