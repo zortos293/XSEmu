@@ -1872,8 +1872,8 @@ void TestRunnerCatalog::jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLice
     }
     for (const char* dll : {"bin/xess/libxess.dll", "bin/xess/libxess_fg.dll", "bin/xess/libxell.dll"})
         QVERIFY2(places.contains(QString::fromLatin1(dll)), dll);
-    // the package's own DLLs are not fetched over it
-    for (const char* dll : {"bin/D3D12/D3D12Core.dll", "bin/fsr/amd_fidelityfx_upscaler_dx12.dll", "bin/SDL3.dll"})
+    // the package's own files are not fetched over it: its DLLs, and Kerosene's licence, which it carries
+    for (const char* dll : {"bin/D3D12/D3D12Core.dll", "bin/fsr/amd_fidelityfx_upscaler_dx12.dll", "bin/SDL3.dll", "kerosene-patched/LICENSE"})
         QVERIFY2(!places.contains(QString::fromLatin1(dll)), dll);
     // a licence beside every third-party part the package carries or the launcher fetches
     for (const char* prefix : {"bin/D3D12/", "bin/fsr/", "bin/SDL3-", "bin/xess/", "optiscaler/", "licenses/D3D12MemoryAllocator", "licenses/NVIDIAImageScaling"}) {
