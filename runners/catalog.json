@@ -17638,12 +17638,13 @@
       "repo": "larp-more-better/larp-more-better",
       "comments": [
         "larp-more-better (GitHub larp-more-better/larp-more-better, created 2026-12-10, its own repository and not a GitHub fork) is GPL-3.0-or-later (its LICENSE and Cargo workspace licence). Its CREDITS.md calls it a branch of CuddlyBlanket's larp frontier (its 0.6 branch from commit 3355eda, hosted on the community mirror, not a fork there either), whose README says it is built on larp (gamingwithhomie/larp, since renamed larpcity/larp). That repository and its GitHub forks were removed on 2026-12-15 after a takedown notice (GitHub answers 451), and larp (Community) and larp (AMD) were withdrawn with them. larp-more-better carries the same engine (crates larp-gpu, larp-hle, larp-shader, LARP_* variables, larp's save layout), and v0.8.0 and v0.8.1 add code its CREDITS.md and bin\\legal\\THIRD-PARTY.txt credit to other GPL builds of larp (VODKA's shader passes, fixes and texture streaming repair, Beer's weather module, raw reflections and depth-bias scaling) and to DualSense haptics projects, so a notice that names it would remove it the same way: it stayed up only because it is not a fork. It is catalogued at the user's word (2026-12-17). Its releases on GitHub: v0.6.0, v0.6.3, v0.8.0, v0.8.1, v0.9.0 and v0.9.1, none a pre-release, and v0.7.0-experimental, v0.7.0-hotfix1 and v0.7.0-hotfix2, all three pre-releases, which the pin never takes (v0.6.1 and v0.6.2 are only on its community mirror copy, which splits each zip into parts, so that copy cannot be a mirror). The launcher installs v0.8.1 (2026-12-21), the last release that carries the engine itself: LarpMoreBetter-0.8.1.zip, 227,701,264 bytes; GitHub's SHA-256 digest, the release's LarpMoreBetter-0.8.1.SHA256SUMS.txt and its notes agree, checked by downloading it. From v0.8.0 the asset is named LarpMoreBetter-<version>.zip (larp-more-better-v<version>-universal.zip before); scripts/pin_runners.py takes the one name of that shape in a newer release. v0.8.1 also publishes LarpMoreBetter-0.8.1-dropin-from-0.8.0.zip, only the files that changed, for unpacking over a v0.8.0 folder; the launcher installs the whole zip. From v0.9.0 (2026-12-26, \"Moonshot\"; v0.9.1, the same day, is its hotfix and GitHub's Latest) the package carries no engine program and no bin\\larp.exe: its own launcher's Native Setup first converts the title's program into a new larp.exe in the install folder (tools\\larp-convert.exe and tools\\scarlett-gut.exe, which patch the one title program whose SHA-256 they pin, with tools\\larp_hal.dll and tools\\larp_runtime.dll), then bakes .txp texture packs from the game's files with tools\\larp-baker.exe (about 65 GB the first time, as its release notes say), and only then plays, starting that larp.exe with no arguments and its settings in variables (launcher\\apps\\larp-launcher\\src\\native_setup\\steps.rs and launch.rs at v0.9.1, commit 8e9044a; release-manifest.json's package_format moonshot-v1). XSEmu Launcher has no step that builds a runner's program out of a game's files, so the pin stays at v0.8.1 until it has one; scripts/pin_runners.py holds it, because the new asset has no bin\\larp.exe. v0.9.0's asset is LarpMoreBetter-0.9.0-Moonshot.zip, v0.9.1's LarpMoreBetter-0.9.1.zip again. v0.8.0's release also had enable-large-pages.ps1, which asks for Windows' administrator prompt and grants the player's account the \"Lock pages in memory\" right that 2 MB large pages need; from v0.8.1 larp-launcher.exe does the same itself, behind a button (Experimental / Tools) and one administrator prompt, never on its own (launcher\\apps\\larp-launcher\\src\\large_pages.rs). XSEmu does neither.",
-        "the zip wraps its 38 files in one folder, LarpMoreBetter-0.8.1\\, which the launcher's install steps into. In it: bin\\larp.exe (built for x86-64-v3 from engine commit ec5b73a, as bin\\BUILD.txt says) and bin\\larp-znver5.exe (the same for AMD Zen 5, which its launcher picks on such a CPU; XSEmu always starts bin\\larp.exe, which runs on any CPU with AVX2), larp-launcher.exe (its Rust desktop launcher, launcher\\ in the source at the tag, launcher commit 258ed19; neither build commit is in its GitHub repository, whose tag v0.8.1 is commit 82a3657) and recomplauncher.json, which names larp-launcher.exe --play as the way to start it. v0.8.0 dropped every script the 0.6 packages carried (launcher.cmd, bin\\launch.ps1, setup.ps1 and the rest), options.ini and bindings.ini: its launcher and F10 share one settings file, lmb.toml, which neither ships. Bundled, each byte-identical to its publisher's file: the Agility SDK 1.620.2's D3D12Core.dll (bin\\D3D12, now without the debug layer), SDL3 3.4.20, NVIDIA DLSS 310.9.16 (super resolution and frame generation now only in bin\\streamline, where larp.exe looks after bin\\dlss, which keeps ray reconstruction: crates\\larp-gpu\\src\\dlss.rs model_folders), Streamline 2.14.16 with its licence texts, AMD FidelityFX SDK 2.4.0's signed DLLs (bin\\fsr), Intel's XeSS SDK 3.0.2 (libxess.dll, libxess_fg.dll and libxell.dll in bin\\xess, each the file in Intel's zip) and the VC++ runtime 14.50; bin\\legal\\ holds its licence and THIRD-PARTY.txt. No replacement shader (bin\\shader-replace\\MANIFEST.json lists none) and no game file. v0.8.1 changed only larp.exe, larp-znver5.exe, larp-launcher.exe, bin\\BUILD.txt, bin\\version.json, bin\\SHA256SUMS.txt and the shader-replace manifest's version: every other file, bin\\legal\\THIRD-PARTY.txt and each bundled DLL included, is v0.8.0's byte for byte, compared file by file. XSEmu Launcher does not run larp-launcher.exe.",
+        "the zip wraps its 38 files in one folder, LarpMoreBetter-0.8.1\\, which the launcher's install steps into. In it: bin\\larp.exe (built for x86-64-v3 from engine commit ec5b73a, as bin\\BUILD.txt says) and bin\\larp-znver5.exe (the same for AMD Zen 5, which its launcher picks on such a CPU; XSEmu always starts bin\\larp.exe, which runs on any CPU with AVX2), larp-launcher.exe (its Rust desktop launcher, launcher\\ in the source at the tag, launcher commit 258ed19; neither build commit is in its GitHub repository, whose tag v0.8.1 is commit eb5ba05, the same tree as 82a3657, which the tag named before) and recomplauncher.json, which names larp-launcher.exe --play as the way to start it. v0.8.0 dropped every script the 0.6 packages carried (launcher.cmd, bin\\launch.ps1, setup.ps1 and the rest), options.ini and bindings.ini: its launcher and F10 share one settings file, lmb.toml, which neither ships. Bundled, each byte-identical to its publisher's file: the Agility SDK 1.620.2's D3D12Core.dll (bin\\D3D12, now without the debug layer), SDL3 3.4.20, NVIDIA DLSS 310.9.16 (super resolution and frame generation now only in bin\\streamline, where larp.exe looks after bin\\dlss, which keeps ray reconstruction: crates\\larp-gpu\\src\\dlss.rs model_folders), Streamline 2.14.16 with its licence texts, AMD FidelityFX SDK 2.4.0's signed DLLs (bin\\fsr), Intel's XeSS SDK 3.0.2 (libxess.dll, libxess_fg.dll and libxell.dll in bin\\xess, each the file in Intel's zip) and the VC++ runtime 14.50; bin\\legal\\ holds its licence and THIRD-PARTY.txt. No replacement shader (bin\\shader-replace\\MANIFEST.json lists none) and no game file. v0.8.1 changed only larp.exe, larp-znver5.exe, larp-launcher.exe, bin\\BUILD.txt, bin\\version.json, bin\\SHA256SUMS.txt and the shader-replace manifest's version: every other file, bin\\legal\\THIRD-PARTY.txt and each bundled DLL included, is v0.8.0's byte for byte, compared file by file. XSEmu Launcher does not run larp-launcher.exe.",
         "fetches: the licence texts the package leaves out, each beside its part: XeSS SDK 3.0.2's LICENSE.txt (as LICENSE-XeSS.txt) and third-party-programs.txt in bin\\xess, from Intel's zip (the package carries the DLLs now, so they are no longer fetched); the Agility SDK's LICENSE and LICENSE-CODE; AMD's license.md; DLSS's LICENSE.txt; SDL3's LICENSE.txt; and into licenses\\ those of the parts built into larp.exe (libdeflate, Opus, D3D12 Memory Allocator with its notices, NVIDIA Image Scaling, RenoDX and the Inter font), from the source at the tag where it has them. Each was downloaded from its publisher and matched; the first install downloads Intel's 77 MB zip, the 35 MB Agility package and SDL's 1 MB zip for them. Not fetched: what its launcher downloads only when the player asks (VISE, from its Mods page; from v0.8.1 Universal MFG-Unlocker 1.7.3 into bin\\mfg, offered on RTX 20 and 30 cards, launcher\\apps\\larp-launcher\\src\\mfg_unlocker.rs; and its own updates), and nvngx_dlssnr.dll for DLSS neural rendering, which is off by default and which the player puts in bin\\dlssnr. Without MFG-Unlocker, larp.exe leaves DLSS frame generation through Streamline off on RTX 20 and 30 cards, where Auto picks FSR's (crates\\larp-settings-core\\src\\pipeline.rs frame_generation, from v0.8.1).",
         "fetchLists: bin\\legal\\THIRD-PARTY.txt lists every part the package bundles or builds in, with its version. scripts/pin_runners.py moves the pin to a newer release only while it hashes the same; a release that changes it is left for a person, who audits this entry's terms and fetches with the pin. The launch is compiled into larp-launcher.exe (launcher\\apps\\larp-launcher\\src\\launch.rs at the tag), which every release rebuilds, so, as for Clancy, a person audits the launch at each pin.",
         "the launch is larp-launcher.exe --play's at v0.8.1, its command line unchanged from v0.8.0 (launch.rs prepare and args_v07, frontier.rs v07_env): run <the game's program> --execute --console series-x|series-s --config <lmb.toml> --progress-file <logs\\prewarm-progress.json>, then --stream-budget and --card-budget when set, then -- with nothing for the title. Every other setting is lmb.toml's: larp.exe reads it at its start (apps\\larp\\src\\run.rs menu_choices) and sets each one's variable unless the environment already has it, with the settings registry's default for each key the file leaves out, a missing file included (crates\\larp-hle\\src\\settings\\lmb_config.rs). Here lmb.toml is in the runner's folder, so what F10 saves survives an update; its launcher keeps it beside itself. Environment, as v07_env sets it: LARP_CACHE_DIR and LARP_DATA_DIR (in the runner's folder here) and MIMALLOC_ALLOW_LARGE_OS_PAGES=1 (2 MB large pages where Windows grants them; 0 with Low RAM), on an environment with every LARP_* name taken out, as this entry clears every LARP_* name in the source at v0.8.1, v0.8.0 or v0.6.3. v0.8.1's v07_env also sets LARP_RR_RT_BLEND=off and, where raw reflections are asked without DLSS ray reconstruction, LARP_RR_RAW=0; larp.exe now does both itself from lmb.toml (crates\\larp-hle\\src\\settings\\lmb_config.rs resolve, settings\\boot.rs beer_rr_env), so the entry sets neither. Its MFG-Unlocker variables need that unlocker installed, which it is not here. Screenshots and HDR captures go to the runner's folder (LARP_SCREENSHOTS, LARP_HDR_SHOTS), not into the package. Each switch and choice here sets a variable larp.exe reads at its start; where lmb.toml has the same setting, the variable wins for that start (larp.exe lets the environment win over lmb.toml; F10 can still change it during play), and at Default it sets nothing, so lmb.toml or larp.exe's own default decides. Not followed: its launcher's leaving large pages off with 16 GB of RAM or less (on here unless Low RAM is on), its first-start setup (the game folder, a quality preset by video memory), its checks before a start (Windows' GPU preference and Game Bar entries for larp.exe, the health warnings), its AMD Zen 5 build, its presets (--profile), its mod manager's Clean launch, and from v0.8.1 its pagefile fix and the cache slot it locks while carrying the pipeline catalog to a new shader epoch.",
         "carrySettings: an install copied into XSEmu (Find existing installs, Copy) brings its lmb.toml into app\\ beside larp-launcher.exe, where its launcher keeps it; before the first run the launcher copies it to {runnerDir}\\lmb.toml, the file --config names, so the player's F10 settings and keys come along. It copies only while {runnerDir}\\lmb.toml is missing, so an update or a later run never replaces what F10 saved there. A fresh install has no app\\lmb.toml (the package ships none), and an install adopted in place already reads its own (its {runnerDir} is the package's folder).",
-        "settings since v0.6.3, whose rows followed options.ini: Skip intro videos and HDR10 were switches that set a variable while on and nothing while off, so off would now leave lmb.toml's value in place; they are choices with new keys (Intro videos, HDR), at Default lmb.toml's (intro skipped, HDR off). Frame generation through Streamline is gone: F10's Frame generation backend owns it (Auto by default). Ultrawide size is gone: F10's output size has the ultrawide and 16:10 sizes, and larp.exe ignores LARP_RESOLUTION while F10 holds a size or matches the monitor (crates\\larp-hle\\src\\settings.rs use_saved_output). The 0.6 launch plan's fixed values are gone: v0.8.0's larp.exe has its own defaults, and its launcher sets none of them. Defaults that moved: the DLSS preset follows the quality mode (K through Balanced, M for Performance, L for Ultra Performance; dlss.rs); experimental ray tracing is on only when asked (rtultra.rs); the 12 GB streaming pool is on by default with 14 GiB of video memory or more (pager.rs); pipelines are all kept with more than 32 GB of RAM (crates\\larp-gpu\\src\\pipeline\\make.rs); CPU placement is automatic (placement.rs); DualSense haptics are 8 dB, 0 with the PS5 haptics (haptics.rs); XeSS frame generation is F10's choice. New in v0.8.1 and left to F10: DualSense PS5 feel (Auto, on only with a Sony pad attached at the start, so an Xbox pad gets the game's own rumble; LARP_DS_PS5_FEEL), FG camera mode, MVFG as a frame generation backend and the VRAM cap, which larp.exe now applies itself (LARP_CARD_BUDGET_PERCENT); sharpening now defaults to CAS and the controller's first-person shortcut to off (crates\\larp-settings-core\\src\\registry.rs). Low RAM sets what lmb.toml's low_memory = on sets (LOW_MEMORY_VARS, LARP_LOW_MEMORY=1, essential prewarm) and turns large pages off, as its launcher does.",
+        "settings since v0.6.3, whose rows followed options.ini: Skip intro videos and HDR10 were switches that set a variable while on and nothing while off, so off would now leave lmb.toml's value in place; they are choices with new keys (Intro videos, HDR), at Default lmb.toml's (intro skipped, HDR off). The 0.6 switch for frame generation through Streamline is gone: the Frame generation backend choice (Auto by default) has it. Ultrawide size is gone: F10's output size has the ultrawide and 16:10 sizes, and larp.exe ignores LARP_RESOLUTION while F10 holds a size or matches the monitor (crates\\larp-hle\\src\\settings.rs use_saved_output). The 0.6 launch plan's fixed values are gone: v0.8.0's larp.exe has its own defaults, and its launcher sets none of them. Defaults that moved: the DLSS preset follows the quality mode (K through Balanced, M for Performance, L for Ultra Performance; dlss.rs); experimental ray tracing is on only when asked (rtultra.rs); the 12 GB streaming pool is on by default with 14 GiB of video memory or more (pager.rs); pipelines are all kept with more than 32 GB of RAM (crates\\larp-gpu\\src\\pipeline\\make.rs); CPU placement is automatic (placement.rs); DualSense haptics are 8 dB, 0 with the PS5 haptics (haptics.rs); XeSS frame generation is F10's choice. New in v0.8.1, and choices here since 2026-12-29: DualSense PS5 feel (Auto, on only with a Sony pad attached at the start, so an Xbox pad gets the game's own rumble; LARP_DS_PS5_FEEL), FG camera mode, MVFG as a frame generation backend and the VRAM cap, which larp.exe now applies itself (LARP_CARD_BUDGET_PERCENT); sharpening now defaults to CAS and the controller's first-person shortcut to off (crates\\larp-settings-core\\src\\registry.rs). Low RAM sets what lmb.toml's low_memory = on sets (LOW_MEMORY_VARS, LARP_LOW_MEMORY=1, essential prewarm) and turns large pages off, as its launcher does.",
+        "settings, 2026-12-29 (against its launcher's settings page at v0.8.1): its launcher lists every row of its settings registry (launcher\\crates\\larp-settings-core\\src\\registry.rs, the same as crates\\larp-settings-core) and the title block's raw rows, and writes each into lmb.toml; larp.exe reads lmb.toml at its start and sets each row's variable unless the environment has it (lmb_config.rs build_startup_plan, resolve; the frame generation and upscaler rows through larp-settings-core's pipeline.rs resolve_pipeline_intent, which reads the same variables and lowers what the card cannot do), and a key lmb.toml leaves out is the registry's default. So every row of the registry whose value reaches larp.exe as a variable is a choice here, with the value build_startup_plan or the pipeline would set, and at Default it sets nothing: lmb.toml (F10's choice, else the registry's default, which each Default label names) decides, as the in-game menu saves it there. Added: Upscaler (LARP_UPSCALER, with DLSS + RR as larp.exe's dlss-rr), Upscaling quality and Ray reconstruction size (LARP_UPSCALER_SCALE, LARP_DLSS_RR_SCALE, in larp.exe's own words: ultra quality, performance, ultra performance), Sharpening and its mode, Frame generation (LARP_FRAME_GENERATION), Frame generation backend (LARP_FG_BACKEND, the registry's tokens, which slfg.rs and xefg.rs read as they are), FG camera, Latency mode (LARP_REFLEX; its Frame Warp choice is left out), Texture detail, Texture LOD bias, Depth of field, Screen and Aim vignette, Heatwave (Off sets LARP_SKIP_PIPELINES to the three pipelines larp.exe skips for heatwave = false, HEATWAVE_SKIP_HASHES, which it adds to the variable's own), Ultra ray-traced GI, Rain fix, Water disturber order, Automatic HDR, HDR tone mapping, HDR peak brightness, HDR brightness, VRAM cap (LARP_CARD_BUDGET_PERCENT), Frame rate cap, VSync, Disable tearing, Sync interval, Background frame rate (LARP_UNFOCUSED_FPS), the F9 panel's size, style and corner, HUD hardware specs, Shader notification, Startup shortcut hint (LARP_OVERLAY_HINT=0), Every video (lmb.toml's movies = off, LARP_SKIP_BINK=all), First person (LARP_FIRST_PERSON), Achievements (LARP_ACHIEVEMENTS), Mixed input, First-person shortcut, Pad overlay shortcut, and the DualSense haptics, PS5 feel, adaptive triggers, trigger rumble, speaker, speaker gain, police radio, lightbar and touchpad map; Button prompts gained Steam. Each one's values are the numbers or words its stops in its launcher write, the sliders as a few stops around the default. Fixed: View distance (LARP_LOD_SCALE_DEFAULT) was labelled Object detail distance, which is the registry's title-block lod_scale; it is the registry's View distance and gains its launcher's 0.75 (larp.exe takes up to 8, so 2.00 stays). Every variable these set is out of clearEnvironment. Left out: the add-on rows (its [addons] switches and list of IDs; LARP_OWNED stays none), the window mode and monitor (XSEmu docks the window), the output size (as before), the console (the Console choice gives it), Shader prewarm (Warm-up's), Check for updates and Update channel, Frame Warp and Allow Frame Warp with frame generation, DLSS 5 neural rendering and its five rows (nvngx_dlssnr.dll is not in the package), DittoSR (its folder is not in the package), Shader replacements (the package has none), HUD and UI resolution (at v0.8.1 Default and Off both start at full size: LARP_UI_HALF is set only to 0), its Frame pacing row's Auto VRR (LARP_FRAME_PACING=auto, which frame.rs reads as the cap, the default) and its Memory mode's Auto (it only leaves large pages off at 16 GB of RAM or less; Low RAM is On). Not reachable by a variable, so not here: the graphics preset (meta.profile), the title-block rows (motion blur and its strength and limit, gamma, soft shadows, object detail distance, tree tessellation, the sun, local, volumetric, reflection and water qualities, title render scale, temporal anti-aliasing) and the Raw Engine Tweaks rows ([raw_block]), which larp.exe writes into the title's settings block from lmb.toml only; HDR paper white, which sets two variables (LARP_HDR_PAPER_WHITE for the HUD, LARP_HDR_GAME_NITS for the picture); Raw reflections (rr_raw), which larp.exe applies only once DLSS ray reconstruction resolved on (boot.rs beer_rr_env); and the keyboard and mouse rows (kbm_enabled, keyboard_driving, the control preset, first-person FOV, sensitivity, invert and the key bindings in [controls.bindings]), which go to its controls state from lmb.toml over any variable. F10 changes all of these.",
         "add-ons: LARP_OWNED names the add-ons larp.exe calls owned (crates\\larp-hle\\src\\modules\\xstore.rs; unset or empty, only the game's own package licence is valid and every add-on is not owned). From v0.8.0 larp.exe also sets it itself from lmb.toml's [addons] (two switches and a list of IDs, all off by default, shown only in its launcher), unless the environment already has it (lmb_config.rs build_startup_plan and resolve); its launcher sets it only through lmb.toml. At v0.8.1 xstore.rs and the [addons] code are v0.8.0's; a LARP_OWNED under lmb.toml's [overrides] never replaces the environment's either, and an empty one unsets it, which claims none too (lmb_config.rs resolve). So the entry sets LARP_OWNED=none, which names no add-on (the store compares each add-on's store ID with the names given), and keeps an lmb.toml edited by hand or copied from another install from claiming any; before v0.8.0 it was cleared and never set.",
         "setup: larp.exe nv-profile --mb 2048 --heap-only puts a 2048 MiB shader heap (driver setting 0x001ABC0F) for larp.exe and the larp-znver5.exe beside it into a driver profile \"Larp (shader heap)\", as administrator, on every NVIDIA card. --heap-only is new in v0.8.1, and its launcher's button (launcher\\apps\\larp-launcher\\src\\nv_heap.rs nv_profile_install_args) and larp.exe's own fix both pass it: it leaves NVIDIA's shader disk cache as it is, where --mb 2048 alone, this step before v0.8.1, also pointed it at %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06\\dxcache, up to 16 GB, while LARP_CACHE_DIR was unset; a profile written so keeps that until Remove. larp.exe itself checks at every start and, below 2048 MiB, asks in a dialog whether to set it now (one administrator prompt, then it starts itself again) or go on (apps\\larp\\src\\nvprofile.rs guard_startup_shader_heap), so the step here is that fix ahead of Play. nv-profile --remove deletes the whole profile; it refuses while LARP_CACHE_DIR is set unless --force is given, hence --force. Mods: larp.exe's own loader (apps/larp/src/mods.rs) loads every .dll and .asi in mods\\ beside bin\\, in bin\\mods and in %LOCALAPPDATA%\\larp\\mods, after the title is mapped, as at v0.6.3. clearOnVersionChange: the cache keeps larp's layout (shaders\\, pipelines\\, dstorage\\ and images\\ under LARP_CACHE_DIR, apps\\larp\\src\\run.rs). larp.exe keys each translated shader by the translator that made it (crates\\larp-gpu\\src\\shader_cache.rs), so it never serves another build's, and its launcher keeps one cache folder per shader epoch (cache-<epoch>). Here the cache is one folder for every version, so the translated shaders and pipelines are emptied when the installed version changes, as for larp, so that a new epoch's do not pile onto the old ones. v0.8.1 keeps v0.8.0's epoch (v080-a, the same shader hash in bin\\version.json), so moving from v0.8.0 here rebuilds the shaders once, where its own drop-in update keeps them. Find existing installs knows its packages by bin\\BUILD.txt naming LarpMoreBetter (BUILD.txt naming larp-more-better before v0.8.0), reads the game folder from lmb.toml's game_dir (game-dir.txt before), keeps data\\ beside the package and finds the shader cache lmb.toml names, else %LOCALAPPDATA%\\larp-more-better\\cache-<its shader epoch> (cache-v080-a for v0.8.0 and v0.8.1), else the 0.6 one, %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06.",
         "brokenVersions (2026-12-27): v0.9.0 and v0.9.1 carry no bin/larp.exe (see the first comment), and launchers offer a copy at the pin the forge's newest release as an update, where its install fails with 'larp-more-better was unpacked but bin/larp.exe is not in it.' Listing them keeps every launcher from offering them, and a copy at one is offered the pin. Each later v0.9.x release of the same kind is added here by the daily pass until XSEmu can build the program as its own launcher does."
@@ -17959,14 +17960,6 @@
       ],
       "settings": [
         {
-          "key": "introVideos",
-          "label": "Intro videos",
-          "category": "gameplay",
-          "description": "LARP_SKIP_INTRO: the title's intro videos, skipped as lmb.toml's default (movies = intro) has it; Shown plays them. Other videos are untouched.",
-          "variable": "LARP_SKIP_INTRO",
-          "choices": [{"label": "Skipped (default)", "value": ""}, {"label": "Shown", "value": "0"}]
-        },
-        {
           "key": "hdrOutput",
           "label": "HDR",
           "category": "graphics",
@@ -18051,24 +18044,281 @@
         },
         {
           "key": "viewDistance",
-          "label": "Object detail distance",
+          "label": "View distance",
           "category": "graphics",
-          "description": "LARP_LOD_SCALE_DEFAULT: how far the world keeps its object detail, 1.00 being the title's own and lmb.toml's default. F10's Object detail distance still changes it in play.",
+          "description": "LARP_LOD_SCALE_DEFAULT: how far the world keeps its detail, 1.00 being the title's own and lmb.toml's default (its launcher's View distance, 0.75 to 1.50; larp.exe takes up to 8). F10's View distance still changes it in play.",
           "variable": "LARP_LOD_SCALE_DEFAULT",
           "choices": [
             {"label": "1.00 (default)", "value": ""},
+            {"label": "0.75", "value": "0.75"},
             {"label": "1.25", "value": "1.25"},
             {"label": "1.50", "value": "1.50"},
             {"label": "2.00", "value": "2.00"}
           ]
         },
         {
-          "key": "weatherFix",
-          "label": "Weather fix",
-          "category": "gameplay",
-          "description": "LARP_WEATHER_FIX: fixes rain and weather changes that stick, keeping each chapter's own weather; on as lmb.toml's default has it.",
-          "variable": "LARP_WEATHER_FIX",
+          "key": "upscaler",
+          "label": "Upscaler",
+          "category": "graphics",
+          "description": "LARP_UPSCALER: what upscales the picture. Default is lmb.toml's, DLSS until changed in F10 or its launcher; larp.exe moves a card without DLSS to one it has. DLSS + RR adds ray reconstruction; Off leaves the title's own.",
+          "variable": "LARP_UPSCALER",
+          "choices": [
+            {"label": "Default (DLSS)", "value": ""},
+            {"label": "DLSS + RR", "value": "dlss-rr"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "XeSS", "value": "xess"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "upscalerMode",
+          "label": "Upscaling quality",
+          "category": "graphics",
+          "description": "LARP_UPSCALER_SCALE: the render size the upscaler starts from. Default is lmb.toml's Quality (two thirds of the output).",
+          "variable": "LARP_UPSCALER_SCALE",
+          "choices": [
+            {"label": "Default (Quality)", "value": ""},
+            {"label": "Native", "value": "native"},
+            {"label": "Ultra quality", "value": "ultra quality"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Performance", "value": "performance"},
+            {"label": "Ultra performance", "value": "ultra performance"}
+          ]
+        },
+        {
+          "key": "rrMode",
+          "label": "Ray reconstruction size",
+          "category": "graphics",
+          "description": "LARP_DLSS_RR_SCALE: the render size while DLSS ray reconstruction runs. Default follows Upscaling quality, as lmb.toml's default has it.",
+          "variable": "LARP_DLSS_RR_SCALE",
+          "choices": [
+            {"label": "Default (as upscaling)", "value": ""},
+            {"label": "Native", "value": "native"},
+            {"label": "Quality", "value": "quality"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Performance", "value": "performance"},
+            {"label": "Ultra performance", "value": "ultra performance"}
+          ]
+        },
+        {
+          "key": "sharpening",
+          "label": "Sharpening",
+          "category": "graphics",
+          "description": "LARP_SHARPENING: how much the upscaled picture is sharpened, 0 to 1. Default is lmb.toml's 0.",
+          "variable": "LARP_SHARPENING",
+          "choices": [
+            {"label": "Default (0)", "value": ""},
+            {"label": "0.2", "value": "0.2"},
+            {"label": "0.4", "value": "0.4"},
+            {"label": "0.6", "value": "0.6"},
+            {"label": "0.8", "value": "0.8"},
+            {"label": "1.0", "value": "1"}
+          ]
+        },
+        {
+          "key": "sharpenMode",
+          "label": "Sharpening mode",
+          "category": "graphics",
+          "description": "LARP_SHARPEN_MODE: AMD's CAS or NVIDIA Image Scaling sharpens. Default is lmb.toml's CAS.",
+          "variable": "LARP_SHARPEN_MODE",
+          "choices": [{"label": "CAS (default)", "value": ""}, {"label": "NIS", "value": "nis"}]
+        },
+        {
+          "key": "frameGeneration",
+          "label": "Frame generation",
+          "category": "graphics",
+          "description": "LARP_FRAME_GENERATION: frames shown for each rendered one. Default is lmb.toml's Off. 3x and up need DLSS on an RTX 50 card (an RTX 40 with the unlock), MVFG, or XeSS on Intel Arc; larp.exe lowers what the card cannot do.",
+          "variable": "LARP_FRAME_GENERATION",
+          "choices": [
+            {"label": "Off (default)", "value": ""},
+            {"label": "2x", "value": "2x"},
+            {"label": "3x", "value": "3x"},
+            {"label": "4x", "value": "4x"},
+            {"label": "5x", "value": "5x"},
+            {"label": "6x", "value": "6x"}
+          ]
+        },
+        {
+          "key": "fgBackend",
+          "label": "Frame generation backend",
+          "category": "graphics",
+          "description": "LARP_FG_BACKEND: what generates the frames. Default is lmb.toml's Auto: DLSS through Streamline on RTX 40 and 50, XeSS's with XeSS, FSR's elsewhere. DLSS (NGX) is 2x only; MVFG is larp's own, on any card.",
+          "variable": "LARP_FG_BACKEND",
+          "choices": [
+            {"label": "Auto (default)", "value": ""},
+            {"label": "DLSS (Streamline)", "value": "dlss_streamline"},
+            {"label": "DLSS (NGX)", "value": "dlss_ngx"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "XeSS", "value": "xess"},
+            {"label": "MVFG", "value": "mvfg"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "fgCamera",
+          "label": "FG camera",
+          "category": "graphics",
+          "description": "LARP_FG_CAMERA: the camera data DLSS frame generation gets. Default is lmb.toml's Projection, against ghosting in pans; Synced (GPU) against character warble; Real (CPU) is the old way.",
+          "variable": "LARP_FG_CAMERA",
+          "choices": [
+            {"label": "Projection (default)", "value": ""},
+            {"label": "Synced (GPU)", "value": "synced"},
+            {"label": "Real (CPU)", "value": "real"}
+          ]
+        },
+        {
+          "key": "latency",
+          "label": "Latency mode",
+          "category": "graphics",
+          "description": "LARP_REFLEX: NVIDIA Reflex. Default is lmb.toml's Reflex on; Boost also holds the card at its highest clock. NVIDIA cards.",
+          "variable": "LARP_REFLEX",
+          "choices": [
+            {"label": "Reflex (default)", "value": ""},
+            {"label": "Reflex Boost", "value": "boost"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "textureDetail",
+          "label": "Texture detail",
+          "category": "graphics",
+          "description": "LARP_TEXTURE_DETAIL: streamed textures one or two levels coarser, for a card whose memory fills. Default is lmb.toml's Full.",
+          "variable": "LARP_TEXTURE_DETAIL",
+          "choices": [
+            {"label": "Full (default)", "value": ""},
+            {"label": "1 level down", "value": "1 level down"},
+            {"label": "2 levels down", "value": "2 levels down"}
+          ]
+        },
+        {
+          "key": "textureBias",
+          "label": "Texture LOD bias",
+          "category": "graphics",
+          "description": "LARP_TEXTURE_BIAS: the texture sharpness offset under an upscaler. Default is lmb.toml's Auto, by the render size; 0 keeps the title's own. F10 can still change it.",
+          "variable": "LARP_TEXTURE_BIAS",
+          "choices": [
+            {"label": "Auto (default)", "value": ""},
+            {"label": "0", "value": "0"},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "1", "value": "1"},
+            {"label": "1.5", "value": "1.5"},
+            {"label": "2", "value": "2"}
+          ]
+        },
+        {
+          "key": "depthOfField",
+          "label": "Depth of field",
+          "category": "graphics",
+          "description": "LARP_DOF: the title's depth of field, on as lmb.toml's default has it.",
+          "variable": "LARP_DOF",
           "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "vignette",
+          "label": "Screen vignette",
+          "category": "graphics",
+          "description": "LARP_VIGNETTE: the darkened screen edges, on as lmb.toml's default has them.",
+          "variable": "LARP_VIGNETTE",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "aimVignette",
+          "label": "Aim vignette",
+          "category": "graphics",
+          "description": "LARP_AIM_VIGNETTE: the vignette while aiming and at speed, on as lmb.toml's default has it.",
+          "variable": "LARP_AIM_VIGNETTE",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "heatwave",
+          "label": "Heatwave",
+          "category": "graphics",
+          "description": "LARP_SKIP_PIPELINES: the heat haze over hot ground, on as lmb.toml's default has it. Off skips its three pipelines, the ones larp.exe skips for heatwave = false.",
+          "variable": "LARP_SKIP_PIPELINES",
+          "choices": [
+            {"label": "On (default)", "value": ""},
+            {"label": "Off", "value": "0ae87df57872cddb,a9f81cb27f8acf70,731a39171b568298"}
+          ]
+        },
+        {
+          "key": "rtGiUltra",
+          "label": "Ultra ray-traced GI",
+          "category": "graphics",
+          "description": "LARP_RT_GI_ULTRA: higher-quality ray-traced bounce light in shade and interiors, off as lmb.toml's default has it. Costs frame rate and video memory.",
+          "variable": "LARP_RT_GI_ULTRA",
+          "choices": [{"label": "Off (default)", "value": ""}, {"label": "On", "value": "1"}]
+        },
+        {
+          "key": "rainFix",
+          "label": "Rain fix",
+          "category": "graphics",
+          "description": "LARP_RAIN_FIX: the rain fix beside the weather fix, on as lmb.toml's default has it.",
+          "variable": "LARP_RAIN_FIX",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "waterOrder",
+          "label": "Water disturber order",
+          "category": "graphics",
+          "description": "LARP_WATER_DISTURBER_ORDER: keeps the water's ripples in order, on as lmb.toml's default has it.",
+          "variable": "LARP_WATER_DISTURBER_ORDER",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "hdrAuto",
+          "label": "Automatic HDR",
+          "category": "graphics",
+          "description": "LARP_HDR_AUTO: with HDR on, larp.exe switches Windows' HDR on for the game and back after, as lmb.toml's default has it.",
+          "variable": "LARP_HDR_AUTO",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "hdrTonemap",
+          "label": "HDR tone mapping",
+          "category": "graphics",
+          "description": "LARP_HDR_TONEMAP: the tone mapper in HDR. Default is lmb.toml's Vanilla (the game's own curve); Off leaves the picture untouched. A tone mapper saved in F10 stays.",
+          "variable": "LARP_HDR_TONEMAP",
+          "choices": [
+            {"label": "Vanilla (default)", "value": ""},
+            {"label": "RenoDRT", "value": "renodrt"},
+            {"label": "RenoDX", "value": "renodx"},
+            {"label": "PsychoV", "value": "psychov"},
+            {"label": "ACES", "value": "aces"},
+            {"label": "DICE", "value": "dice"},
+            {"label": "Reinhard", "value": "reinhard"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "hdrPeak",
+          "label": "HDR peak brightness",
+          "category": "graphics",
+          "description": "LARP_HDR_PEAK_NITS: the brightest highlights in HDR. Default is the display's own, as Windows reports it (lmb.toml's 0). A peak saved in F10 stays.",
+          "variable": "LARP_HDR_PEAK_NITS",
+          "choices": [
+            {"label": "Default (the display's)", "value": ""},
+            {"label": "400 nits", "value": "400"},
+            {"label": "600 nits", "value": "600"},
+            {"label": "800 nits", "value": "800"},
+            {"label": "1000 nits", "value": "1000"},
+            {"label": "1500 nits", "value": "1500"},
+            {"label": "2000 nits", "value": "2000"}
+          ]
+        },
+        {
+          "key": "hdrBrightness",
+          "label": "HDR brightness",
+          "category": "graphics",
+          "description": "LARP_HDR_BRIGHTNESS: the whole HDR picture's brightness. Default is lmb.toml's 1.00.",
+          "variable": "LARP_HDR_BRIGHTNESS",
+          "choices": [
+            {"label": "1.00 (default)", "value": ""},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "0.90", "value": "0.90"},
+            {"label": "1.10", "value": "1.10"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"}
+          ]
         },
         {
           "key": "framePacing",
@@ -18170,15 +18420,188 @@
           ]
         },
         {
+          "key": "vramCap",
+          "label": "VRAM cap",
+          "category": "performance",
+          "description": "LARP_CARD_BUDGET_PERCENT: holds larp to a share of the card's memory, as its launcher's VRAM cap. Default is lmb.toml's Off.",
+          "variable": "LARP_CARD_BUDGET_PERCENT",
+          "choices": [
+            {"label": "Off (default)", "value": ""},
+            {"label": "95%", "value": "95"},
+            {"label": "90%", "value": "90"},
+            {"label": "80%", "value": "80"},
+            {"label": "70%", "value": "70"},
+            {"label": "60%", "value": "60"},
+            {"label": "50%", "value": "50"}
+          ]
+        },
+        {
+          "key": "frameRate",
+          "label": "Frame rate cap",
+          "category": "display",
+          "description": "LARP_FRAME_RATE: the frames a second the title aims for. Default is lmb.toml's 0, uncapped.",
+          "variable": "LARP_FRAME_RATE",
+          "choices": [
+            {"label": "Uncapped (default)", "value": ""},
+            {"label": "30", "value": "30"},
+            {"label": "40", "value": "40"},
+            {"label": "60", "value": "60"},
+            {"label": "120", "value": "120"},
+            {"label": "240", "value": "240"}
+          ]
+        },
+        {
+          "key": "vsync",
+          "label": "VSync",
+          "category": "display",
+          "description": "LARP_VSYNC: waits for the display's refresh, off as lmb.toml's default has it.",
+          "variable": "LARP_VSYNC",
+          "choices": [{"label": "Off (default)", "value": ""}, {"label": "On", "value": "1"}]
+        },
+        {
+          "key": "noTearing",
+          "label": "Disable tearing",
+          "category": "display",
+          "description": "LARP_NO_TEARING: presents without tearing even with VSync off, off as lmb.toml's default has it.",
+          "variable": "LARP_NO_TEARING",
+          "choices": [{"label": "Off (default)", "value": ""}, {"label": "On", "value": "1"}]
+        },
+        {
+          "key": "syncInterval",
+          "label": "Sync interval",
+          "category": "display",
+          "description": "LARP_SYNC_INTERVAL: present every Nth refresh. Default is lmb.toml's 0: VSync decides.",
+          "variable": "LARP_SYNC_INTERVAL",
+          "choices": [
+            {"label": "Default (VSync's)", "value": ""},
+            {"label": "1 refresh", "value": "1"},
+            {"label": "2 refreshes", "value": "2"},
+            {"label": "3 refreshes", "value": "3"},
+            {"label": "4 refreshes", "value": "4"}
+          ]
+        },
+        {
+          "key": "backgroundFps",
+          "label": "Background frame rate",
+          "category": "display",
+          "description": "LARP_UNFOCUSED_FPS: the frame rate cap while the game is not in focus. Default is lmb.toml's 30.",
+          "variable": "LARP_UNFOCUSED_FPS",
+          "choices": [
+            {"label": "30 (default)", "value": ""},
+            {"label": "15", "value": "15"},
+            {"label": "60", "value": "60"},
+            {"label": "Uncapped", "value": "0"}
+          ]
+        },
+        {
+          "key": "perfHud",
+          "label": "Performance HUD",
+          "category": "display",
+          "description": "LARP_PERF_OVERLAY: the F9 panel at the start. Default is lmb.toml's Mini; F9 still cycles it in play.",
+          "variable": "LARP_PERF_OVERLAY",
+          "choices": [
+            {"label": "Mini (default)", "value": ""},
+            {"label": "Medium", "value": "medium"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "perfHudStyle",
+          "label": "FPS monitor style",
+          "category": "display",
+          "description": "LARP_PERF_OVERLAY_STYLE: the F9 panel's look. Default is lmb.toml's Modern; Classic is v0.6.3's.",
+          "variable": "LARP_PERF_OVERLAY_STYLE",
+          "choices": [{"label": "Modern (default)", "value": ""}, {"label": "Classic", "value": "classic"}]
+        },
+        {
+          "key": "hudCorner",
+          "label": "HUD corner",
+          "category": "display",
+          "description": "LARP_PANEL_CORNER: where the F9 panel sits. Default is lmb.toml's top right.",
+          "variable": "LARP_PANEL_CORNER",
+          "choices": [
+            {"label": "Top right (default)", "value": ""},
+            {"label": "Top left", "value": "top-left"},
+            {"label": "Top center", "value": "top-center"},
+            {"label": "Bottom left", "value": "bottom-left"},
+            {"label": "Bottom right", "value": "bottom-right"}
+          ]
+        },
+        {
+          "key": "hudSpecs",
+          "label": "HUD hardware specs",
+          "category": "display",
+          "description": "LARP_HUD_SPECS: the GPU and its driver in a strip on the F9 panel, off as lmb.toml's default has it.",
+          "variable": "LARP_HUD_SPECS",
+          "choices": [{"label": "Off (default)", "value": ""}, {"label": "On", "value": "1"}]
+        },
+        {
+          "key": "shaderToast",
+          "label": "Shader notification",
+          "category": "display",
+          "description": "LARP_SHADER_TOAST: the note while shaders compile, on as lmb.toml's default has it.",
+          "variable": "LARP_SHADER_TOAST",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "bootHint",
+          "label": "Startup shortcut hint",
+          "category": "display",
+          "description": "LARP_OVERLAY_HINT: the hint at the start that F10 opens the settings, on as lmb.toml's default has it.",
+          "variable": "LARP_OVERLAY_HINT",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "introVideos",
+          "label": "Intro videos",
+          "category": "gameplay",
+          "description": "LARP_SKIP_INTRO: the title's intro videos, skipped as lmb.toml's default (movies = intro) has it; Shown plays them. Other videos are untouched.",
+          "variable": "LARP_SKIP_INTRO",
+          "choices": [{"label": "Skipped (default)", "value": ""}, {"label": "Shown", "value": "0"}]
+        },
+        {
+          "key": "weatherFix",
+          "label": "Weather fix",
+          "category": "gameplay",
+          "description": "LARP_WEATHER_FIX: fixes rain and weather changes that stick, keeping each chapter's own weather; on as lmb.toml's default has it.",
+          "variable": "LARP_WEATHER_FIX",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "allVideos",
+          "label": "Every video",
+          "category": "gameplay",
+          "description": "LARP_SKIP_BINK: Skipped skips every video, as lmb.toml's movies = off does. Default plays them, except the intro videos that Intro videos skips.",
+          "variable": "LARP_SKIP_BINK",
+          "choices": [{"label": "Played (default)", "value": ""}, {"label": "Skipped", "value": "all"}]
+        },
+        {
+          "key": "firstPerson",
+          "label": "First person",
+          "category": "gameplay",
+          "description": "LARP_FIRST_PERSON: start in the first-person camera, off as lmb.toml's default has it.",
+          "variable": "LARP_FIRST_PERSON",
+          "choices": [{"label": "Off (default)", "value": ""}, {"label": "On", "value": "on"}]
+        },
+        {
+          "key": "achievements",
+          "label": "Achievements",
+          "category": "gameplay",
+          "description": "LARP_ACHIEVEMENTS: larp's own achievements and their notes in play, on as lmb.toml's default has them.",
+          "variable": "LARP_ACHIEVEMENTS",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
           "key": "prompts",
           "label": "Button prompts",
           "category": "controls",
-          "description": "LARP_PROMPTS: the button icons the game shows; default follows the controller or keyboard in use.",
+          "description": "LARP_PROMPTS: the button icons the game shows; default follows the controller or keyboard in use, as lmb.toml's Auto.",
           "variable": "LARP_PROMPTS",
           "choices": [
             {"label": "Auto (default)", "value": ""},
             {"label": "Xbox", "value": "xbox"},
             {"label": "PlayStation", "value": "playstation"},
+            {"label": "Steam", "value": "steam"},
             {"label": "Keys", "value": "keys"}
           ]
         },
@@ -18208,6 +18631,117 @@
             {"label": "20 dB", "value": "20"},
             {"label": "0 dB", "value": "0"}
           ]
+        },
+        {
+          "key": "mixedInput",
+          "label": "Mixed input",
+          "category": "controls",
+          "description": "LARP_MIXED_INPUT: mouse and keyboard beside a controller at once, on as lmb.toml's default has it.",
+          "variable": "LARP_MIXED_INPUT",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "padFirstPerson",
+          "label": "First-person shortcut",
+          "category": "controls",
+          "description": "LARP_PAD_FIRST_PERSON: the controller buttons that switch to first person. Default is lmb.toml's Off.",
+          "variable": "LARP_PAD_FIRST_PERSON",
+          "choices": [
+            {"label": "Off (default)", "value": ""},
+            {"label": "Square + D-pad down", "value": "square_dpad_down"},
+            {"label": "Stick clicks", "value": "stick_clicks"},
+            {"label": "Steam grip", "value": "steam_grip"}
+          ]
+        },
+        {
+          "key": "padChord",
+          "label": "Pad overlay shortcut",
+          "category": "controls",
+          "description": "LARP_OVERLAY_PAD_CHORD: a controller chord opens the F10 menu, on as lmb.toml's default has it.",
+          "variable": "LARP_OVERLAY_PAD_CHORD",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "dualSenseVibration",
+          "label": "DualSense haptics",
+          "category": "controls",
+          "description": "LARP_DS_HAPTICS: a DualSense's haptics, on as lmb.toml's default has them.",
+          "variable": "LARP_DS_HAPTICS",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "dualSensePs5Feel",
+          "label": "DualSense PS5 feel",
+          "category": "controls",
+          "description": "LARP_DS_PS5_FEEL: PS5 rumble tuning. Default is lmb.toml's Auto: on only with a Sony pad attached at the start.",
+          "variable": "LARP_DS_PS5_FEEL",
+          "choices": [
+            {"label": "Auto (default)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "dualSenseAdaptive",
+          "label": "DualSense triggers",
+          "category": "controls",
+          "description": "LARP_DS_TRIGGERS: a DualSense's adaptive triggers, on as lmb.toml's default has them.",
+          "variable": "LARP_DS_TRIGGERS",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "dualSenseTriggerRumble",
+          "label": "Trigger rumble",
+          "category": "controls",
+          "description": "LARP_DS_TRIGGER_RUMBLE: the rumble a DualSense's triggers give with the title's effects, on as lmb.toml's default has it.",
+          "variable": "LARP_DS_TRIGGER_RUMBLE",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "dualSenseSpeaker",
+          "label": "DualSense speaker",
+          "category": "controls",
+          "description": "LARP_DS_SPEAKER: sounds through a DualSense's speaker, on as lmb.toml's default has it.",
+          "variable": "LARP_DS_SPEAKER",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "dualSenseSpeakerGain",
+          "label": "DualSense speaker gain",
+          "category": "controls",
+          "description": "LARP_DS_SPEAKER_GAIN_DB: how loud a DualSense's speaker is. Default is lmb.toml's 0 dB.",
+          "variable": "LARP_DS_SPEAKER_GAIN_DB",
+          "choices": [
+            {"label": "0 dB (default)", "value": ""},
+            {"label": "-12 dB", "value": "-12"},
+            {"label": "-6 dB", "value": "-6"},
+            {"label": "+6 dB", "value": "6"},
+            {"label": "+12 dB", "value": "12"}
+          ]
+        },
+        {
+          "key": "dualSenseRadio",
+          "label": "DualSense police radio",
+          "category": "controls",
+          "description": "LARP_DS_POLICE_RADIO: police radio through a DualSense's speaker, on as lmb.toml's default has it.",
+          "variable": "LARP_DS_POLICE_RADIO",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
+        },
+        {
+          "key": "dualSenseLightbar",
+          "label": "DualSense lightbar",
+          "category": "controls",
+          "description": "LARP_DS_LIGHTBAR: a DualSense's light bar, on as lmb.toml's default has it.",
+          "variable": "LARP_DS_LIGHTBAR",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "off"}]
+        },
+        {
+          "key": "dualSenseTouchpad",
+          "label": "DualSense touchpad map",
+          "category": "controls",
+          "description": "LARP_DS_TOUCHPAD_MAP: a DualSense's touchpad pans and zooms the map, on as lmb.toml's default has it.",
+          "variable": "LARP_DS_TOUCHPAD_MAP",
+          "choices": [{"label": "On (default)", "value": ""}, {"label": "Off", "value": "0"}]
         }
       ],
       "setup": [
@@ -18250,12 +18784,10 @@
       "clearEnvironment": [
         "LARP_191ECAED_WAVE32",
         "LARP_ABI_WIDE_LOADS",
-        "LARP_ACHIEVEMENTS",
         "LARP_ADS_SENS",
         "LARP_AFTERMATH",
         "LARP_AFTERMATH_PATH",
         "LARP_AGILITY",
-        "LARP_AIM_VIGNETTE",
         "LARP_ALIAS_OVERLAP_LIMIT",
         "LARP_ALIAS_POOL_DUMP",
         "LARP_ALIAS_SHARE",
@@ -18348,7 +18880,6 @@
         "LARP_CAPTURE_FRAMES",
         "LARP_CAPTURE_WORLD",
         "LARP_CAPTURE_WORLD_EVERY",
-        "LARP_CARD_BUDGET_PERCENT",
         "LARP_CARD_CLOCK",
         "LARP_CARD_HEAP_HOLD_S",
         "LARP_CARD_POOL",
@@ -18444,9 +18975,7 @@
         "LARP_DLSS_RR",
         "LARP_DLSS_RR_MASK",
         "LARP_DLSS_RR_PRESET",
-        "LARP_DLSS_RR_SCALE",
         "LARP_DLSS_SR_IDLE_RELEASE",
-        "LARP_DOF",
         "LARP_DPC_SHIELD",
         "LARP_DRAW_BORROW_FED",
         "LARP_DRAW_BYTE_VIEWS_CACHE",
@@ -18466,16 +18995,7 @@
         "LARP_DSTORAGE_WORKERS",
         "LARP_DSTORAGE_ZLIB_CAP_MB",
         "LARP_DSTORAGE_ZLIB_PERSIST",
-        "LARP_DS_HAPTICS",
         "LARP_DS_HAPTICS_GAIN_DB",
-        "LARP_DS_LIGHTBAR",
-        "LARP_DS_POLICE_RADIO",
-        "LARP_DS_PS5_FEEL",
-        "LARP_DS_SPEAKER",
-        "LARP_DS_SPEAKER_GAIN_DB",
-        "LARP_DS_TOUCHPAD_MAP",
-        "LARP_DS_TRIGGERS",
-        "LARP_DS_TRIGGER_RUMBLE",
         "LARP_DUALSENSE",
         "LARP_DUMP_DRAW_BYTES",
         "LARP_DUMP_RECT_FIXTURES",
@@ -18516,8 +19036,6 @@
         "LARP_FAST_TANF",
         "LARP_FAST_VALUE_WATCH",
         "LARP_FED_DIRECT",
-        "LARP_FG_BACKEND",
-        "LARP_FG_CAMERA",
         "LARP_FG_HUDLESS",
         "LARP_FG_MIN_FPS",
         "LARP_FG_PACE_MADE",
@@ -18527,7 +19045,6 @@
         "LARP_FILES_BUFFERED",
         "LARP_FILLED_LEVELS",
         "LARP_FILL_AT_CLOSE",
-        "LARP_FIRST_PERSON",
         "LARP_FIXED_LDS_STORES",
         "LARP_FIXUP_MISS_REPORT",
         "LARP_FIX_BOUND_SPLIT_RENDER_RES",
@@ -18544,10 +19061,8 @@
         "LARP_FOLD_PHI_FORWARDERS",
         "LARP_FORWARD_RAW_LANES",
         "LARP_FRAME_CAP",
-        "LARP_FRAME_GENERATION",
         "LARP_FRAME_GENERATOR",
         "LARP_FRAME_PACING_FPS",
-        "LARP_FRAME_RATE",
         "LARP_FRAME_RING_PAGES",
         "LARP_FRAME_RING_PAGE_KB",
         "LARP_FRAME_WARP",
@@ -18582,10 +19097,8 @@
         "LARP_GUT_UMA",
         "LARP_HAIR_SHADOWS",
         "LARP_HAPTICS_LOG",
-        "LARP_HDR_AUTO",
         "LARP_HDR_BLOWOUT",
         "LARP_HDR_BLOWOUT_RESTORATION",
-        "LARP_HDR_BRIGHTNESS",
         "LARP_HDR_CONTRAST",
         "LARP_HDR_DITHER",
         "LARP_HDR_EXPOSURE",
@@ -18601,7 +19114,6 @@
         "LARP_HDR_JOIN",
         "LARP_HDR_MAX_NITS",
         "LARP_HDR_PAPER_WHITE",
-        "LARP_HDR_PEAK_NITS",
         "LARP_HDR_PER_CHANNEL",
         "LARP_HDR_RENODX_UPGRADE",
         "LARP_HDR_SATURATION",
@@ -18610,7 +19122,6 @@
         "LARP_HDR_TEST_CORPUS",
         "LARP_HDR_TEST_MODE",
         "LARP_HDR_TEST_OUTPUT",
-        "LARP_HDR_TONEMAP",
         "LARP_HDR_VIGNETTE",
         "LARP_HDR_WHITE_CLIP",
         "LARP_HEAPFEED_COALESCE",
@@ -18646,7 +19157,6 @@
         "LARP_HOT_SWAP_REJECTED",
         "LARP_HUD_PLACEMENT",
         "LARP_HUD_SCALE",
-        "LARP_HUD_SPECS",
         "LARP_IDLE_FIXTURE",
         "LARP_IME_DETACH",
         "LARP_INFLATE",
@@ -18743,7 +19253,6 @@
         "LARP_MIPS_FAST_EMPTY_DRAIN",
         "LARP_MIPS_PRECREATE",
         "LARP_MIPS_READ_POOL",
-        "LARP_MIXED_INPUT",
         "LARP_MNK_BINDINGS",
         "LARP_MONITOR",
         "LARP_MOUSE_CAMERA",
@@ -18773,7 +19282,6 @@
         "LARP_NO_MESSAGEBOX",
         "LARP_NO_MODS",
         "LARP_NO_SPAWN_SPOT_HOOK",
-        "LARP_NO_TEARING",
         "LARP_NO_VIGNETTE",
         "LARP_NVIDIA_SHADOW_REPLACE",
         "LARP_NVTEX_RECORD",
@@ -18803,9 +19311,7 @@
         "LARP_OPUS_CACHE_MB",
         "LARP_ORACLE_DIR",
         "LARP_OTHER",
-        "LARP_OVERLAY_HINT",
         "LARP_OVERLAY_LEGACY",
-        "LARP_OVERLAY_PAD_CHORD",
         "LARP_OWNED_SLAB",
         "LARP_OWNED_SLAB_BUDGET",
         "LARP_OWNERLESS_VIEWS",
@@ -18813,11 +19319,9 @@
         "LARP_PACKFILE_CACHE",
         "LARP_PACK_C3_DIR",
         "LARP_PAD_EFFECTS_LOG",
-        "LARP_PAD_FIRST_PERSON",
         "LARP_PAD_PARTIAL_TRIGGER",
         "LARP_PAD_SECONDS",
         "LARP_PANEL_COLOR",
-        "LARP_PANEL_CORNER",
         "LARP_PANEL_OPACITY",
         "LARP_PANEL_PICTURES",
         "LARP_PANEL_SCALE",
@@ -18828,8 +19332,6 @@
         "LARP_PATCH_INSERTQ",
         "LARP_PATCH_WAITS",
         "LARP_PC_HEAP_MB",
-        "LARP_PERF_OVERLAY",
-        "LARP_PERF_OVERLAY_STYLE",
         "LARP_PER_SLOT_VIEW_SWEEP",
         "LARP_PGO_RESET_AFTER_COMPILE",
         "LARP_PGO_STOP_FILE",
@@ -18887,7 +19389,6 @@
         "LARP_QUAD_VARIANT_WAIT",
         "LARP_QUINTESSA_SLOT",
         "LARP_RAGE_REFCOUNT_PATCH",
-        "LARP_RAIN_FIX",
         "LARP_RAM_TRIM",
         "LARP_RANGE_PATCH",
         "LARP_RAWINPUT_THREAD",
@@ -18929,7 +19430,6 @@
         "LARP_RECORD_TOGGLE_GB",
         "LARP_RECSET_GUARD",
         "LARP_RECT_HW_DXIL_DIR",
-        "LARP_REFLEX",
         "LARP_REFLEX2",
         "LARP_REFLEX_CPU_BYPASS",
         "LARP_REFLEX_SLEEP",
@@ -19004,7 +19504,6 @@
         "LARP_RT_DROP_UNBUILT",
         "LARP_RT_FAST_BUILD_TLAS",
         "LARP_RT_FAST_READ",
-        "LARP_RT_GI_ULTRA",
         "LARP_RT_LEAN_BARRIERS",
         "LARP_RT_LIVE",
         "LARP_RT_LIVE_CACHE",
@@ -19066,13 +19565,10 @@
         "LARP_SHADER_REPLACE_SKIP",
         "LARP_SHADER_SAVE",
         "LARP_SHADER_SINK_LCA",
-        "LARP_SHADER_TOAST",
         "LARP_SHADER_TUNE_JSON",
         "LARP_SHADOW_FAST_LOOKUP",
         "LARP_SHADOW_RCU",
         "LARP_SHADOW_WAIT",
-        "LARP_SHARPENING",
-        "LARP_SHARPEN_MODE",
         "LARP_SIGNED_ROOT",
         "LARP_SIM_VRAM_MB",
         "LARP_SINGLE_READ_STAND",
@@ -19086,11 +19582,9 @@
         "LARP_SITES_LOCAL_ONLY",
         "LARP_SITES_WRITE",
         "LARP_SITES_WRITE_LISTED",
-        "LARP_SKIP_BINK",
         "LARP_SKIP_CPU_CHECK",
         "LARP_SKIP_EMPTY_LISTS",
         "LARP_SKIP_NV_PROFILE_PROMPT",
-        "LARP_SKIP_PIPELINES",
         "LARP_SKODAR_PATH",
         "LARP_SLEEP",
         "LARP_SLOT_CENSUS",
@@ -19150,7 +19644,6 @@
         "LARP_SUN_SHADOWS_MEDIUM",
         "LARP_SWAPCHAIN_BUFFERS",
         "LARP_SYNC_AFTER_COMPUTE",
-        "LARP_SYNC_INTERVAL",
         "LARP_SYSDEP_EXACT_WAKE",
         "LARP_SYSDEP_LINKED_RECHECK",
         "LARP_SYSDEP_QUEUE_WAKE",
@@ -19266,8 +19759,6 @@
         "LARP_TEXHEAP_FIT",
         "LARP_TEXHEAP_RETRY_MS",
         "LARP_TEXTURE_AT_CACHE",
-        "LARP_TEXTURE_BIAS",
-        "LARP_TEXTURE_DETAIL",
         "LARP_TEX_LINKS",
         "LARP_THIN_CORES",
         "LARP_THIN_EARLY_PRIORITY",
@@ -19317,7 +19808,6 @@
         "LARP_UMA",
         "LARP_UMA_HARVEST",
         "LARP_UMA_HARVEST_OUT",
-        "LARP_UNFOCUSED_FPS",
         "LARP_UNIFORM_ORACLE_CORPUS",
         "LARP_UNIFORM_ORACLE_OUT",
         "LARP_UNIFORM_ORACLE_THREADS",
@@ -19326,9 +19816,7 @@
         "LARP_UNLISTED",
         "LARP_UNREAD_QUERY_STATE_DROP",
         "LARP_UPLOAD_POOL",
-        "LARP_UPSCALER",
         "LARP_UPSCALER_ROOM_MB",
-        "LARP_UPSCALER_SCALE",
         "LARP_USE_RECOMPUTE",
         "LARP_V06_ROOT",
         "LARP_V2_ALLOC_RECYCLE",
@@ -19344,7 +19832,6 @@
         "LARP_VIEW_LIMIT",
         "LARP_VIEW_SHAPES",
         "LARP_VIEW_SHAPES_FRAMES",
-        "LARP_VIGNETTE",
         "LARP_VIGNETTE_RUNTIME",
         "LARP_VKD3D_NO_HEAP_ROBUSTNESS",
         "LARP_VOICE_LOG",
@@ -19353,7 +19840,6 @@
         "LARP_VRAM_PRESSURE",
         "LARP_VRAM_TELEMETRY",
         "LARP_VRAM_TRIM",
-        "LARP_VSYNC",
         "LARP_W32_CBV_REMAT",
         "LARP_W32_PRESSURE_HOIST",
         "LARP_W32_PRESSURE_V2",
@@ -19380,7 +19866,6 @@
         "LARP_WALK_SCALE",
         "LARP_WARP",
         "LARP_WATCH_PICKS",
-        "LARP_WATER_DISTURBER_ORDER",
         "LARP_WAVEC_BARRIERS",
         "LARP_WAVEC_OPT",
         "LARP_WAVE_FAST_SKIP",

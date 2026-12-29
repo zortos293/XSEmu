@@ -1983,9 +1983,13 @@ void TestRunnerCatalog::larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithIt
     }
     for (const RunnerSpec::Setting& s : lmb.settings)
         set << s.variable;
-    for (const char* name : {"LARP_CACHE_DIR", "LARP_DATA_DIR", "MIMALLOC_ALLOW_LARGE_OS_PAGES", "LARP_SKIP_INTRO", "LARP_HDR", "LARP_XESS_FG"})
+    // its launcher's own settings page: the frame generation backend is its Frame generation backend row, never the
+    // 0.6 Streamline switch; the output size stays F10's
+    for (const char* name : {"LARP_CACHE_DIR", "LARP_DATA_DIR", "MIMALLOC_ALLOW_LARGE_OS_PAGES", "LARP_SKIP_INTRO", "LARP_HDR", "LARP_XESS_FG",
+                             "LARP_UPSCALER", "LARP_FG_BACKEND", "LARP_FRAME_GENERATION", "LARP_REFLEX", "LARP_CARD_BUDGET_PERCENT"})
         QVERIFY2(set.contains(QString::fromLatin1(name)), name);
-    for (const char* name : {"LARP_DLSS_PATH", "LARP_STREAMLINE_DIR", "LARP_FG_BACKEND", "LARP_RESOLUTION"})
+    for (const char* name : {"LARP_DLSS_PATH", "LARP_STREAMLINE_DIR", "LARP_RESOLUTION", "LARP_DISPLAY_MODE", "LARP_MONITOR", "LARP_FRAME_WARP",
+                             "LARP_FRAME_WARP_WITH_FG", "LARP_DLSS_NR"})
         QVERIFY2(!set.contains(QString::fromLatin1(name)), name);
     QVERIFY(lmb.environment.contains(qMakePair(QStringLiteral("LARP_OWNED"), QStringLiteral("none"))));
     QCOMPARE(set.count(QStringLiteral("LARP_OWNED")), 1);
