@@ -104,6 +104,7 @@ private slots:
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
+    void larpMoreBetterOffersItsLaunchersSettingsAsVariables();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void larpGimzzyLaunchesAsItsPackage();
     void victoryLite();
@@ -1009,6 +1010,103 @@ void TestRunners::larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn()
     carried.close();
     QFile::remove(used);
     QFile::remove(packaged);
+}
+
+// larp-more-better's own launcher writes each row of its settings page into lmb.toml, and larp.exe sets each row's
+// variable from it unless the environment already has one. So each row reachable by a variable is a choice here that
+// sets the value larp.exe would, and at Default it sets nothing, leaving what F10 saved in lmb.toml in place.
+void TestRunners::larpMoreBetterOffersItsLaunchersSettingsAsVariables()
+{
+    const RunnerSpec* l = Runners::find(QStringLiteral("larp-more-better"));
+    QVERIFY(l);
+    const auto tokens = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    for (const RunnerSpec::Setting& s : l->settings) {
+        QVERIFY2(s.values.first().isEmpty(), qPrintable(s.key));
+        QVERIFY2(s.category != SettingCategory::Other, qPrintable(s.key));
+        QVERIFY2(!s.variable.isEmpty() || !s.runnerArguments.isEmpty(), qPrintable(s.key));
+    }
+    const struct {
+        const char* key;
+        const char* value;
+        const char* variable;
+    } chosen[] = {
+        {"upscaler", "dlss-rr", "LARP_UPSCALER"},
+        {"upscalerMode", "ultra performance", "LARP_UPSCALER_SCALE"},
+        {"rrMode", "balanced", "LARP_DLSS_RR_SCALE"},
+        {"sharpening", "0.6", "LARP_SHARPENING"},
+        {"sharpenMode", "nis", "LARP_SHARPEN_MODE"},
+        {"frameGeneration", "3x", "LARP_FRAME_GENERATION"},
+        {"fgBackend", "dlss_streamline", "LARP_FG_BACKEND"},
+        {"fgCamera", "synced", "LARP_FG_CAMERA"},
+        {"latency", "boost", "LARP_REFLEX"},
+        {"textureDetail", "1 level down", "LARP_TEXTURE_DETAIL"},
+        {"textureBias", "0.5", "LARP_TEXTURE_BIAS"},
+        {"depthOfField", "0", "LARP_DOF"},
+        {"vignette", "0", "LARP_VIGNETTE"},
+        {"aimVignette", "0", "LARP_AIM_VIGNETTE"},
+        {"heatwave", "0ae87df57872cddb,a9f81cb27f8acf70,731a39171b568298", "LARP_SKIP_PIPELINES"},
+        {"rtGiUltra", "1", "LARP_RT_GI_ULTRA"},
+        {"rainFix", "0", "LARP_RAIN_FIX"},
+        {"waterOrder", "0", "LARP_WATER_DISTURBER_ORDER"},
+        {"hdrAuto", "0", "LARP_HDR_AUTO"},
+        {"hdrTonemap", "renodrt", "LARP_HDR_TONEMAP"},
+        {"hdrPeak", "1000", "LARP_HDR_PEAK_NITS"},
+        {"hdrBrightness", "1.25", "LARP_HDR_BRIGHTNESS"},
+        {"vramCap", "80", "LARP_CARD_BUDGET_PERCENT"},
+        {"frameRate", "60", "LARP_FRAME_RATE"},
+        {"vsync", "1", "LARP_VSYNC"},
+        {"noTearing", "1", "LARP_NO_TEARING"},
+        {"syncInterval", "2", "LARP_SYNC_INTERVAL"},
+        {"backgroundFps", "0", "LARP_UNFOCUSED_FPS"},
+        {"perfHud", "off", "LARP_PERF_OVERLAY"},
+        {"perfHudStyle", "classic", "LARP_PERF_OVERLAY_STYLE"},
+        {"hudCorner", "bottom-left", "LARP_PANEL_CORNER"},
+        {"hudSpecs", "1", "LARP_HUD_SPECS"},
+        {"shaderToast", "0", "LARP_SHADER_TOAST"},
+        {"bootHint", "0", "LARP_OVERLAY_HINT"},
+        {"allVideos", "all", "LARP_SKIP_BINK"},
+        {"firstPerson", "on", "LARP_FIRST_PERSON"},
+        {"achievements", "0", "LARP_ACHIEVEMENTS"},
+        {"mixedInput", "0", "LARP_MIXED_INPUT"},
+        {"padFirstPerson", "stick_clicks", "LARP_PAD_FIRST_PERSON"},
+        {"padChord", "0", "LARP_OVERLAY_PAD_CHORD"},
+        {"dualSenseVibration", "0", "LARP_DS_HAPTICS"},
+        {"dualSensePs5Feel", "1", "LARP_DS_PS5_FEEL"},
+        {"dualSenseAdaptive", "0", "LARP_DS_TRIGGERS"},
+        {"dualSenseTriggerRumble", "0", "LARP_DS_TRIGGER_RUMBLE"},
+        {"dualSenseSpeaker", "0", "LARP_DS_SPEAKER"},
+        {"dualSenseSpeakerGain", "-6", "LARP_DS_SPEAKER_GAIN_DB"},
+        {"dualSenseRadio", "0", "LARP_DS_POLICE_RADIO"},
+        {"dualSenseLightbar", "off", "LARP_DS_LIGHTBAR"},
+        {"dualSenseTouchpad", "0", "LARP_DS_TOUCHPAD_MAP"},
+        {"prompts", "steam", "LARP_PROMPTS"},
+        {"viewDistance", "0.75", "LARP_LOD_SCALE_DEFAULT"},
+    };
+    QVariantMap overrides;
+    for (const auto& c : chosen) {
+        const auto row = std::find_if(l->settings.begin(), l->settings.end(), [&c](const RunnerSpec::Setting& s) { return s.key == QLatin1String(c.key); });
+        QVERIFY2(row != l->settings.end(), c.key);
+        QCOMPARE(row->variable, QString::fromLatin1(c.variable));
+        QVERIFY2(row->values.contains(QString::fromLatin1(c.value)), c.key);
+        overrides.insert(QString::fromLatin1(c.key), QString::fromLatin1(c.value));
+    }
+    for (const auto& c : chosen)
+        qputenv(c.variable, "from the launcher's own environment");
+    const QProcessEnvironment defaults = l->processEnvironment(tokens, {}, false);
+    const QProcessEnvironment picked = l->processEnvironment(tokens, {}, false, overrides);
+    for (const auto& c : chosen)
+        qunsetenv(c.variable);
+    for (const auto& c : chosen) {
+        QVERIFY2(!defaults.contains(QString::fromLatin1(c.variable)), c.variable);
+        QCOMPARE(picked.value(QString::fromLatin1(c.variable)), QString::fromLatin1(c.value));
+    }
+    QCOMPARE(picked.value(QStringLiteral("LARP_OWNED")), QStringLiteral("none"));
+    QCOMPARE(l->runArguments(tokens, {}, overrides), l->runArguments(tokens, {}, {}));
+
+    const auto view = std::find_if(l->settings.begin(), l->settings.end(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("viewDistance"); });
+    QVERIFY(view != l->settings.end());
+    QCOMPARE(view->label, QStringLiteral("View distance"));
+    QCOMPARE(view->labels.first(), QStringLiteral("1.00 (default)"));
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own
