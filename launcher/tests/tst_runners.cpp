@@ -1106,7 +1106,36 @@ void TestRunners::larpMoreBetterOffersItsLaunchersSettingsAsVariables()
     const auto view = std::find_if(l->settings.begin(), l->settings.end(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("viewDistance"); });
     QVERIFY(view != l->settings.end());
     QCOMPARE(view->label, QStringLiteral("View distance"));
-    QCOMPARE(view->labels.first(), QStringLiteral("1.00 (default)"));
+    QCOMPARE(view->labels.first(), QStringLiteral("Default (F10's)"));
+
+    // F10 saves its choices in lmb.toml and a variable wins over them, so Default (leave F10's alone) and the runner's
+    // own default are two choices: the second sets the registry default's value, which puts it back over a saved one
+    const struct {
+        const char* key;
+        const char* value;
+        const char* variable;
+    } own[] = {
+        {"upscaler", "dlss", "LARP_UPSCALER"},          {"upscalerMode", "quality", "LARP_UPSCALER_SCALE"},
+        {"frameGeneration", "off", "LARP_FRAME_GENERATION"}, {"fgBackend", "auto", "LARP_FG_BACKEND"},
+        {"latency", "on", "LARP_REFLEX"},               {"frameRate", "0", "LARP_FRAME_RATE"},
+        {"vsync", "0", "LARP_VSYNC"},                   {"syncInterval", "auto", "LARP_SYNC_INTERVAL"},
+        {"vramCap", "off", "LARP_CARD_BUDGET_PERCENT"}, {"perfHud", "mini", "LARP_PERF_OVERLAY"},
+        {"introVideos", "1", "LARP_SKIP_INTRO"},        {"dlssPreset", "default", "LARP_DLSS_PRESET"},
+        {"rtUltra", "off", "LARP_RT_ULTRA"},            {"anisotropic", "1", "LARP_ANISO_16"},
+        {"viewDistance", "1.00", "LARP_LOD_SCALE_DEFAULT"}, {"prompts", "auto", "LARP_PROMPTS"},
+        {"dualSenseVibration", "auto", "LARP_DS_HAPTICS"}, {"dualSenseLightbar", "on", "LARP_DS_LIGHTBAR"},
+        {"allVideos", "0", "LARP_SKIP_BINK"},           {"hdrBrightness", "1.00", "LARP_HDR_BRIGHTNESS"},
+    };
+    for (const auto& c : own) {
+        const auto row = std::find_if(l->settings.begin(), l->settings.end(), [&c](const RunnerSpec::Setting& s) { return s.key == QLatin1String(c.key); });
+        QVERIFY2(row != l->settings.end(), c.key);
+        QCOMPARE(row->labels.first(), QStringLiteral("Default (F10's)"));
+        QCOMPARE(row->values.value(1), QString::fromLatin1(c.value));
+        const QProcessEnvironment set = l->processEnvironment(tokens, {}, false, {{QString::fromLatin1(c.key), QString::fromLatin1(c.value)}});
+        QCOMPARE(set.value(QString::fromLatin1(c.variable)), QString::fromLatin1(c.value));
+        const QProcessEnvironment left = l->processEnvironment(tokens, {}, false, {{QString::fromLatin1(c.key), QString()}});
+        QVERIFY2(!left.contains(QString::fromLatin1(c.variable)), c.variable);
+    }
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own
