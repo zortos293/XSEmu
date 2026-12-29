@@ -331,7 +331,7 @@ bool EmulatorController::startRunner(const RunnerSpec& spec, const Game& game, Q
     if (why.isEmpty())
         why = spec.clearCachesOfOtherVersions();
     if (why.isEmpty())
-        why = spec.writeConfig(tokens);
+        why = spec.writeConfig(tokens, overrides);
     if (!why.isEmpty()) {
         ModDeploy::undo(modsRoot, game.titleId());
         if (error)

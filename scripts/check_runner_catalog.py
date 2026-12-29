@@ -28,6 +28,9 @@ schema cannot say:
     prefix (WINEPREFIX, STEAM_COMPAT_DATA_PATH, ...) alone; and skips only setup steps the runner has,
   * fetchLists names only fileSha256 paths, of a runner that has fetches (scripts/pin_runners.py
     holds the pin while one of those files changes, so it must be pinned to be compared),
+  * a choice set in the runner's own file (file and fileKey) sets no variable and passes no arguments as
+    well, and each of its values is one TOML value the launcher writes as it is (true or false, a number,
+    or a quoted string on one line),
   * a switch that passes "--" (what follows is the game's) is the last to pass arguments: the launcher
     passes each switch's arguments in order and then each setting's, so any that came later would
     reach the game,
@@ -46,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -58,6 +62,8 @@ WINE_OWN_VARIABLES = {"WINEPREFIX", "STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIE
                       "XSEMU_TREE"}
 # the label a source of each kind is shown with; a website's is its own name
 SOURCE_LABELS = {"github": "GitHub", "fluxer": "Fluxer", "discord": "Discord"}
+# a value a settings file key takes as the launcher writes it: a boolean, a number, or a string on one line
+TOML_VALUE = re.compile(r'true|false|[+-]?\d+(\.\d+)?|"([^"\\\n\r]|\\.)*"|\'[^\'\n\r]*\'')
 
 
 def as_list(value) -> list:
@@ -198,6 +204,16 @@ def problems(path: Path, validator) -> list[str]:
                 if isinstance(path, str) and path not in pinned_files:
                     out.append(f"{runner_id}: fetchLists names {path!r}, which fileSha256 does not pin")
         listed = lambda value: [item for item in as_list(value) if isinstance(item, dict)]  # noqa: E731
+        for setting in listed(runner.get("settings")):
+            if "file" not in setting:
+                continue
+            if any(setting.get(field) for field in ("variable", "arguments", "runnerArguments")):
+                out.append(f"{runner_id}: the choice {setting.get('key')!r} sets a file key and also a variable or arguments")
+            for choice in listed(setting.get("choices")):
+                value = choice.get("value")
+                if isinstance(value, str) and value and not TOML_VALUE.fullmatch(value):
+                    out.append(f"{runner_id}: the choice {setting.get('key')!r} writes {value!r}, which is not one TOML value "
+                               "(true, false, a number or a quoted string)")
         passing = [(o.get("key"), as_list(o.get("arguments")) + as_list(o.get("offArguments"))) for o in listed(runner.get("options"))]
         passing += [(s.get("key"), as_list(s.get("arguments"))) for s in listed(runner.get("settings"))]
         passing = [(key, args) for key, args in passing if args]

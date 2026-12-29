@@ -442,7 +442,71 @@ QString RunnerSpec::renamedSettings(const QString& text, const QString& oldPrefi
     return lines.join(QLatin1Char('\n'));
 }
 
-QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values) const
+QString RunnerSpec::withTomlValue(const QString& text, const QString& fileKey, const QString& value)
+{
+    const qsizetype dot = fileKey.lastIndexOf(QLatin1Char('.'));
+    const QString table = fileKey.left(dot);
+    const QString key = fileKey.mid(dot + 1);
+    const QString entry = key + QStringLiteral(" = ") + value;
+    const bool crlf = text.contains(QLatin1String("\r\n"));
+    static const QRegularExpression header(QStringLiteral("^\\s*\\[([^\\[\\]]+)\\]\\s*(#.*)?$"));
+    const QRegularExpression keyLine(QStringLiteral("^(\\s*)(%1|\"%1\"|'%1')\\s*=").arg(QRegularExpression::escape(key)));
+    const auto tableName = [](const QString& inner) {
+        QStringList parts = inner.split(QLatin1Char('.'));
+        for (QString& part : parts) {
+            part = part.trimmed();
+            if (part.size() >= 2 && (part.front() == QLatin1Char('"') || part.front() == QLatin1Char('\'')) && part.back() == part.front())
+                part = part.mid(1, part.size() - 2);
+        }
+        return parts.join(QLatin1Char('.'));
+    };
+    QStringList lines = text.split(QLatin1Char('\n'));
+    qsizetype last = -1; // the table's header, then its last line with something on it
+    bool inTable = false;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        QString line = lines.at(i);
+        if (line.endsWith(QLatin1Char('\r')))
+            line.chop(1);
+        if (line.trimmed().startsWith(QLatin1String("[["))) {
+            inTable = false;
+            continue;
+        }
+        if (const QRegularExpressionMatch m = header.match(line); m.hasMatch()) {
+            inTable = tableName(m.captured(1)) == table;
+            if (inTable && last < 0)
+                last = i;
+            continue;
+        }
+        if (!inTable)
+            continue;
+        if (const QRegularExpressionMatch m = keyLine.match(line); m.hasMatch()) {
+            lines[i] = m.captured(1) + entry + (lines.at(i).endsWith(QLatin1Char('\r')) ? QStringLiteral("\r") : QString());
+            return lines.join(QLatin1Char('\n'));
+        }
+        if (!line.trimmed().isEmpty() && !line.trimmed().startsWith(QLatin1Char('#')))
+            last = i;
+    }
+    const QString cr = crlf ? QStringLiteral("\r") : QString();
+    if (last >= 0) {
+        if (last + 1 < lines.size()) {
+            lines.insert(last + 1, entry + cr);
+        } else {
+            if (!lines[last].endsWith(QLatin1Char('\r')))
+                lines[last] += cr;
+            lines << entry;
+        }
+        return lines.join(QLatin1Char('\n'));
+    }
+    const QString eol = cr + QLatin1Char('\n');
+    QString out = text;
+    if (!out.isEmpty() && !out.endsWith(QLatin1Char('\n')))
+        out += eol;
+    if (!out.trimmed().isEmpty())
+        out += eol;
+    return out + QLatin1Char('[') + table + QLatin1Char(']') + eol + entry + eol;
+}
+
+QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values, const QVariantMap& overrides) const
 {
     for (const SettingsCarry& carry : carrySettings) {
         const QString to = QDir(homeDir()).filePath(carry.toFile);
@@ -457,6 +521,41 @@ QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values) co
         QSaveFile out(to);
         if (!out.open(QIODevice::WriteOnly) || out.write(text.toUtf8()) < 0 || !out.commit())
             return QStringLiteral("XSEmu Launcher could not write %1: %2").arg(QDir::toNativeSeparators(to), out.errorString());
+    }
+    // each file once, with every chosen key set in it; a setting at its default leaves the file alone
+    QList<QPair<QString, QList<QPair<QString, QString>>>> files;
+    for (const Setting& s : settings) {
+        const QString value = settingValue(s, overrides);
+        if (s.file.isEmpty() || s.fileKey.isEmpty() || value.isEmpty())
+            continue;
+        const QString file = QDir::cleanPath(QDir::fromNativeSeparators(expand(adoptedValue(s.file), values)));
+        auto it = std::find_if(files.begin(), files.end(), [&file](const auto& f) { return f.first == file; });
+        if (it == files.end())
+            it = files.insert(files.end(), qMakePair(file, QList<QPair<QString, QString>>{}));
+        it->second << qMakePair(s.fileKey, value);
+    }
+    for (const auto& [file, keys] : files) {
+        static const QByteArray bom("\xEF\xBB\xBF");
+        QString before;
+        bool marked = false; // QString::fromUtf8 drops a byte order mark, which the file keeps
+        const bool exists = QFileInfo::exists(file);
+        if (exists) {
+            QFile in(file);
+            if (!in.open(QIODevice::ReadOnly))
+                return QStringLiteral("XSEmu Launcher could not read %1: %2").arg(QDir::toNativeSeparators(file), in.errorString());
+            const QByteArray bytes = in.readAll();
+            marked = bytes.startsWith(bom);
+            before = QString::fromUtf8(marked ? bytes.mid(bom.size()) : bytes);
+        }
+        QString text = before;
+        for (const auto& [key, value] : keys)
+            text = withTomlValue(text, key, value);
+        if (exists && text == before)
+            continue;
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QSaveFile out(file);
+        if (!out.open(QIODevice::WriteOnly) || out.write((marked ? bom : QByteArray()) + text.toUtf8()) < 0 || !out.commit())
+            return QStringLiteral("XSEmu Launcher could not write %1: %2").arg(QDir::toNativeSeparators(file), out.errorString());
     }
     if (configFile.isEmpty())
         return {};

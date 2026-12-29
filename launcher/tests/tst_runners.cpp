@@ -117,6 +117,7 @@ private slots:
     void aWithdrawnRunnerInstallsNoMoreButKeepsPlaying();
     void aRunnerOnAForgeIsFetchedFromIt();
     void darnerNoLongerCarriesVictoryNvidiaSettings();
+    void aSettingSetsItsKeyInTheRunnersOwnFile();
     void sandbarRunner();
     void optionAndSettingVariablesAreNeverInherited();
     void sandbarSettingsReachItsRuns();
@@ -2322,6 +2323,111 @@ void TestRunners::sandbarInstallsFromItsZip()
     const auto metadata = QJsonDocument::fromJson(record.readAll()).object();
     QCOMPARE(metadata.value(QStringLiteral("version")).toString(), spec.pinnedVersion());
     QCOMPARE(metadata.value(QStringLiteral("executable")).toString(), QStringLiteral("victory.exe"));
+}
+
+// A choice written into the runner's own TOML file: only that key's line changes (or is added to its table,
+// or the table to the file), every other line, table and comment stays, and at the default the file is never touched.
+void TestRunners::aSettingSetsItsKeyInTheRunnersOwnFile()
+{
+    const auto set = [](const char* text, const char* key, const char* value) {
+        return RunnerSpec::withTomlValue(QString::fromUtf8(text), QString::fromLatin1(key), QString::fromLatin1(value));
+    };
+    const char* saved = "# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = true\n\n"
+                        "# the title's\n[graphics.game]\nmotion_blur = true\n[display]\ngamma = 15\n";
+    // the key in its table: that line, its indentation kept; the same key in another table stays
+    QCOMPARE(set(saved, "graphics.motion_blur", "false"),
+             QStringLiteral("# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = false\n\n"
+                            "# the title's\n[graphics.game]\nmotion_blur = true\n[display]\ngamma = 15\n"));
+    QCOMPARE(set(saved, "graphics.game.motion_blur", "false"),
+             QStringLiteral("# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = true\n\n"
+                            "# the title's\n[graphics.game]\nmotion_blur = false\n[display]\ngamma = 15\n"));
+    // the key not in its table: after the table's last line, before the comment of the next
+    QCOMPARE(set(saved, "graphics.soft_shadows", "\"high\""),
+             QStringLiteral("# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = true\n"
+                            "soft_shadows = \"high\"\n\n# the title's\n[graphics.game]\nmotion_blur = true\n[display]\ngamma = 15\n"));
+    QCOMPARE(set(saved, "display.hdr_paper_white", "300"), QString::fromUtf8(saved) + QStringLiteral("hdr_paper_white = 300\n"));
+    // the table not in the file: added at its end
+    QCOMPARE(set(saved, "controls.invert_y", "true"), QString::fromUtf8(saved) + QStringLiteral("\n[controls]\ninvert_y = true\n"));
+    QCOMPARE(set("", "controls.invert_y", "true"), QStringLiteral("[controls]\ninvert_y = true\n"));
+    QCOMPARE(set("[display]\ngamma = 15", "controls.invert_y", "true"), QStringLiteral("[display]\ngamma = 15\n\n[controls]\ninvert_y = true\n"));
+    // a quoted key and a spaced header are the same key and table; CRLF lines stay
+    QCOMPARE(set("[ display ]\r\n\"gamma\" = 15\r\n", "display.gamma", "20"), QStringLiteral("[ display ]\r\ngamma = 20\r\n"));
+    QCOMPARE(set("[display]\r\nhdr = true\r\n", "display.gamma", "20"), QStringLiteral("[display]\r\nhdr = true\r\ngamma = 20\r\n"));
+    QCOMPARE(set("[display]\r\nhdr = true", "display.gamma", "20"), QStringLiteral("[display]\r\nhdr = true\r\ngamma = 20"));
+    QCOMPARE(set("[display]\r\n", "controls.preset", "\"vodka\""), QStringLiteral("[display]\r\n\r\n[controls]\r\npreset = \"vodka\"\r\n"));
+    // a key whose name starts the same is another key; an array of tables is not the table
+    QCOMPARE(set("[graphics]\nmotion_blur_scale = 1.0\n", "graphics.motion_blur", "false"),
+             QStringLiteral("[graphics]\nmotion_blur_scale = 1.0\nmotion_blur = false\n"));
+    QCOMPARE(set("[[graphics]]\nmotion_blur = true\n", "graphics.motion_blur", "false"),
+             QStringLiteral("[[graphics]]\nmotion_blur = true\n\n[graphics]\nmotion_blur = false\n"));
+
+    resetLocations();
+    RunnerSpec spec;
+    spec.id = QStringLiteral("file-keys");
+    spec.name = QStringLiteral("File keys");
+    const auto setting = [](const char* key, const char* fileKey, const QStringList& values) {
+        RunnerSpec::Setting s;
+        s.key = QString::fromLatin1(key);
+        s.label = s.key;
+        s.file = QStringLiteral("{runnerDir}/lmb.toml");
+        s.fileKey = QString::fromLatin1(fileKey);
+        s.values = values;
+        s.labels = values;
+        return s;
+    };
+    spec.settings = {setting("motionBlur", "graphics.motion_blur", {QString(), QStringLiteral("true"), QStringLiteral("false")}),
+                     setting("gamma", "display.gamma", {QString(), QStringLiteral("10"), QStringLiteral("20")})};
+    const auto tokens = spec.tokens({}, {}, {}, QStringLiteral("lockhart"), 0);
+    const QString file = QDir(spec.dataDir()).filePath(QStringLiteral("lmb.toml"));
+    const auto read = [&file]() {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const auto write = [&file](const QByteArray& bytes) {
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bytes);
+    };
+    QFile::remove(file);
+
+    // at the default, or with a choice the runner does not declare, no file is made or touched
+    QCOMPARE(spec.writeConfig(tokens), QString());
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("maybe")}}), QString());
+    QVERIFY(!QFileInfo::exists(file));
+    const QByteArray mine("# mine\n[display]\ngamma = 12 # F10's\n\n[graphics]\nupscaler = \"fsr\"\n");
+    write(mine);
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QString()}}), QString());
+    QCOMPARE(read(), mine);
+
+    // no file: one with just the chosen keys
+    QFile::remove(file);
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("false")}}), QString());
+    QCOMPARE(read(), QByteArray("[graphics]\nmotion_blur = false\n"));
+
+    // a file of its own: only the chosen keys change, both in one write, and back again to another choice
+    write(mine);
+    const QVariantMap both{{QStringLiteral("motionBlur"), QStringLiteral("false")}, {QStringLiteral("gamma"), QStringLiteral("20")}};
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(read(), QByteArray("# mine\n[display]\ngamma = 20\n\n[graphics]\nupscaler = \"fsr\"\nmotion_blur = false\n"));
+    const QDateTime written = QFileInfo(file).lastModified();
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(QFileInfo(file).lastModified(), written); // nothing to change: not written again
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("true")}, {QStringLiteral("gamma"), QStringLiteral("10")}}), QString());
+    QCOMPARE(read(), QByteArray("# mine\n[display]\ngamma = 10\n\n[graphics]\nupscaler = \"fsr\"\nmotion_blur = true\n"));
+    // a byte order mark stays
+    write("\xEF\xBB\xBF[display]\r\ngamma = 12\r\n");
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(read(), QByteArray("\xEF\xBB\xBF[display]\r\ngamma = 20\r\n\r\n[graphics]\r\nmotion_blur = false\r\n"));
+    // back at the default the file keeps what it has, as the runner's own menu saved it
+    const QByteArray menu("# mine\n[display]\ngamma = 25\n\n[graphics]\nupscaler = \"fsr\"\nmotion_blur = true\n");
+    write(menu);
+    QCOMPARE(spec.writeConfig(tokens, {}), QString());
+    QCOMPARE(read(), menu);
+    // the choice reaches the run through the file only
+    QCOMPARE(spec.runArguments(tokens, {}, both), spec.runArguments(tokens, {}, {}));
+    QVERIFY(spec.settingEnvironment(both).isEmpty());
+    QFile::remove(file);
 }
 
 // VIctory-NVIDIA's F1 choices (victory-settings.txt in its runner folder) become Darner's before its

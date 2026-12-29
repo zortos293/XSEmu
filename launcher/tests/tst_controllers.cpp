@@ -642,8 +642,9 @@ void TestControllers::eachRunnerTakesItsOwnGameSettings()
             QVERIFY2(s.labels.size() == s.values.size(), qPrintable(r.id + QLatin1Char(' ') + s.key));
             QVERIFY2(!s.values.isEmpty() && s.values.first().isEmpty(), qPrintable(s.key));
             QCOMPARE(s.values.count(QString()), 1);
-            // one way in: a variable, arguments, or arguments for the runner itself
-            QVERIFY2(int(!s.variable.isEmpty()) + int(!s.arguments.isEmpty()) + int(!s.runnerArguments.isEmpty()) == 1, qPrintable(s.key));
+            // one way in: a variable, arguments, arguments for the runner itself, or a key of its own file
+            QVERIFY2(int(!s.variable.isEmpty()) + int(!s.arguments.isEmpty()) + int(!s.runnerArguments.isEmpty()) + int(!s.fileKey.isEmpty()) == 1,
+                     qPrintable(s.key));
             QVERIFY2(!s.label.isEmpty() && !s.description.isEmpty(), qPrintable(s.key));
         }
     }

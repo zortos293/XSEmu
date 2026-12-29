@@ -459,7 +459,7 @@ void WarmupController::startRunnerStep()
     m_progress.etaS.reset();
     m_progress.ramFreeMb = qint64(HardwareInfo::availableRam() / (1024 * 1024));
     m_stepClock.start();
-    if (const QString why = m_spec->writeConfig(tokens); !why.isEmpty()) {
+    if (const QString why = m_spec->writeConfig(tokens, m_settings.gameOverrides(m_game.titleId())); !why.isEmpty()) {
         m_error = why;
         onRunnerStepFinished(-1, static_cast<int>(QProcess::NormalExit));
         return;

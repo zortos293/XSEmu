@@ -132,6 +132,7 @@ private slots:
     void aSourceIsReadAndAnEntryWithoutOneIsFromItsRepository();
     void eachBuiltInRunnerSaysWhereItComesFromAndNeverNamesTheDownloadMirror();
     void setupStepsKeysAndRunnerArgumentsAreReadAndABrokenStepLeavesTheEntryOut();
+    void aSettingsFileKeyIsReadAndOneOutsideTheRunnersFoldersLeavesTheEntryOut();
     void theLinuxBlockIsReadAndForLinuxAppliesIt();
     void clancyIsItsAuthorsGitHubPackageWithTheFilesItsLauncherFetches();
     void termsAreReadAndABrokenOneLeavesTheEntryOut();
@@ -1232,6 +1233,48 @@ void TestRunnerCatalog::theLinuxBlockIsReadAndForLinuxAppliesIt()
     QCOMPARE(bad.skippedIds, (QStringList{QStringLiteral("half"), QStringLiteral("eager"), QStringLiteral("quiet"), QStringLiteral("verb"), QStringLiteral("prefix"),
                                           QStringLiteral("sourceless")}));
     QCOMPARE(bad.runners.size(), 1);
+}
+
+void TestRunnerCatalog::aSettingsFileKeyIsReadAndOneOutsideTheRunnersFoldersLeavesTheEntryOut()
+{
+    const QJsonObject setting{{QStringLiteral("key"), QStringLiteral("motionBlur")},
+                              {QStringLiteral("label"), QStringLiteral("Motion blur")},
+                              {QStringLiteral("category"), QStringLiteral("graphics")},
+                              {QStringLiteral("file"), QStringLiteral("{runnerDir}/lmb.toml")},
+                              {QStringLiteral("fileKey"), QStringLiteral("graphics.motion_blur")},
+                              {QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("Default (on)")}, {QStringLiteral("value"), QString()}},
+                                                                     QJsonObject{{QStringLiteral("label"), QStringLiteral("Off")}, {QStringLiteral("value"), QStringLiteral("false")}}}}};
+    const auto broken = [&setting](const QString& id, const QString& key, const QJsonValue& value) {
+        return with(releaseRunner(id), QStringLiteral("settings"), QJsonArray{with(setting, key, value)});
+    };
+    QJsonObject twoLines = setting;
+    twoLines.insert(QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("Default")}, {QStringLiteral("value"), QString()}},
+                                                          QJsonObject{{QStringLiteral("label"), QStringLiteral("Two")}, {QStringLiteral("value"), QStringLiteral("1\n[meta]")}}});
+    const QList<QPair<QJsonObject, QString>> bad = {
+        {broken(QStringLiteral("file-out"), QStringLiteral("file"), QStringLiteral("{runnerDir}/../other/lmb.toml")), QStringLiteral("settings[].file is not inside")},
+        {broken(QStringLiteral("file-abs"), QStringLiteral("file"), QStringLiteral("C:/Users/lmb.toml")), QStringLiteral("settings[].file is not inside")},
+        {broken(QStringLiteral("file-game"), QStringLiteral("file"), QStringLiteral("{gameDir}/settings.toml")), QStringLiteral("settings[].file is not inside")},
+        {broken(QStringLiteral("no-file"), QStringLiteral("file"), QJsonValue::Undefined), QStringLiteral("file and fileKey together")},
+        {broken(QStringLiteral("no-key"), QStringLiteral("fileKey"), QJsonValue::Undefined), QStringLiteral("file and fileKey together")},
+        {broken(QStringLiteral("root-key"), QStringLiteral("fileKey"), QStringLiteral("motion_blur")), QStringLiteral("settings[].fileKey")},
+        {broken(QStringLiteral("odd-key"), QStringLiteral("fileKey"), QStringLiteral("graphics.motion blur")), QStringLiteral("settings[].fileKey")},
+        {broken(QStringLiteral("and-variable"), QStringLiteral("variable"), QStringLiteral("LARP_MOTION_BLUR")), QStringLiteral("also a variable or arguments")},
+        {with(releaseRunner(QStringLiteral("two-lines")), QStringLiteral("settings"), QJsonArray{twoLines}), QStringLiteral("more than one line")},
+    };
+    QJsonArray runners{with(releaseRunner(QStringLiteral("file-keys")), QStringLiteral("settings"), QJsonArray{setting})};
+    for (const auto& [e, why] : bad)
+        runners << e;
+    const RunnerCatalog c = RunnerCatalog::parse(document(runners));
+    QVERIFY2(c.usable(), qPrintable(c.error));
+    QCOMPARE(c.runners.size(), 1);
+    QCOMPARE(c.skipped.size(), bad.size());
+    for (int i = 0; i < bad.size(); ++i)
+        QVERIFY2(c.skipped.at(i).contains(bad.at(i).second), qPrintable(c.skipped.at(i)));
+    const RunnerSpec::Setting& s = c.runners.first().settings.first();
+    QCOMPARE(s.file, QStringLiteral("{runnerDir}/lmb.toml"));
+    QCOMPARE(s.fileKey, QStringLiteral("graphics.motion_blur"));
+    QVERIFY(s.variable.isEmpty() && s.arguments.isEmpty() && s.runnerArguments.isEmpty());
+    QCOMPARE(s.values, (QStringList{QString(), QStringLiteral("false")}));
 }
 
 void TestRunnerCatalog::setupStepsKeysAndRunnerArgumentsAreReadAndABrokenStepLeavesTheEntryOut()

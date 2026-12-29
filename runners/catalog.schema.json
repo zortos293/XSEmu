@@ -337,6 +337,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["key", "label", "category", "choices"],
+            "dependentRequired": {"file": ["fileKey"], "fileKey": ["file"]},
             "properties": {
               "key": {"type": "string", "minLength": 1},
               "label": {"type": "string", "minLength": 1},
@@ -348,6 +349,16 @@
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "Arguments for the runner itself, {value} for the choice: the launcher puts them before a switch's \"--\" (what follows it is the game's) whatever the order. Launchers older than this field ignore it, so the choice does nothing there and never reaches the game."
+              },
+              "file": {
+                "type": "string",
+                "pattern": "^\\{(runnerDir|installDir)\\}/(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))[^{]+$",
+                "description": "The runner's own TOML settings file, inside {runnerDir}/ or {installDir}/, with fileKey: before every run and pre-cache the launcher sets that key to the choice's value, written as it is as the TOML value (true, 0.5, \"high\"), and leaves every other line, table and comment of the file as it was; a missing file is made with just that key. At the default (\"\") the file is not touched, so what the runner's own menu saved there stays. Never with variable, arguments or runnerArguments. Launchers older than this field ignore it, so the choice does nothing there."
+              },
+              "fileKey": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$",
+                "description": "With file: the table and the key, dotted (\"graphics.motion_blur\" is motion_blur under [graphics]). The key's line in its table is replaced, else the key is added to the table, else the table to the end of the file."
               },
               "choices": {
                 "type": "array",
