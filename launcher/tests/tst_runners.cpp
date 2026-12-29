@@ -770,6 +770,28 @@ void TestRunners::vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefau
         QVERIFY2(it != v->options.cend() && !it->on && it->arguments.isEmpty(), key);
     }
 
+    // F10 saves each of its choices for the next start; each row also offers F10's own default as a value of its
+    // own, which sets its variable over a saved choice, while Default sets nothing.
+    const QList<QPair<const char*, const char*>> f10Defaults{
+        {"sharpening", "0.2"}, {"sharpener", "rcas"}, {"rayReconstruction", "off"}, {"rawReflections", "off"}, {"frameGeneration", "off"},
+        {"textureDetail", "0"}, {"textureSharpness", "sharp"}, {"anisotropicFiltering", "on"}, {"fullReflections", "off"}, {"drawScale", "100%"},
+        {"depthOfField", "on"}, {"vignette", "on"}, {"aimVignette", "on"}, {"darkEdges", "on"}, {"heatHaze", "on"}, {"colorFilter", "0"},
+        {"framePacing", "on"}, {"reflex", "on"}, {"antiLag", "off"}, {"crowdDensity", "100%"}, {"trafficDensity", "100%"}, {"hdr", "off"},
+        {"hdrPaperWhite", "150"}, {"firstPerson", "off"}, {"prompts", "auto"}, {"frameRate", "60"}, {"shadowSmoothing", "1"}};
+    QVariantMap ownDefaults;
+    for (const auto& [key, value] : f10Defaults) {
+        const auto it = std::find_if(v->settings.cbegin(), v->settings.cend(), [key](const RunnerSpec::Setting& s) { return s.key == QLatin1String(key); });
+        QVERIFY2(it != v->settings.cend() && it->values.contains(QString::fromLatin1(value)), key);
+        QCOMPARE(it->labels.first(), QStringLiteral("Default (F10's)"));
+        ownDefaults.insert(QString::fromLatin1(key), QString::fromLatin1(value));
+    }
+    const QProcessEnvironment backToDefault = v->processEnvironment(lockhart, {}, false, ownDefaults);
+    for (const auto& [key, value] : f10Defaults) {
+        const auto it = std::find_if(v->settings.cbegin(), v->settings.cend(), [key](const RunnerSpec::Setting& s) { return s.key == QLatin1String(key); });
+        QVERIFY2(!defaults.contains(it->variable), key);
+        QCOMPARE(backToDefault.value(it->variable), QString::fromLatin1(value));
+    }
+
     const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
     QCOMPARE(v->runArguments(lockhart, {{QStringLiteral("lazyPipelines"), true}, {QStringLiteral("dsNative"), true}}, chosen),
              (QStringList{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console"), QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
