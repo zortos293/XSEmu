@@ -18134,14 +18134,15 @@
         "mirrors: none. tyr0nsur/Darner, the unofficial GitHub copy listed until 2026-12-16, was taken down on GitHub on 2026-12-15 after a takedown notice (HTTP 451). The community mirror's copy of its Codeberg home is not listed either: it stops at v2026.12.01.02, so it cannot serve a pin of the new base.",
         "darner.exe is the whole release: built into it, kept deflated since v2026.12.17.01 (apps/darner/src/packed.rs), are the Agility SDK 1.620.2's D3D12Core.dll, the same bytes as before, with Microsoft's licence text (written into D3D12\\ beside it at each start, apps/darner/src/agility.rs; its build carries them only when DARNER_D3D12_DIR names them, apps/darner/build.rs, and v2026.12.18.02's darner.exe was built without them; v2026.12.22.01's to v2026.12.24.04's carry both, the D3D12Core.dll and LICENSE.txt of the Agility SDK 1.620.2 NuGet package, found deflated in it byte for byte; since v2026.12.22.01 a start on Windows before 11 24H2 also asks that runtime for GPU upload heaps, which it grants only with Windows' developer mode on, agility.rs) and compiled replacement shaders made from the game's own shader programs (written into shader-replace\\<bundle> under DARNER_HOME unless DARNER_SHADER_REPLACE names a folder); also built in, since v2026.12.15.01 a save made in the game, its author's own in the game's save format, unedited (tools/bench-kit/save, crates/darner-hle/src/optimise.rs: written only when its F1 settings advisor runs its benchmark, into the hidden Benchmark profile's own saves folder under DARNER_DATA_DIR, never into a player's saves), and since v2026.12.17.01 its trainer's list of the game's weapon names and ids, text in its source taken from the names.json of Menyoo DX12 v4.1.3's release (crates/darner-hle/src/trainer/weapons.rs; Menyoo's licence notice puts that file under neither its MIT part nor its proprietary core, so its licence is not stated), four default profile pictures in its repository (since v2026.12.22.01 one JPEG, apps/darner/src/profile_pick/defaults.jpg, found in darner.exe byte for byte), D3D12 Memory Allocator and NVIDIA Image Scaling (MIT, crates/darner-gpu), since v2026.12.18.02 the multiplayer of Menyoo DX12 v4.3.2 for its F1 Online tab (MIT, byte for byte Menyoo's LICENSE in each crate's LICENSE-MIT; NOTICE.md: crates/darner-mp and crates/darner-mp-relay are its protocol and relay crates renamed, crates/darner-coop the parts of its co-op engine the multiplayer reaches, with that release's address table for the game's build, rvas-1.0.2.1.json; its build.rs builds in no names catalogue), and since v2026.12.20.01 its texture decoder's BC2 constants and reconstruction, adapted from Xbox2Windows at commit d049001a (MIT, its licence text in Darner's THIRD-PARTY-NOTICES.md; crates/darner-formats/src/bcpack_bc2_tables.rs; Xbox2Windows' GitHub repository answers HTTP 451). The code v2026.12.22.01 adds from other projects (faster replacement shaders, root constant buffers, the texture move out of nearly empty heaps, the AMD ray query guards) is ported, its NOTICE.md says, from Vodka and LarpCity's larp (GPL-3.0-or-later) with their contributors' fixes. Meritline's 54 pictures for the game's achievements and the page's background picture (SumoNoir's, which show the game's own characters and places; used, its NOTICE.md says, with their owner's permission; under no licence), carried by v2026.12.16.01 to v2026.12.18.02 and left out of v2026.12.20.01, are built in again since v2026.12.22.01 (its release notes: the achievement pictures are back), now as JPEGs: crates/darner-hle/build.rs builds them in from a folder outside its repository, taking .jpg before .png since v2026.12.22.01, and v2026.12.22.01's darner.exe holds 54 JPEGs of 128 x 128 and one of 1920 x 1080, the first the same picture as Meritline's icons/1.png, and v2026.12.23.01's and v2026.12.24.04's hold the same JPEGs. Meritline's code for the achievements and the pause menu entries, and its trophy and Xbox and PlayStation button pictures, which are text in Darner's source, are built in (MIT, Meritline at commit 5659723, NOTICE.md). Since v2026.12.17.01 it no longer carries NVIDIA's nvngx_dlssnr.dll 310.9.16 (276,162,560 bytes; apps/darner/build.rs builds it in only when DARNER_EMBED_DLSS5=1, still at v2026.12.24.04, and v2026.12.24.04's darner.exe has no PE file in it but darner_nvngx.dll and the deflated D3D12Core.dll and native parts below): the experimental DLSS 5 row of its F1 menu loads that file from beside darner.exe, else from a dlss5-compat\\ folder an earlier release wrote, through Darner's own darner_nvngx.dll forwarder, still built in (crates/darner-gpu/src/dlss/neural.rs, which takes only a file of that size and SHA-256). Its release page sends players to a chat channel for it; it is in no public NVIDIA SDK and its terms are not known, so it is neither fetched nor listed here, and the row stays off unless a player puts the file in {installDir}. An update installs a new {installDir}, so a dlss5-compat\\ an earlier version wrote stays with the rollback copy. NVIDIA's Frame Warp runtime, nvngx_latewarp.dll, which its Frame Warp row needs (with DLSS frame generation too since v2026.12.20.01), is likewise in no public SDK, neither carried nor downloaded, and not fetched here. SDL3.dll, which its NOTICE.md since v2026.12.20.01 says the release package carries beside darner.exe, is not in the release (docs/releases.md: darner.exe alone), and darner.exe does not download it: it loads it only if it is there (crates/darner-hle/src/modules/gameinput/sdl.rs), for rumble and extra buttons of other pads, so it is not fetched here and pads are read through XInput and Darner's own readers. Since v2026.12.23.01 darner.exe also carries, deflated, the parts of its native mode (apps/darner/build.rs bundle_native, apps/darner/src/native/parts.rs): darner_native.dll (25,480,704 bytes at v2026.12.24.04) and darner-native.exe (373,760 bytes), built from its native\\ folder (NOTICE.md: Hustler by CoinTosser, GPL-3.0-or-later, on larp by CNF and LarpCity, with Darner's menu and features on it; libdeflate 1.27 (MIT) and Opus 1.5.2 (BSD-3-Clause) compiled in from native/third-party, whose COPYING files are byte for byte their publishers' at those tags; the Rust crates of native/Cargo.lock; the same 55 achievement JPEGs; and one effect switch from ZiZc3's patch set by way of Darner's earlier vi_patch, native/crates/darner-game/src/hooks.rs, whose GitHub repository states no licence; since v2026.12.24.02 also TrueKeys 0.6.2 by FiveNine, GPL-3.0-only, the native program's keyboard and mouse controls, native/truekeys, its source with the changes its README there lists, and NOTICE.md says a program with TrueKeys in it is under the GPL version 3: with it its icon library, input_icons_truekeys.gfx, found in darner_native.dll byte for byte, made from Kenney's Input Prompts 1.5a pictures (CC0-1.0) and its own drawings, and its trigger meter's letters, DejaVu Sans Bold outlines flattened to polygons (Bitstream-Vera), as its THIRD-PARTY.md says), and render.pipelines (59,674,535 bytes, the same file as v2026.12.23.01's, a list of the game's pipelines: the hashes of its shader programs and the pipeline states its engine draws with, nothing of the programs, apps/darner/src/pipeline_list.rs); each was inflated out of v2026.12.24.04's darner.exe and matches the BLAKE3 it names. Only a start with no arguments writes them, into native\\ beside darner.exe, so XSEmu's start never does (see the launch below).",
         "fetches: what darner.exe would download itself (darner get-dlss, darner get-fsr, and the offer at a start, which asks only in a console: a start without one, as here, only says what is missing). NVIDIA's from Streamline v2.14.16's zip, the members its get-nvidia-sdks.ps1 keeps (sl.interposer, sl.common, sl.dlss, sl.dlss_g, sl.reflex, sl.pcl, nvngx_dlss, nvngx_dlssg and nvngx_dlssd 310.9.16, with Streamline's licence and the DLSS, Reflex and NIS licence files), into dlss\\; AMD's FidelityFX SDK v2.4.0 signed loader, upscaler and frame generation, the files whose SHA-256 darner.exe checks, with AMD's license.md, into fsr\\; and the licences of what it compiles in under MIT, D3D12 Memory Allocator, NVIDIA Image Scaling, since v2026.12.18.02 Menyoo DX12 (its LICENSE at v4.3.2, commit 1590bf0d), Meritline (its LICENSE at commit 5659723), since v2026.12.20.01 Xbox2Windows' BC2 constants (Darner's THIRD-PARTY-NOTICES.md at commit 632723e2, v2026.12.23.01, unchanged at v2026.12.24.04, which holds that licence and since v2026.12.23.01 NVIDIA Image Scaling's too, from its forge, as Xbox2Windows' own repository is blocked), since v2026.12.23.01 libdeflate (its COPYING at v1.27) and Opus (its COPYING at v1.5.2), and since v2026.12.24.04 TrueKeys (its LICENSE and THIRD-PARTY.md at v0.6.2, byte for byte the native/truekeys copies), Kenney's Input Prompts (its License.txt from TrueKeys at v0.6.2, Darner's copy but for its line endings) and DejaVu (its LICENSE at version_2_37, the Bitstream Vera and Arev terms), into licenses\\, as darner.exe carries none of them. The files darner.exe downloads are unchanged at v2026.12.24.04 (no URL in its source changed since v2026.12.20.01, apps/darner/scripts and apps/darner/src/sdk_offer.rs are as at v2026.12.18.02, and v2026.12.24.04's darner.exe and its native part name the same addresses as v2026.12.23.01's). DARNER_DLSS_PATH and DARNER_STREAMLINE_DIR name dlss\\ and DARNER_FSR_PATH names fsr\\, so they are used and the start's offer is not needed (since v2026.12.15.01 a start under Wine with no console asks in a Yes/No box, which therefore never shows here). With that Streamline runtime complete, DLSS frame generation goes through Streamline on Windows by default since v2026.12.15.01 (DARNER_FG_BACKEND unset; under Wine it stays on Darner's own NGX path); its F1 menu still turns frame generation on. The Wine fetch of get-dlss now takes nvngx_dlssd.dll too, which is fetched here already.",
-        "the launch is the one its author's launchers (docs/launchers/*.bat at the tag) use: darner.exe run <exe> --console series-s|series-x --execute. Its launchers also set DARNER_DISPLAY_MODE=borderless (Borderless fullscreen below; the window is docked here), DARNER_PRELOAD_THREADS=high and the controls of each one's input mode (Controls below). Its FULL package's launch.ps1 clears every inherited DARNER_* variable first: clearEnvironment is every DARNER_* name in its source and docs at the tag (a quoted name in a .rs file, or a name in backticks in docs\\) but those set here; v2026.12.23.01 added 112 since v2026.12.22.01 (among them DARNER_CONSOLE, DARNER_OWNED and DARNER_XSTORE_LOCAL_DURABLE_IDS, read only in native\\), and v2026.12.24.04 adds 7 (DARNER_DS_SPEAKER, DARNER_DS_SPEAKER_VOLUME, DARNER_NATIVE_USUAL, DARNER_PC_CONTROLS, DARNER_PROGRAM, DARNER_RR_RAW and DARNER_TEST_MODELS, the native program's or its tests') and removes none; docs/launchers\\ and the run subcommand's arguments are unchanged. Since v2026.12.23.01 a start with no arguments (its double click, not its launchers) plays by default in its native mode: from the game's files it makes, once, render.pack (with a progress window; its release notes ask for about 10 GB free) and a Windows program of the game in native\\ beside darner.exe, starts that program, and exits about 100 s later while the game goes on (apps/darner/src/native.rs; DARNER_ENGINE or F1's Start the game as picks classic). Since v2026.12.24.04 a start with only run <exe> --execute (in either order), what a shortcut naming the game gives, plays native too; a start with any other option, such as --console here and in its launchers, starts the classic way, and where native is wanted (DARNER_ENGINE, else F1's Start the game as, native by default) it says so on the picture: Classic is running: native could not start (apps/darner/src/main.rs plays, apps/darner/src/native.rs is_wanted and not_used). The environment sets DARNER_ENGINE=classic, which wins over F1's row, so this entry starts the classic way, as before, with no such notice, and no start here writes native\\. Its release notes since v2026.12.24.04 say Classic gets only fixes for problems that break the game from now on, and new features go to native. Since v2026.12.17.01 a DARNER_* line in menu_style.ini (beside the game's settings.ini) is set at the start for a variable the start leaves unset (apps/darner/src/run.rs, docs/environment-variables.md), so every variable set here wins over that file.",
+        "the launch is the one its author's launchers (docs/launchers/*.bat at the tag) use: darner.exe run <exe> --console series-s|series-x --execute. Its launchers also set DARNER_DISPLAY_MODE=borderless (not here: the window is docked), DARNER_PRELOAD_THREADS=high (Shader compile threads below) and the controls of each one's input mode (DARNER_CONTROLS, DARNER_PROMPTS, DARNER_MOUSE_CAMERA, DARNER_KEYBOARD_DRIVING, DARNER_VEHICLE_AUTO_CENTER and DARNER_DS_TRIGGERS: Controls, Button prompts, Mouse on the right stick, Keyboard driving, Vehicle camera centring and Adaptive triggers below). Its FULL package's launch.ps1 clears every inherited DARNER_* variable first: clearEnvironment is every DARNER_* name in its source and docs at the tag (a quoted name in a .rs file, or a name in backticks in docs\\) but those set here; v2026.12.23.01 added 112 since v2026.12.22.01 (among them DARNER_CONSOLE, DARNER_OWNED and DARNER_XSTORE_LOCAL_DURABLE_IDS, read only in native\\), and v2026.12.24.04 adds 7 (DARNER_DS_SPEAKER, DARNER_DS_SPEAKER_VOLUME, DARNER_NATIVE_USUAL, DARNER_PC_CONTROLS, DARNER_PROGRAM, DARNER_RR_RAW and DARNER_TEST_MODELS, the native program's or its tests') and removes none; docs/launchers\\ and the run subcommand's arguments are unchanged. Since v2026.12.23.01 a start with no arguments (its double click, not its launchers) plays by default in its native mode: from the game's files it makes, once, render.pack (with a progress window; its release notes ask for about 10 GB free) and a Windows program of the game in native\\ beside darner.exe, starts that program, and exits about 100 s later while the game goes on (apps/darner/src/native.rs; DARNER_ENGINE or F1's Start the game as picks classic). Since v2026.12.24.04 a start with only run <exe> --execute (in either order), what a shortcut naming the game gives, plays native too; a start with any other option, such as --console here and in its launchers, starts the classic way, and where native is wanted (DARNER_ENGINE, else F1's Start the game as, native by default) it says so on the picture: Classic is running: native could not start (apps/darner/src/main.rs plays, apps/darner/src/native.rs is_wanted and not_used). The environment sets DARNER_ENGINE=classic, which wins over F1's row, so this entry starts the classic way, as before, with no such notice, and no start here writes native\\. Its release notes since v2026.12.24.04 say Classic gets only fixes for problems that break the game from now on, and new features go to native. Since v2026.12.17.01 a DARNER_* line in menu_style.ini (beside the game's settings.ini) is set at the start for a variable the start leaves unset (apps/darner/src/run.rs, docs/environment-variables.md), so every variable set here wins over that file.",
         "environment: DARNER_HOME, DARNER_CACHE_DIR and DARNER_DATA_DIR keep what it writes in its own runner folder, except the achievements' progress and pins, which it keeps in %LOCALAPPDATA%\\darner\\Achievements whatever they say (crates/darner-hle/src/achievements.rs, since v2026.12.16.01; its F1 switch DARNER_ACHIEVEMENTS=0, not set here, keeps nothing); F12's screenshots go into screenshots under DARNER_HOME unless its F1 menu picks Pictures\\Darner, Videos\\Captures or another folder (DARNER_SCREENSHOT_DIR, crates/darner-hle/src/modules/display.rs, since v2026.12.17.01); a variable set by a launcher wins over the folders its F1 menu picks (crates/darner-core/src/folders.rs). The cache is cache-next, its own default name, because earlier Darner builds keep other formats under cache (crates/darner-core/src/config.rs); what they left in {runnerDir}/cache is not read. DARNER_MFG_UNLOCKER=0 and DARNER_FORCE_MFG_RTX40=0 keep the MFG unlocker off, and with DARNER_MFG_UNLOCKER_DLL cleared it loads no outside unlocker DLL; a variable set at the start wins over the F1 menu's choice (its menu shows the row as fixed by it). DARNER_UPDATE_CHECK=0 stops the request it sends at each start for the newest release's name (apps/darner/src/update_check.rs): XSEmu offers its updates. At a start on an NVIDIA card whose shader heap is below 1024 MiB it runs its own nv-profile --mb 2048 as administrator, which Windows asks the player to allow (apps/darner/src/heap_offer.rs, unchanged at v2026.12.22.01): that sets the heap and, since v2026.12.22.01, NVIDIA's power management mode Prefer maximum performance in its own driver profile for darner.exe (apps/darner/src/nvprofile.rs), then it starts itself again with the same arguments; a no leaves nv-heap-declined in DARNER_HOME, and later starts only warn. Its launchers leave DARNER_NV_HEAP_OFFER unset, and so does this entry.",
         "add-ons: its store answers (crates/darner-hle/src/modules/xstore.rs and offline_store.rs, unchanged at v2026.12.24.04) take an add-on as owned when DARNER_DLC_OWNED names it (1 or all: every one; unset or 0: none, the default) or when the purchase ledger of its Offline Store (data\\<title id>\\darner-store\\<user>\\purchases.json under DARNER_DATA_DIR) records it, and the store's Unlock writes that ledger only while DARNER_OFFLINE_STORE is on (off by default). The environment above sets DARNER_DLC_OWNED=0 and DARNER_OFFLINE_STORE=0, which win over its F1 menu's Console add-ons owned row and over a line for either in menu_style.ini, so no add-on is claimed and none can be unlocked; no switch here turns either on. The native program, which this entry's start never runs, takes as owned what DARNER_OWNED (else DARNER_XSTORE_LOCAL_DURABLE_IDS) names, plus every add-on when DARNER_DLC_OWNED is 1 or all; with them unset, or DARNER_DLC_OWNED=0, none (native/crates/darner-pc/src/start.rs, the same reading at v2026.12.24.04). Both are cleared here.",
-        "switches and settings: its F1 menu's rows with their variables (docs/environment-variables.md at the tag), passed only when chosen, so what its F1 menu saved applies otherwise; a variable wins over the menu. Renamed since the old base: the frame rate cap is DARNER_FRAME_RATE (DARNER_FRAME_INTERVAL_US is gone), sharpening is DARNER_SHARPENING (DARNER_SHARPEN is gone), and the FPS line and the mouse capture are now on by default, so their switches turn them off; those have new keys. DARNER_PIPELINE_BOOK and DARNER_HOST_WAVE are no longer read and are not set. Since v2026.12.15.01 an unset DARNER_DLSS_PRESET asks preset K at native resolution (DLAA) and M otherwise. New F1 rows since v2026.12.14.08 (NVIDIA Frame Warp's reach, No stick acceleration for mouse, button prompts that follow the last device used, the settings advisor's benchmark) are left to F1, and so are those since v2026.12.15.01 (Expert mode, the menu's text size and place, the controller bindings' export and import); its ReBAR row is on unless F1 turns it off since v2026.12.16.01 (DARNER_GPU_UPLOAD, not set here). New F1 rows since v2026.12.16.03 (the menu's layout and graphs, the screenshot folder, HDR paper white and peak brightness, the achievements switch, mapping a generic controller's buttons) are left to F1 too; the render thread priority boost (DARNER_RECORD_SIDE, F1's Power rows) is off by default since v2026.12.17.01. Since v2026.12.18.01 its Bars beside the pause menu and map row is a live row (DARNER_PAUSE_BARS, not set here), and since v2026.12.18.02 its frame generation's dedicated present queue is off unless DARNER_FG_PRESENT_QUEUE=1 (not set here). New F1 rows since v2026.12.20.01 (Anisotropic filtering, DARNER_ANISO; Pause menu entries, DARNER_PAUSE_ENTRIES; L2 and R2 trigger strength of a DualSense) are left to F1 too, and its automatic texture drop is off unless DARNER_AUTO_TEXTURE_DROP=1 (not set here). New F1 rows since v2026.12.22.01 (Reverse ReBAR, DARNER_RRB, off by default; the trainer's All switches off; the benchmark advisor's Stable 60 goal) are left to F1 too, and so are those since v2026.12.23.01 (Keyboard in the game, DARNER_GAME_KEYBOARD; Black bars in cutscenes, DARNER_CUTSCENE_BARS; Frame generation pacing's Auto, Darner and Streamline) and those new since then (the logs' zip; in the native program only, View change notice, Keyboard and mouse controls, DARNER_PC_CONTROLS, Controller speaker, DARNER_DS_SPEAKER, and Raw reflections, DARNER_RR_RAW). F1's Start the game as (DARNER_ENGINE) is fixed to classic by the environment above. Since v2026.12.22.01 the game's threads are held at normal priority by default (DARNER_TITLE_PRIORITY_MAX is 0 unless set), textures are moved out of nearly empty heaps while the card is over its target (DARNER_COMPACT_TEXTURES) and a notice shows on the picture while the card's memory is full (DARNER_FULL_CARD_NOTICE); none of them is set here. Since v2026.12.18.02 its F1 Online tab (Menyoo DX12's multiplayer, crates/darner-hle/src/online.rs) connects nothing until the player uses it there (hosting, joining, a lobby list refresh, a LAN scan or a relay probe; its menu is Menyoo DX12's own pages since v2026.12.22.01, crates/darner-hle/src/settings/online.rs): hosting listens on UDP port 7788 (the port in Menyoo DX12's menyooConfig.ini in online\\ beside settings.ini since v2026.12.22.01, which takes the name and port of an earlier online.ini once and deletes that file) and asks the router to forward it through UPnP or NAT-PMP, a room code goes through Menyoo DX12's public relays, players in one room can see each other's IP address (its release notes), and the multiplayer keeps its files in online\\ beside settings.ini; no variable turns the tab off, so it is left to F1. F4 shows or hides the FPS line until the next start, and F12 saves a screenshot. The settings file is the game's settings.ini in its data folder; the earlier darner-settings.txt is not read, so nothing is carried over from VIctory-NVIDIA any more.",
+        "switches and settings: the rows of its F1 menu and of its launchers (docs/launchers/*.bat), each with the variable or option its start reads (docs/environment-variables.md at the tag; F1's start rows are crates/darner-hle/src/settings/extra.rs STARTS, the game's settings.ini rows crates/darner-game/src/settings.rs SETTINGS), passed only when chosen and only on the side away from Darner's own default, so what its F1 menu saved applies otherwise: the start hands a saved F1 row on only where the environment leaves its variable unset (apps/darner/src/run.rs menu_choices, display_rows.rs, picture.rs; lighting.rs for the Lighting rows), and a variable set at the start wins over the menu and fixes its row. A switch's Off and a choice's Default therefore set nothing. Its Screen effects rows leave the vignette, the aim and speed vignette, dark screen edges, the screen overlay, lens flare and depth of field out unless the row shows them (picture.rs sets DARNER_NO_...=1; the shader translation, crates/darner-shader/src/emit/postfx.rs, and the title patches act only on 1), so those switches keep an effect with DARNER_NO_...=0. The mouse and driving rows controls.ini also keeps (sensitivity, invert_y, wheel_invert, mouse_linear_look, vehicle_auto_center, keyboard_driving, lmb_melee, ads_sensitivity) take the variable only while controls.ini has no line for them (crates/darner-hle/src/modules/gameinput/mouse.rs store), so a change made in F1 wins there too. Renamed since the old base: the frame rate cap is DARNER_FRAME_RATE (DARNER_FRAME_INTERVAL_US is gone), sharpening is DARNER_SHARPENING (DARNER_SHARPEN is gone), and the FPS line and the mouse capture are now on by default, so their switches turn them off; those have new keys. DARNER_PIPELINE_BOOK and DARNER_HOST_WAVE are no longer read and are not set. Since v2026.12.15.01 an unset DARNER_DLSS_PRESET asks preset K at native resolution (DLAA) and M otherwise. Darner's own defaults the entry leaves alone: its frame generation's dedicated present queue is off unless DARNER_FG_PRESENT_QUEUE=1, its automatic texture drop is off unless DARNER_AUTO_TEXTURE_DROP=1 (both F1 > Advanced, for tests), and the native program's rows (View change notice, Keyboard and mouse controls, DARNER_PC_CONTROLS, Controller speaker, DARNER_DS_SPEAKER, Raw reflections, DARNER_RR_RAW) do nothing in the classic start. F1's Start the game as (DARNER_ENGINE) is fixed to classic by the environment above. Since v2026.12.22.01 the game's threads are held at normal priority by default (DARNER_TITLE_PRIORITY_MAX is 0 unless set), textures are moved out of nearly empty heaps while the card is over its target (DARNER_COMPACT_TEXTURES) and a notice shows on the picture while the card's memory is full (DARNER_FULL_CARD_NOTICE); none of them is set here. Since v2026.12.18.02 its F1 Online tab (Menyoo DX12's multiplayer, crates/darner-hle/src/online.rs) connects nothing until the player uses it there (hosting, joining, a lobby list refresh, a LAN scan or a relay probe; its menu is Menyoo DX12's own pages since v2026.12.22.01, crates/darner-hle/src/settings/online.rs): hosting listens on UDP port 7788 (the port in Menyoo DX12's menyooConfig.ini in online\\ beside settings.ini since v2026.12.22.01, which takes the name and port of an earlier online.ini once and deletes that file) and asks the router to forward it through UPnP or NAT-PMP, a room code goes through Menyoo DX12's public relays, players in one room can see each other's IP address (its release notes), and the multiplayer keeps its files in online\\ beside settings.ini; no variable turns the tab off, so it is left to F1. F4 shows or hides the FPS line until the next start, and F12 saves a screenshot. The settings file is the game's settings.ini in its data folder; the earlier darner-settings.txt is not read, so nothing is carried over from VIctory-NVIDIA any more.",
         "preload: darner.exe preload <exe> translates every shader earlier runs listed, then builds their pipelines in processes of their own, with the game's settings applied first (apps/darner/src/preload.rs); stopped, the next one goes on from there. Its progress lines are unchanged at v2026.12.24.04 (the lines apps/darner/src/preload.rs and preload_ui.rs print and read are those of v2026.12.18.02; since v2026.12.24.03 the Windows user name is taken out of the copy in its log file only). Since v2026.12.23.01 its stdin controls (limit, pause, go) are on by default (DARNER_PRELOAD_CONTROLS, apps/darner/src/preload_gate.rs); the launcher's Warm-up writes nothing to its stdin, so it runs without a limit or a pause. A finished preload's mark goes by what the shaders and pipelines depend on, not by darner.exe's bytes (DARNER_WARM_SHARED on), and a start after an update that changes them plays with the version before's finished set while a darner preload --beside child makes the new one at idle priority and ends with the game (apps/darner/src/preload/beside.rs). The new \"start the game when done\" box is in the preload window of a start (apps/darner/src/preload_ui.rs, opened only from apps/darner/src/preload/start.rs), not in darner.exe preload.",
         "mods: before the game starts it loads every .dll and .asi in <darner.exe's folder>\\mods, the folder above it and %LOCALAPPDATA%\\darner\\mods (apps/darner/src/mods.rs; DARNER_NO_MODS=1, cleared here, turns it off; .asi files beside a ViceHook.dll are left to it), so plugins go into {installDir}/mods; it mounts the folder it is given as the game, so game-file mods play from the linked folder.",
         "brokenVersions (2026-12-27): v2026.12.26.01 and v2026.12.27.01 are native-only like v2026.12.25.01 (its release notes: there is one Darner, Classic gone since v2026.12.25.01). pinHeld keeps the pin job off it, but launchers offer a copy at the pin the forge's newest release as an update, which would install and then lose the game with darner.exe's exit; listing them stops that, and each later native-only release is added here by the daily pass.",
-        "brokenVersions (2026-12-29): v2026.12.28.01 is native-only too (its release notes again: there is one Darner, Classic gone since v2026.12.25.01; the release has darner.exe alone)."
+        "brokenVersions (2026-12-29): v2026.12.28.01 is native-only too (its release notes again: there is one Darner, Classic gone since v2026.12.25.01; the release has darner.exe alone).",
+        "settings parity (2026-12-29, checked at v2026.12.24.04, commit 49ed2156: its source and darner.exe from the community mirror, the exe matching assetSha256): every row of its F1 menu and of the game's settings.ini that a player sets and that has a variable or option is here, with its F1 stops, or some of them, as the choices. Added: Stretch to the window, Wait for the refresh (DARNER_TEARING=0), HDR with its paper white and peak brightness, the cutscene and pause menu bars, What limits FPS, the F3 panel's parts, GPU temperature, see-through, the panels' corner, size and background, the performance panel at the start, the ultrawide HUD placement and scale; Resolution, Upscaler, Upscaler mode, Ray tracing, Ray Reconstruction and its preset, Supersampling, Aspect ratio, Sharpener, Texture LOD bias, Anisotropic filtering, Exposure, the six screen effects, Screen darkening strength, No heat haze, Water light, Distant RT shadows, Foliage speck fix, Neutral probe light, Mirror light, Draw distance; Frame generation, Frame generator, Frame generation pacing, Reflex, Frame pacing, the movie and cutscene pauses of frame generation, Stream budget (--stream-budget), ReBAR off, Reverse ReBAR, NVAPI CPU-visible VRAM, the F1 Memory rows (copy-backs, texture wait, idle pipelines, audio in RAM, RAM trim), Render thread priority boost, Idle power saver, Shader compile threads (DARNER_PRELOAD_THREADS: its launchers set high; Default here is Darner's own count, which, unlike a named mode, is held to the PC's RAM); First-person view, Skip the start screen, Skip intro videos, Weather, Crowd and Traffic density, No achievements, No Darner pause menu entries; Button prompts, Mouse and Aim sensitivity, Invert mouse look and wheel, Stick acceleration for mouse, Mouse on the right stick, Keyboard driving, Unarmed left click, the menu, map and radial wheel mouse rows, Map key speed, Use assigned bindings only, No keyboard in the game, the other and Stadia controllers, the PlayStation pad, adaptive trigger, light bar and haptics rows; World speaker volume, Darner menu language, Let the screen sleep and No start-up advice. Fixed: Vehicle camera auto-centre, a switch that could only ask for on (DARNER_VEHICLE_AUTO_CENTER=1), is the choice Vehicle camera centring with Darner's On, After 1.5 s (auto) and Off, the last what its keyboard launcher sets; DLSS model gains M and Fog cap F1's 0.5 and 0.75; Borderless fullscreen (DARNER_DISPLAY_MODE=borderless) is gone, as the window is docked here, and that variable is cleared again. Left out: Console add-ons owned and the Offline Store (DARNER_DLC_OWNED and DARNER_OFFLINE_STORE stay 0), the MFG unlocker and Force 3x on RTX 40 (kept 0 above), NVIDIA Frame Warp and its reach (nvngx_latewarp.dll), the DLSS 5 row, FSR 4 INT8 (a DLL of the player's own) and DittoSR as upscaler or generator (a folder not fetched), the Online tab, Start the game as (fixed to classic: the native mode makes a program of the game's files), the preload rows, its workers and Clear shader cache (the Warm-up page's), the Darner, cache and screenshot folder rows, Display mode, the dark title bar and the window icon (the window is docked), the F1 menu's own look (its layout, graphs, text size and Panel colour), NVIDIA's shader heap row (administrator), the Advanced tab and the diagnostics variables, Texture detail (DARNER_TEXTURE_DETAIL, which Texture quality sets), and what has no variable a choice could carry: GPU (DARNER_ADAPTER takes a card's name), the picture and graphics presets (they set many rows), key bindings and the walk key, a generic pad's buttons (DARNER_PAD_BUTTONS), the vibration and key press strengths (controls.ini lines only), the trainer and the benchmark advisor (F1 actions), and the game's own settings.ini rows with no variable (its render scale, TAA, motion blur, gamma, sync interval and quality levels), which a file written at each start would set back over F1's choices."
       ],
       "author": "TrustNo1-Coder",
       "forge": "https://git.gtahub.st",
@@ -18503,12 +18504,9 @@
       "clearEnvironment": [
         "DARNER_A",
         "DARNER_AB",
-        "DARNER_ACHIEVEMENTS",
         "DARNER_ACH_TROPHY",
         "DARNER_ACTIONS_IN_MENUS",
         "DARNER_ADAPTER",
-        "DARNER_ADS_SENS",
-        "DARNER_ADVISOR",
         "DARNER_ADVISOR_FIRST",
         "DARNER_ADVISOR_SHOT",
         "DARNER_AFTERMATH",
@@ -18522,7 +18520,6 @@
         "DARNER_AMBIENT_AIR_ROOM",
         "DARNER_AMBIENT_ALPHA",
         "DARNER_AMBIENT_ASIDE",
-        "DARNER_AMBIENT_CHROMA_SCRUB",
         "DARNER_AMBIENT_HOLD",
         "DARNER_AMBIENT_MOST",
         "DARNER_AMBIENT_ONCE",
@@ -18532,12 +18529,9 @@
         "DARNER_AMBIENT_SPECULAR_BOUND",
         "DARNER_AMBIENT_SPECULAR_FILL",
         "DARNER_AMD_GLASS_PREPASS",
-        "DARNER_ANISO",
         "DARNER_ANISO_ALL",
         "DARNER_ASK_WHY",
-        "DARNER_ASPECT",
         "DARNER_ASYNC_SUBMIT",
-        "DARNER_AUDIO_HEAP_LOCK",
         "DARNER_AUDIO_LOCK",
         "DARNER_AUTO_TEXTURE_DROP",
         "DARNER_A_B1",
@@ -18553,7 +18547,6 @@
         "DARNER_BENCH_ROUTE_CAMERA",
         "DARNER_BENCH_ROUTE_CHAR_Z",
         "DARNER_BENCH_ROUTE_UP",
-        "DARNER_BINDINGS_ONLY",
         "DARNER_BLEND_TWINS",
         "DARNER_BORDERLESS_COMPOSED",
         "DARNER_BORDERLESS_EXACT",
@@ -18590,17 +18583,12 @@
         "DARNER_COPIES_AHEAD",
         "DARNER_COPY_MEMO",
         "DARNER_CORES",
-        "DARNER_CROWD_DENSITY",
-        "DARNER_CUTSCENE_BARS",
-        "DARNER_CUTSCENE_GATE",
-        "DARNER_CVV",
         "DARNER_D",
         "DARNER_D3D12_DEBUG",
         "DARNER_D3D12_DIR",
         "DARNER_D3D12_DRED",
         "DARNER_D3D12_GBV",
         "DARNER_D3D_BG_IDLE",
-        "DARNER_DARKENING_STRENGTH",
         "DARNER_DARK_EDGES",
         "DARNER_DARK_TITLE",
         "DARNER_DATA_DIR_PICKED",
@@ -18608,8 +18596,8 @@
         "DARNER_DENORMALS",
         "DARNER_DEPTH_OF_FIELD",
         "DARNER_DESCRIPTOR_STRIPES",
+        "DARNER_DISPLAY_MODE",
         "DARNER_DISPLAY_PROFILE_TEST_IMAGE",
-        "DARNER_DISTANT_RT_SHADOWS",
         "DARNER_DITTOSR_PATH",
         "DARNER_DLSS5_DIRECT",
         "DARNER_DLSS5_UPSCALED",
@@ -18617,25 +18605,16 @@
         "DARNER_DLSS_KEEP_SR",
         "DARNER_DLSS_LOG",
         "DARNER_DLSS_REMAKE_SETTLE_MS",
-        "DARNER_DRAW_DISTANCE",
-        "DARNER_DSP_GAIN",
         "DARNER_DSP_REVERB",
         "DARNER_DSTORAGE_CACHE_CHECK",
         "DARNER_DSTORAGE_CACHE_GB",
         "DARNER_DSTORAGE_SPARE_CORES",
         "DARNER_DSTORAGE_STAGING_MB",
         "DARNER_DSTORAGE_WORKERS",
-        "DARNER_DS_HAPTICS",
-        "DARNER_DS_LIGHTBAR",
         "DARNER_DS_SPEAKER",
         "DARNER_DS_SPEAKER_VOLUME",
         "DARNER_DS_TOUCHPAD",
-        "DARNER_DS_TRIGGERS",
         "DARNER_DS_TRIGGER_RUMBLE",
-        "DARNER_DS_TRIGGER_STRENGTH",
-        "DARNER_DS_TRIGGER_STRENGTH_LEFT",
-        "DARNER_DS_TRIGGER_STRENGTH_RIGHT",
-        "DARNER_DUALSENSE",
         "DARNER_DUMP_DRAW_BYTES",
         "DARNER_DUMP_TARGETS",
         "DARNER_DXC_JOBS",
@@ -18649,21 +18628,16 @@
         "DARNER_EMBED_LATEWARP",
         "DARNER_EMIT_DUMP",
         "DARNER_EXPERIMENTAL_VIRTUAL_HUD",
-        "DARNER_EXPOSURE",
         "DARNER_FAST_FP",
         "DARNER_FAST_HEAP_TABLES",
-        "DARNER_FG_BACKEND",
         "DARNER_FG_HUDLESS",
         "DARNER_FG_PACE_MADE",
         "DARNER_FG_PRESENT_QUEUE",
         "DARNER_FG_RECT",
         "DARNER_FG_RESET_KEPT",
         "DARNER_FILE_BUFFERED",
-        "DARNER_FIRST_PERSON",
         "DARNER_FIRST_START_PRELOAD",
         "DARNER_FLIGHT_MOUSE",
-        "DARNER_FRAME_GENERATION",
-        "DARNER_FRAME_GENERATOR",
         "DARNER_FRAME_WARP",
         "DARNER_FRAME_WARP_EDGE_PAD",
         "DARNER_FRAME_WARP_FG_FIELD",
@@ -18678,22 +18652,15 @@
         "DARNER_FSR_PRE_EXPOSURE",
         "DARNER_FULLSCREEN",
         "DARNER_FULL_CARD_NOTICE",
-        "DARNER_GAME_KEYBOARD",
         "DARNER_GAME_LANGUAGE",
-        "DARNER_GENERIC_PADS",
         "DARNER_GLASS_RESOLVE",
         "DARNER_GPU_TIMING",
-        "DARNER_GPU_UPLOAD",
         "DARNER_GPU_UPLOAD_MB",
         "DARNER_GUARDED_SELECTS",
         "DARNER_GUARD_HOT",
-        "DARNER_HAPTICS_GAIN_DB",
         "DARNER_HAPTICS_LOG",
-        "DARNER_HDR",
         "DARNER_HDR_FULL_FRAME_NITS",
-        "DARNER_HDR_MAX_NITS",
         "DARNER_HDR_MIN_NITS",
-        "DARNER_HDR_PAPER_WHITE",
         "DARNER_HEAPS_GIVE_BACK",
         "DARNER_HEAP_AHEAD",
         "DARNER_HEAP_CHECK",
@@ -18705,15 +18672,12 @@
         "DARNER_HEAT_HAZE",
         "DARNER_HELPERS_RAISED",
         "DARNER_HELPER_PRIORITY",
-        "DARNER_HID_PADS",
         "DARNER_HOME_PICKED",
         "DARNER_HOST_FLOAT",
         "DARNER_HOST_MAX_WAVE",
         "DARNER_HOST_NAME",
         "DARNER_HOST_NVIDIA",
         "DARNER_HOST_RAM_FLOOR_MB",
-        "DARNER_HUD_PLACEMENT",
-        "DARNER_HUD_SCALE",
         "DARNER_HUD_SIDE",
         "DARNER_ICON",
         "DARNER_IME_DETACH",
@@ -18727,17 +18691,13 @@
         "DARNER_INPLACE_VIEW",
         "DARNER_INPUT_SCRIPT",
         "DARNER_JOIN_PARTS",
-        "DARNER_KEEP_AWAKE",
         "DARNER_KEEP_DRAWN_PIPELINES",
         "DARNER_KEEP_GRAPHICS_PIPELINES",
         "DARNER_KEEP_UNBUILT_WALKS",
         "DARNER_KEEP_WORLD_LOAD",
         "DARNER_KEPT_CHECK",
         "DARNER_KEPT_MIPS_MB",
-        "DARNER_KEYBOARD_DRIVING",
-        "DARNER_KEY_STICK_MENU",
         "DARNER_KNOWN_SHADERS",
-        "DARNER_LANGUAGE",
         "DARNER_LEAVE_OUT",
         "DARNER_LENS_FLARE",
         "DARNER_LICM_CBUF",
@@ -18748,7 +18708,6 @@
         "DARNER_LIST_FROM",
         "DARNER_LIST_OUT",
         "DARNER_LIVE_TEST_SWITCH",
-        "DARNER_LMB_MELEE",
         "DARNER_LOG",
         "DARNER_LOG_FILE",
         "DARNER_LOG_HUD",
@@ -18758,8 +18717,6 @@
         "DARNER_LOOP_REPORT",
         "DARNER_LOW_COMMIT_MB",
         "DARNER_MAP_CURSOR_STAGE",
-        "DARNER_MAP_DRAG_INVERT",
-        "DARNER_MAP_DRAG_SENS",
         "DARNER_MAP_MOUSE",
         "DARNER_MAP_WHEEL_INVERT",
         "DARNER_MEMORY_FLOOR_MB",
@@ -18772,12 +18729,10 @@
         "DARNER_MENU_FRAMEGEN",
         "DARNER_MENU_GRAPHS",
         "DARNER_MENU_LAYOUT",
-        "DARNER_MENU_MOUSE",
         "DARNER_MENU_PICTURE_OUT",
         "DARNER_MENU_PICTURE_PAGE",
         "DARNER_MENU_PRESET",
         "DARNER_MENU_RES",
-        "DARNER_MENU_RT",
         "DARNER_MENU_SHOT",
         "DARNER_MENU_S_RES",
         "DARNER_MENU_TEXTURE_QUALITY",
@@ -18786,8 +18741,6 @@
         "DARNER_METER_TEST_ALONE",
         "DARNER_METER_TEST_UNCREATED_CHILD",
         "DARNER_MFG_UNLOCKER_DLL",
-        "DARNER_MIP_BIAS",
-        "DARNER_MIRROR_AMBIENT",
         "DARNER_MNK_BINDINGS",
         "DARNER_MODS_DIR",
         "DARNER_MONITOR_SECS",
@@ -18796,12 +18749,8 @@
         "DARNER_MOUSE_CAMERA_PACE",
         "DARNER_MOUSE_CAMERA_SENS",
         "DARNER_MOUSE_CAMERA_SMOOTH_MS",
-        "DARNER_MOUSE_INVERT_Y",
-        "DARNER_MOUSE_LINEAR_LOOK",
         "DARNER_MOUSE_RAW_THREAD",
-        "DARNER_MOUSE_SENS",
         "DARNER_MOUSE_THREAD",
-        "DARNER_MOVIE_GATE",
         "DARNER_MOVIE_GATE_SCENE",
         "DARNER_MOVREL_WATERFALL",
         "DARNER_MVFG_OFF",
@@ -18810,22 +18759,13 @@
         "DARNER_NATIVE_1440P",
         "DARNER_NATIVE_DIR",
         "DARNER_NATIVE_LIST",
-        "DARNER_NATIVE_MOUSE",
         "DARNER_NATIVE_OUTPUT",
         "DARNER_NATIVE_SIZE",
         "DARNER_NATIVE_USUAL",
         "DARNER_NOTE_BUFFERS",
-        "DARNER_NO_ADVISOR",
-        "DARNER_NO_AIM_VIGNETTE",
-        "DARNER_NO_DOF",
-        "DARNER_NO_HEAT_HAZE",
-        "DARNER_NO_LENS_FLARE",
         "DARNER_NO_MODS",
         "DARNER_NO_PADS",
-        "DARNER_NO_SCREEN_GRADIENT",
-        "DARNER_NO_SCREEN_OVERLAY",
         "DARNER_NO_TEARING",
-        "DARNER_NO_VIGNETTE",
         "DARNER_NVIDIA_SHADOW_REPLACE",
         "DARNER_NV_HEAP_OFFER",
         "DARNER_OBJECT_DIRECT",
@@ -18840,7 +18780,6 @@
         "DARNER_OPUS_SRC",
         "DARNER_OWNED",
         "DARNER_OWNERLESS_VIEWS",
-        "DARNER_PACE",
         "DARNER_PAD_BUTTONS",
         "DARNER_PAD_EFFECTS_LOG",
         "DARNER_PAD_HOTKEYS",
@@ -18850,30 +18789,13 @@
         "DARNER_PAINT_SYNC",
         "DARNER_PAIRED_LANE_READS",
         "DARNER_PANEL_COLOR",
-        "DARNER_PANEL_CORNER",
         "DARNER_PANEL_COST",
-        "DARNER_PANEL_CPU",
-        "DARNER_PANEL_FPS",
-        "DARNER_PANEL_GAME",
-        "DARNER_PANEL_GPU",
-        "DARNER_PANEL_GPU_TEMP",
-        "DARNER_PANEL_GRAPHS",
-        "DARNER_PANEL_MEMORY",
-        "DARNER_PANEL_OPACITY",
-        "DARNER_PANEL_PICTURE",
         "DARNER_PANEL_PICTURES",
         "DARNER_PANEL_PICTURE_OUT",
         "DARNER_PANEL_READINGS",
-        "DARNER_PANEL_SCALE",
-        "DARNER_PANEL_SEE",
-        "DARNER_PANEL_SMALL_DETAIL",
-        "DARNER_PANEL_SPECS",
         "DARNER_PARACHUTE_GUARD",
         "DARNER_PATCH_CLZERO",
-        "DARNER_PAUSE_BARS",
-        "DARNER_PAUSE_ENTRIES",
         "DARNER_PAUSE_IDLE_FPS",
-        "DARNER_PAUSE_IDLE_SECS",
         "DARNER_PC_CENSUS",
         "DARNER_PC_CONTROLS",
         "DARNER_PC_FILES",
@@ -18911,13 +18833,11 @@
         "DARNER_PC_RENDER_WATCH",
         "DARNER_PC_SCALE",
         "DARNER_PC_SOUND_RECORD",
-        "DARNER_PERF_OVERLAY",
         "DARNER_PICKER_FRAMES",
         "DARNER_PIPELINE_BLOBS",
         "DARNER_PIPELINE_BLOBS_MEMORY_MB",
         "DARNER_PIPELINE_CACHE_DIR",
         "DARNER_PIPELINE_HOLD_PRIORITY",
-        "DARNER_PIPELINE_RELEASE",
         "DARNER_PIPELINE_WAIT_MS",
         "DARNER_PIPELINE_WORKERS",
         "DARNER_PIX",
@@ -18940,16 +18860,13 @@
         "DARNER_PRELOAD_LOAD",
         "DARNER_PRELOAD_RESUME",
         "DARNER_PRELOAD_SCHEDULE",
-        "DARNER_PRELOAD_THREADS",
         "DARNER_PRELOAD_USED_MIN",
         "DARNER_PRIORITY_BOOST",
-        "DARNER_PROBE_NEUTRAL",
         "DARNER_PROCESS_PRIORITY",
         "DARNER_PROFILE",
         "DARNER_PROFILE_AUDIO",
         "DARNER_PROFILE_TRAIN",
         "DARNER_PROGRAM",
-        "DARNER_PROMPTS",
         "DARNER_PS_CREATE_SELECT",
         "DARNER_QUAD_PREWARM",
         "DARNER_QUAD_VARIANT_WAIT",
@@ -18957,7 +18874,6 @@
         "DARNER_RAIN_FIX",
         "DARNER_RAIN_RANGE",
         "DARNER_RAM_CHECK",
-        "DARNER_RAM_TRIM",
         "DARNER_RAM_TRIM_FREE_MB",
         "DARNER_RAM_TRIM_SET_MB",
         "DARNER_RAM_TRIM_SLICE_MB",
@@ -18980,11 +18896,9 @@
         "DARNER_RECORD_GUARD",
         "DARNER_RECORD_POOL_MB",
         "DARNER_RECORD_RING_MB",
-        "DARNER_RECORD_SIDE",
         "DARNER_RECORD_TOGGLE_GB",
         "DARNER_RECT_SKIP",
         "DARNER_REFLECT_SKIP",
-        "DARNER_REFLEX",
         "DARNER_REFLEX_SLEEP",
         "DARNER_RELAUNCHED_FROM",
         "DARNER_RELAY",
@@ -18992,15 +18906,12 @@
         "DARNER_REMOTE_PATCH",
         "DARNER_RENDER_1080P",
         "DARNER_RESIDENCY_PRIORITY",
-        "DARNER_RESOLUTION",
         "DARNER_RESTARTED_FROM",
         "DARNER_ROOTED_SAVED",
         "DARNER_ROOT_CONSTANTS",
         "DARNER_ROOT_LISTS",
         "DARNER_ROOT_REPLACED",
         "DARNER_ROOT_STATIC",
-        "DARNER_RR",
-        "DARNER_RRB",
         "DARNER_RRB_KEEP_MB",
         "DARNER_RRB_MARGIN_MB",
         "DARNER_RRB_MB",
@@ -19009,7 +18920,6 @@
         "DARNER_RR_GLASS_ALBEDO",
         "DARNER_RR_GLASS_SMUDGE",
         "DARNER_RR_GLASS_SMUDGE_MV",
-        "DARNER_RR_PRESET",
         "DARNER_RR_RAW",
         "DARNER_RR_RESPONSIVITY",
         "DARNER_RR_SSS_GUIDE",
@@ -19031,15 +18941,12 @@
         "DARNER_SHADER_OPT",
         "DARNER_SHADER_REPLACE",
         "DARNER_SHADER_SAVE",
-        "DARNER_SHARPENER",
         "DARNER_SHARPEN_AT",
         "DARNER_SHARPEN_DIRECT",
         "DARNER_SHIPPED_PIPELINES",
         "DARNER_SHORT_HOLD",
-        "DARNER_SKIP_BINK",
         "DARNER_SKIP_INTRO",
         "DARNER_SKIP_PIPELINES",
-        "DARNER_SKIP_START",
         "DARNER_SKIP_TITLE_ASSERTS",
         "DARNER_SLFG_NO_CAMERA",
         "DARNER_SL_BUFFERS",
@@ -19055,14 +18962,11 @@
         "DARNER_STREAMLINE_VERIFY",
         "DARNER_STREAM_BUDGET_MB",
         "DARNER_STREAM_HARD_CAP",
-        "DARNER_STRETCH",
         "DARNER_SUBRENDER_WORKERS",
-        "DARNER_SUPERSAMPLING",
         "DARNER_SUPERSAMPLING_FILTER",
         "DARNER_SUPERSAMPLING_MAX",
         "DARNER_SUPERSAMPLING_STREAMLINE",
         "DARNER_SWITCH_TEST_EXPECT",
-        "DARNER_TEARING",
         "DARNER_TEST",
         "DARNER_TEST_663_UPSCALER_SCALE",
         "DARNER_TEST_COMPILES",
@@ -19075,7 +18979,6 @@
         "DARNER_TEXSPK_PASS_MS",
         "DARNER_TEXTURE_AT_CACHE",
         "DARNER_TEXTURE_DETAIL",
-        "DARNER_TEXTURE_NO_WAIT",
         "DARNER_TEXTURE_ROOM_PERCENT",
         "DARNER_TEX_AHEAD",
         "DARNER_THIN",
@@ -19088,14 +18991,11 @@
         "DARNER_TRACE_FOV",
         "DARNER_TRACY_FINE",
         "DARNER_TRACY_WAIT",
-        "DARNER_TRAFFIC_DENSITY",
         "DARNER_TRAINER",
         "DARNER_TURN_LIMIT",
         "DARNER_TWIN_SAME",
         "DARNER_UI_PCT",
         "DARNER_UNREAD_PARTS",
-        "DARNER_UPSCALER",
-        "DARNER_UPSCALER_SCALE",
         "DARNER_UPSCALE_FALLBACK",
         "DARNER_VIEW_LIMIT",
         "DARNER_VIGNETTE",
@@ -19111,19 +19011,13 @@
         "DARNER_WARP",
         "DARNER_WATCH_INDEX",
         "DARNER_WATCH_PICKS",
-        "DARNER_WATER_LIGHT",
         "DARNER_WCHEAP_FINAL_CHECK",
         "DARNER_WC_BAR",
-        "DARNER_WC_NO_BACK",
         "DARNER_WC_NO_BACK_MIN_BYTES",
         "DARNER_WC_NO_BACK_MIN_KB",
         "DARNER_WDDM_BATCH",
-        "DARNER_WEATHER",
         "DARNER_WEATHER_FIX",
         "DARNER_WHAT_LIMITS_FPS",
-        "DARNER_WHEEL_HOLD",
-        "DARNER_WHEEL_SCROLL_INVERT",
-        "DARNER_WHEEL_SENS",
         "DARNER_WINDOWS_BAR_MB",
         "DARNER_WINDOWS_BAR_PERCENT",
         "DARNER_WINE_NO_SPARSE",
@@ -19140,14 +19034,6 @@
         "DARNER_Y"
       ],
       "options": [
-        {
-          "key": "fullscreen",
-          "label": "Borderless fullscreen",
-          "category": "display",
-          "description": "A frameless window that covers its monitor (DARNER_DISPLAY_MODE set to borderless), as its author's launchers start it. Off: what its F1 menu chose. Alt+Enter switches it in the game.",
-          "on": false,
-          "environment": ["DARNER_DISPLAY_MODE=borderless"]
-        },
         {
           "key": "hideFpsLine",
           "label": "Hide the FPS line",
@@ -19189,12 +19075,444 @@
           "environment": ["DARNER_IME_ENGLISH=1"]
         },
         {
-          "key": "vehicleCenter",
-          "label": "Vehicle camera auto-centre",
-          "category": "controls",
-          "description": "Turns the camera back behind a vehicle after mouse look (DARNER_VEHICLE_AUTO_CENTER). Off: what its F1 menu chose; Darner centres it by default, except with its own key layout and mouse and keyboard.",
+          "key": "stretch",
+          "label": "Stretch to the window",
+          "category": "display",
+          "description": "Fills the whole window with the picture instead of keeping its shape with black bars (DARNER_STRETCH, F1 > Display and info > Stretch to the window). Off: what its F1 menu chose, off by default.",
           "on": false,
-          "environment": ["DARNER_VEHICLE_AUTO_CENTER=1"]
+          "environment": ["DARNER_STRETCH=1"]
+        },
+        {
+          "key": "noTearing",
+          "label": "Wait for the refresh",
+          "category": "display",
+          "description": "Frames wait for the screen's refresh instead of showing as soon as they are ready (DARNER_TEARING=0, F1's Tearing (no vsync) row off). Off: what its F1 menu chose; tearing is on by default.",
+          "on": false,
+          "environment": ["DARNER_TEARING=0"]
+        },
+        {
+          "key": "hdr",
+          "label": "HDR",
+          "category": "display",
+          "description": "HDR10 output while Windows HDR is on (DARNER_HDR, F1 > Display and info > HDR). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_HDR=1"]
+        },
+        {
+          "key": "noCutsceneBars",
+          "label": "No black bars in cutscenes",
+          "category": "display",
+          "description": "Leaves out the game's black bars above and below its cutscenes, showing the scene there (DARNER_CUTSCENE_BARS=0). Off: what its F1 menu chose; the bars show by default.",
+          "on": false,
+          "environment": ["DARNER_CUTSCENE_BARS=0"]
+        },
+        {
+          "key": "noPauseBars",
+          "label": "World beside the pause menu",
+          "category": "display",
+          "description": "On a wide picture, shows the game world beside the 16:9 pause menu and map instead of black bars (DARNER_PAUSE_BARS=0). Off: what its F1 menu chose; bars by default.",
+          "on": false,
+          "environment": ["DARNER_PAUSE_BARS=0"]
+        },
+        {
+          "key": "fpsAdvisor",
+          "label": "What limits FPS (F2)",
+          "category": "display",
+          "description": "A line at the top says what holds the frame rate back and what may help; F2 shows or hides it (DARNER_ADVISOR). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_ADVISOR=1"]
+        },
+        {
+          "key": "gpuTemp",
+          "label": "GPU temperature in F3",
+          "category": "display",
+          "description": "Adds the card's temperature to the F3 panel, NVIDIA cards only (DARNER_PANEL_GPU_TEMP). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_GPU_TEMP=1"]
+        },
+        {
+          "key": "hideStatsFps",
+          "label": "F3: hide frame rate",
+          "category": "display",
+          "description": "Leaves the FPS and frame time part out of the F3 panel (DARNER_PANEL_FPS=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_FPS=0"]
+        },
+        {
+          "key": "hideStatsGame",
+          "label": "F3: hide console and build",
+          "category": "display",
+          "description": "Leaves the console and build part out of the F3 panel (DARNER_PANEL_GAME=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_GAME=0"]
+        },
+        {
+          "key": "hideStatsPicture",
+          "label": "F3: hide picture",
+          "category": "display",
+          "description": "Leaves the resolution, DLSS and rays part out of the F3 panel (DARNER_PANEL_PICTURE=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_PICTURE=0"]
+        },
+        {
+          "key": "hideStatsGpu",
+          "label": "F3: hide GPU",
+          "category": "display",
+          "description": "Leaves the GPU time and draws part out of the F3 panel (DARNER_PANEL_GPU=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_GPU=0"]
+        },
+        {
+          "key": "hideStatsMemory",
+          "label": "F3: hide memory",
+          "category": "display",
+          "description": "Leaves the game RAM and video memory part out of the F3 panel (DARNER_PANEL_MEMORY=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_MEMORY=0"]
+        },
+        {
+          "key": "hideStatsCpu",
+          "label": "F3: hide CPU",
+          "category": "display",
+          "description": "Leaves the CPU use and free RAM part out of the F3 panel (DARNER_PANEL_CPU=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_CPU=0"]
+        },
+        {
+          "key": "hideStatsSpecs",
+          "label": "F3: hide PC specs",
+          "category": "display",
+          "description": "Leaves the PC specs part out of the F3 panel (DARNER_PANEL_SPECS=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_SPECS=0"]
+        },
+        {
+          "key": "hideStatsGraphs",
+          "label": "F3: hide graphs",
+          "category": "display",
+          "description": "Leaves the graphs out of the F3 panel (DARNER_PANEL_GRAPHS=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_GRAPHS=0"]
+        },
+        {
+          "key": "noFrameDetail",
+          "label": "Small panel: no frame time",
+          "category": "display",
+          "description": "Leaves the frame time and the 1% low out of the small panel (DARNER_PANEL_SMALL_DETAIL=0). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_PANEL_SMALL_DETAIL=0"]
+        },
+        {
+          "key": "showVignette",
+          "label": "Vignette",
+          "category": "graphics",
+          "description": "Keeps the picture's vignette (DARNER_NO_VIGNETTE=0). Off: what its F1 menu chose (Screen effects > Vignette), which leaves it out by default.",
+          "on": false,
+          "environment": ["DARNER_NO_VIGNETTE=0"]
+        },
+        {
+          "key": "showAimVignette",
+          "label": "Aim and speed vignette",
+          "category": "graphics",
+          "description": "Keeps the vignette when aiming or moving fast (DARNER_NO_AIM_VIGNETTE=0). Off: what its F1 menu chose, which leaves it out by default.",
+          "on": false,
+          "environment": ["DARNER_NO_AIM_VIGNETTE=0"]
+        },
+        {
+          "key": "showScreenEdges",
+          "label": "Dark screen edges",
+          "category": "graphics",
+          "description": "Keeps the darkening of the picture's top, bottom and sides (DARNER_NO_SCREEN_GRADIENT=0). Off: what its F1 menu chose, which leaves it out by default.",
+          "on": false,
+          "environment": ["DARNER_NO_SCREEN_GRADIENT=0"]
+        },
+        {
+          "key": "showScreenOverlay",
+          "label": "Screen overlay",
+          "category": "graphics",
+          "description": "Keeps the full-screen texture over the picture (DARNER_NO_SCREEN_OVERLAY=0). Off: what its F1 menu chose, which leaves it out by default.",
+          "on": false,
+          "environment": ["DARNER_NO_SCREEN_OVERLAY=0"]
+        },
+        {
+          "key": "showLensFlare",
+          "label": "Lens flare",
+          "category": "graphics",
+          "description": "Keeps the game's lens flare (DARNER_NO_LENS_FLARE=0). Off: what its F1 menu chose, which leaves it out by default.",
+          "on": false,
+          "environment": ["DARNER_NO_LENS_FLARE=0"]
+        },
+        {
+          "key": "showDepthOfField",
+          "label": "Depth of field",
+          "category": "graphics",
+          "description": "Keeps the blur of what is nearer or farther than the focus (DARNER_NO_DOF=0). Off: what its F1 menu chose, which leaves it out by default.",
+          "on": false,
+          "environment": ["DARNER_NO_DOF=0"]
+        },
+        {
+          "key": "noHeatHaze",
+          "label": "No heat haze",
+          "category": "graphics",
+          "description": "Leaves out the shimmer of hot air over roads, fires and exhausts (DARNER_NO_HEAT_HAZE). Off: what its F1 menu chose; shown by default.",
+          "on": false,
+          "environment": ["DARNER_NO_HEAT_HAZE=1"]
+        },
+        {
+          "key": "rayReconstruction",
+          "label": "Ray Reconstruction",
+          "category": "graphics",
+          "description": "DLSS Ray Reconstruction cleans up the ray-traced reflections and light, on RTX cards with DLSS and ray tracing on (DARNER_RR; its nvngx_dlssd.dll is fetched into dlss\\). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_RR=1"]
+        },
+        {
+          "key": "noWaterLight",
+          "label": "No water light",
+          "category": "graphics",
+          "description": "The water does without the light of its own depth: darker and bluer, a little faster (DARNER_WATER_LIGHT=0). Off: what its F1 menu chose; on by default.",
+          "on": false,
+          "environment": ["DARNER_WATER_LIGHT=0"]
+        },
+        {
+          "key": "noDistantRtShadows",
+          "label": "No distant RT shadows",
+          "category": "graphics",
+          "description": "Skips the four distant ray-traced shadow passes (DARNER_DISTANT_RT_SHADOWS=0). Off: what its F1 menu chose; on by default.",
+          "on": false,
+          "environment": ["DARNER_DISTANT_RT_SHADOWS=0"]
+        },
+        {
+          "key": "foliageSpeckFix",
+          "label": "Foliage speck fix",
+          "category": "graphics",
+          "description": "With ray tracing off, removes green and cyan specks of stale light probes on leaf edges (DARNER_AMBIENT_CHROMA_SCRUB). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_AMBIENT_CHROMA_SCRUB=1"]
+        },
+        {
+          "key": "neutralProbe",
+          "label": "Neutral probe light",
+          "category": "graphics",
+          "description": "With ray tracing off, plain grey light where the light estimate has none, instead of a coloured cast (DARNER_PROBE_NEUTRAL=0.3, as its F1 row sets). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_PROBE_NEUTRAL=0.3"]
+        },
+        {
+          "key": "noRebar",
+          "label": "ReBAR off",
+          "category": "performance",
+          "description": "Uses no card memory the processor writes straight into, as on a PC without Resizable BAR (DARNER_GPU_UPLOAD=0). Off: what its F1 menu chose (Memory > ReBAR), on by default.",
+          "on": false,
+          "environment": ["DARNER_GPU_UPLOAD=0"]
+        },
+        {
+          "key": "reverseRebar",
+          "label": "Reverse ReBAR",
+          "category": "performance",
+          "description": "For cards with little video memory: near the card's limit, textures and other game data go to the PC's memory instead (DARNER_RRB). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_RRB=1"]
+        },
+        {
+          "key": "nvapiCvv",
+          "label": "NVAPI CPU-visible VRAM",
+          "category": "performance",
+          "description": "NVIDIA cards with Resizable BAR where Direct3D 12's GPU upload heaps are missing (RTX 20, or Windows before 11 24H2): CPU-visible card memory through NVAPI (DARNER_CVV). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_CVV=1"]
+        },
+        {
+          "key": "keepCopyBacks",
+          "label": "Copy big buffers back",
+          "category": "performance",
+          "description": "Copies what shaders write into big buffers of the game's write-combined memory back each frame, slower; for a missing part of the picture (DARNER_WC_NO_BACK=0). Off: what its F1 menu chose; skipped by default.",
+          "on": false,
+          "environment": ["DARNER_WC_NO_BACK=0"]
+        },
+        {
+          "key": "textureWait",
+          "label": "Texture reads wait",
+          "category": "performance",
+          "description": "A read of game memory being remapped waits for it (at most 0.1 s) instead of going through the system at once (DARNER_TEXTURE_NO_WAIT=0). Off: what its F1 menu chose; no wait by default.",
+          "on": false,
+          "environment": ["DARNER_TEXTURE_NO_WAIT=0"]
+        },
+        {
+          "key": "keepIdlePipelines",
+          "label": "Keep idle pipelines",
+          "category": "performance",
+          "description": "Keeps pipelines made ahead instead of letting them go until a draw asks: more RAM, for a game that hitches (DARNER_PIPELINE_RELEASE=0). Off: what its F1 menu chose; freed by default.",
+          "on": false,
+          "environment": ["DARNER_PIPELINE_RELEASE=0"]
+        },
+        {
+          "key": "audioInRam",
+          "label": "Keep audio in RAM",
+          "category": "performance",
+          "description": "Keeps the game's audio (up to 1 GB) in RAM, against crackle in long sessions (DARNER_AUDIO_HEAP_LOCK). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_AUDIO_HEAP_LOCK=1"]
+        },
+        {
+          "key": "renderBoost",
+          "label": "Render thread priority boost",
+          "category": "performance",
+          "description": "Runs the game's render and recording threads at the highest priority: can raise FPS, but can make the sound crackle in busy scenes (DARNER_RECORD_SIDE). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_RECORD_SIDE=1"]
+        },
+        {
+          "key": "movieGate",
+          "label": "Frame gen paused in movies",
+          "category": "performance",
+          "description": "Frame generation pauses while the game plays a movie, which in the world is nearly all the time (DARNER_MOVIE_GATE). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_MOVIE_GATE=1"]
+        },
+        {
+          "key": "cutsceneGate",
+          "label": "Frame gen paused in cutscenes",
+          "category": "performance",
+          "description": "Frame generation pauses while a cutscene plays, so its sound and timing stay right; gameplay keeps it (DARNER_CUTSCENE_GATE). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_CUTSCENE_GATE=1"]
+        },
+        {
+          "key": "firstPerson",
+          "label": "First-person view",
+          "category": "gameplay",
+          "description": "Starts in the view from the character's eyes, on foot and driving; F7 still switches it (DARNER_FIRST_PERSON, over what its F1 menu saved). Off: what its F1 menu saved, third person by default.",
+          "on": false,
+          "environment": ["DARNER_FIRST_PERSON=1"]
+        },
+        {
+          "key": "skipStart",
+          "label": "Skip the start screen",
+          "category": "gameplay",
+          "description": "Answers the start screen that waits for A (Enter) (DARNER_SKIP_START). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_SKIP_START=1"]
+        },
+        {
+          "key": "noAchievements",
+          "label": "No achievements",
+          "category": "gameplay",
+          "description": "Keeps and shows no achievements, and the pause menu has no Achievements entry (DARNER_ACHIEVEMENTS=0). Off: what its F1 menu chose; on by default.",
+          "on": false,
+          "environment": ["DARNER_ACHIEVEMENTS=0"]
+        },
+        {
+          "key": "plainPauseMenu",
+          "label": "No Darner pause menu entries",
+          "category": "gameplay",
+          "description": "The pause menu as the game has it, without Darner's Achievements and Darner menu entries; F1 still opens it (DARNER_PAUSE_ENTRIES=0). Off: what its F1 menu chose; on by default.",
+          "on": false,
+          "environment": ["DARNER_PAUSE_ENTRIES=0"]
+        },
+        {
+          "key": "invertMouse",
+          "label": "Invert mouse look",
+          "category": "controls",
+          "description": "Moving the mouse forward looks down (DARNER_MOUSE_INVERT_Y). Off: what its F1 menu chose; invert_y in controls.ini, which F1 writes, wins over it.",
+          "on": false,
+          "environment": ["DARNER_MOUSE_INVERT_Y=1"]
+        },
+        {
+          "key": "invertWheel",
+          "label": "Invert mouse wheel",
+          "category": "controls",
+          "description": "The scroll wheel cycles weapons and stations the other way (DARNER_WHEEL_SCROLL_INVERT). Off: what its F1 menu chose; wheel_invert in controls.ini wins over it.",
+          "on": false,
+          "environment": ["DARNER_WHEEL_SCROLL_INVERT=1"]
+        },
+        {
+          "key": "mouseAcceleration",
+          "label": "Stick acceleration for mouse",
+          "category": "controls",
+          "description": "Keeps the game's build-up of turn speed for the mouse where it drives the stick (DARNER_MOUSE_LINEAR_LOOK=0). Off: what its F1 menu chose, taken out by default; mouse_linear_look in controls.ini wins over it.",
+          "on": false,
+          "environment": ["DARNER_MOUSE_LINEAR_LOOK=0"]
+        },
+        {
+          "key": "mouseOnStick",
+          "label": "Mouse on the right stick",
+          "category": "controls",
+          "description": "With mouse and keyboard, the mouse turns the camera through a stand-in right stick instead of 1:1 (DARNER_NATIVE_MOUSE=0). Off: what its F1 menu chose; direct by default, as its keyboard launcher sets.",
+          "on": false,
+          "environment": ["DARNER_NATIVE_MOUSE=0"]
+        },
+        {
+          "key": "noMenuMouse",
+          "label": "No mouse in game menus",
+          "category": "controls",
+          "description": "No hover, click or scroll with the mouse in the game's menus and on the world map (DARNER_MENU_MOUSE=0). Off: what its F1 menu chose; on by default.",
+          "on": false,
+          "environment": ["DARNER_MENU_MOUSE=0"]
+        },
+        {
+          "key": "invertMapDrag",
+          "label": "Invert map drag",
+          "category": "controls",
+          "description": "Drags the world map the other way with the mouse (DARNER_MAP_DRAG_INVERT). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_MAP_DRAG_INVERT=1"]
+        },
+        {
+          "key": "holdRadioWheel",
+          "label": "Hold radio wheel while driving",
+          "category": "controls",
+          "description": "Darner key layout: keeps the radio wheel open while the right mouse button is held at the wheel (DARNER_WHEEL_HOLD). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_WHEEL_HOLD=1"]
+        },
+        {
+          "key": "bindingsOnly",
+          "label": "Use assigned bindings only",
+          "category": "controls",
+          "description": "Darner key layout: only the keys assigned in controls.ini play, without the stock stand-in pad keys (DARNER_BINDINGS_ONLY). Off: what its F1 menu chose, off by default.",
+          "on": false,
+          "environment": ["DARNER_BINDINGS_ONLY=1"]
+        },
+        {
+          "key": "noGameKeyboard",
+          "label": "No keyboard in the game",
+          "category": "controls",
+          "description": "The game gets no keys, for playing with a controller while the keys do something else; F1 and Darner's own keys still work (DARNER_GAME_KEYBOARD=0). Off: what its F1 menu chose; on by default.",
+          "on": false,
+          "environment": ["DARNER_GAME_KEYBOARD=0"]
+        },
+        {
+          "key": "noOtherPads",
+          "label": "No other controllers",
+          "category": "controls",
+          "description": "Reads no USB or Bluetooth pads that are neither Xbox nor PlayStation (DARNER_GENERIC_PADS=0). Off: what its F1 menu chose; read by default.",
+          "on": false,
+          "environment": ["DARNER_GENERIC_PADS=0"]
+        },
+        {
+          "key": "noStadiaPad",
+          "label": "No Stadia controller",
+          "category": "controls",
+          "description": "Reads no Stadia controller (DARNER_HID_PADS=0). Off: what its F1 menu chose; read by default.",
+          "on": false,
+          "environment": ["DARNER_HID_PADS=0"]
+        },
+        {
+          "key": "letScreenSleep",
+          "label": "Let the screen sleep",
+          "category": "other",
+          "description": "The power plan's screen and sleep timeouts apply while the game runs; a controller does not count as use for Windows (DARNER_KEEP_AWAKE=0). Off: what its F1 menu chose; kept awake by default.",
+          "on": false,
+          "environment": ["DARNER_KEEP_AWAKE=0"]
+        },
+        {
+          "key": "noStartAdvice",
+          "label": "No start-up advice",
+          "category": "other",
+          "description": "Leaves out the start's shader heap and memory speed advice (DARNER_NO_ADVISOR, F1's Start-up advice row off). Off: what its F1 menu chose; on by default.",
+          "on": false,
+          "environment": ["DARNER_NO_ADVISOR=1"]
         }
       ],
       "settings": [
@@ -19249,10 +19567,11 @@
           "label": "DLSS model",
           "category": "graphics",
           "variable": "DARNER_DLSS_PRESET",
-          "description": "DARNER_DLSS_PRESET: which DLSS model upscales while DLSS is on. Default is preset M, and K at native resolution (DLAA); a model picked here is used at every resolution. J, K and L are NVIDIA's other transformer models.",
+          "description": "DARNER_DLSS_PRESET: which DLSS model upscales while DLSS is on. Default is preset M, and K at native resolution (DLAA); a model picked here is used at every resolution. J, K, L and M are NVIDIA's transformer models.",
           "choices": [
             {"label": "Default (M or K)", "value": ""},
             {"label": "K", "value": "k"},
+            {"label": "M", "value": "m"},
             {"label": "J", "value": "j"},
             {"label": "L", "value": "l"}
           ]
@@ -19262,7 +19581,7 @@
           "label": "Sharpening",
           "category": "graphics",
           "variable": "DARNER_SHARPENING",
-          "description": "DARNER_SHARPENING: sharpening of the upscaled picture, FSR's own under FSR and NVIDIA Image Scaling's under DLSS. It does nothing with the game's own upscaler.",
+          "description": "DARNER_SHARPENING: sharpening of the upscaled picture, FSR's own under FSR and the Sharpener's (NVIDIA Image Scaling by default) under DLSS. It does nothing with the game's own upscaler.",
           "choices": [
             {"label": "Default (off)", "value": ""},
             {"label": "0.2", "value": "0.2"},
@@ -19293,6 +19612,8 @@
           "description": "DARNER_AMBIENT_AIR: how bright fog and haze may get with the light estimate. None leaves fog as the game makes it.",
           "choices": [
             {"label": "Default (1)", "value": ""},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.75", "value": "0.75"},
             {"label": "1.5", "value": "1.5"},
             {"label": "2", "value": "2"},
             {"label": "None", "value": "0"}
@@ -19322,6 +19643,779 @@
             {"label": "Mouse and keyboard", "value": "keyboard"},
             {"label": "Controller only", "value": "gamepad"},
             {"label": "DualSense", "value": "dualsense"}
+          ]
+        },
+        {
+          "key": "resolution",
+          "label": "Resolution",
+          "category": "graphics",
+          "variable": "DARNER_RESOLUTION",
+          "description": "DARNER_RESOLUTION: the output size the game renders at, its back buffers made once at the start; the docked window shows it scaled. 3440x1440 and 5120x1440 are its ultrawide outputs. Default: what its F1 menu saved, else the monitor's size up to 3840x2160.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "3840x2160", "value": "3840x2160"},
+            {"label": "2560x1440", "value": "2560x1440"},
+            {"label": "1920x1080", "value": "1920x1080"},
+            {"label": "1664x936", "value": "1664x936"},
+            {"label": "1280x720", "value": "1280x720"},
+            {"label": "3440x1440", "value": "3440x1440"},
+            {"label": "5120x1440", "value": "5120x1440"}
+          ]
+        },
+        {
+          "key": "upscaler",
+          "label": "Upscaler",
+          "category": "graphics",
+          "variable": "DARNER_UPSCALER",
+          "description": "DARNER_UPSCALER: what upscales the picture, over what its F1 menu saved. Off leaves the game's own upscaler. Default: DLSS where it is ready, else FSR, else the game's own. DittoSR is left out: it needs a folder this entry does not fetch.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "DLSS", "value": "dlss"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "Off (the game's own)", "value": "off"}
+          ]
+        },
+        {
+          "key": "upscalerMode",
+          "label": "Upscaler mode",
+          "category": "graphics",
+          "variable": "DARNER_UPSCALER_SCALE",
+          "description": "DARNER_UPSCALER_SCALE: the render size while DLSS or FSR upscales, each side as a part of the output's (native 1, quality 0.667, balanced 0.58, performance 0.5). Default: what its F1 menu saved, else performance.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Native (DLAA)", "value": "native"},
+            {"label": "Ultra quality", "value": "ultra quality"},
+            {"label": "Quality", "value": "quality"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Performance", "value": "performance"},
+            {"label": "Ultra performance", "value": "ultra performance"}
+          ]
+        },
+        {
+          "key": "rayTracing",
+          "label": "Ray tracing",
+          "category": "graphics",
+          "variable": "DARNER_MENU_RT",
+          "description": "DARNER_MENU_RT: the game's traced light, shadows and reflections. Off builds no scene structures, for weaker cards; the light estimate, reflection estimate and mirror light stand in. Default: what its F1 menu saved, else on, but off on RX 6000 and on cards of 8 GB or less.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "On", "value": "hardware"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "rrPreset",
+          "label": "Ray Reconstruction preset",
+          "category": "graphics",
+          "variable": "DARNER_RR_PRESET",
+          "description": "DARNER_RR_PRESET: the model Ray Reconstruction uses, with Ray Reconstruction on. E can leave trails behind moving cars. Default: NVIDIA's pick.",
+          "choices": [
+            {"label": "Default (NVIDIA's)", "value": ""},
+            {"label": "D", "value": "D"},
+            {"label": "E", "value": "E"}
+          ]
+        },
+        {
+          "key": "supersampling",
+          "label": "Supersampling",
+          "category": "graphics",
+          "variable": "DARNER_SUPERSAMPLING",
+          "description": "DARNER_SUPERSAMPLING: renders above the Resolution and filters it down, for a sharper, calmer picture; only a factor that gives 3840x2160 runs (1.5x at 2560x1440, 2x at 1920x1080). Default: what its F1 menu chose, off.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "1.25x", "value": "1.25"},
+            {"label": "1.5x", "value": "1.5"},
+            {"label": "2x", "value": "2"}
+          ]
+        },
+        {
+          "key": "aspectRatio",
+          "label": "Aspect ratio",
+          "category": "graphics",
+          "variable": "DARNER_ASPECT",
+          "description": "DARNER_ASPECT: the Series X 2560x1440 picture at another shape, 1440 lines high; not with Series S or other resolutions. Default: what its F1 menu chose, 16:9.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "16:10", "value": "16:10"},
+            {"label": "21:9", "value": "21:9"},
+            {"label": "32:9", "value": "32:9"},
+            {"label": "4:3", "value": "4:3"}
+          ]
+        },
+        {
+          "key": "sharpener",
+          "label": "Sharpener",
+          "category": "graphics",
+          "variable": "DARNER_SHARPENER",
+          "description": "DARNER_SHARPENER: what sharpens the picture DLSS makes, at Sharpening's strength: NVIDIA Image Scaling, AMD CAS, or AMD RCAS (FSR's own, no halos). Default: what its F1 menu chose, NIS.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "CAS", "value": "cas"},
+            {"label": "RCAS", "value": "rcas"}
+          ]
+        },
+        {
+          "key": "mipBias",
+          "label": "Texture LOD bias",
+          "category": "graphics",
+          "variable": "DARNER_MIP_BIAS",
+          "description": "DARNER_MIP_BIAS: which texture level the game's samplers read: below 0 sharper (more shimmer), above 0 softer; Auto is NVIDIA's advice for the upscaler's render scale, Auto soft half of it. Default: what its F1 menu chose, the game's own.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
+            {"label": "Auto soft", "value": "auto-soft"},
+            {"label": "-1", "value": "-1"},
+            {"label": "-0.5", "value": "-0.5"},
+            {"label": "+0.5", "value": "0.5"}
+          ]
+        },
+        {
+          "key": "anisotropic",
+          "label": "Anisotropic filtering",
+          "category": "graphics",
+          "variable": "DARNER_ANISO",
+          "description": "DARNER_ANISO: keeps textures sharp at steep angles (roads, decals), at least this strong. Default: what its F1 menu chose, the game's own filtering.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "2x", "value": "2"},
+            {"label": "4x", "value": "4"},
+            {"label": "8x", "value": "8"},
+            {"label": "16x", "value": "16"}
+          ]
+        },
+        {
+          "key": "exposure",
+          "label": "Exposure",
+          "category": "graphics",
+          "variable": "DARNER_EXPOSURE",
+          "description": "DARNER_EXPOSURE: a brightness offset in EV for the finished picture, over what its F1 menu saved. Default: what its F1 menu saved, 0.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "-1 EV", "value": "-1"},
+            {"label": "-0.5 EV", "value": "-0.5"},
+            {"label": "-0.25 EV", "value": "-0.25"},
+            {"label": "+0.25 EV", "value": "0.25"},
+            {"label": "+0.5 EV", "value": "0.5"},
+            {"label": "+1 EV", "value": "1"}
+          ]
+        },
+        {
+          "key": "darkening",
+          "label": "Screen darkening strength",
+          "category": "graphics",
+          "variable": "DARNER_DARKENING_STRENGTH",
+          "description": "DARNER_DARKENING_STRENGTH: dark screen edges and the screen overlay scaled together to this percent, over their own switches. Default: what its F1 menu chose, each by its own row.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0%", "value": "0"},
+            {"label": "25%", "value": "25"},
+            {"label": "50%", "value": "50"},
+            {"label": "75%", "value": "75"},
+            {"label": "100%", "value": "100"}
+          ]
+        },
+        {
+          "key": "mirrorLight",
+          "label": "Mirror light",
+          "category": "graphics",
+          "variable": "DARNER_MIRROR_AMBIENT",
+          "description": "DARNER_MIRROR_AMBIENT: with ray tracing off, light for rooms seen in mirrors; higher is brighter, off leaves them black. Default: what its F1 menu chose, 1.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "2", "value": "2"},
+            {"label": "4", "value": "4"},
+            {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "drawDistance",
+          "label": "Draw distance",
+          "category": "graphics",
+          "variable": "DARNER_DRAW_DISTANCE",
+          "description": "DARNER_DRAW_DISTANCE: how far objects and grass keep their detail, as a share of the game's own; below 100% small objects also go sooner, which saves CPU. Default: what its F1 menu saved, 100%.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "50%", "value": "50%"},
+            {"label": "75%", "value": "75%"},
+            {"label": "90%", "value": "90%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ]
+        },
+        {
+          "key": "frameGeneration",
+          "label": "Frame generation",
+          "category": "performance",
+          "variable": "DARNER_FRAME_GENERATION",
+          "description": "DARNER_FRAME_GENERATION: pictures made between the game's frames, with DLSS or FSR upscaling; above 2x needs DLSS on an RTX 50 or the MVFG generator. Default: what its F1 menu saved, off.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "2x", "value": "2x"},
+            {"label": "3x", "value": "3x"},
+            {"label": "4x", "value": "4x"},
+            {"label": "5x", "value": "5x"},
+            {"label": "6x", "value": "6x"}
+          ]
+        },
+        {
+          "key": "frameGenerator",
+          "label": "Frame generator",
+          "category": "performance",
+          "variable": "DARNER_FRAME_GENERATOR",
+          "description": "DARNER_FRAME_GENERATOR: what makes the frames between: DLSS frame generation, FSR's, or MVFG, Darner's own on any card up to 6x; one named here is not replaced when it fails. Default: DLSS where it can, else FSR. DittoSR's is left out: it needs a folder this entry does not fetch.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "DLSS", "value": "dlss"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "MVFG", "value": "mvfg"}
+          ]
+        },
+        {
+          "key": "fgPacing",
+          "label": "Frame generation pacing",
+          "category": "performance",
+          "variable": "DARNER_FG_BACKEND",
+          "description": "DARNER_FG_BACKEND: who presents and paces DLSS's generated frames: Darner's own pacer or NVIDIA Streamline (its files are fetched into dlss\\). Default: what its F1 menu chose, Streamline on Windows, Darner's own under Wine.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Darner's own", "value": "ngx"},
+            {"label": "Streamline", "value": "streamline"}
+          ]
+        },
+        {
+          "key": "reflex",
+          "label": "NVIDIA Reflex",
+          "category": "performance",
+          "variable": "DARNER_REFLEX",
+          "description": "DARNER_REFLEX: the driver starts each frame's game tick as late as the card can take it, so input shows sooner; Boost also holds the card at its highest clock. Default: what its F1 menu saved, on.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Boost", "value": "boost"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "framePacing",
+          "label": "Frame pacing",
+          "category": "performance",
+          "variable": "DARNER_PACE",
+          "description": "DARNER_PACE: each frame is shown for that many refreshes, for even pacing without G-Sync; caps FPS. Auto starts near 30 FPS and adapts. Default: what its F1 menu chose, off.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
+            {"label": "1 refresh", "value": "1"},
+            {"label": "2 refreshes", "value": "2"},
+            {"label": "4 refreshes", "value": "4"}
+          ]
+        },
+        {
+          "key": "streamBudget",
+          "label": "Stream budget",
+          "category": "performance",
+          "description": "--stream-budget: the memory the game streams textures and geometry into, in place of the console's, for a card with less memory (F1 > Memory > Streaming budget). Default: what its F1 menu chose, the game's own.",
+          "arguments": ["--stream-budget", "{value}"],
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "2000 MB", "value": "2000"},
+            {"label": "2500 MB", "value": "2500"},
+            {"label": "3000 MB", "value": "3000"},
+            {"label": "4000 MB", "value": "4000"},
+            {"label": "5000 MB", "value": "5000"},
+            {"label": "6000 MB", "value": "6000"}
+          ]
+        },
+        {
+          "key": "ramTrim",
+          "label": "RAM trim",
+          "category": "performance",
+          "variable": "DARNER_RAM_TRIM",
+          "description": "DARNER_RAM_TRIM: what RAM the game does not touch goes back to Windows when RAM runs short: the driver's shader cache files, other read-only files too (Soft), or all of it at once (Whole, a short hitch). Default: what its F1 menu chose, the driver's cache files.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Soft", "value": "soft"},
+            {"label": "Whole", "value": "whole"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "compileThreads",
+          "label": "Shader compile threads",
+          "category": "performance",
+          "variable": "DARNER_PRELOAD_THREADS",
+          "description": "DARNER_PRELOAD_THREADS: the workers that build shaders and pipelines while the game runs, each about 0.5 GB while it works; a named mode is a share of the processors and is not held to the PC's RAM. Its own launchers set High. Default: Darner's count by processors and RAM.",
+          "choices": [
+            {"label": "Default (by CPU and RAM)", "value": ""},
+            {"label": "Low", "value": "low"},
+            {"label": "Medium", "value": "medium"},
+            {"label": "High (its launchers')", "value": "high"},
+            {"label": "Max", "value": "max"}
+          ]
+        },
+        {
+          "key": "idleSaver",
+          "label": "Idle power saver",
+          "category": "performance",
+          "variable": "DARNER_PAUSE_IDLE_SECS",
+          "description": "DARNER_PAUSE_IDLE_SECS: after that long in the pause menu, the map or F1 with no input the game runs at 5 FPS with frame generation off; any input brings full speed back. Default: what its F1 menu chose, off.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "1 minute", "value": "60"},
+            {"label": "5 minutes", "value": "300"}
+          ]
+        },
+        {
+          "key": "perfOverlay",
+          "label": "Performance panel at the start",
+          "category": "display",
+          "variable": "DARNER_PERF_OVERLAY",
+          "description": "DARNER_PERF_OVERLAY: the performance panel shown from the start; F9 goes through its sizes while playing. Default: what its F1 menu chose, off.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Small", "value": "mini"},
+            {"label": "Medium", "value": "medium"}
+          ]
+        },
+        {
+          "key": "panelCorner",
+          "label": "FPS and stats position",
+          "category": "display",
+          "variable": "DARNER_PANEL_CORNER",
+          "description": "DARNER_PANEL_CORNER: the corner the FPS line and the stats panels sit in. Default: what its F1 menu chose, top left.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Top right", "value": "top-right"},
+            {"label": "Bottom left", "value": "bottom-left"},
+            {"label": "Bottom right", "value": "bottom-right"}
+          ]
+        },
+        {
+          "key": "panelSize",
+          "label": "Panels size",
+          "category": "display",
+          "variable": "DARNER_PANEL_SCALE",
+          "description": "DARNER_PANEL_SCALE: how large the panels and their letters are, in percent. Default: what its F1 menu chose, 100%.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "50%", "value": "50"},
+            {"label": "70%", "value": "70"},
+            {"label": "80%", "value": "80"},
+            {"label": "120%", "value": "120"},
+            {"label": "150%", "value": "150"}
+          ]
+        },
+        {
+          "key": "panelBackground",
+          "label": "Panel background",
+          "category": "display",
+          "variable": "DARNER_PANEL_OPACITY",
+          "description": "DARNER_PANEL_OPACITY: how solid the background behind the medium and large panels is. Default: what its F1 menu chose, 50%.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0%", "value": "0"},
+            {"label": "25%", "value": "25"},
+            {"label": "75%", "value": "75"},
+            {"label": "100%", "value": "100"}
+          ]
+        },
+        {
+          "key": "statsSeeThrough",
+          "label": "F3 see-through",
+          "category": "display",
+          "variable": "DARNER_PANEL_SEE",
+          "description": "DARNER_PANEL_SEE: how much of the game shows through the FPS line and the stats; their text stays solid. Default: what its F1 menu chose, solid.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "25%", "value": "25"},
+            {"label": "50%", "value": "50"},
+            {"label": "75%", "value": "75"},
+            {"label": "100%", "value": "100"}
+          ]
+        },
+        {
+          "key": "hdrPaperWhite",
+          "label": "HDR paper white",
+          "category": "display",
+          "variable": "DARNER_HDR_PAPER_WHITE",
+          "description": "DARNER_HDR_PAPER_WHITE: with HDR on, how bright menus and the HUD are, in nits. Default: what its F1 menu chose, 150.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "80 nits", "value": "80"},
+            {"label": "100 nits", "value": "100"},
+            {"label": "200 nits", "value": "200"},
+            {"label": "250 nits", "value": "250"},
+            {"label": "300 nits", "value": "300"},
+            {"label": "400 nits", "value": "400"},
+            {"label": "500 nits", "value": "500"}
+          ]
+        },
+        {
+          "key": "hdrPeak",
+          "label": "HDR peak brightness",
+          "category": "display",
+          "variable": "DARNER_HDR_MAX_NITS",
+          "description": "DARNER_HDR_MAX_NITS: with HDR on, the brightest the screen shows, told to the game, read once at the start. Default: what its F1 menu chose, the screen's own.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "400 nits", "value": "400"},
+            {"label": "600 nits", "value": "600"},
+            {"label": "800 nits", "value": "800"},
+            {"label": "1000 nits", "value": "1000"},
+            {"label": "1500 nits", "value": "1500"},
+            {"label": "2000 nits", "value": "2000"},
+            {"label": "4000 nits", "value": "4000"}
+          ]
+        },
+        {
+          "key": "hudPlacement",
+          "label": "HUD placement",
+          "category": "display",
+          "variable": "DARNER_HUD_PLACEMENT",
+          "description": "DARNER_HUD_PLACEMENT: an experimental radar placement on its ultrawide outputs. Default: what its F1 menu saved, centred.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Centred", "value": "centered"},
+            {"label": "Screen edges", "value": "screen edges"}
+          ]
+        },
+        {
+          "key": "hudScale",
+          "label": "HUD scale",
+          "category": "display",
+          "variable": "DARNER_HUD_SCALE",
+          "description": "DARNER_HUD_SCALE: an experimental radar size, held at the bottom left. Default: what its F1 menu saved, 100%.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "50%", "value": "50%"},
+            {"label": "75%", "value": "75%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ]
+        },
+        {
+          "key": "skipMovies",
+          "label": "Skip intro videos",
+          "category": "gameplay",
+          "variable": "DARNER_SKIP_BINK",
+          "description": "DARNER_SKIP_BINK: skips the movies that play once (logos, intros), or every movie, the looping menu ones too, which then stay dark. Default: what its F1 menu chose, none.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Intros", "value": "1"},
+            {"label": "All movies", "value": "all"}
+          ]
+        },
+        {
+          "key": "weather",
+          "label": "Weather",
+          "category": "gameplay",
+          "variable": "DARNER_WEATHER",
+          "description": "DARNER_WEATHER: Game + rain keeps the game's weather with rain in its wet weathers, in free roam; Varied walks every weather type when it is stuck, not following seasons or story chapters. Default: what its F1 menu chose, the game's own.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Game + rain", "value": "rain"},
+            {"label": "Varied", "value": "classic"}
+          ]
+        },
+        {
+          "key": "crowdDensity",
+          "label": "Crowd density",
+          "category": "gameplay",
+          "variable": "DARNER_CROWD_DENSITY",
+          "description": "DARNER_CROWD_DENSITY: how many people walk the streets, as a share of the game's own; fewer save CPU in busy streets. Default: what its F1 menu saved, 100%.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0%", "value": "0%"},
+            {"label": "25%", "value": "25%"},
+            {"label": "50%", "value": "50%"},
+            {"label": "75%", "value": "75%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ]
+        },
+        {
+          "key": "trafficDensity",
+          "label": "Traffic density",
+          "category": "gameplay",
+          "variable": "DARNER_TRAFFIC_DENSITY",
+          "description": "DARNER_TRAFFIC_DENSITY: how many vehicles drive and stand parked, as a share of the game's own; fewer save CPU in busy streets. Default: what its F1 menu saved, 100%.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0%", "value": "0%"},
+            {"label": "25%", "value": "25%"},
+            {"label": "50%", "value": "50%"},
+            {"label": "75%", "value": "75%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ]
+        },
+        {
+          "key": "prompts",
+          "label": "Button prompts",
+          "category": "controls",
+          "variable": "DARNER_PROMPTS",
+          "description": "DARNER_PROMPTS: which buttons the game shows: by the device used (Auto), Xbox, PlayStation or keyboard keys; its keyboard launcher sets keys, its pad launchers xbox or playstation. Default: what its F1 menu chose, Auto.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Xbox", "value": "xbox"},
+            {"label": "PlayStation", "value": "playstation"},
+            {"label": "Keyboard keys", "value": "keys"}
+          ]
+        },
+        {
+          "key": "mouseSensitivity",
+          "label": "Mouse sensitivity",
+          "category": "controls",
+          "variable": "DARNER_MOUSE_SENS",
+          "description": "DARNER_MOUSE_SENS: how far the camera turns for the mouse's movement; sensitivity in controls.ini, which its F1 menu writes, wins over it. Default: 1.",
+          "choices": [
+            {"label": "Default (1)", "value": ""},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.5", "value": "1.5"},
+            {"label": "2", "value": "2"},
+            {"label": "3", "value": "3"}
+          ]
+        },
+        {
+          "key": "aimSensitivity",
+          "label": "Aim sensitivity",
+          "category": "controls",
+          "variable": "DARNER_ADS_SENS",
+          "description": "DARNER_ADS_SENS: look sensitivity while aiming a weapon on foot, stick and mouse, as a multiple; ads_sensitivity in controls.ini wins over it. Default: 1.",
+          "choices": [
+            {"label": "Default (1)", "value": ""},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.5", "value": "1.5"}
+          ]
+        },
+        {
+          "key": "vehicleCamera",
+          "label": "Vehicle camera centring",
+          "category": "controls",
+          "variable": "DARNER_VEHICLE_AUTO_CENTER",
+          "description": "DARNER_VEHICLE_AUTO_CENTER: whether the camera turns back behind a vehicle after mouse look; After 1.5 s holds it free that long first. Its keyboard launcher sets Off; vehicle_auto_center in controls.ini wins over it. Default: on, off with its own key layout and mouse and keyboard.",
+          "choices": [
+            {"label": "Default (Darner's)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "After 1.5 s", "value": "auto"},
+            {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "keyboardDriving",
+          "label": "Keyboard driving",
+          "category": "controls",
+          "variable": "DARNER_KEYBOARD_DRIVING",
+          "description": "DARNER_KEYBOARD_DRIVING: at the wheel W and S are gas and brake, A and D steer, Space is the handbrake; its keyboard launcher sets it on, its pad launchers off. keyboard_driving in controls.ini wins over it. Default: on in the Darner and Classic PC key layouts, else off.",
+          "choices": [
+            {"label": "Default (by key layout)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "unarmedClick",
+          "label": "Unarmed left click",
+          "category": "controls",
+          "variable": "DARNER_LMB_MELEE",
+          "description": "DARNER_LMB_MELEE: on foot and unarmed, the left click presses B or X instead of the trigger, or X and the trigger together; lmb_melee in controls.ini wins over it. Default: the trigger.",
+          "choices": [
+            {"label": "Default (the trigger)", "value": ""},
+            {"label": "B", "value": "b"},
+            {"label": "X", "value": "x"},
+            {"label": "X + RT", "value": "1"}
+          ]
+        },
+        {
+          "key": "radialSensitivity",
+          "label": "Radial wheel sensitivity",
+          "category": "controls",
+          "variable": "DARNER_WHEEL_SENS",
+          "description": "DARNER_WHEEL_SENS: Darner key layout: how much mouse motion moves the selection in a radial wheel. Default: what its F1 menu chose, 0.008.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0.004", "value": "0.004"},
+            {"label": "0.012", "value": "0.012"},
+            {"label": "0.016", "value": "0.016"},
+            {"label": "0.024", "value": "0.024"}
+          ]
+        },
+        {
+          "key": "mapDragSensitivity",
+          "label": "Map drag sensitivity",
+          "category": "controls",
+          "variable": "DARNER_MAP_DRAG_SENS",
+          "description": "DARNER_MAP_DRAG_SENS: how far the world map pans for the mouse's movement. Default: what its F1 menu chose, 2.5.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "1", "value": "1"},
+            {"label": "5", "value": "5"},
+            {"label": "10", "value": "10"}
+          ]
+        },
+        {
+          "key": "mapKeySpeed",
+          "label": "Map key speed",
+          "category": "controls",
+          "variable": "DARNER_KEY_STICK_MENU",
+          "description": "DARNER_KEY_STICK_MENU: how far the keys push the stick on the map and in menus, so WASD moves a selection slower; 1 is the game's own. Default: what its F1 menu chose, 0.5.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.4", "value": "0.4"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1 (full)", "value": "1"}
+          ]
+        },
+        {
+          "key": "playstationPads",
+          "label": "PlayStation pads",
+          "category": "controls",
+          "variable": "DARNER_DUALSENSE",
+          "description": "DARNER_DUALSENSE: whether Darner reads DualSense and DualShock 4 pads itself: always, beside the Xbox pads, or never. Default: what its F1 menu chose, Auto, only while no Xbox pad is there; Controls' DualSense turns it on.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "adaptiveTriggers",
+          "label": "Adaptive triggers",
+          "category": "controls",
+          "variable": "DARNER_DS_TRIGGERS",
+          "description": "DARNER_DS_TRIGGERS: sends the game's trigger effects and trigger rumble to a DualSense; its PlayStation launcher sets it on. Default: what its F1 menu chose, Auto, while a PlayStation pad is there.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "triggerStrength",
+          "label": "Trigger strength",
+          "category": "controls",
+          "variable": "DARNER_DS_TRIGGER_STRENGTH",
+          "description": "DARNER_DS_TRIGGER_STRENGTH: how strong the DualSense's adaptive triggers push back. Default: what its F1 menu chose, strong.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Medium", "value": "medium"},
+            {"label": "Weak", "value": "weak"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "l2Strength",
+          "label": "L2 trigger strength",
+          "category": "controls",
+          "variable": "DARNER_DS_TRIGGER_STRENGTH_LEFT",
+          "description": "DARNER_DS_TRIGGER_STRENGTH_LEFT: the left trigger's own strength. Default: what its F1 menu chose, the same as Trigger strength.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Strong", "value": "strong"},
+            {"label": "Medium", "value": "medium"},
+            {"label": "Weak", "value": "weak"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "r2Strength",
+          "label": "R2 trigger strength",
+          "category": "controls",
+          "variable": "DARNER_DS_TRIGGER_STRENGTH_RIGHT",
+          "description": "DARNER_DS_TRIGGER_STRENGTH_RIGHT: the right trigger's own strength. Default: what its F1 menu chose, the same as Trigger strength.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Strong", "value": "strong"},
+            {"label": "Medium", "value": "medium"},
+            {"label": "Weak", "value": "weak"},
+            {"label": "Off", "value": "off"}
+          ]
+        },
+        {
+          "key": "lightBar",
+          "label": "DualSense light bar",
+          "category": "controls",
+          "variable": "DARNER_DS_LIGHTBAR",
+          "description": "DARNER_DS_LIGHTBAR: a fixed colour for the DualSense's light bar, or off. Default: what its F1 menu chose, the game's own light effects.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "Blue", "value": "blue"},
+            {"label": "Red", "value": "red"},
+            {"label": "Amber", "value": "amber"},
+            {"label": "Magenta", "value": "magenta"},
+            {"label": "White", "value": "white"}
+          ]
+        },
+        {
+          "key": "dsHaptics",
+          "label": "DualSense haptics",
+          "category": "controls",
+          "variable": "DARNER_DS_HAPTICS",
+          "description": "DARNER_DS_HAPTICS: the game's pad haptics sound to a USB DualSense's actuators. Default: what its F1 menu chose, Auto, while a PlayStation pad is there.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "On", "value": "1"},
+            {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "hapticsGain",
+          "label": "DualSense haptics gain",
+          "category": "controls",
+          "variable": "DARNER_HAPTICS_GAIN_DB",
+          "description": "DARNER_HAPTICS_GAIN_DB: how strong a USB DualSense's haptics are, in dB. Default: what its F1 menu chose, +8 dB.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "0 dB", "value": "0"},
+            {"label": "+4 dB", "value": "4"},
+            {"label": "+6 dB", "value": "6"},
+            {"label": "+10 dB", "value": "10"},
+            {"label": "+12 dB", "value": "12"},
+            {"label": "+14 dB", "value": "14"}
+          ]
+        },
+        {
+          "key": "worldSpeakers",
+          "label": "World speaker volume",
+          "category": "other",
+          "variable": "DARNER_DSP_GAIN",
+          "description": "DARNER_DSP_GAIN: how loud reverb and speakers in the world (TVs, calls) are next to the rest. Default: what its F1 menu chose, 1.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "1.5", "value": "1.5"},
+            {"label": "2", "value": "2"},
+            {"label": "3", "value": "3"},
+            {"label": "4", "value": "4"}
+          ]
+        },
+        {
+          "key": "language",
+          "label": "Darner menu language",
+          "category": "other",
+          "variable": "DARNER_LANGUAGE",
+          "description": "DARNER_LANGUAGE: the language of Darner's own menus, panels and advisor, not the game's. Default: what its F1 menu saved, else Windows' language.",
+          "choices": [
+            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "English", "value": "en"},
+            {"label": "Čeština", "value": "cs"},
+            {"label": "Deutsch", "value": "de"},
+            {"label": "Español", "value": "es"},
+            {"label": "Français", "value": "fr"},
+            {"label": "Italiano", "value": "it"},
+            {"label": "Polski", "value": "pl"},
+            {"label": "Português (Brasil)", "value": "pt-BR"},
+            {"label": "Русский", "value": "ru"},
+            {"label": "Türkçe", "value": "tr"},
+            {"label": "简体中文", "value": "zh-CN"},
+            {"label": "繁體中文", "value": "zh-TW"}
           ]
         }
       ],
