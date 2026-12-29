@@ -103,6 +103,7 @@ private slots:
     void vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefaultSideOnly();
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
+    void tequilaOffersItsLaunchersRowsUnsetUntilChosen();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
@@ -874,6 +875,73 @@ void TestRunners::tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn(
         declared << s.variable;
     QVERIFY(!declared.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
     QVERIFY(!declared.join(QLatin1Char(' ')).contains(QLatin1String("DURABLE")));
+}
+
+// Tequila's launcher rows that tequila.exe reads from a variable (its launch options and the rows of the game's settings
+// file it also takes from one) are choices that set nothing by default, so tequila.exe's own defaults and F10's saved
+// choices stay; each chosen one reaches the run as the variable its launcher or the game's settings registry names.
+void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
+{
+    const RunnerSpec* t = Runners::find(QStringLiteral("tequila"));
+    QVERIFY(t);
+    const auto tokens = t->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const QProcessEnvironment defaults = t->processEnvironment(tokens, {}, false);
+    const struct {
+        const char* key;
+        const char* variable;
+        const char* value;
+    } rows[] = {
+        {"hdr", "LARP_HDR", "renodx"},
+        {"upscaler", "LARP_UPSCALER", "dlss"},
+        {"upscalerMode", "LARP_UPSCALER_SCALE", "0.667"},
+        {"sharpening", "LARP_SHARPENING", "off"},
+        {"dlssSharpener", "LARP_SHARPENER", "cas"},
+        {"rayReconstruction", "LARP_RR", "on"},
+        {"maxRayTracing", "LARP_RR_RAW_TITLE", "beer"},
+        {"frameGeneration", "LARP_FRAME_GENERATION", "2x"},
+        {"frameGenerator", "LARP_FRAME_GENERATOR", "fsr"},
+        {"reflex", "LARP_REFLEX", "boost"},
+        {"textureDetail", "LARP_TEXTURE_DETAIL", "1"},
+        {"fullReflections", "LARP_FULL_REFLECTIONS", "on"},
+        {"depthOfField", "LARP_DEPTH_OF_FIELD", "off"},
+        {"vignette", "LARP_VIGNETTE", "off"},
+        {"aimVignette", "LARP_AIM_VIGNETTE", "off"},
+        {"darkEdges", "LARP_DARK_EDGES", "off"},
+        {"heatHaze", "LARP_HEAT_HAZE", "off"},
+        {"drawScale", "LARP_DRAW_SCALE", "80%"},
+        {"crowdDensity", "LARP_CROWD_DENSITY", "50%"},
+        {"trafficDensity", "LARP_TRAFFIC_DENSITY", "50%"},
+        {"keptMips", "LARP_KEPT_MIPS_MB", "2048"},
+        {"texturePolicy", "LARP_TEXTURE_POLICY", "vram"},
+        {"dstorageCache", "LARP_DSTORAGE_CACHE_GB", "128"},
+        {"prompts", "LARP_PROMPTS", "playstation"},
+        {"hapticsGain", "LARP_HAPTICS_GAIN_DB", "-6"},
+        {"speakerGain", "LARP_DS_SPEAKER_GAIN_DB", "6"},
+        {"trophySize", "LARP_ACHIEVEMENT_SIZE", "large"},
+        {"trophyPlace", "LARP_ACHIEVEMENT_PLACE", "bottom-right"},
+        {"trophyVolume", "LARP_ACHIEVEMENT_VOLUME", "0"},
+        {"frameRate", "LARP_FRAME_RATE", "25"},
+        {"mipBias", "LARP_MIP_BIAS", "-0.6"},
+    };
+    for (const auto& row : rows) {
+        const QString key = QString::fromLatin1(row.key);
+        const QString variable = QString::fromLatin1(row.variable);
+        const auto it = std::find_if(t->settings.cbegin(), t->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != t->settings.cend(), row.key);
+        QCOMPARE(it->variable, variable);
+        QCOMPARE(it->values.first(), QString());
+        QVERIFY2(it->category != SettingCategory::Other, row.key);
+        QVERIFY2(it->values.contains(QString::fromLatin1(row.value)), row.key);
+        QVERIFY2(!defaults.contains(variable), row.variable);
+        const QProcessEnvironment chosen = t->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(row.value)}});
+        QCOMPARE(chosen.value(variable), QString::fromLatin1(row.value));
+        QCOMPARE(chosen.value(QStringLiteral("LARP_ENGINE")), QStringLiteral("classic"));
+    }
+    // never the window mode XSEmu docks, nor what needs a file the entry does not fetch, nor the variable only the native version reads
+    for (const RunnerSpec::Setting& s : t->settings) {
+        for (const char* left : {"LARP_DISPLAY_MODE", "LARP_NEURAL_RENDERING", "LARP_FRAME_WARP_MAX_DEG", "LARP_XEMFG", "LARP_IMPULSE_TRIGGERS"})
+            QVERIFY2(s.variable != QLatin1String(left), left);
+    }
 }
 
 // vodka-rdna starts the way its author's launcher does (VODKA's launcher/src-tauri/src/process.rs at its tag):
