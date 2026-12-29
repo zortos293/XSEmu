@@ -22542,7 +22542,7 @@
         },
         {
           "key": "supersampling",
-          "label": "Supersample",
+          "label": "Render scale (SSAA)",
           "category": "graphics",
           "variable": "DARNER_SUPERSAMPLING",
           "description": "DARNER_SUPERSAMPLING: renders above the Resolution and filters it down, for a sharper, calmer picture; only a factor that gives 3840x2160 runs (1.5x at 2560x1440, 2x at 1920x1080). Default: what its F1 menu chose, off.",
@@ -22600,7 +22600,7 @@
         },
         {
           "key": "anisotropic",
-          "label": "Anisotropic filtering",
+          "label": "Texture filtering",
           "category": "graphics",
           "variable": "DARNER_ANISO",
           "description": "DARNER_ANISO: keeps textures sharp at steep angles (roads, decals), at least this strong. Default: what its F1 menu chose, the game's own filtering.",
@@ -22804,7 +22804,7 @@
         },
         {
           "key": "perfOverlay",
-          "label": "Performance panel at the start",
+          "label": "F3 panel at start",
           "category": "display",
           "variable": "DARNER_PERF_OVERLAY",
           "description": "DARNER_PERF_OVERLAY: the performance panel shown from the start; F9 goes through its sizes while playing. Default: what its F1 menu chose, off.",
@@ -23014,7 +23014,7 @@
         },
         {
           "key": "mouseSensitivity",
-          "label": "Mouse sensitivity",
+          "label": "Mouse speed",
           "category": "controls",
           "variable": "DARNER_MOUSE_SENS",
           "description": "DARNER_MOUSE_SENS: how far the camera turns for the mouse's movement; sensitivity in controls.ini, which its F1 menu writes, wins over it. Default: 1.",
@@ -23031,7 +23031,7 @@
         },
         {
           "key": "aimSensitivity",
-          "label": "Aim sensitivity",
+          "label": "Aim speed",
           "category": "controls",
           "variable": "DARNER_ADS_SENS",
           "description": "DARNER_ADS_SENS: look sensitivity while aiming a weapon on foot, stick and mouse, as a multiple; ads_sensitivity in controls.ini wins over it. Default: 1.",
@@ -23083,7 +23083,7 @@
         },
         {
           "key": "radialSensitivity",
-          "label": "Radial wheel sensitivity",
+          "label": "Radial wheel speed",
           "category": "controls",
           "variable": "DARNER_WHEEL_SENS",
           "description": "DARNER_WHEEL_SENS: Darner key layout: how much mouse motion moves the selection in a radial wheel. Default: what its F1 menu chose, 0.008.",
@@ -23098,7 +23098,7 @@
         },
         {
           "key": "mapDragSensitivity",
-          "label": "Map drag sensitivity",
+          "label": "Map drag speed",
           "category": "controls",
           "variable": "DARNER_MAP_DRAG_SENS",
           "description": "DARNER_MAP_DRAG_SENS: how far the world map pans for the mouse's movement. Default: what its F1 menu chose, 2.5.",
@@ -23128,7 +23128,7 @@
         },
         {
           "key": "playstationPads",
-          "label": "PlayStation pads",
+          "label": "PS pads",
           "category": "controls",
           "variable": "DARNER_DUALSENSE",
           "description": "DARNER_DUALSENSE: whether Darner reads DualSense and DualShock 4 pads itself: always, beside the Xbox pads, or never. Default: what its F1 menu chose, Auto, only while no Xbox pad is there; Controls' DualSense turns it on.",
