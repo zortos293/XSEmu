@@ -18142,7 +18142,8 @@
         "mods: before the game starts it loads every .dll and .asi in <darner.exe's folder>\\mods, the folder above it and %LOCALAPPDATA%\\darner\\mods (apps/darner/src/mods.rs; DARNER_NO_MODS=1, cleared here, turns it off; .asi files beside a ViceHook.dll are left to it), so plugins go into {installDir}/mods; it mounts the folder it is given as the game, so game-file mods play from the linked folder.",
         "brokenVersions (2026-12-27): v2026.12.26.01 and v2026.12.27.01 are native-only like v2026.12.25.01 (its release notes: there is one Darner, Classic gone since v2026.12.25.01). pinHeld keeps the pin job off it, but launchers offer a copy at the pin the forge's newest release as an update, which would install and then lose the game with darner.exe's exit; listing them stops that, and each later native-only release is added here by the daily pass.",
         "brokenVersions (2026-12-29): v2026.12.28.01 is native-only too (its release notes again: there is one Darner, Classic gone since v2026.12.25.01; the release has darner.exe alone).",
-        "settings parity (2026-12-29, checked at v2026.12.24.04, commit 49ed2156: its source and darner.exe from the community mirror, the exe matching assetSha256): every row of its F1 menu and of the game's settings.ini that a player sets and that has a variable or option is here, with its F1 stops, or some of them, as the choices. Added: Stretch to the window, Wait for the refresh (DARNER_TEARING=0), HDR with its paper white and peak brightness, the cutscene and pause menu bars, What limits FPS, the F3 panel's parts, GPU temperature, see-through, the panels' corner, size and background, the performance panel at the start, the ultrawide HUD placement and scale; Resolution, Upscaler, Upscaler mode, Ray tracing, Ray Reconstruction and its preset, Supersampling, Aspect ratio, Sharpener, Texture LOD bias, Anisotropic filtering, Exposure, the six screen effects, Screen darkening strength, No heat haze, Water light, Distant RT shadows, Foliage speck fix, Neutral probe light, Mirror light, Draw distance; Frame generation, Frame generator, Frame generation pacing, Reflex, Frame pacing, the movie and cutscene pauses of frame generation, Stream budget (--stream-budget), ReBAR off, Reverse ReBAR, NVAPI CPU-visible VRAM, the F1 Memory rows (copy-backs, texture wait, idle pipelines, audio in RAM, RAM trim), Render thread priority boost, Idle power saver, Shader compile threads (DARNER_PRELOAD_THREADS: its launchers set high; Default here is Darner's own count, which, unlike a named mode, is held to the PC's RAM); First-person view, Skip the start screen, Skip intro videos, Weather, Crowd and Traffic density, No achievements, No Darner pause menu entries; Button prompts, Mouse and Aim sensitivity, Invert mouse look and wheel, Stick acceleration for mouse, Mouse on the right stick, Keyboard driving, Unarmed left click, the menu, map and radial wheel mouse rows, Map key speed, Use assigned bindings only, No keyboard in the game, the other and Stadia controllers, the PlayStation pad, adaptive trigger, light bar and haptics rows; World speaker volume, Darner menu language, Let the screen sleep and No start-up advice. Fixed: Vehicle camera auto-centre, a switch that could only ask for on (DARNER_VEHICLE_AUTO_CENTER=1), is the choice Vehicle camera centring with Darner's On, After 1.5 s (auto) and Off, the last what its keyboard launcher sets; DLSS model gains M and Fog cap F1's 0.5 and 0.75; Borderless fullscreen (DARNER_DISPLAY_MODE=borderless) is gone, as the window is docked here, and that variable is cleared again. Left out: Console add-ons owned and the Offline Store (DARNER_DLC_OWNED and DARNER_OFFLINE_STORE stay 0), the MFG unlocker and Force 3x on RTX 40 (kept 0 above), NVIDIA Frame Warp and its reach (nvngx_latewarp.dll), the DLSS 5 row, FSR 4 INT8 (a DLL of the player's own) and DittoSR as upscaler or generator (a folder not fetched), the Online tab, Start the game as (fixed to classic: the native mode makes a program of the game's files), the preload rows, its workers and Clear shader cache (the Warm-up page's), the Darner, cache and screenshot folder rows, Display mode, the dark title bar and the window icon (the window is docked), the F1 menu's own look (its layout, graphs, text size and Panel colour), NVIDIA's shader heap row (administrator), the Advanced tab and the diagnostics variables, Texture detail (DARNER_TEXTURE_DETAIL, which Texture quality sets), and what has no variable a choice could carry: GPU (DARNER_ADAPTER takes a card's name), the picture and graphics presets (they set many rows), key bindings and the walk key, a generic pad's buttons (DARNER_PAD_BUTTONS), the vibration and key press strengths (controls.ini lines only), the trainer and the benchmark advisor (F1 actions), and the game's own settings.ini rows with no variable (its render scale, TAA, motion blur, gamma, sync interval and quality levels), which a file written at each start would set back over F1's choices."
+        "settings parity (2026-12-29, checked at v2026.12.24.04, commit 49ed2156: its source and darner.exe from the community mirror, the exe matching assetSha256): every row of its F1 menu and of the game's settings.ini that a player sets and that has a variable or option is here, with its F1 stops, or some of them, as the choices. Added: Stretch to the window, Wait for the refresh (DARNER_TEARING=0), HDR with its paper white and peak brightness, the cutscene and pause menu bars, What limits FPS, the F3 panel's parts, GPU temperature, see-through, the panels' corner, size and background, the performance panel at the start, the ultrawide HUD placement and scale; Resolution, Upscaler, Upscaler mode, Ray tracing, Ray Reconstruction and its preset, Supersampling, Aspect ratio, Sharpener, Texture LOD bias, Anisotropic filtering, Exposure, the six screen effects, Screen darkening strength, No heat haze, Water light, Distant RT shadows, Foliage speck fix, Neutral probe light, Mirror light, Draw distance; Frame generation, Frame generator, Frame generation pacing, Reflex, Frame pacing, the movie and cutscene pauses of frame generation, Stream budget (--stream-budget), ReBAR off, Reverse ReBAR, NVAPI CPU-visible VRAM, the F1 Memory rows (copy-backs, texture wait, idle pipelines, audio in RAM, RAM trim), Render thread priority boost, Idle power saver, Shader compile threads (DARNER_PRELOAD_THREADS: its launchers set high; Default here is Darner's own count, which, unlike a named mode, is held to the PC's RAM); First-person view, Skip the start screen, Skip intro videos, Weather, Crowd and Traffic density, No achievements, No Darner pause menu entries; Button prompts, Mouse and Aim sensitivity, Invert mouse look and wheel, Stick acceleration for mouse, Mouse on the right stick, Keyboard driving, Unarmed left click, the menu, map and radial wheel mouse rows, Map key speed, Use assigned bindings only, No keyboard in the game, the other and Stadia controllers, the PlayStation pad, adaptive trigger, light bar and haptics rows; World speaker volume, Darner menu language, Let the screen sleep and No start-up advice. Fixed: Vehicle camera auto-centre, a switch that could only ask for on (DARNER_VEHICLE_AUTO_CENTER=1), is the choice Vehicle camera centring with Darner's On, After 1.5 s (auto) and Off, the last what its keyboard launcher sets; DLSS model gains M and Fog cap F1's 0.5 and 0.75; Borderless fullscreen (DARNER_DISPLAY_MODE=borderless) is gone, as the window is docked here, and that variable is cleared again. Left out: Console add-ons owned and the Offline Store (DARNER_DLC_OWNED and DARNER_OFFLINE_STORE stay 0), the MFG unlocker and Force 3x on RTX 40 (kept 0 above), NVIDIA Frame Warp and its reach (nvngx_latewarp.dll), the DLSS 5 row, FSR 4 INT8 (a DLL of the player's own) and DittoSR as upscaler or generator (a folder not fetched), the Online tab, Start the game as (fixed to classic: the native mode makes a program of the game's files), the preload rows, its workers and Clear shader cache (the Warm-up page's), the Darner, cache and screenshot folder rows, Display mode, the dark title bar and the window icon (the window is docked), the F1 menu's own look (its layout, graphs, text size and Panel colour), NVIDIA's shader heap row (administrator), the Advanced tab and the diagnostics variables, Texture detail (DARNER_TEXTURE_DETAIL, which Texture quality sets), and what has no variable a choice could carry: GPU (DARNER_ADAPTER takes a card's name), the picture and graphics presets (they set many rows), key bindings and the walk key, a generic pad's buttons (DARNER_PAD_BUTTONS), the vibration and key press strengths (controls.ini lines only), the trainer and the benchmark advisor (F1 actions), and the game's own settings.ini rows with no variable (its render scale, TAA, motion blur, gamma, sync interval and quality levels), which a file written at each start would set back over F1's choices.",
+        "explicit defaults (2026-12-29, review of the parity rows): a choice whose Default leaves the variable unset takes what its F1 menu or the game's settings.ini saved, so each such row also offers Darner's own default as a value the variable forces (Full, Off, 0.8, Auto, 16:9, NIS, 100%, strong, same, dynamic, game, auto and so on, each checked against its reader at the tag: an off word, 0, auto or the default's own value), and Default reads \"Default (F1's)\", short enough for the row to fit beside its label (a label and its longest choice within 44 characters). Rows with no value that forces Darner's own pick (Video memory limit, DLSS model, Resolution, Upscaler, Frame generator, Frame generation pacing, Stream budget) say so, and the controls.ini rows (sensitivities, invert, vehicle camera, keyboard driving, unarmed click) say that controls.ini wins. Warm-up: its preload gets the same environment as a run (WarmupController.cpp, processEnvironment with the game's choices), and Darner's pipeline manifest keys on that environment (crates/darner-gpu/src/pipeline/manifest.rs), so the rows that change translation or pipelines (Ray tracing, Ray Reconstruction, Supersampling, the screen effects, the lighting rows) reach both alike; Stream budget, the one command-line row, the preload does not get, and it feeds only the stream pager (apps/darner/src/run.rs), no shader or pipeline."
       ],
       "author": "TrustNo1-Coder",
       "forge": "https://git.gtahub.st",
@@ -19523,7 +19524,7 @@
           "variable": "DARNER_FRAME_RATE",
           "description": "DARNER_FRAME_RATE: the frame rate the game aims for, over what its F1 menu saved. Default: the game's own, 30.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "30", "value": "30"},
             {"label": "40", "value": "40"},
             {"label": "60", "value": "60"},
@@ -19540,7 +19541,8 @@
           "variable": "DARNER_TEXTURE_QUALITY",
           "description": "DARNER_TEXTURE_QUALITY: smaller copies of large textures to save video memory, blurrier up close.",
           "choices": [
-            {"label": "Default (full)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Full", "value": "full"},
             {"label": "High", "value": "high"},
             {"label": "Medium", "value": "medium"},
             {"label": "Half", "value": "half"},
@@ -19552,9 +19554,9 @@
           "label": "Video memory limit",
           "category": "performance",
           "variable": "DARNER_VRAM_BUDGET_MB",
-          "description": "DARNER_VRAM_BUDGET_MB: the most video memory the game aims to use. Auto is what Windows says the card can give; set it below the card's size if other programs need room.",
+          "description": "DARNER_VRAM_BUDGET_MB: the most video memory the game aims to use. Auto is what Windows says the card can give; set it below the card's size if other programs need room. No value here forces Auto over a limit its F1 menu saved.",
           "choices": [
-            {"label": "Default (Auto)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "4 GB", "value": "4096"},
             {"label": "6 GB", "value": "6144"},
             {"label": "8 GB", "value": "8192"},
@@ -19567,9 +19569,9 @@
           "label": "DLSS model",
           "category": "graphics",
           "variable": "DARNER_DLSS_PRESET",
-          "description": "DARNER_DLSS_PRESET: which DLSS model upscales while DLSS is on. Default is preset M, and K at native resolution (DLAA); a model picked here is used at every resolution. J, K, L and M are NVIDIA's transformer models.",
+          "description": "DARNER_DLSS_PRESET: which DLSS model upscales while DLSS is on. Default is preset M, and K at native resolution (DLAA); a model picked here is used at every resolution. J, K, L and M are NVIDIA's transformer models. No value here forces that M-or-K pick over a model its F1 menu saved.",
           "choices": [
-            {"label": "Default (M or K)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "K", "value": "k"},
             {"label": "M", "value": "m"},
             {"label": "J", "value": "j"},
@@ -19583,7 +19585,8 @@
           "variable": "DARNER_SHARPENING",
           "description": "DARNER_SHARPENING: sharpening of the upscaled picture, FSR's own under FSR and the Sharpener's (NVIDIA Image Scaling by default) under DLSS. It does nothing with the game's own upscaler.",
           "choices": [
-            {"label": "Default (off)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "off"},
             {"label": "0.2", "value": "0.2"},
             {"label": "0.35", "value": "0.35"},
             {"label": "0.5", "value": "0.5"},
@@ -19598,7 +19601,8 @@
           "variable": "DARNER_AMBIENT",
           "description": "DARNER_AMBIENT: light for places the game lights with ray tracing, made without it. Higher is brighter indoors and in shade; off leaves them much darker.",
           "choices": [
-            {"label": "Default (0.8)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "0.8", "value": "0.8"},
             {"label": "1", "value": "1"},
             {"label": "0.5", "value": "0.5"},
             {"label": "Off", "value": "0"}
@@ -19611,7 +19615,8 @@
           "variable": "DARNER_AMBIENT_AIR",
           "description": "DARNER_AMBIENT_AIR: how bright fog and haze may get with the light estimate. None leaves fog as the game makes it.",
           "choices": [
-            {"label": "Default (1)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "1", "value": "1"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
             {"label": "1.5", "value": "1.5"},
@@ -19626,7 +19631,8 @@
           "variable": "DARNER_SHADOW_LIFT",
           "description": "DARNER_SHADOW_LIFT: brightens the darkest pixels before the HUD is drawn, for scenes that look too dark on your screen. SDR only.",
           "choices": [
-            {"label": "Default (off)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "20%", "value": "0.06"},
             {"label": "50%", "value": "0.15"},
             {"label": "100%", "value": "0.3"}
@@ -19639,7 +19645,8 @@
           "variable": "DARNER_CONTROLS",
           "description": "DARNER_CONTROLS: Auto leaves mouse and keyboard to the switch above and its F1 menu; Mouse and keyboard turns them on; Controller only turns them off; DualSense reads PlayStation pads directly, with PlayStation button icons.",
           "choices": [
-            {"label": "Default (Auto)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "Mouse and keyboard", "value": "keyboard"},
             {"label": "Controller only", "value": "gamepad"},
             {"label": "DualSense", "value": "dualsense"}
@@ -19650,9 +19657,9 @@
           "label": "Resolution",
           "category": "graphics",
           "variable": "DARNER_RESOLUTION",
-          "description": "DARNER_RESOLUTION: the output size the game renders at, its back buffers made once at the start; the docked window shows it scaled. 3440x1440 and 5120x1440 are its ultrawide outputs. Default: what its F1 menu saved, else the monitor's size up to 3840x2160.",
+          "description": "DARNER_RESOLUTION: the output size the game renders at, its back buffers made once at the start; the docked window shows it scaled. 3440x1440 and 5120x1440 are its ultrawide outputs. Default: what its F1 menu saved, else the monitor's size up to 3840x2160. No value here forces the monitor's size over one its F1 menu saved.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "3840x2160", "value": "3840x2160"},
             {"label": "2560x1440", "value": "2560x1440"},
             {"label": "1920x1080", "value": "1920x1080"},
@@ -19667,9 +19674,9 @@
           "label": "Upscaler",
           "category": "graphics",
           "variable": "DARNER_UPSCALER",
-          "description": "DARNER_UPSCALER: what upscales the picture, over what its F1 menu saved. Off leaves the game's own upscaler. Default: DLSS where it is ready, else FSR, else the game's own. DittoSR is left out: it needs a folder this entry does not fetch.",
+          "description": "DARNER_UPSCALER: what upscales the picture, over what its F1 menu saved. Off leaves the game's own upscaler. Default: DLSS where it is ready, else FSR, else the game's own. DittoSR is left out: it needs a folder this entry does not fetch. No value here forces that pick over one its F1 menu saved.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "DLSS", "value": "dlss"},
             {"label": "FSR", "value": "fsr"},
             {"label": "Off (the game's own)", "value": "off"}
@@ -19682,7 +19689,7 @@
           "variable": "DARNER_UPSCALER_SCALE",
           "description": "DARNER_UPSCALER_SCALE: the render size while DLSS or FSR upscales, each side as a part of the output's (native 1, quality 0.667, balanced 0.58, performance 0.5). Default: what its F1 menu saved, else performance.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "Native (DLAA)", "value": "native"},
             {"label": "Ultra quality", "value": "ultra quality"},
             {"label": "Quality", "value": "quality"},
@@ -19698,7 +19705,7 @@
           "variable": "DARNER_MENU_RT",
           "description": "DARNER_MENU_RT: the game's traced light, shadows and reflections. Off builds no scene structures, for weaker cards; the light estimate, reflection estimate and mirror light stand in. Default: what its F1 menu saved, else on, but off on RX 6000 and on cards of 8 GB or less.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "On", "value": "hardware"},
             {"label": "Off", "value": "off"}
           ]
@@ -19710,7 +19717,8 @@
           "variable": "DARNER_RR_PRESET",
           "description": "DARNER_RR_PRESET: the model Ray Reconstruction uses, with Ray Reconstruction on. E can leave trails behind moving cars. Default: NVIDIA's pick.",
           "choices": [
-            {"label": "Default (NVIDIA's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "NVIDIA's", "value": "0"},
             {"label": "D", "value": "D"},
             {"label": "E", "value": "E"}
           ]
@@ -19722,7 +19730,8 @@
           "variable": "DARNER_SUPERSAMPLING",
           "description": "DARNER_SUPERSAMPLING: renders above the Resolution and filters it down, for a sharper, calmer picture; only a factor that gives 3840x2160 runs (1.5x at 2560x1440, 2x at 1920x1080). Default: what its F1 menu chose, off.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "off"},
             {"label": "1.25x", "value": "1.25"},
             {"label": "1.5x", "value": "1.5"},
             {"label": "2x", "value": "2"}
@@ -19735,7 +19744,8 @@
           "variable": "DARNER_ASPECT",
           "description": "DARNER_ASPECT: the Series X 2560x1440 picture at another shape, 1440 lines high; not with Series S or other resolutions. Default: what its F1 menu chose, 16:9.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "16:9", "value": "16:9"},
             {"label": "16:10", "value": "16:10"},
             {"label": "21:9", "value": "21:9"},
             {"label": "32:9", "value": "32:9"},
@@ -19749,7 +19759,8 @@
           "variable": "DARNER_SHARPENER",
           "description": "DARNER_SHARPENER: what sharpens the picture DLSS makes, at Sharpening's strength: NVIDIA Image Scaling, AMD CAS, or AMD RCAS (FSR's own, no halos). Default: what its F1 menu chose, NIS.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "NIS", "value": "nis"},
             {"label": "CAS", "value": "cas"},
             {"label": "RCAS", "value": "rcas"}
           ]
@@ -19761,7 +19772,8 @@
           "variable": "DARNER_MIP_BIAS",
           "description": "DARNER_MIP_BIAS: which texture level the game's samplers read: below 0 sharper (more shimmer), above 0 softer; Auto is NVIDIA's advice for the upscaler's render scale, Auto soft half of it. Default: what its F1 menu chose, the game's own.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "off"},
             {"label": "Auto", "value": "auto"},
             {"label": "Auto soft", "value": "auto-soft"},
             {"label": "-1", "value": "-1"},
@@ -19776,7 +19788,8 @@
           "variable": "DARNER_ANISO",
           "description": "DARNER_ANISO: keeps textures sharp at steep angles (roads, decals), at least this strong. Default: what its F1 menu chose, the game's own filtering.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "2x", "value": "2"},
             {"label": "4x", "value": "4"},
             {"label": "8x", "value": "8"},
@@ -19790,7 +19803,8 @@
           "variable": "DARNER_EXPOSURE",
           "description": "DARNER_EXPOSURE: a brightness offset in EV for the finished picture, over what its F1 menu saved. Default: what its F1 menu saved, 0.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "0 EV", "value": "0"},
             {"label": "-1 EV", "value": "-1"},
             {"label": "-0.5 EV", "value": "-0.5"},
             {"label": "-0.25 EV", "value": "-0.25"},
@@ -19806,7 +19820,8 @@
           "variable": "DARNER_DARKENING_STRENGTH",
           "description": "DARNER_DARKENING_STRENGTH: dark screen edges and the screen overlay scaled together to this percent, over their own switches. Default: what its F1 menu chose, each by its own row.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "By their own rows", "value": "custom"},
             {"label": "0%", "value": "0"},
             {"label": "25%", "value": "25"},
             {"label": "50%", "value": "50"},
@@ -19821,7 +19836,8 @@
           "variable": "DARNER_MIRROR_AMBIENT",
           "description": "DARNER_MIRROR_AMBIENT: with ray tracing off, light for rooms seen in mirrors; higher is brighter, off leaves them black. Default: what its F1 menu chose, 1.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
             {"label": "4", "value": "4"},
             {"label": "Off", "value": "0"}
@@ -19834,7 +19850,8 @@
           "variable": "DARNER_DRAW_DISTANCE",
           "description": "DARNER_DRAW_DISTANCE: how far objects and grass keep their detail, as a share of the game's own; below 100% small objects also go sooner, which saves CPU. Default: what its F1 menu saved, 100%.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "100%", "value": "100%"},
             {"label": "50%", "value": "50%"},
             {"label": "75%", "value": "75%"},
             {"label": "90%", "value": "90%"},
@@ -19849,7 +19866,7 @@
           "variable": "DARNER_FRAME_GENERATION",
           "description": "DARNER_FRAME_GENERATION: pictures made between the game's frames, with DLSS or FSR upscaling; above 2x needs DLSS on an RTX 50 or the MVFG generator. Default: what its F1 menu saved, off.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "2x", "value": "2x"},
             {"label": "3x", "value": "3x"},
@@ -19863,9 +19880,9 @@
           "label": "Frame generator",
           "category": "performance",
           "variable": "DARNER_FRAME_GENERATOR",
-          "description": "DARNER_FRAME_GENERATOR: what makes the frames between: DLSS frame generation, FSR's, or MVFG, Darner's own on any card up to 6x; one named here is not replaced when it fails. Default: DLSS where it can, else FSR. DittoSR's is left out: it needs a folder this entry does not fetch.",
+          "description": "DARNER_FRAME_GENERATOR: what makes the frames between: DLSS frame generation, FSR's, or MVFG, Darner's own on any card up to 6x; one named here is not replaced when it fails. Default: DLSS where it can, else FSR. DittoSR's is left out: it needs a folder this entry does not fetch. No value here forces that pick over one its F1 menu saved.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "DLSS", "value": "dlss"},
             {"label": "FSR", "value": "fsr"},
             {"label": "MVFG", "value": "mvfg"}
@@ -19876,9 +19893,9 @@
           "label": "Frame generation pacing",
           "category": "performance",
           "variable": "DARNER_FG_BACKEND",
-          "description": "DARNER_FG_BACKEND: who presents and paces DLSS's generated frames: Darner's own pacer or NVIDIA Streamline (its files are fetched into dlss\\). Default: what its F1 menu chose, Streamline on Windows, Darner's own under Wine.",
+          "description": "DARNER_FG_BACKEND: who presents and paces DLSS's generated frames: Darner's own pacer or NVIDIA Streamline (its files are fetched into dlss\\). Default: what its F1 menu chose, Streamline on Windows, Darner's own under Wine. No value here forces Auto over a pick its F1 menu saved.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "Darner's own", "value": "ngx"},
             {"label": "Streamline", "value": "streamline"}
           ]
@@ -19890,7 +19907,7 @@
           "variable": "DARNER_REFLEX",
           "description": "DARNER_REFLEX: the driver starts each frame's game tick as late as the card can take it, so input shows sooner; Boost also holds the card at its highest clock. Default: what its F1 menu saved, on.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "On", "value": "on"},
             {"label": "Boost", "value": "boost"},
             {"label": "Off", "value": "off"}
@@ -19903,7 +19920,8 @@
           "variable": "DARNER_PACE",
           "description": "DARNER_PACE: each frame is shown for that many refreshes, for even pacing without G-Sync; caps FPS. Auto starts near 30 FPS and adapts. Default: what its F1 menu chose, off.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "Auto", "value": "auto"},
             {"label": "1 refresh", "value": "1"},
             {"label": "2 refreshes", "value": "2"},
@@ -19914,10 +19932,10 @@
           "key": "streamBudget",
           "label": "Stream budget",
           "category": "performance",
-          "description": "--stream-budget: the memory the game streams textures and geometry into, in place of the console's, for a card with less memory (F1 > Memory > Streaming budget). Default: what its F1 menu chose, the game's own.",
+          "description": "--stream-budget: the memory the game streams textures and geometry into, in place of the console's, for a card with less memory (F1 > Memory > Streaming budget). Default: what its F1 menu chose, the game's own. No value here forces the game's own over a budget its F1 menu saved.",
           "arguments": ["--stream-budget", "{value}"],
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "2000 MB", "value": "2000"},
             {"label": "2500 MB", "value": "2500"},
             {"label": "3000 MB", "value": "3000"},
@@ -19933,7 +19951,8 @@
           "variable": "DARNER_RAM_TRIM",
           "description": "DARNER_RAM_TRIM: what RAM the game does not touch goes back to Windows when RAM runs short: the driver's shader cache files, other read-only files too (Soft), or all of it at once (Whole, a short hitch). Default: what its F1 menu chose, the driver's cache files.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Driver cache", "value": "driver-cache"},
             {"label": "Soft", "value": "soft"},
             {"label": "Whole", "value": "whole"},
             {"label": "Off", "value": "off"}
@@ -19946,7 +19965,7 @@
           "variable": "DARNER_PRELOAD_THREADS",
           "description": "DARNER_PRELOAD_THREADS: the workers that build shaders and pipelines while the game runs, each about 0.5 GB while it works; a named mode is a share of the processors and is not held to the PC's RAM. Its own launchers set High. Default: Darner's count by processors and RAM.",
           "choices": [
-            {"label": "Default (by CPU and RAM)", "value": ""},
+            {"label": "Default (Darner's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High (its launchers')", "value": "high"},
@@ -19960,7 +19979,8 @@
           "variable": "DARNER_PAUSE_IDLE_SECS",
           "description": "DARNER_PAUSE_IDLE_SECS: after that long in the pause menu, the map or F1 with no input the game runs at 5 FPS with frame generation off; any input brings full speed back. Default: what its F1 menu chose, off.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "1 minute", "value": "60"},
             {"label": "5 minutes", "value": "300"}
           ]
@@ -19972,7 +19992,8 @@
           "variable": "DARNER_PERF_OVERLAY",
           "description": "DARNER_PERF_OVERLAY: the performance panel shown from the start; F9 goes through its sizes while playing. Default: what its F1 menu chose, off.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "Small", "value": "mini"},
             {"label": "Medium", "value": "medium"}
           ]
@@ -19984,7 +20005,8 @@
           "variable": "DARNER_PANEL_CORNER",
           "description": "DARNER_PANEL_CORNER: the corner the FPS line and the stats panels sit in. Default: what its F1 menu chose, top left.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Top left", "value": "top-left"},
             {"label": "Top right", "value": "top-right"},
             {"label": "Bottom left", "value": "bottom-left"},
             {"label": "Bottom right", "value": "bottom-right"}
@@ -19997,7 +20019,8 @@
           "variable": "DARNER_PANEL_SCALE",
           "description": "DARNER_PANEL_SCALE: how large the panels and their letters are, in percent. Default: what its F1 menu chose, 100%.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "100%", "value": "100"},
             {"label": "50%", "value": "50"},
             {"label": "70%", "value": "70"},
             {"label": "80%", "value": "80"},
@@ -20012,7 +20035,8 @@
           "variable": "DARNER_PANEL_OPACITY",
           "description": "DARNER_PANEL_OPACITY: how solid the background behind the medium and large panels is. Default: what its F1 menu chose, 50%.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "50%", "value": "50"},
             {"label": "0%", "value": "0"},
             {"label": "25%", "value": "25"},
             {"label": "75%", "value": "75"},
@@ -20026,7 +20050,8 @@
           "variable": "DARNER_PANEL_SEE",
           "description": "DARNER_PANEL_SEE: how much of the game shows through the FPS line and the stats; their text stays solid. Default: what its F1 menu chose, solid.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Solid", "value": "0"},
             {"label": "25%", "value": "25"},
             {"label": "50%", "value": "50"},
             {"label": "75%", "value": "75"},
@@ -20040,7 +20065,8 @@
           "variable": "DARNER_HDR_PAPER_WHITE",
           "description": "DARNER_HDR_PAPER_WHITE: with HDR on, how bright menus and the HUD are, in nits. Default: what its F1 menu chose, 150.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "150 nits", "value": "150"},
             {"label": "80 nits", "value": "80"},
             {"label": "100 nits", "value": "100"},
             {"label": "200 nits", "value": "200"},
@@ -20057,7 +20083,8 @@
           "variable": "DARNER_HDR_MAX_NITS",
           "description": "DARNER_HDR_MAX_NITS: with HDR on, the brightest the screen shows, told to the game, read once at the start. Default: what its F1 menu chose, the screen's own.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "The screen's", "value": "auto"},
             {"label": "400 nits", "value": "400"},
             {"label": "600 nits", "value": "600"},
             {"label": "800 nits", "value": "800"},
@@ -20074,7 +20101,7 @@
           "variable": "DARNER_HUD_PLACEMENT",
           "description": "DARNER_HUD_PLACEMENT: an experimental radar placement on its ultrawide outputs. Default: what its F1 menu saved, centred.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "Centred", "value": "centered"},
             {"label": "Screen edges", "value": "screen edges"}
           ]
@@ -20086,7 +20113,8 @@
           "variable": "DARNER_HUD_SCALE",
           "description": "DARNER_HUD_SCALE: an experimental radar size, held at the bottom left. Default: what its F1 menu saved, 100%.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "100%", "value": "100%"},
             {"label": "50%", "value": "50%"},
             {"label": "75%", "value": "75%"},
             {"label": "125%", "value": "125%"},
@@ -20100,7 +20128,8 @@
           "variable": "DARNER_SKIP_BINK",
           "description": "DARNER_SKIP_BINK: skips the movies that play once (logos, intros), or every movie, the looping menu ones too, which then stay dark. Default: what its F1 menu chose, none.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "None", "value": "0"},
             {"label": "Intros", "value": "1"},
             {"label": "All movies", "value": "all"}
           ]
@@ -20112,7 +20141,8 @@
           "variable": "DARNER_WEATHER",
           "description": "DARNER_WEATHER: Game + rain keeps the game's weather with rain in its wet weathers, in free roam; Varied walks every weather type when it is stuck, not following seasons or story chapters. Default: what its F1 menu chose, the game's own.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "The game's", "value": "game"},
             {"label": "Game + rain", "value": "rain"},
             {"label": "Varied", "value": "classic"}
           ]
@@ -20124,7 +20154,8 @@
           "variable": "DARNER_CROWD_DENSITY",
           "description": "DARNER_CROWD_DENSITY: how many people walk the streets, as a share of the game's own; fewer save CPU in busy streets. Default: what its F1 menu saved, 100%.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "100%", "value": "100%"},
             {"label": "0%", "value": "0%"},
             {"label": "25%", "value": "25%"},
             {"label": "50%", "value": "50%"},
@@ -20140,7 +20171,8 @@
           "variable": "DARNER_TRAFFIC_DENSITY",
           "description": "DARNER_TRAFFIC_DENSITY: how many vehicles drive and stand parked, as a share of the game's own; fewer save CPU in busy streets. Default: what its F1 menu saved, 100%.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "100%", "value": "100%"},
             {"label": "0%", "value": "0%"},
             {"label": "25%", "value": "25%"},
             {"label": "50%", "value": "50%"},
@@ -20156,7 +20188,8 @@
           "variable": "DARNER_PROMPTS",
           "description": "DARNER_PROMPTS: which buttons the game shows: by the device used (Auto), Xbox, PlayStation or keyboard keys; its keyboard launcher sets keys, its pad launchers xbox or playstation. Default: what its F1 menu chose, Auto.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "Xbox", "value": "xbox"},
             {"label": "PlayStation", "value": "playstation"},
             {"label": "Keyboard keys", "value": "keys"}
@@ -20238,7 +20271,8 @@
           "variable": "DARNER_WHEEL_SENS",
           "description": "DARNER_WHEEL_SENS: Darner key layout: how much mouse motion moves the selection in a radial wheel. Default: what its F1 menu chose, 0.008.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "0.008", "value": "0.008"},
             {"label": "0.004", "value": "0.004"},
             {"label": "0.012", "value": "0.012"},
             {"label": "0.016", "value": "0.016"},
@@ -20252,7 +20286,8 @@
           "variable": "DARNER_MAP_DRAG_SENS",
           "description": "DARNER_MAP_DRAG_SENS: how far the world map pans for the mouse's movement. Default: what its F1 menu chose, 2.5.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "2.5", "value": "2.5"},
             {"label": "0.5", "value": "0.5"},
             {"label": "1", "value": "1"},
             {"label": "5", "value": "5"},
@@ -20266,7 +20301,8 @@
           "variable": "DARNER_KEY_STICK_MENU",
           "description": "DARNER_KEY_STICK_MENU: how far the keys push the stick on the map and in menus, so WASD moves a selection slower; 1 is the game's own. Default: what its F1 menu chose, 0.5.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "0.5", "value": "0.5"},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.4", "value": "0.4"},
             {"label": "0.75", "value": "0.75"},
@@ -20280,7 +20316,8 @@
           "variable": "DARNER_DUALSENSE",
           "description": "DARNER_DUALSENSE: whether Darner reads DualSense and DualShock 4 pads itself: always, beside the Xbox pads, or never. Default: what its F1 menu chose, Auto, only while no Xbox pad is there; Controls' DualSense turns it on.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ]
@@ -20292,7 +20329,8 @@
           "variable": "DARNER_DS_TRIGGERS",
           "description": "DARNER_DS_TRIGGERS: sends the game's trigger effects and trigger rumble to a DualSense; its PlayStation launcher sets it on. Default: what its F1 menu chose, Auto, while a PlayStation pad is there.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ]
@@ -20304,7 +20342,8 @@
           "variable": "DARNER_DS_TRIGGER_STRENGTH",
           "description": "DARNER_DS_TRIGGER_STRENGTH: how strong the DualSense's adaptive triggers push back. Default: what its F1 menu chose, strong.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Strong", "value": "strong"},
             {"label": "Medium", "value": "medium"},
             {"label": "Weak", "value": "weak"},
             {"label": "Off", "value": "off"}
@@ -20317,7 +20356,8 @@
           "variable": "DARNER_DS_TRIGGER_STRENGTH_LEFT",
           "description": "DARNER_DS_TRIGGER_STRENGTH_LEFT: the left trigger's own strength. Default: what its F1 menu chose, the same as Trigger strength.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Same", "value": "same"},
             {"label": "Strong", "value": "strong"},
             {"label": "Medium", "value": "medium"},
             {"label": "Weak", "value": "weak"},
@@ -20331,7 +20371,8 @@
           "variable": "DARNER_DS_TRIGGER_STRENGTH_RIGHT",
           "description": "DARNER_DS_TRIGGER_STRENGTH_RIGHT: the right trigger's own strength. Default: what its F1 menu chose, the same as Trigger strength.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Same", "value": "same"},
             {"label": "Strong", "value": "strong"},
             {"label": "Medium", "value": "medium"},
             {"label": "Weak", "value": "weak"},
@@ -20345,7 +20386,8 @@
           "variable": "DARNER_DS_LIGHTBAR",
           "description": "DARNER_DS_LIGHTBAR: a fixed colour for the DualSense's light bar, or off. Default: what its F1 menu chose, the game's own light effects.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "The game's", "value": "dynamic"},
             {"label": "Off", "value": "off"},
             {"label": "Blue", "value": "blue"},
             {"label": "Red", "value": "red"},
@@ -20361,7 +20403,8 @@
           "variable": "DARNER_DS_HAPTICS",
           "description": "DARNER_DS_HAPTICS: the game's pad haptics sound to a USB DualSense's actuators. Default: what its F1 menu chose, Auto, while a PlayStation pad is there.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ]
@@ -20373,7 +20416,8 @@
           "variable": "DARNER_HAPTICS_GAIN_DB",
           "description": "DARNER_HAPTICS_GAIN_DB: how strong a USB DualSense's haptics are, in dB. Default: what its F1 menu chose, +8 dB.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "+8 dB", "value": "8"},
             {"label": "0 dB", "value": "0"},
             {"label": "+4 dB", "value": "4"},
             {"label": "+6 dB", "value": "6"},
@@ -20389,7 +20433,8 @@
           "variable": "DARNER_DSP_GAIN",
           "description": "DARNER_DSP_GAIN: how loud reverb and speakers in the world (TVs, calls) are next to the rest. Default: what its F1 menu chose, 1.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "1", "value": "1"},
             {"label": "1.5", "value": "1.5"},
             {"label": "2", "value": "2"},
             {"label": "3", "value": "3"},
@@ -20403,7 +20448,8 @@
           "variable": "DARNER_LANGUAGE",
           "description": "DARNER_LANGUAGE: the language of Darner's own menus, panels and advisor, not the game's. Default: what its F1 menu saved, else Windows' language.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Windows'", "value": "auto"},
             {"label": "English", "value": "en"},
             {"label": "Čeština", "value": "cs"},
             {"label": "Deutsch", "value": "de"},
