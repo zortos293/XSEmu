@@ -175,8 +175,8 @@ class Check(unittest.TestCase):
         self.assertRefused(terms("sandbar", lambda t: t[1].update(url="http://example.org/LICENSE")), "sandbar", "terms/1/url")
         self.assertRefused(terms("sandbar", lambda t: t[1].update(**{"from": "somewhere"})), "sandbar", "terms/1/from")
         # an unknown licence has no text to link to
-        self.assertRefused(terms("larp-gimzzy", lambda t: next(x for x in t if x["licence"] == "unknown").update(url="https://example.org/")),
-                           "larp-gimzzy", "terms/")
+        self.assertRefused(terms("larp", lambda t: next(x for x in t if x["licence"] == "unknown").update(url="https://example.org/")),
+                           "larp", "terms/")
         self.assertRefused(terms("sandbar", lambda t: t.reverse()), "sandbar", "own licence")
         self.assertRefused(terms("sandbar", lambda t: t.append(dict(t[0]))), "sandbar", "own licence")
         self.assertRefused(terms("sandbar", lambda t: t[0].update(licence="MIT")), "sandbar", "does not start with its licence 'GPL-3.0-or-later'")
