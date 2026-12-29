@@ -1395,6 +1395,13 @@ void TestRunners::clancyPassesItsLaunchersChoicesOnlyWhenChosen()
         {"prompts", "playstation", "CLANCY_PROMPTS"},
         {"dsTriggers", "0", "CLANCY_DS_TRIGGERS"},
         {"mouseSens", "1.5", "CLANCY_MOUSE_SENS"},
+        {"dsTriggerStrength", "weak", "CLANCY_DS_TRIGGER_STRENGTH"},
+        {"dsLightbar", "amber", "CLANCY_DS_LIGHTBAR"},
+        {"dsHaptics", "0", "CLANCY_DS_HAPTICS"},
+        {"dualSenseHaptics", "12", "CLANCY_HAPTICS_GAIN_DB"},
+        {"perfPanelCorner", "bottom-right", "CLANCY_PANEL_CORNER"},
+        {"perfPanelSize", "150", "CLANCY_PANEL_SCALE"},
+        {"perfPanelShade", "75", "CLANCY_PANEL_OPACITY"},
         {"crowdDensity", "50%", "CLANCY_CROWD_DENSITY"},
         {"trafficDensity", "25%", "CLANCY_TRAFFIC_DENSITY"},
         {"gpuCrashData", "0", "CLANCY_D3D12_DRED"},
@@ -1426,6 +1433,7 @@ void TestRunners::clancyPassesItsLaunchersChoicesOnlyWhenChosen()
         {"hudEdges", "CLANCY_HUD_PLACEMENT=screen edges"},
         {"noUltrawideMenus", "CLANCY_UW_MENUS=0"},
         {"noRainFix", "CLANCY_RAIN_FIX=0"},
+        {"panelNoDetail", "CLANCY_PANEL_SMALL_DETAIL=0"},
     };
     for (const auto& row : switches) {
         const QString key = QString::fromLatin1(row.key);
