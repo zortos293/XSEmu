@@ -118,6 +118,7 @@ private slots:
     void sandbarRunner();
     void optionAndSettingVariablesAreNeverInherited();
     void sandbarSettingsReachItsRuns();
+    void sandbarChoicesStayClearOfF1AndTheWindow();
     void darnerSettingsReachItsRuns();
     void sandbarUploadHeapDetection();
     void sandbarRecommendation();
@@ -1857,10 +1858,11 @@ void TestRunners::sandbarRunner()
     QCOMPARE(sb->precacheMethod, QStringLiteral("victory.exe preload"));
 }
 
-// Every switch and per-game choice on a `play` runner's card (SandBar) reaches its run as a
-// --set, which wins over what its F1 menu saved; at the runner's default a switch passes nothing, so the
-// F1 menu rules. switches: key and the --set its other side passes; settings: key, value and its --set.
-static void menuChoicesReachRuns(const QString& id, const QList<QPair<QString, QString>>& switches, const QList<std::tuple<QString, QString, QString>>& settings)
+// Every switch and per-game choice on a `play` runner's card (SandBar) reaches its run on its non-default
+// side only: a --set, which wins over what its F1 menu saved, or one of play's own flags, which its F1
+// menu's saved line wins over; at the runner's default nothing is passed, so the F1 menu rules.
+// switches: key and what its other side passes; settings: key, value and what it passes.
+static void menuChoicesReachRuns(const QString& id, const QList<QPair<QString, QStringList>>& switches, const QList<std::tuple<QString, QString, QStringList>>& settings)
 {
     const RunnerSpec* r = Runners::find(id);
     QVERIFY(r);
@@ -1868,15 +1870,14 @@ static void menuChoicesReachRuns(const QString& id, const QList<QPair<QString, Q
     const auto tokens = r->tokens(QStringLiteral("C:/g"), gameExe, QStringLiteral("T"), QStringLiteral("lockhart"), 0);
     const QStringList base = r->runArguments(tokens, {}, {});
     const auto extra = [&](const QHash<QString, bool>& choices, const QVariantMap& overrides) { return r->runArguments(tokens, choices, overrides).mid(base.size()); };
-    const auto set = [](const QString& nameValue) { return QStringList{QStringLiteral("--set"), nameValue}; };
 
     QCOMPARE(r->options.size(), switches.size());
-    for (const auto& [key, nameValue] : switches) {
+    for (const auto& [key, passed] : switches) {
         const auto option = std::find_if(r->options.begin(), r->options.end(), [&key](const RunnerSpec::Option& o) { return o.key == key; });
         QVERIFY2(option != r->options.end(), qPrintable(key));
         QVERIFY2(!option->description.isEmpty() && option->environment.isEmpty(), qPrintable(key)); // `play` clears its environment
         QVERIFY2(extra({{key, option->on}}, {}).isEmpty(), qPrintable(key));
-        QCOMPARE(extra({{key, !option->on}}, {}), set(nameValue));
+        QCOMPARE(extra({{key, !option->on}}, {}), passed);
     }
     QCOMPARE(r->settings.size(), settings.size());
     for (const RunnerSpec::Setting& setting : r->settings) {
@@ -1886,8 +1887,8 @@ static void menuChoicesReachRuns(const QString& id, const QList<QPair<QString, Q
         for (const QString& value : setting.values.mid(1))
             QVERIFY2(!value.isEmpty(), qPrintable(setting.key)); // an empty --set reads as on for some of its switches
     }
-    for (const auto& [key, value, nameValue] : settings) {
-        QVERIFY2(extra({}, {{key, value}}) == set(nameValue), qPrintable(key));
+    for (const auto& [key, value, passed] : settings) {
+        QVERIFY2(extra({}, {{key, value}}) == passed, qPrintable(key + QLatin1Char(' ') + extra({}, {{key, value}}).join(QLatin1Char(' '))));
         // nothing reaches the environment: `play` would clear it
         QVERIFY(r->settingEnvironment({{key, value}}).isEmpty());
     }
@@ -1897,24 +1898,88 @@ static void menuChoicesReachRuns(const QString& id, const QList<QPair<QString, Q
 
 void TestRunners::sandbarSettingsReachItsRuns()
 {
-    const QList<QPair<QString, QString>> switches = {{QStringLiteral("fullscreen"), QStringLiteral("VICTORY_FULLSCREEN=1")},
-                                                     {QStringLiteral("fpsLine"), QStringLiteral("VICTORY_FPS_LINE=0")},
-                                                     {QStringLiteral("reflections"), QStringLiteral("VICTORY_AMBIENT_SPECULAR=1")},
-                                                     {QStringLiteral("mouseKeyboard"), QStringLiteral("VICTORY_MNK=1")},
-                                                     {QStringLiteral("mouseCapture"), QStringLiteral("VICTORY_MOUSE_CAPTURE=1")},
-                                                     {QStringLiteral("englishKeys"), QStringLiteral("VICTORY_IME_ENGLISH=1")}};
-    const QList<std::tuple<QString, QString, QString>> settings = {
-        {QStringLiteral("fps"), QStringLiteral("16667"), QStringLiteral("VICTORY_FRAME_INTERVAL_US=16667")},
-        {QStringLiteral("vram"), QStringLiteral("8192"), QStringLiteral("VICTORY_VRAM_BUDGET_MB=8192")},
-        {QStringLiteral("dlssPreset"), QStringLiteral("auto"), QStringLiteral("VICTORY_DLSS_PRESET=auto")},
-        {QStringLiteral("ambient"), QStringLiteral("0"), QStringLiteral("VICTORY_AMBIENT=0")},
-        {QStringLiteral("fog"), QStringLiteral("1.5"), QStringLiteral("VICTORY_AMBIENT_AIR=1.5")},
-        {QStringLiteral("shadowLift"), QStringLiteral("0.15"), QStringLiteral("VICTORY_SHADOW_LIFT=0.15")},
-        {QStringLiteral("leaveOut"), QStringLiteral("731a39171b568298"), QStringLiteral("VICTORY_LEAVE_OUT=731a39171b568298")},
-        {QStringLiteral("controls"), QStringLiteral("gamepad"), QStringLiteral("VICTORY_CONTROLS=gamepad")}};
+    const auto set = [](const char* nameValue) { return QStringList{QStringLiteral("--set"), QString::fromLatin1(nameValue)}; };
+    const auto flag = [](const char* name, const char* value) { return QStringList{QString::fromLatin1(name), QString::fromLatin1(value)}; };
+    const QList<QPair<QString, QStringList>> switches = {{QStringLiteral("fpsLine"), set("VICTORY_FPS_LINE=0")},
+                                                         {QStringLiteral("advisor"), set("VICTORY_ADVISOR=1")},
+                                                         {QStringLiteral("statsPanel"), set("VICTORY_PANEL=1")},
+                                                         {QStringLiteral("rayTracing"), set("VICTORY_BVH_BUILDER=1")},
+                                                         {QStringLiteral("reflections"), set("VICTORY_AMBIENT_SPECULAR=1")},
+                                                         {QStringLiteral("probeNeutral"), set("VICTORY_PROBE_NEUTRAL=0.3")},
+                                                         {QStringLiteral("waterLight"), set("VICTORY_WATER_LIGHT=1")},
+                                                         {QStringLiteral("frameGenReady"), QStringList{QStringLiteral("--framegen-ready")}},
+                                                         {QStringLiteral("movieGate"), set("VICTORY_MOVIE_GATE=1")},
+                                                         {QStringLiteral("softViews"), set("VICTORY_SOFT_VIEWS=0")},
+                                                         {QStringLiteral("textureNoWait"), set("VICTORY_TEXTURE_NO_WAIT=0")},
+                                                         {QStringLiteral("mouseKeyboard"), set("VICTORY_MNK=1")},
+                                                         {QStringLiteral("mouseCapture"), set("VICTORY_MOUSE_CAPTURE=1")},
+                                                         {QStringLiteral("englishKeys"), set("VICTORY_IME_ENGLISH=1")},
+                                                         {QStringLiteral("vehicleCenter"), set("VICTORY_VEHICLE_AUTO_CENTER=1")},
+                                                         {QStringLiteral("nativeMouse"), set("VICTORY_NATIVE_MOUSE=0")},
+                                                         {QStringLiteral("menuMouse"), set("VICTORY_MENU_MOUSE=0")},
+                                                         {QStringLiteral("invertY"), set("VICTORY_MOUSE_INVERT_Y=1")},
+                                                         {QStringLiteral("wheelInvert"), set("VICTORY_WHEEL_SCROLL_INVERT=1")},
+                                                         {QStringLiteral("mapDragInvert"), set("VICTORY_MAP_DRAG_INVERT=1")},
+                                                         {QStringLiteral("genericPads"), set("VICTORY_GENERIC_PADS=0")}};
+    const QList<std::tuple<QString, QString, QStringList>> settings = {
+        {QStringLiteral("dlssMode"), QStringLiteral("performance"), flag("--dlss", "performance")},
+        {QStringLiteral("resolution"), QStringLiteral("4k"), flag("--res", "4k")},
+        {QStringLiteral("dlssPreset"), QStringLiteral("auto"), set("VICTORY_DLSS_PRESET=auto")},
+        {QStringLiteral("ambient"), QStringLiteral("0"), set("VICTORY_AMBIENT=0")},
+        {QStringLiteral("fog"), QStringLiteral("1.5"), set("VICTORY_AMBIENT_AIR=1.5")},
+        {QStringLiteral("shadowLift"), QStringLiteral("0.15"), set("VICTORY_SHADOW_LIFT=0.15")},
+        {QStringLiteral("leaveOut"), QStringLiteral("731a39171b568298"), set("VICTORY_LEAVE_OUT=731a39171b568298")},
+        {QStringLiteral("paintedEvery"), QStringLiteral("4"), set("VICTORY_PAINTED_EVERY=4")},
+        {QStringLiteral("fps"), QStringLiteral("16667"), set("VICTORY_FRAME_INTERVAL_US=16667")},
+        {QStringLiteral("frameGen"), QStringLiteral("3"), flag("--framegen", "3")},
+        {QStringLiteral("fgType"), QStringLiteral("fsr"), flag("--fg-type", "fsr")},
+        {QStringLiteral("vram"), QStringLiteral("8192"), set("VICTORY_VRAM_BUDGET_MB=8192")},
+        {QStringLiteral("inplaceView"), QStringLiteral("2"), set("VICTORY_INPLACE_VIEW=2")},
+        {QStringLiteral("panelSee"), QStringLiteral("50"), set("VICTORY_PANEL_SEE=50")},
+        {QStringLiteral("controls"), QStringLiteral("gamepad"), set("VICTORY_CONTROLS=gamepad")},
+        {QStringLiteral("menuPad"), QStringLiteral("menu"), set("VICTORY_MENU_PAD=menu")},
+        {QStringLiteral("playstationPads"), QStringLiteral("0"), set("VICTORY_DUALSENSE=0")},
+        {QStringLiteral("wheelSens"), QStringLiteral("0.016"), set("VICTORY_WHEEL_SENS=0.016")},
+        {QStringLiteral("mapDragSens"), QStringLiteral("1.25"), set("VICTORY_MAP_DRAG_SENS=1.25")}};
     menuChoicesReachRuns(QStringLiteral("sandbar"), switches, settings);
     const RunnerSpec* sb = Runners::find(QStringLiteral("sandbar"));
-    QVERIFY(std::find_if(sb->options.begin(), sb->options.end(), [](const RunnerSpec::Option& o) { return o.key == QLatin1String("fpsLine"); })->on);
+    for (const char* key : {"fpsLine", "softViews", "textureNoWait", "nativeMouse", "menuMouse", "genericPads"})
+        QVERIFY2(std::find_if(sb->options.begin(), sb->options.end(), [key](const RunnerSpec::Option& o) { return o.key == QLatin1String(key); })->on, key);
+}
+
+// SandBar with every switch turned from its default and the last choice of every setting: its play
+// flags, never a --set of a line only its F1 menu's file holds (play.rs rewrites those after --set) or
+// of the window, which the in-game view owns; MFG Unlocker stays off, its two --set last of play's own
+void TestRunners::sandbarChoicesStayClearOfF1AndTheWindow()
+{
+    const RunnerSpec* sb = Runners::find(QStringLiteral("sandbar"));
+    QVERIFY(sb);
+    const auto tokens = sb->tokens(QStringLiteral("C:/g"), QStringLiteral("C:/g/game_scarlett_master.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    QHash<QString, bool> flipped;
+    for (const RunnerSpec::Option& option : sb->options)
+        flipped.insert(option.key, !option.on);
+    QVariantMap last;
+    for (const RunnerSpec::Setting& setting : sb->settings)
+        last.insert(setting.key, setting.values.last());
+    const QStringList args = sb->runArguments(tokens, flipped, last);
+    // the lines play.rs reads from F1's file over its flags and writes again after every --set (settings())
+    const QStringList f1Only{QStringLiteral("VICTORY_MENU_CONSOLE"), QStringLiteral("VICTORY_MENU_RES"), QStringLiteral("VICTORY_MENU_S_RES"),
+                             QStringLiteral("VICTORY_MENU_DLSS"), QStringLiteral("VICTORY_MENU_FRAMEGEN"), QStringLiteral("VICTORY_MENU_FG_TYPE"),
+                             QStringLiteral("VICTORY_MENU_FPS"), QStringLiteral("VICTORY_MENU_PRESET"), QStringLiteral("VICTORY_MENU_RT"),
+                             QStringLiteral("VICTORY_MENU_ULTRA")};
+    for (qsizetype i = 0; i + 1 < args.size(); ++i) {
+        if (args.at(i) != QLatin1String("--set"))
+            continue;
+        const QString name = args.at(i + 1).section(QLatin1Char('='), 0, 0);
+        QVERIFY2(name.startsWith(QLatin1String("VICTORY_")) && !f1Only.contains(name), qPrintable(name));
+        QVERIFY2(!name.startsWith(QLatin1String("VICTORY_FULLSCREEN")), qPrintable(name));
+        QVERIFY2(name != QLatin1String("VICTORY_HW_RT"), "hardware ray tracing is in the shader cache's key, which the Warm-up page's preload cannot follow");
+    }
+    QVERIFY(args.contains(QStringLiteral("VICTORY_MFG_UNLOCKER=0")) && args.contains(QStringLiteral("VICTORY_FORCE_MFG_RTX40=0")));
+    QVERIFY(!args.contains(QStringLiteral("VICTORY_MFG_UNLOCKER=1")) && !args.contains(QStringLiteral("VICTORY_FORCE_MFG_RTX40=1")));
+    for (const char* flag : {"--dlss", "--res", "--framegen", "--fg-type", "--framegen-ready"})
+        QCOMPARE(args.count(QString::fromLatin1(flag)), 1);
+    QCOMPARE(args.mid(0, 3), (QStringList{QStringLiteral("play"), QDir::toNativeSeparators(QStringLiteral("C:/g/game_scarlett_master.exe")), QStringLiteral("--series-s")}));
 }
 
 // Darner's F1 menu rows on its card and Game details, delivered the same way
