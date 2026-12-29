@@ -1794,9 +1794,12 @@ void TestRunnerCatalog::tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLaunc
                             "dlss-int8/dlssg_sm86/runtime/nvngx_dlssg.dll", "streamline/sl.interposer.dll", "streamline/sl.common.dll",
                             "streamline/sl.dlss_g.dll", "streamline/sl.reflex.dll", "streamline/sl.pcl.dll", "streamline/nvngx_dlssg.dll",
                             "mfg/MFGUnlocker.dll", "fsr/amd_fidelityfx_loader_dx12.dll", "fsr/amd_fidelityfx_upscaler_dx12.dll",
-                            "fsr/amd_fidelityfx_framegeneration_dx12.dll", "xess/libxess.dll", "xess/libxess_fg.dll", "xess/libxell.dll"})
+                            "fsr/amd_fidelityfx_framegeneration_dx12.dll", "xess/libxess.dll", "xess/libxess_fg.dll", "xess/libxell.dll",
+                            "dlss-int8/dlssg_sm86/xefg/xefg_kernels.dll"})
         QVERIFY2(places.contains(QString::fromLatin1(dll)), dll);
-    for (const char* left : {"dlss/nvngx_latewarp.dll", "dlss/nvngx_dlssnr.dll", "dlss-nr-compat/nvngx_dlssnr.dll"})
+    // nor the optional benchmark, nor Intel's pair beside the unlocker, which XeMFG alone wants there
+    for (const char* left : {"dlss/nvngx_latewarp.dll", "dlss/nvngx_dlssnr.dll", "dlss-nr-compat/nvngx_dlssnr.dll", "benchmark/VIrage.asi",
+                             "mfg/RTXMFG-XeSS/libxess_fg.dll"})
         QVERIFY2(!places.contains(QString::fromLatin1(left)), left);
     for (const char* folder : {"D3D12/", "dlss/", "dlss-int8/", "streamline/", "mfg/", "fsr/", "xess/", "sdl3-"}) {
         QVERIFY2(std::any_of(places.cbegin(), places.cend(), [folder](const QString& to) {
@@ -1834,6 +1837,9 @@ void TestRunnerCatalog::tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLaunc
     QVERIFY(std::any_of(t.environment.cbegin(), t.environment.cend(), [](const auto& e) {
         return e.first == QLatin1String("LARP_ENGINE") && e.second == QLatin1String("classic");
     }));
+    for (const char* variable : {"LARP_FRAME_CAP", "LARP_DLSS_INT8_FG_ENGINE"})
+        QVERIFY2(set.contains(QString::fromLatin1(variable)), variable);
+    QVERIFY(!set.contains(QStringLiteral("LARP_XEMFG")));
     QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
     QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("DURABLE")));
     for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "LARP_ENGINE"})
