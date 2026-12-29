@@ -12116,7 +12116,7 @@
         },
         {
           "key": "fgCameraProjection",
-          "label": "Frame generation camera: projection",
+          "label": "Frame gen camera: projection",
           "category": "graphics",
           "description": "LARP_FG_CAMERA=projection: DLSS frame generation is told nothing of the camera's movement; try it if wheels flicker in the generated frames. Off: the game's own camera, the default, as in its own launcher.",
           "on": false,
@@ -12390,7 +12390,7 @@
         },
         {
           "key": "dlssInt8",
-          "label": "DLSS INT8 (RTX 20 and 30)",
+          "label": "DLSS INT8 (RTX 20/30)",
           "category": "graphics",
           "description": "LARP_DLSS_INT8: the DLSS INT8 accelerator (sdli1995's dlssg_for_sm86, in dlss-int8\\) runs DLSS upscaling and ray reconstruction on the tensor cores' INT8 path on GeForce RTX 20 and 30 cards, and, with INT8 frame generation on, does DLSS frame generation itself there. Auto takes INT8 for ray reconstruction and the Performance modes; Preset M or L takes it for every quality mode. Default: off, as in its own launcher.",
           "choices": [
@@ -12754,15 +12754,15 @@
         },
         {
           "key": "dsTriggers",
-          "label": "DualSense adaptive triggers",
+          "label": "DualSense triggers",
           "category": "controls",
           "description": "LARP_DS_TRIGGERS: the game's own trigger effects on a DualSense's L2 and R2, with its rumble and light bar, over USB or Bluetooth. By default on while a DualSense is connected.",
-          "choices": [{"label": "Default (on with a DualSense)", "value": ""}, {"label": "Off", "value": "0"}],
+          "choices": [{"label": "Default (with a DualSense)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_DS_TRIGGERS"
         },
         {
           "key": "dsTriggerStrength",
-          "label": "DualSense trigger strength",
+          "label": "Trigger strength",
           "category": "controls",
           "description": "LARP_DS_TRIGGER_STRENGTH: how stiff the adaptive triggers feel until a strength is chosen in F10, which wins from then on. Default: strong, as on the console and in its own launcher.",
           "choices": [
@@ -12806,7 +12806,7 @@
           "choices": [
             {"label": "Default (off)", "value": ""},
             {"label": "Police radio only", "value": "police"},
-            {"label": "All (radio, phone calls, menu sounds)", "value": "1"}
+            {"label": "All (radio, calls, menus)", "value": "1"}
           ],
           "variable": "LARP_DS_SPEAKER"
         },
@@ -12830,7 +12830,7 @@
           "category": "controls",
           "description": "LARP_DS_PS5_FEEL: the PS5 version's haptic strength, engine haptics and pad shake. Default: on with a PlayStation pad, as in its own launcher.",
           "choices": [
-            {"label": "Default (with a PlayStation pad)", "value": ""},
+            {"label": "Default (PlayStation pad)", "value": ""},
             {"label": "Always on", "value": "on"},
             {"label": "Off", "value": "off"}
           ],
