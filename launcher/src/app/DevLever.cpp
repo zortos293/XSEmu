@@ -941,8 +941,8 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
         s.settings.setGameOverride(coast.titleId(), AppSettings::gameOptionKey(QStringLiteral("sandbar"), QStringLiteral("statsPanel")), true);
         if (const RunnerSpec* sandbar = Runners::find(QStringLiteral("sandbar"))) {
             for (const RunnerSpec::Setting& setting : sandbar->settings) {
-                if (setting.key == QLatin1String("fps") && setting.values.size() > 2)
-                    s.settings.setGameOverride(coast.titleId(), setting.key, setting.values[2]);
+                if (setting.key == QLatin1String("fps") && setting.values.contains(QStringLiteral("16667")))
+                    s.settings.setGameOverride(coast.titleId(), setting.key, QStringLiteral("16667"));
             }
         }
         w.showGameDetails(coast);
