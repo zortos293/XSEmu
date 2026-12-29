@@ -17859,9 +17859,10 @@
         "A switch's runner-default side passes nothing, so its F1 menu's own choice rules until the switch is turned to the other side: the menu saves only rows changed in a run, and a \\`--set\\` passed at every start would undo such a change at the next one.",
         "its own launcher's options and its F1 menu's rows (Play-VIctory.cmd with scripts/play-nvidia.ps1, docs/settings.md; crates/victory-gpu/src/host/menu.rs, ITEMS), with its defaults; checked at the pin's commit (5f53e6a5) on 2026-12-29",
         "Settings pass (2026-12-29), against v0.3.2's code: DLSS mode, Resolution, Frame generation and Frame gen type are play's own flags (--dlss, --res, --framegen, --fg-type), as its launcher passes them, not a --set: F1's DLSS, RESOLUTION, FRAME GENERATION and FRAME GEN TYPE rows are VICTORY_MENU_* lines that play.rs reads over its flags and rewrites after --set, so a --set cannot reach them, and a choice saved in F1 wins over the flag (settings()). Each passes nothing at its default.",
-        "Added in that pass, each a --set on its non-default side only: What limits FPS (VICTORY_ADVISOR), Stats panel (VICTORY_PANEL), its see-through and its eight parts (VICTORY_PANEL_*, shown unless 0), Ray tracing (VICTORY_BVH_BUILDER=1, F1's SOFTWARE, not in the shader cache's key), Neutral probe light (0.3, F1's ON; unset is off in ambient.rs, though docs/settings.md calls it on), Water light, Pause frame gen in movies, Repainted textures, Card reads game memory (VICTORY_INPLACE_VIEW), Soft views and Texture no wait (play.rs's on, off as 0: an empty VICTORY_SOFT_VIEWS reads as on in xmem.rs), Vehicle auto-center, and the input switches docs/settings.md lists (VICTORY_NATIVE_MOUSE, MENU_MOUSE, MOUSE_INVERT_Y, WHEEL_SCROLL_INVERT, MAP_DRAG_INVERT, WHEEL_SENS, MAP_DRAG_SENS, MENU_PAD, GENERIC_PADS, DUALSENSE); Frame gen ready is --framegen-ready.",
+        "Added in that pass, each a --set on its non-default side only: What limits FPS (VICTORY_ADVISOR), Stats panel (VICTORY_PANEL), its see-through and its eight parts (VICTORY_PANEL_*, shown unless 0), Neutral probe light (0.3, F1's ON; unset is off in ambient.rs, though docs/settings.md calls it on), Pause frame gen in movies, Repainted textures, Card reads game memory (VICTORY_INPLACE_VIEW), Soft views and Texture no wait (play.rs's on, off as 0: an empty VICTORY_SOFT_VIEWS reads as on in xmem.rs), Vehicle auto-center, and the input switches docs/settings.md lists (VICTORY_NATIVE_MOUSE, MENU_MOUSE, MOUSE_INVERT_Y, WHEEL_SCROLL_INVERT, MAP_DRAG_INVERT, WHEEL_SENS, MAP_DRAG_SENS, MENU_PAD, GENERIC_PADS, DUALSENSE); Frame gen ready is --framegen-ready.",
+        "Default on a choice that F1 saves (or, for VICTORY_DUALSENSE, the settings file) passes nothing and leaves what was saved there; the runner's own value is a choice of its own, which wins over what was saved, as any --set does (`default` for the DLSS model; 1000 a second for the cap; `auto` for the video memory limit, Controls and PlayStation pads, which those readers take as their default). The four flag rows have none: F1's saved line wins over a flag. Checked against the readers at 5f53e6a5: the remaining --set rows are neither in the shader cache's key nor in which pipelines are built (pipeline/make.rs), and Decal defrag and heat haze only leaves out pipelines, so it has no choice that runs both over F1's left-out passes, which Warm-up (reading F1's file) would not have built.",
         "Borderless fullscreen (VICTORY_FULLSCREEN) is gone from the card: the in-game view docks the window, and with it play sizes its window to the screen and opens a black backdrop window behind it (lifecycle.rs, fullscreen and spawn_backdrop). The window is the launcher's.",
-        "Left out: hardware ray tracing (VICTORY_HW_RT is in the shader cache's key, and the Warm-up page's `victory preload` reads F1's file but never a --set, so it would build for the wrong key; F1's RAY TRACING HARDWARE keeps them matched), PRESETS and Series S RESOLUTION (VICTORY_MENU_* lines only F1's file holds; on Series S the DLSS mode sets the size), the GPU (VICTORY_ADAPTER, the PC's own card names), mouse sensitivity (VICTORY_MOUSE_SENS: one variable on two scales, 0.0015 for native aiming and 0.06 for the mouse-to-stick path), VICTORY_PAD_BUTTONS and KEY BINDINGS (bindings.ini), MFG Unlocker and its RTX 40 switch, the ADVANCED (FOR TESTS) page, F1's tools (preload, clear shaders, saves), and its launcher's -Preload, -Splash, -WarmUsed, -Build diag, -More and its ReShade host (NVIDIA_ADA_MFG).",
+        "Left out: ray tracing, both kinds (VICTORY_HW_RT is in the shader cache's key, and VICTORY_BVH_BUILDER is too through the rays-miss part of it, since play always sets VICTORY_BVH_MISS; the builder also decides which probe passes are left out of the pipelines built), and water light (VICTORY_WATER_LIGHT=1 builds two water pipelines that are left out otherwise): the Warm-up page's `victory preload` reads F1's file but never a --set, so it would build for another key or leave those pipelines out, while F1's RAY TRACING and WATER LIGHT rows keep them matched. PRESETS and Series S RESOLUTION (VICTORY_MENU_* lines only F1's file holds; on Series S the DLSS mode sets the size), the GPU (VICTORY_ADAPTER, the PC's own card names), mouse sensitivity (VICTORY_MOUSE_SENS: one variable on two scales, 0.0015 for native aiming and 0.06 for the mouse-to-stick path), VICTORY_PAD_BUTTONS and KEY BINDINGS (bindings.ini), MFG Unlocker and its RTX 40 switch, the ADVANCED (FOR TESTS) page, F1's tools (preload, clear shaders, saves), and its launcher's -Preload, -Splash, -WarmUsed, -Build diag, -More and its ReShade host (NVIDIA_ADA_MFG).",
         "`victory preload` prints what Darner's does (the same translate.rs and warm.rs lines)",
         "mirrors: the copy on the community mirror serves the pinned zip with the same SHA-256 (checked 2026-12-03)",
         "mods: before the title starts it loads every .dll in <home>\\mods, home being VICTORY_HOME, which the environment above sets to {runnerDir} (apps/victory/src/play.rs), so plugins go into {runnerDir}/mods; it mounts the folder it is given as the game, so game-file mods play from the linked folder"
@@ -18050,14 +18051,6 @@
           "offArguments": ["--set", "VICTORY_PANEL_GRAPHS=0"]
         },
         {
-          "key": "rayTracing",
-          "label": "Ray tracing",
-          "category": "graphics",
-          "description": "The game's own ray-traced light, shadows and reflections (VICTORY_BVH_BUILDER, F1's RAY TRACING at SOFTWARE, its launcher's -RT on): on the card's ray tracing cores where it has them, else in shaders. A big cost on the card. Off: what its F1 menu chose, off until it is changed there.",
-          "on": false,
-          "arguments": ["--set", "VICTORY_BVH_BUILDER=1"]
-        },
-        {
           "key": "reflections",
           "label": "Reflection estimate",
           "category": "graphics",
@@ -18072,14 +18065,6 @@
           "description": "Plain gray light where the light estimate finds none, in place of a coloured cast (VICTORY_PROBE_NEUTRAL=0.3, F1's ON); no effect with ray tracing on or the light estimate off. Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "VICTORY_PROBE_NEUTRAL=0.3"]
-        },
-        {
-          "key": "waterLight",
-          "label": "Water light",
-          "category": "graphics",
-          "description": "Lights the water by its own depth (VICTORY_WATER_LIGHT); off by default because it showed dark blocks underwater on some cards, and off the water is darker and bluer. Off: what its F1 menu chose.",
-          "on": false,
-          "arguments": ["--set", "VICTORY_WATER_LIGHT=1"]
         },
         {
           "key": "frameGenReady",
@@ -18201,7 +18186,7 @@
           "category": "graphics",
           "description": "--dlss: how DLSS upscales (its launcher's -Dlss), until its F1 menu saves a DLSS mode, which wins over it. On Series S the mode also sets the scene size (Quality 720, Balanced 626, Performance 540, Ultra performance 360; DLAA there is Quality). Default: Quality, play.rs's.",
           "choices": [
-            {"label": "Default (Quality)", "value": ""},
+            {"label": "Default (F1's, Quality)", "value": ""},
             {"label": "DLAA", "value": "dlaa"},
             {"label": "Balanced", "value": "balanced"},
             {"label": "Performance", "value": "performance"},
@@ -18216,7 +18201,7 @@
           "category": "graphics",
           "description": "--res: the size the game draws at on Series X (its launcher's -Res), until its F1 menu saves a resolution, which wins over it. 1080p to 1440p draws at 1920x1080 and shows it at 2560x1440. Series S has its own sizes (DLSS mode). Default: 2560x1440, play.rs's.",
           "choices": [
-            {"label": "Default (2560x1440)", "value": ""},
+            {"label": "Default (F1's, 2560x1440)", "value": ""},
             {"label": "1080p to 1440p", "value": "1080to1440"},
             {"label": "3840x2160", "value": "4k"}
           ],
@@ -18226,9 +18211,10 @@
           "key": "dlssPreset",
           "label": "DLSS model",
           "category": "graphics",
-          "description": "VICTORY_DLSS_PRESET: which DLSS model upscales while DLSS is on in the F1 menu. Default is the one the game ships with; Auto picks NVIDIA's choice for the mode.",
+          "description": "VICTORY_DLSS_PRESET: which DLSS model upscales while DLSS is on, over what its F1 menu saved. Default leaves F1's DLSS MODEL (the game's own model until changed there); The game's passes `default`; Auto picks NVIDIA's choice for the mode.",
           "choices": [
-            {"label": "Default (the game's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "The game's", "value": "default"},
             {"label": "Auto (by mode)", "value": "auto"},
             {"label": "K", "value": "k"},
             {"label": "J", "value": "j"},
@@ -18241,9 +18227,10 @@
           "key": "ambient",
           "label": "Light estimate",
           "category": "graphics",
-          "description": "VICTORY_AMBIENT: light for places the game lights with ray tracing, made without it. Higher is brighter indoors and in shade; off leaves them much darker.",
+          "description": "VICTORY_AMBIENT: light for places the game lights with ray tracing, made without it, over its F1 menu's LIGHT ESTIMATE. Higher is brighter indoors and in shade; off leaves them much darker. Default leaves F1's (0.8, play.rs's, until changed there).",
           "choices": [
-            {"label": "Default (0.8)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "0.8", "value": "0.8"},
             {"label": "1", "value": "1"},
             {"label": "0.5", "value": "0.5"},
             {"label": "Off", "value": "0"}
@@ -18254,9 +18241,10 @@
           "key": "fog",
           "label": "Fog cap",
           "category": "graphics",
-          "description": "VICTORY_AMBIENT_AIR: how bright fog and haze may get with the light estimate. None leaves fog as the game makes it.",
+          "description": "VICTORY_AMBIENT_AIR: how bright fog and haze may get with the light estimate, over its F1 menu's FOG CAP. None leaves fog as the game makes it. Default leaves F1's (1, play.rs's, until changed there).",
           "choices": [
-            {"label": "Default (1)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "1", "value": "1"},
             {"label": "1.5", "value": "1.5"},
             {"label": "2", "value": "2"},
             {"label": "None", "value": "0"}
@@ -18267,9 +18255,10 @@
           "key": "shadowLift",
           "label": "Gray shadow lift",
           "category": "graphics",
-          "description": "VICTORY_SHADOW_LIFT: brightens the darkest pixels before the HUD is drawn, for scenes that look too dark on your screen.",
+          "description": "VICTORY_SHADOW_LIFT: brightens the darkest pixels before the HUD is drawn, for scenes that look too dark on your screen, over its F1 menu's GRAY SHADOW LIFT. Default leaves F1's (off until changed there).",
           "choices": [
-            {"label": "Default (off)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "20%", "value": "0.06"},
             {"label": "50%", "value": "0.15"},
             {"label": "100%", "value": "0.3"}
@@ -18280,9 +18269,9 @@
           "key": "leaveOut",
           "label": "Decal defrag and heat haze",
           "category": "graphics",
-          "description": "VICTORY_LEAVE_OUT: two passes of the game it can skip. Leave the heat haze out if characters smear with DLSS or frame generation.",
+          "description": "VICTORY_LEAVE_OUT: two passes of the game it can skip, over its F1 menu's row. Leave the heat haze out if characters smear with DLSS or frame generation. Default leaves F1's (both run until changed there). No choice forces both to run over F1's: Warm-up reads F1's file, not a --set, and would have left their pipelines out.",
           "choices": [
-            {"label": "Default (run both)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
             {"label": "Heat haze left out", "value": "731a39171b568298"},
             {"label": "Both left out", "value": "02384a60fda6f2d0,731a39171b568298"}
           ],
@@ -18292,9 +18281,10 @@
           "key": "paintedEvery",
           "label": "Repainted textures",
           "category": "graphics",
-          "description": "VICTORY_PAINTED_EVERY: how often it looks for textures the game paints again without saying so (screens, signs); oftener shows changes sooner and costs CPU time. Default: off, the usual checks, or what its F1 menu saved.",
+          "description": "VICTORY_PAINTED_EVERY: how often it looks for textures the game paints again without saying so (screens, signs), over its F1 menu's REPAINTED TEXTURES; oftener shows changes sooner and costs CPU time. Default leaves F1's (off until changed there).",
           "choices": [
-            {"label": "Default (off)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "Every frame", "value": "1"},
             {"label": "Every 4 frames", "value": "4"}
           ],
@@ -18304,9 +18294,10 @@
           "key": "fps",
           "label": "Frame rate cap",
           "category": "performance",
-          "description": "VICTORY_FRAME_INTERVAL_US: the most frames a second, over the F1 menu's FRAME RATE CAP. 30 is the console's own rate.",
+          "description": "VICTORY_FRAME_INTERVAL_US: the most frames a second, over the F1 menu's FRAME RATE CAP. 30 is the console's own rate. Default leaves F1's (no cap until changed there); No cap passes play.rs's 1000 a second.",
           "choices": [
-            {"label": "Default (the F1 menu's)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "No cap", "value": "1000"},
             {"label": "30", "value": "33333"},
             {"label": "60", "value": "16667"},
             {"label": "120", "value": "8333"}
@@ -18319,7 +18310,7 @@
           "category": "performance",
           "description": "--framegen: frames shown for each one the game renders, from the start (its launcher's -FrameGen -FrameGenX), until its F1 menu saves a frame generation, which wins over it. 2x needs an RTX 40 or FSR 3, more than 2x an RTX 50. Default: off, play.rs's.",
           "choices": [
-            {"label": "Default (off)", "value": ""},
+            {"label": "Default (F1's, off)", "value": ""},
             {"label": "2x", "value": "2"},
             {"label": "3x", "value": "3"},
             {"label": "4x", "value": "4"},
@@ -18334,7 +18325,7 @@
           "category": "performance",
           "description": "--fg-type: which frame generation (its launcher's -FgType), until its F1 menu saves one, which wins over it. Auto is DLSS on RTX 40 and later, else AMD FSR 3, whose files it asks to fetch from AMD; FSR 3 needs DLSS upscaling on. Default: Auto, play.rs's.",
           "choices": [
-            {"label": "Default (Auto)", "value": ""},
+            {"label": "Default (F1's, Auto)", "value": ""},
             {"label": "DLSS", "value": "dlss"},
             {"label": "FSR 3", "value": "fsr"},
             {"label": "FSR 4 (experimental)", "value": "fsr4"}
@@ -18345,9 +18336,10 @@
           "key": "vram",
           "label": "Video memory limit",
           "category": "performance",
-          "description": "VICTORY_VRAM_BUDGET_MB: the most video memory the game aims to use. Auto is what Windows says the card can give; set it below the card's size if other programs need room.",
+          "description": "VICTORY_VRAM_BUDGET_MB: the most video memory the game aims to use, over its F1 menu's VIDEO MEMORY LIMIT. Auto is what Windows says the card can give; set it below the card's size if other programs need room. Default leaves F1's (Auto until changed there).",
           "choices": [
-            {"label": "Default (Auto)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "4 GB", "value": "4096"},
             {"label": "6 GB", "value": "6144"},
             {"label": "8 GB", "value": "8192"},
@@ -18360,9 +18352,10 @@
           "key": "inplaceView",
           "label": "Card reads game memory",
           "category": "performance",
-          "description": "VICTORY_INPLACE_VIEW: the card reads parts of the game's memory where they are, not a copy; less PC memory, maybe slower, and it may not work with every card. Default: off (copies), or what its F1 menu saved.",
+          "description": "VICTORY_INPLACE_VIEW: the card reads parts of the game's memory where they are, not a copy, over its F1 menu's row; less PC memory, maybe slower, and it may not work with every card. Default leaves F1's (off, copies, until changed there).",
           "choices": [
-            {"label": "Default (copies)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Off (copies)", "value": "0"},
             {"label": "Part", "value": "1"},
             {"label": "Part and buffers", "value": "2"}
           ],
@@ -18372,9 +18365,10 @@
           "key": "panelSee",
           "label": "F3 panel see-through",
           "category": "display",
-          "description": "VICTORY_PANEL_SEE: how much of the game shows through the stats panel (F3); its text stays solid. Default: solid, or what its F1 menu saved.",
+          "description": "VICTORY_PANEL_SEE: how much of the game shows through the stats panel (F3), over its F1 menu's SEE-THROUGH; its text stays solid. Default leaves F1's (solid until changed there).",
           "choices": [
-            {"label": "Default (solid)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Solid", "value": "0"},
             {"label": "25%", "value": "25"},
             {"label": "50%", "value": "50"},
             {"label": "75%", "value": "75"}
@@ -18385,9 +18379,10 @@
           "key": "controls",
           "label": "Controls",
           "category": "controls",
-          "description": "VICTORY_CONTROLS: Auto mixes pad and keyboard; Keyboard emulates a pad with keys; Gamepad reads Xbox pads (Sony pads without one); DualSense reads a DualSense directly.",
+          "description": "VICTORY_CONTROLS, over its F1 menu's CONTROLS: Auto mixes pad and keyboard; Keyboard emulates a pad with keys; Gamepad reads Xbox pads (Sony pads without one); DualSense reads a DualSense directly. Default leaves F1's (Auto until changed there).",
           "choices": [
-            {"label": "Default (Auto)", "value": ""},
+            {"label": "Default (F1's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "Keyboard", "value": "keyboard"},
             {"label": "Gamepad", "value": "gamepad"},
             {"label": "DualSense", "value": "dualsense"}
@@ -18410,9 +18405,10 @@
           "key": "playstationPads",
           "label": "PlayStation pads",
           "category": "controls",
-          "description": "VICTORY_DUALSENSE: PlayStation 4 and 5 pads read over HID. Default: only while no Xbox pad is connected; Beside Xbox pads reads both; Off reads none.",
+          "description": "VICTORY_DUALSENSE: PlayStation 4 and 5 pads read over HID, over a line in its settings file (docs/settings.md has players add one there). Auto reads them only while no Xbox pad is connected, as unset does; Beside Xbox pads reads both; Off reads none. Default leaves the file's (Auto if none).",
           "choices": [
-            {"label": "Default (no Xbox pad)", "value": ""},
+            {"label": "Default (F1 file's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "Beside Xbox pads", "value": "1"},
             {"label": "Off", "value": "0"}
           ],
