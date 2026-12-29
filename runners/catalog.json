@@ -22804,7 +22804,7 @@
         },
         {
           "key": "perfOverlay",
-          "label": "F3 panel at start",
+          "label": "F9 panel at start",
           "category": "display",
           "variable": "DARNER_PERF_OVERLAY",
           "description": "DARNER_PERF_OVERLAY: the performance panel shown from the start; F9 goes through its sizes while playing. Default: what its F1 menu chose, off.",
