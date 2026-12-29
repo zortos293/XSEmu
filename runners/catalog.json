@@ -19683,7 +19683,9 @@
         "its own 4 GB launcher always starts a Series S; declared here so the console row and the run log say so",
         "no 1280x720: its README calls that \"the 1280x720 display-mode trap\" (README.md:9)",
         "the rest of what its README and Play-4GB-VRAM.cmd set, each a choice its sources read: compose.rs:90, sampler.rs:16, ambient.rs, gameinput.rs:152,165 and lifecycle.rs:182",
-        "its launcher's performance HUD (Play-4GB-VRAM.cmd:171) and its \"8gb\" profile (lines 5-15), which replaces nine of the profile's values; an option's environment comes after the profile's",
+        "its launcher's performance HUD (Play-4GB-VRAM.cmd:171), its keyboard and mouse pad (line 168) and its \"8gb\" profile (lines 5-15), which replaces eight of the profile's values; an option's environment comes after the profile's",
+        "settings audit at the pin (2026-12-29): every row was checked where its variable is read. Added: the keyboard and mouse pad as a switch (gameinput.rs:143; off is its plain keyboard table), Safe mode as scripts\\play.ps1 -Safe sets it (VICTORY_UNDER_WIDE=0, VICTORY_LAND_ECHO=0 and none of VICTORY_THIN, VICTORY_JOIN_PARTS or VICTORY_UPLOAD_AHEAD), the upscaler (hooks.rs:72), the material map cap and mip drop (texture.rs:913,930), shadow lift (compose.rs:68; 0.8 is its README's), the dark room floor (ambient.rs:253; 0.05 is its v5.2 README's), Off for dark areas (ambient.rs:119) and 2x filtering (sampler.rs:16). Fixed: the texture cap's Off leaves material maps at their own cap (resource.rs:1487)",
+        "left out: Play-VIctory.cmd (the upstream launcher for high-VRAM, 32 GB PCs), play.ps1's -RayTracing (VICTORY_BVH_BUILDER=1: this profile skips the BVH skinning and light-probe passes it needs), -Build (the build is the entry's) and -More (free-form variables), VICTORY_AMBIENT=constant (its README warns against it), VICTORY_PLACED_NORMAL=0 (undoes a memory fix), the lighting stand-in's internals (AMBIENT_AIR, _SHADE, _MOST, _ONCE, _SPECULAR), VICTORY_VRAM_STATS (log lines only), VICTORY_LOG and the game folder, cache and data paths (the launcher's); its XStore owns no add-ons and reads no variable for them (xstore.rs)",
         "its base, cool_fox, ignores a close request: the window's own close command ends it",
         "mirrors: the copy on the community mirror carries the pinned commit and tree (checked 2026-12-07); the update check asks it when GitHub fails",
         "mods: it has no plugin loader and mounts the folder it is given as the game (run.rs), so game-file mods play from the linked folder"
@@ -19837,7 +19839,6 @@
         "VICTORY_THIN=1",
         "VICTORY_JOIN_PARTS=8",
         "VICTORY_PORT_CONSTANTS=1",
-        "VICTORY_KBM_GTA=1",
         "VICTORY_HELPER_PRIORITY=1",
         "VICTORY_RAW_VIEW_CLAMP=1",
         "VICTORY_VRAM_STATS=1",
@@ -19863,10 +19864,18 @@
           "environment": ["VICTORY_PANEL=1"]
         },
         {
+          "key": "kbm",
+          "label": "Keyboard and mouse",
+          "category": "controls",
+          "description": "A PC-style keyboard and mouse pad, with F2 or ~ locking the mouse to the camera; on as its own launcher sets it. Off leaves its plain keyboard table, without mouse look.",
+          "on": true,
+          "environment": ["VICTORY_KBM_GTA=1"]
+        },
+        {
           "key": "ram8gb",
           "label": "8 GB RAM profile",
           "category": "performance",
-          "description": "Its launcher's ultra-low memory profile for 8 GB PCs (Play-4GB-VRAM.cmd 8gb): fewer slots, smaller staging and card buffers and card windows, a 256-pixel world texture cap and shorter idle times. Also needs a 32 to 40 GB page file on an SSD.",
+          "description": "Its launcher's ultra-low memory profile for 8 GB PCs (Play-4GB-VRAM.cmd 8gb): fewer slots, smaller staging and card buffers and shadow windows, a 256-pixel world texture cap and shorter idle times. Also needs a 32 to 40 GB page file on an SSD.",
           "on": false,
           "environment": [
             "VICTORY_DYNAMIC_SLOTS=262144",
@@ -19877,6 +19886,20 @@
             "VICTORY_WINDOW_IDLE_MS=1000",
             "VICTORY_LIBRARY_IDLE_MS=15000",
             "VICTORY_SEND_SPARE_MB=16"
+          ]
+        },
+        {
+          "key": "safe",
+          "label": "Safe mode",
+          "category": "performance",
+          "description": "Without the newer, faster ways of recording and submitting the title's work, as its scripts\\play.ps1 -Safe starts it: the first thing to try when something is wrong. Slower.",
+          "on": false,
+          "environment": [
+            "VICTORY_UNDER_WIDE=0",
+            "VICTORY_LAND_ECHO=0",
+            "VICTORY_THIN=0",
+            "VICTORY_JOIN_PARTS=1",
+            "VICTORY_UPLOAD_AHEAD=0"
           ]
         }
       ],
@@ -19895,6 +19918,14 @@
           "variable": "VICTORY_RENDER_SCALE"
         },
         {
+          "key": "upscaler",
+          "label": "Upscaler",
+          "category": "graphics",
+          "description": "VICTORY_OWN_UPSCALER: which upscaler brings the 3D world up to the display size. Its launcher forces the title's own; FSR is what a Series S picks otherwise, and takes only render scales 0.4, 0.5 and 0.75.",
+          "choices": [{"label": "Default (title's own)", "value": ""}, {"label": "FSR", "value": "0"}],
+          "variable": "VICTORY_OWN_UPSCALER"
+        },
+        {
           "key": "displayMode",
           "label": "Display size",
           "category": "display",
@@ -19910,7 +19941,7 @@
           "key": "textureMaxDim",
           "label": "World texture cap",
           "category": "graphics",
-          "description": "VICTORY_TEXTURE_MAX_DIM: the largest edge a BC world texture keeps, in pixels; 512 is its 4 GB default. Off loads them full size.",
+          "description": "VICTORY_TEXTURE_MAX_DIM: the largest edge a BC world texture keeps, in pixels; 512 is its 4 GB default. Off loads colour textures full size; material maps keep their own cap.",
           "choices": [
             {"label": "Default (512)", "value": ""},
             {"label": "256", "value": "256"},
@@ -19918,6 +19949,31 @@
             {"label": "Off", "value": "0"}
           ],
           "variable": "VICTORY_TEXTURE_MAX_DIM"
+        },
+        {
+          "key": "textureAuxDim",
+          "label": "Material map cap",
+          "category": "graphics",
+          "description": "VICTORY_TEXTURE_MAX_DIM_AUX: the largest edge a BC4/BC5 normal or mask map keeps in the world, in pixels; 256 is its 4 GB default. Off leaves them at the world texture cap.",
+          "choices": [
+            {"label": "Default (256)", "value": ""},
+            {"label": "128", "value": "128"},
+            {"label": "512", "value": "512"},
+            {"label": "Off", "value": "0"}
+          ],
+          "variable": "VICTORY_TEXTURE_MAX_DIM_AUX"
+        },
+        {
+          "key": "dropMips",
+          "label": "Texture mip drop",
+          "category": "performance",
+          "description": "VICTORY_TEXTURE_DROP_MIPS: how many of their largest levels BC world textures leave out, for less VRAM; none is its 4 GB default.",
+          "choices": [
+            {"label": "Default (none)", "value": ""},
+            {"label": "1", "value": "1"},
+            {"label": "2", "value": "2"}
+          ],
+          "variable": "VICTORY_TEXTURE_DROP_MIPS"
         },
         {
           "key": "texturePressure",
@@ -19947,6 +20003,7 @@
           "description": "VICTORY_MAX_ANISO: the most anisotropic filtering the title's samplers get. 4 is its 4 GB default; 16 is sharper at an angle and a little slower.",
           "choices": [
             {"label": "Default (4x)", "value": ""},
+            {"label": "2x", "value": "2"},
             {"label": "8x", "value": "8"},
             {"label": "16x", "value": "16"}
           ],
@@ -19956,13 +20013,38 @@
           "key": "ambient",
           "label": "Dark areas",
           "category": "graphics",
-          "description": "VICTORY_AMBIENT: the share of the indirect-light estimate that stands in for ray tracing. Higher lifts dark rooms, and nights with them.",
+          "description": "VICTORY_AMBIENT: the share of the indirect-light estimate that stands in for ray tracing. Higher lifts dark rooms, and nights with them; Off leaves only the title's own light.",
           "choices": [
             {"label": "Default (1.0)", "value": ""},
             {"label": "Darker (0.7)", "value": "0.7"},
-            {"label": "Brighter (1.3)", "value": "1.3"}
+            {"label": "Brighter (1.3)", "value": "1.3"},
+            {"label": "Off", "value": "0"}
           ],
           "variable": "VICTORY_AMBIENT"
+        },
+        {
+          "key": "shadowLift",
+          "label": "Shadow lift",
+          "category": "graphics",
+          "description": "VICTORY_SHADOW_LIFT: brightens the darkest parts of the 3D scene after tone mapping, so dark interiors stay readable; off in its launcher, 0.8 in its README.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "Light (0.4)", "value": "0.4"},
+            {"label": "0.8", "value": "0.8"}
+          ],
+          "variable": "VICTORY_SHADOW_LIFT"
+        },
+        {
+          "key": "ambientFloor",
+          "label": "Dark room floor",
+          "category": "graphics",
+          "description": "VICTORY_AMBIENT_FLOOR: the least indirect light a dark interior gets, shaded in creases. None in its launcher; 0.05 is its README's. High values make nights look flat.",
+          "choices": [
+            {"label": "Default (none)", "value": ""},
+            {"label": "Low (0.05)", "value": "0.05"},
+            {"label": "Medium (0.2)", "value": "0.2"}
+          ],
+          "variable": "VICTORY_AMBIENT_FLOOR"
         },
         {
           "key": "mouseSens",

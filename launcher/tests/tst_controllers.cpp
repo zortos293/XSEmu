@@ -803,19 +803,28 @@ void TestControllers::liteSettingsReachItsRuns()
     QVERIFY(lite);
     // the HUD is the switch's, not the profile's, so a player can start without it
     QVERIFY(std::none_of(lite->environment.begin(), lite->environment.end(), [](const QPair<QString, QString>& e) { return e.first == QLatin1String("VICTORY_PANEL"); }));
-    QVERIFY(!lite->settings.at(1).values.contains(QStringLiteral("1280x720"))); // the display-mode trap its README warns of
+    const auto displayMode = std::find_if(lite->settings.begin(), lite->settings.end(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("displayMode"); });
+    QVERIFY(displayMode != lite->settings.end());
+    QVERIFY(!displayMode->values.contains(QStringLiteral("1280x720"))); // the display-mode trap its README warns of
     checkRunsGet(lite->id, QStringLiteral("lockhart"),
                  {{QStringLiteral("renderScale"), QStringLiteral("0.75"), QStringLiteral("VICTORY_RENDER_SCALE"), QStringLiteral("0.5")},
+                  {QStringLiteral("upscaler"), QStringLiteral("0"), QStringLiteral("VICTORY_OWN_UPSCALER"), QStringLiteral("1")},
                   {QStringLiteral("displayMode"), QStringLiteral("2560x1440"), QStringLiteral("VICTORY_DISPLAY_MODE"), QStringLiteral("1920x1080")},
                   {QStringLiteral("textureMaxDim"), QStringLiteral("0"), QStringLiteral("VICTORY_TEXTURE_MAX_DIM"), QStringLiteral("512")},
+                  {QStringLiteral("textureAuxDim"), QStringLiteral("128"), QStringLiteral("VICTORY_TEXTURE_MAX_DIM_AUX"), QStringLiteral("256")},
+                  {QStringLiteral("dropMips"), QStringLiteral("1"), QStringLiteral("VICTORY_TEXTURE_DROP_MIPS"), QStringLiteral("0")},
                   {QStringLiteral("texturePressure"), QStringLiteral("0"), QStringLiteral("VICTORY_TEXTURE_PRESSURE_CAP"), QStringLiteral("1")},
                   {QStringLiteral("sharpen"), QStringLiteral("0"), QStringLiteral("VICTORY_SHARPEN"), QStringLiteral("0.55")},
                   {QStringLiteral("aniso"), QStringLiteral("16"), QStringLiteral("VICTORY_MAX_ANISO"), QStringLiteral("4")},
                   {QStringLiteral("ambient"), QStringLiteral("0.7"), QStringLiteral("VICTORY_AMBIENT"), QStringLiteral("1.0")},
+                  {QStringLiteral("shadowLift"), QStringLiteral("0.8"), QStringLiteral("VICTORY_SHADOW_LIFT"), QStringLiteral("0")},
+                  {QStringLiteral("ambientFloor"), QStringLiteral("0.05"), QStringLiteral("VICTORY_AMBIENT_FLOOR"), QStringLiteral("0")},
                   {QStringLiteral("mouseSens"), QStringLiteral("1.5"), QStringLiteral("VICTORY_MOUSE_SENS"), none},
                   {QStringLiteral("invertY"), QStringLiteral("1"), QStringLiteral("VICTORY_MOUSE_INVERT_Y"), none},
                   {QStringLiteral("windowMax"), QStringLiteral("1280x720"), QStringLiteral("VICTORY_WINDOW_MAX"), none}},
                  {{QStringLiteral("panel"), true, {{QStringLiteral("VICTORY_PANEL"), QStringLiteral("1")}}, {{QStringLiteral("VICTORY_PANEL"), none}}},
+                  // its keyboard and mouse pad: off is its plain keyboard table, so nothing is set
+                  {QStringLiteral("kbm"), true, {{QStringLiteral("VICTORY_KBM_GTA"), QStringLiteral("1")}}, {{QStringLiteral("VICTORY_KBM_GTA"), none}}},
                   // Play-4GB-VRAM.cmd 8gb, over the 16 GB profile's values
                   {QStringLiteral("ram8gb"), false,
                    {{QStringLiteral("VICTORY_DYNAMIC_SLOTS"), QStringLiteral("262144")}, {QStringLiteral("VICTORY_TEXTURE_STAGE_MB"), QStringLiteral("64")},
@@ -827,7 +836,24 @@ void TestControllers::liteSettingsReachItsRuns()
                     {QStringLiteral("VICTORY_TEXTURE_MAX_DIM"), QStringLiteral("512")},
                     {QStringLiteral("VICTORY_CARD_BUFFERS_MB"), QStringLiteral("512")}, {QStringLiteral("VICTORY_WINDOW_KB"), QStringLiteral("512")},
                     {QStringLiteral("VICTORY_WINDOW_IDLE_MS"), QStringLiteral("2000")}, {QStringLiteral("VICTORY_LIBRARY_IDLE_MS"), QStringLiteral("120000")},
-                    {QStringLiteral("VICTORY_SEND_SPARE_MB"), QStringLiteral("32")}}}});
+                    {QStringLiteral("VICTORY_SEND_SPARE_MB"), QStringLiteral("32")}}},
+                  // scripts\play.ps1 -Safe: its two safe ways on, and none of the three newer ways the profile turns on
+                  {QStringLiteral("safe"), false,
+                   {{QStringLiteral("VICTORY_UNDER_WIDE"), QStringLiteral("0")}, {QStringLiteral("VICTORY_LAND_ECHO"), QStringLiteral("0")},
+                    {QStringLiteral("VICTORY_THIN"), QStringLiteral("0")}, {QStringLiteral("VICTORY_JOIN_PARTS"), QStringLiteral("1")},
+                    {QStringLiteral("VICTORY_UPLOAD_AHEAD"), QStringLiteral("0")}},
+                   {{QStringLiteral("VICTORY_UNDER_WIDE"), none}, {QStringLiteral("VICTORY_LAND_ECHO"), none},
+                    {QStringLiteral("VICTORY_THIN"), QStringLiteral("1")}, {QStringLiteral("VICTORY_JOIN_PARTS"), QStringLiteral("8")},
+                    {QStringLiteral("VICTORY_UPLOAD_AHEAD"), QStringLiteral("1")}}}});
+    // the other choices the audit added to existing rows reach the run too
+    const auto tokens = lite->tokens(QStringLiteral("C:/g"), QStringLiteral("C:/g/game_scarlett_master.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const QProcessEnvironment off = lite->processEnvironment(tokens, {}, false, {{QStringLiteral("ambient"), QStringLiteral("0")}, {QStringLiteral("aniso"), QStringLiteral("2")}});
+    QCOMPARE(off.value(QStringLiteral("VICTORY_AMBIENT")), QStringLiteral("0"));
+    QCOMPARE(off.value(QStringLiteral("VICTORY_MAX_ANISO")), QStringLiteral("2"));
+    // a texture cap picked on Game settings wins over the 8 GB profile's
+    const QProcessEnvironment both = lite->processEnvironment(tokens, {{QStringLiteral("ram8gb"), true}}, false, {{QStringLiteral("textureMaxDim"), QStringLiteral("1024")}});
+    QCOMPARE(both.value(QStringLiteral("VICTORY_TEXTURE_MAX_DIM")), QStringLiteral("1024"));
+    QCOMPARE(both.value(QStringLiteral("VICTORY_DYNAMIC_SLOTS")), QStringLiteral("262144"));
 }
 
 void TestControllers::warmupFinishesThroughEveryPhase()
