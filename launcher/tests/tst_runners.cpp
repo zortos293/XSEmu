@@ -1424,6 +1424,20 @@ void TestRunners::larpGimzzyOffersItsLaunchersSettings()
     }
     QCOMPARE(bothNames, offNames);
     QCOMPARE(memoryNames.size(), 25);
+
+    // the HDR page: nothing at its defaults (F10's saved HDR values stand), and each choice as larp.exe reads it
+    for (const char* name : {"LARP_HDR_TONEMAP", "LARP_HDR_PEAK_NITS", "LARP_HDR_PAPER_WHITE", "LARP_HDR_HUE_PROCESSOR", "LARP_HDR_PER_CHANNEL",
+                             "LARP_HDR_RENODX_UPGRADE", "LARP_HDR_FULL_FRAME_NITS"})
+        QVERIFY2(!defaults.contains(QString::fromLatin1(name)), name);
+    const QProcessEnvironment hdr = g->processEnvironment(lockhart, {{QStringLiteral("hdr10"), true}, {QStringLiteral("hdrPerChannel"), true}, {QStringLiteral("hdrNoGradeUpgrade"), true}}, false,
+                                                          {{QStringLiteral("hdrToneMapper"), QStringLiteral("renodx")}, {QStringLiteral("hdrPeak"), QStringLiteral("1000")},
+                                                           {QStringLiteral("hdrHudWhite"), QStringLiteral("200")}, {QStringLiteral("hdrHueProcessor"), QStringLiteral("1")},
+                                                           {QStringLiteral("hdrBlackFloor"), QStringLiteral("0.050")}, {QStringLiteral("hdrFullFrame"), QStringLiteral("400")}});
+    const QList<QPair<const char*, const char*>> hdrWant{{"LARP_HDR", "1"},           {"LARP_HDR_TONEMAP", "renodx"},     {"LARP_HDR_PEAK_NITS", "1000"},
+                                                         {"LARP_HDR_PAPER_WHITE", "200"}, {"LARP_HDR_HUE_PROCESSOR", "1"}, {"LARP_HDR_FLARE", "0.050"},
+                                                         {"LARP_HDR_FULL_FRAME_NITS", "400"}, {"LARP_HDR_PER_CHANNEL", "1"}, {"LARP_HDR_RENODX_UPGRADE", "0"}};
+    for (const auto& [name, value] : hdrWant)
+        QVERIFY2(hdr.value(QString::fromLatin1(name)) == QString::fromLatin1(value), name);
 }
 
 // VIctory-LITE publishes no release, so it is a pinned commit built on this PC, and its switches come
