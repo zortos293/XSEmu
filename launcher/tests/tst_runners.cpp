@@ -736,7 +736,8 @@ void TestRunners::tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn(
 
 // Tequila's launcher rows that tequila.exe reads from a variable (its launch options and the rows of the game's settings
 // file it also takes from one) are choices that set nothing by default, so tequila.exe's own defaults and F10's saved
-// choices stay; each chosen one reaches the run as the variable its launcher or the game's settings registry names.
+// choices stay; each chosen one reaches the run as the variable its launcher or the game's settings registry names, F10's
+// own default among them, which puts it back over a saved choice.
 void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
 {
     const RunnerSpec* t = Runners::find(QStringLiteral("tequila"));
@@ -779,6 +780,26 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         {"trophyVolume", "LARP_ACHIEVEMENT_VOLUME", "0"},
         {"frameRate", "LARP_FRAME_RATE", "25"},
         {"mipBias", "LARP_MIP_BIAS", "-0.6"},
+        // F10's own default (bindings.ini's for the prompts) as a choice of its own, over what F10 saved
+        {"hdr", "LARP_HDR", "off"},
+        {"upscalerMode", "LARP_UPSCALER_SCALE", "0.667"},
+        {"sharpening", "LARP_SHARPENING", "0.2"},
+        {"dlssSharpener", "LARP_SHARPENER", "rcas"},
+        {"rayReconstruction", "LARP_RR", "off"},
+        {"maxRayTracing", "LARP_RR_RAW_TITLE", "off"},
+        {"frameGeneration", "LARP_FRAME_GENERATION", "off"},
+        {"reflex", "LARP_REFLEX", "on"},
+        {"textureDetail", "LARP_TEXTURE_DETAIL", "0"},
+        {"fullReflections", "LARP_FULL_REFLECTIONS", "off"},
+        {"depthOfField", "LARP_DEPTH_OF_FIELD", "on"},
+        {"vignette", "LARP_VIGNETTE", "on"},
+        {"aimVignette", "LARP_AIM_VIGNETTE", "on"},
+        {"darkEdges", "LARP_DARK_EDGES", "on"},
+        {"heatHaze", "LARP_HEAT_HAZE", "on"},
+        {"drawScale", "LARP_DRAW_SCALE", "100%"},
+        {"crowdDensity", "LARP_CROWD_DENSITY", "100%"},
+        {"trafficDensity", "LARP_TRAFFIC_DENSITY", "100%"},
+        {"prompts", "LARP_PROMPTS", "auto"},
     };
     for (const auto& row : rows) {
         const QString key = QString::fromLatin1(row.key);
