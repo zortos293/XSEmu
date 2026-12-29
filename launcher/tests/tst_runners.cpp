@@ -2633,6 +2633,80 @@ void TestRunners::darnerRowsFollowItsOwnLaunchers()
     const QVariantMap noBudget{{QStringLiteral("streamBudget"), QString()}};
     QCOMPARE(r->runArguments(tokens, {}, noBudget), base);
 
+    // what its F1 menu or settings.ini saved is what Default leaves in place; Darner's own default is a choice of its own
+    // that the variable forces over it, second after Default
+    const QList<QPair<QString, QString>> ownDefaults = {
+        {QStringLiteral("textureQuality"), QStringLiteral("full")},
+        {QStringLiteral("sharpening"), QStringLiteral("off")},
+        {QStringLiteral("ambient"), QStringLiteral("0.8")},
+        {QStringLiteral("fog"), QStringLiteral("1")},
+        {QStringLiteral("shadowLift"), QStringLiteral("0")},
+        {QStringLiteral("controls"), QStringLiteral("auto")},
+        {QStringLiteral("rrPreset"), QStringLiteral("0")},
+        {QStringLiteral("supersampling"), QStringLiteral("off")},
+        {QStringLiteral("aspectRatio"), QStringLiteral("16:9")},
+        {QStringLiteral("sharpener"), QStringLiteral("nis")},
+        {QStringLiteral("mipBias"), QStringLiteral("off")},
+        {QStringLiteral("anisotropic"), QStringLiteral("0")},
+        {QStringLiteral("exposure"), QStringLiteral("0")},
+        {QStringLiteral("darkening"), QStringLiteral("custom")},
+        {QStringLiteral("mirrorLight"), QStringLiteral("1")},
+        {QStringLiteral("drawDistance"), QStringLiteral("100%")},
+        {QStringLiteral("framePacing"), QStringLiteral("0")},
+        {QStringLiteral("ramTrim"), QStringLiteral("driver-cache")},
+        {QStringLiteral("idleSaver"), QStringLiteral("0")},
+        {QStringLiteral("perfOverlay"), QStringLiteral("0")},
+        {QStringLiteral("panelCorner"), QStringLiteral("top-left")},
+        {QStringLiteral("panelSize"), QStringLiteral("100")},
+        {QStringLiteral("panelBackground"), QStringLiteral("50")},
+        {QStringLiteral("statsSeeThrough"), QStringLiteral("0")},
+        {QStringLiteral("hdrPaperWhite"), QStringLiteral("150")},
+        {QStringLiteral("hdrPeak"), QStringLiteral("auto")},
+        {QStringLiteral("hudScale"), QStringLiteral("100%")},
+        {QStringLiteral("skipMovies"), QStringLiteral("0")},
+        {QStringLiteral("weather"), QStringLiteral("game")},
+        {QStringLiteral("crowdDensity"), QStringLiteral("100%")},
+        {QStringLiteral("trafficDensity"), QStringLiteral("100%")},
+        {QStringLiteral("prompts"), QStringLiteral("auto")},
+        {QStringLiteral("radialSensitivity"), QStringLiteral("0.008")},
+        {QStringLiteral("mapDragSensitivity"), QStringLiteral("2.5")},
+        {QStringLiteral("mapKeySpeed"), QStringLiteral("0.5")},
+        {QStringLiteral("playstationPads"), QStringLiteral("auto")},
+        {QStringLiteral("adaptiveTriggers"), QStringLiteral("auto")},
+        {QStringLiteral("triggerStrength"), QStringLiteral("strong")},
+        {QStringLiteral("l2Strength"), QStringLiteral("same")},
+        {QStringLiteral("r2Strength"), QStringLiteral("same")},
+        {QStringLiteral("lightBar"), QStringLiteral("dynamic")},
+        {QStringLiteral("dsHaptics"), QStringLiteral("auto")},
+        {QStringLiteral("hapticsGain"), QStringLiteral("8")},
+        {QStringLiteral("worldSpeakers"), QStringLiteral("1")},
+        {QStringLiteral("language"), QStringLiteral("auto")},
+        {QStringLiteral("frameRate"), QStringLiteral("30")},
+        {QStringLiteral("upscalerMode"), QStringLiteral("performance")},
+        {QStringLiteral("frameGeneration"), QStringLiteral("off")},
+        {QStringLiteral("reflex"), QStringLiteral("on")},
+        {QStringLiteral("hudPlacement"), QStringLiteral("centered")}};
+    for (const auto& [key, value] : ownDefaults) {
+        const RunnerSpec::Setting* s = setting(key);
+        QVERIFY2(s && s->values.size() > 1 && s->labels.first() == QStringLiteral("Default (F1's)"), qPrintable(key));
+        QVERIFY2(s->values.indexOf(value) > 0, qPrintable(key));
+        const QVariantMap own{{key, value}};
+        QCOMPARE(r->processEnvironment(tokens, {}, false, own).value(s->variable), value);
+        const QVariantMap left{{key, QString()}};
+        QVERIFY2(!r->processEnvironment(tokens, {}, false, left).contains(s->variable), qPrintable(key));
+    }
+
+    // each row fits Game settings at the smallest window on Windows' fonts: a label and its longest choice within
+    // 44 characters, a switch's label within 31
+    for (const RunnerSpec::Setting& row : r->settings) {
+        qsizetype longest = 0;
+        for (const QString& label : row.labels)
+            longest = qMax(longest, label.size());
+        QVERIFY2(row.label.size() + longest <= 44, qPrintable(row.key));
+    }
+    for (const RunnerSpec::Option& o : r->options)
+        QVERIFY2(o.label.size() <= 31, qPrintable(o.key));
+
     // the vehicle camera: Darner's default, on, after 1.5 s, off
     const RunnerSpec::Setting* camera = setting(QStringLiteral("vehicleCamera"));
     QVERIFY(camera);
