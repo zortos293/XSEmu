@@ -1426,6 +1426,29 @@ void TestRunners::larpGimzzyOffersItsLaunchersSettings()
     QCOMPARE(bothNames, offNames);
     QCOMPARE(memoryNames.size(), 25);
 
+    // where the variable wins over F10's saved value, Default (F10's) sets nothing and an explicit choice puts larp.exe's
+    // own default back over whatever F10 saved
+    const QList<QPair<const char*, QPair<const char*, const char*>>> explicitDefaults{
+        {"frameGeneration", {"LARP_FRAME_GENERATION", "off"}}, {"upscalerMode", {"LARP_UPSCALER_SCALE", "performance"}},
+        {"graphics", {"LARP_GRAPHICS", "default"}},            {"rayTracing", {"LARP_RAY_TRACING", "full"}},
+        {"resolution", {"LARP_RESOLUTION", "default"}},        {"fieldOfView", {"LARP_FOV", "100"}},
+        {"reflex", {"LARP_REFLEX", "on"}},                     {"controls", {"LARP_CONTROLS", "auto"}},
+        {"rtUltra", {"LARP_RT_ULTRA", "auto"}},                {"fgPacing", {"LARP_FG_BACKEND", "ngx"}},
+        {"menuLanguage", {"LARP_LANGUAGE", "auto"}},           {"vramLimit", {"LARP_CARD_BUDGET_PERCENT", "off"}}};
+    for (const auto& [key, pair] : explicitDefaults) {
+        const RunnerSpec::Setting* row = nullptr;
+        for (const RunnerSpec::Setting& setting : g->settings) {
+            if (setting.key == QLatin1String(key))
+                row = &setting;
+        }
+        QVERIFY2(row && row->labels.first() == QStringLiteral("Default (F10's)") && row->values.contains(QString::fromLatin1(pair.second)), key);
+        QVERIFY2(!defaults.contains(QString::fromLatin1(pair.first)), key);
+        const QProcessEnvironment set = g->processEnvironment(lockhart, {}, false, {{QString::fromLatin1(key), QString::fromLatin1(pair.second)}});
+        QVERIFY2(set.value(QString::fromLatin1(pair.first)) == QString::fromLatin1(pair.second), key);
+    }
+    const QStringList own = g->runArguments(lockhart, {}, {{QStringLiteral("streamBudget"), QStringLiteral("6236")}});
+    QCOMPARE(own.at(own.indexOf(QStringLiteral("--stream-budget")) + 1), QStringLiteral("6236"));
+
     // the HDR page: nothing at its defaults (F10's saved HDR values stand), and each choice as larp.exe reads it
     for (const char* name : {"LARP_HDR_TONEMAP", "LARP_HDR_PEAK_NITS", "LARP_HDR_PAPER_WHITE", "LARP_HDR_HUE_PROCESSOR", "LARP_HDR_PER_CHANNEL",
                              "LARP_HDR_RENODX_UPGRADE", "LARP_HDR_FULL_FRAME_NITS"})
