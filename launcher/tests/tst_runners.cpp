@@ -106,6 +106,7 @@ private slots:
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void larpMoreBetterOffersItsLaunchersSettingsAsVariables();
+    void larpMoreBetterSetsItsLmbTomlOnlyRowsInTheFile();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void larpGimzzyLaunchesAsItsPackage();
     void larpGimzzyOffersItsLaunchersSettings();
@@ -1177,7 +1178,7 @@ void TestRunners::larpMoreBetterOffersItsLaunchersSettingsAsVariables()
     for (const RunnerSpec::Setting& s : l->settings) {
         QVERIFY2(s.values.first().isEmpty(), qPrintable(s.key));
         QVERIFY2(s.category != SettingCategory::Other, qPrintable(s.key));
-        QVERIFY2(!s.variable.isEmpty() || !s.runnerArguments.isEmpty(), qPrintable(s.key));
+        QVERIFY2(!s.variable.isEmpty() || !s.runnerArguments.isEmpty() || s.file == QLatin1String("{runnerDir}/lmb.toml"), qPrintable(s.key));
     }
     const struct {
         const char* key;
@@ -1290,6 +1291,106 @@ void TestRunners::larpMoreBetterOffersItsLaunchersSettingsAsVariables()
         const QProcessEnvironment left = l->processEnvironment(tokens, {}, false, {{QString::fromLatin1(c.key), QString()}});
         QVERIFY2(!left.contains(QString::fromLatin1(c.variable)), c.variable);
     }
+}
+
+// The settings its launcher writes into lmb.toml with no variable to set them by: each choice sets its key in the
+// lmb.toml --config names, in its registry table, and Default leaves the file as F10 saved it.
+void TestRunners::larpMoreBetterSetsItsLmbTomlOnlyRowsInTheFile()
+{
+    resetLocations();
+    const RunnerSpec* l = Runners::find(QStringLiteral("larp-more-better"));
+    QVERIFY(l);
+    QVERIFY(l->launchArgs.contains(QStringLiteral("{runnerDir}\\lmb.toml")));
+    const struct {
+        const char* key;
+        const char* fileKey;
+        const char* value;
+    } chosen[] = {
+        {"motionBlur", "graphics.motion_blur", "false"},
+        {"motionBlurStrength", "graphics.motion_blur_scale", "0.5"},
+        {"motionBlurLimit", "graphics.motion_blur_limit", "8.0"},
+        {"softShadows", "graphics.soft_shadows", "\"high\""},
+        {"sunShadows", "graphics.directional_shadow_quality", "\"ultra\""},
+        {"localShadows", "graphics.local_shadow_quality", "\"low\""},
+        {"volumetrics", "graphics.volumetrics_quality", "\"medium\""},
+        {"reflections", "graphics.reflection_quality", "\"high\""},
+        {"water", "graphics.water_quality", "\"default\""},
+        {"objectDetail", "graphics.lod_scale", "\"1.5\""},
+        {"renderScale", "graphics.scaling_mode", "\"3/4\""},
+        {"titleTaa", "graphics.taa", "\"0\""},
+        {"rawReflections", "graphics.rr_raw", "true"},
+        {"hdrPaperWhite", "display.hdr_paper_white", "300"},
+        {"gamma", "display.gamma", "18"},
+        {"firstPersonFov", "controls.first_person_fov", "90"},
+        {"keyboardDriving", "controls.keyboard_driving", "true"},
+        {"kbmPreset", "controls.preset", "\"classic\""},
+        {"mouseSensitivity", "controls.sensitivity", "1.5"},
+        {"invertMouseY", "controls.invert_y", "true"},
+    };
+    QVariantMap overrides;
+    for (const auto& c : chosen) {
+        const auto row = std::find_if(l->settings.begin(), l->settings.end(), [&c](const RunnerSpec::Setting& s) { return s.key == QLatin1String(c.key); });
+        QVERIFY2(row != l->settings.end(), c.key);
+        QCOMPARE(row->file, QStringLiteral("{runnerDir}/lmb.toml"));
+        QCOMPARE(row->fileKey, QString::fromLatin1(c.fileKey));
+        QVERIFY2(row->values.contains(QString::fromLatin1(c.value)), c.key);
+        QCOMPARE(row->labels.first(), QStringLiteral("Default (F10's)"));
+        overrides.insert(QString::fromLatin1(c.key), QString::fromLatin1(c.value));
+    }
+    // right after Default, the registry's default, which writes it back over what F10 saved
+    const struct {
+        const char* key;
+        const char* value;
+    } own[] = {
+        {"motionBlur", "true"},         {"motionBlurStrength", "1.0"}, {"motionBlurLimit", "16.0"},  {"softShadows", "\"default\""},
+        {"water", "\"default\""},       {"objectDetail", "\"default\""}, {"renderScale", "\"default\""}, {"titleTaa", "\"default\""},
+        {"rawReflections", "false"},    {"hdrPaperWhite", "203"},      {"gamma", "15"},              {"firstPersonFov", "0"},
+        {"keyboardDriving", "false"},   {"kbmPreset", "\"default\""},  {"mouseSensitivity", "1.0"},  {"invertMouseY", "false"},
+    };
+    for (const auto& c : own) {
+        const auto row = std::find_if(l->settings.begin(), l->settings.end(), [&c](const RunnerSpec::Setting& s) { return s.key == QLatin1String(c.key); });
+        QVERIFY2(row != l->settings.end(), c.key);
+        QCOMPARE(row->values.value(1), QString::fromLatin1(c.value));
+    }
+    // left out: tree tessellation (larp.exe turns it back off without a variable the entry clears) and turning the
+    // keyboard and mouse off (the keyboard would press nothing)
+    for (const RunnerSpec::Setting& s : l->settings)
+        QVERIFY2(!s.fileKey.endsWith(QLatin1String("tree_tessellation")) && s.fileKey != QLatin1String("controls.kbm_enabled"), qPrintable(s.key));
+
+    const auto tokens = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const QString file = QDir(l->homeDir()).filePath(QStringLiteral("lmb.toml"));
+    QFile::remove(QDir(l->dataDir()).filePath(QStringLiteral("app/lmb.toml")));
+    const QByteArray saved("[graphics]\nupscaler = \"dlss\"\nmotion_blur = true\n\n[controls.bindings]\njump = \"space\"\n");
+    QVERIFY(QDir().mkpath(QFileInfo(file).absolutePath()));
+    const auto put = [&file](const QByteArray& bytes) {
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bytes);
+    };
+    const auto read = [&file]() {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    put(saved);
+    QCOMPARE(l->writeConfig(tokens), QString());
+    QCOMPARE(read(), saved);
+    QCOMPARE(l->writeConfig(tokens, overrides), QString());
+    const QString text = QString::fromUtf8(read());
+    QVERIFY2(text.startsWith(QLatin1String("[graphics]\nupscaler = \"dlss\"\nmotion_blur = false\nmotion_blur_scale = 0.5\n")), qPrintable(text));
+    QVERIFY2(text.contains(QLatin1String("\n[controls.bindings]\njump = \"space\"\n")), qPrintable(text));
+    for (const auto& c : chosen) {
+        const QString key = QString::fromLatin1(c.fileKey);
+        const qsizetype dot = key.lastIndexOf(QLatin1Char('.'));
+        const QString header = QLatin1Char('[') + key.left(dot) + QStringLiteral("]\n");
+        const qsizetype at = text.indexOf(header);
+        QVERIFY2(at >= 0, c.fileKey);
+        const qsizetype end = text.indexOf(QStringLiteral("\n["), at + header.size());
+        QVERIFY2(text.mid(at, end < 0 ? -1 : end - at).contains(QLatin1Char('\n') + key.mid(dot + 1) + QStringLiteral(" = ") + QString::fromLatin1(c.value) + QLatin1Char('\n')), c.fileKey);
+    }
+    // they reach larp.exe through the file only
+    QCOMPARE(l->runArguments(tokens, {}, overrides), l->runArguments(tokens, {}, {}));
+    QVERIFY(!l->processEnvironment(tokens, {}, false, overrides).contains(QStringLiteral("LARP_HDR_PAPER_WHITE")));
+    QFile::remove(file);
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own

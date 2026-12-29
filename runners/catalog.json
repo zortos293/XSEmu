@@ -17912,10 +17912,11 @@
         "the zip wraps its 38 files in one folder, LarpMoreBetter-0.8.1\\, which the launcher's install steps into. In it: bin\\larp.exe (built for x86-64-v3 from engine commit ec5b73a, as bin\\BUILD.txt says) and bin\\larp-znver5.exe (the same for AMD Zen 5, which its launcher picks on such a CPU; XSEmu always starts bin\\larp.exe, which runs on any CPU with AVX2), larp-launcher.exe (its Rust desktop launcher, launcher\\ in the source at the tag, launcher commit 258ed19; neither build commit is in its GitHub repository, whose tag v0.8.1 is commit eb5ba05, the same tree as 82a3657, which the tag named before) and recomplauncher.json, which names larp-launcher.exe --play as the way to start it. v0.8.0 dropped every script the 0.6 packages carried (launcher.cmd, bin\\launch.ps1, setup.ps1 and the rest), options.ini and bindings.ini: its launcher and F10 share one settings file, lmb.toml, which neither ships. Bundled, each byte-identical to its publisher's file: the Agility SDK 1.620.2's D3D12Core.dll (bin\\D3D12, now without the debug layer), SDL3 3.4.20, NVIDIA DLSS 310.9.16 (super resolution and frame generation now only in bin\\streamline, where larp.exe looks after bin\\dlss, which keeps ray reconstruction: crates\\larp-gpu\\src\\dlss.rs model_folders), Streamline 2.14.16 with its licence texts, AMD FidelityFX SDK 2.4.0's signed DLLs (bin\\fsr), Intel's XeSS SDK 3.0.2 (libxess.dll, libxess_fg.dll and libxell.dll in bin\\xess, each the file in Intel's zip) and the VC++ runtime 14.50; bin\\legal\\ holds its licence and THIRD-PARTY.txt. No replacement shader (bin\\shader-replace\\MANIFEST.json lists none) and no game file. v0.8.1 changed only larp.exe, larp-znver5.exe, larp-launcher.exe, bin\\BUILD.txt, bin\\version.json, bin\\SHA256SUMS.txt and the shader-replace manifest's version: every other file, bin\\legal\\THIRD-PARTY.txt and each bundled DLL included, is v0.8.0's byte for byte, compared file by file. XSEmu Launcher does not run larp-launcher.exe.",
         "fetches: the licence texts the package leaves out, each beside its part: XeSS SDK 3.0.2's LICENSE.txt (as LICENSE-XeSS.txt) and third-party-programs.txt in bin\\xess, from Intel's zip (the package carries the DLLs now, so they are no longer fetched); the Agility SDK's LICENSE and LICENSE-CODE; AMD's license.md; DLSS's LICENSE.txt; SDL3's LICENSE.txt; and into licenses\\ those of the parts built into larp.exe (libdeflate, Opus, D3D12 Memory Allocator with its notices, NVIDIA Image Scaling, RenoDX and the Inter font), from the source at the tag where it has them. Each was downloaded from its publisher and matched; the first install downloads Intel's 77 MB zip, the 35 MB Agility package and SDL's 1 MB zip for them. Not fetched: what its launcher downloads only when the player asks (VISE, from its Mods page; from v0.8.1 Universal MFG-Unlocker 1.7.3 into bin\\mfg, offered on RTX 20 and 30 cards, launcher\\apps\\larp-launcher\\src\\mfg_unlocker.rs; and its own updates), and nvngx_dlssnr.dll for DLSS neural rendering, which is off by default and which the player puts in bin\\dlssnr. Without MFG-Unlocker, larp.exe leaves DLSS frame generation through Streamline off on RTX 20 and 30 cards, where Auto picks FSR's (crates\\larp-settings-core\\src\\pipeline.rs frame_generation, from v0.8.1).",
         "fetchLists: bin\\legal\\THIRD-PARTY.txt lists every part the package bundles or builds in, with its version. scripts/pin_runners.py moves the pin to a newer release only while it hashes the same; a release that changes it is left for a person, who audits this entry's terms and fetches with the pin. The launch is compiled into larp-launcher.exe (launcher\\apps\\larp-launcher\\src\\launch.rs at the tag), which every release rebuilds, so, as for Clancy, a person audits the launch at each pin.",
-        "the launch is larp-launcher.exe --play's at v0.8.1, its command line unchanged from v0.8.0 (launch.rs prepare and args_v07, frontier.rs v07_env): run <the game's program> --execute --console series-x|series-s --config <lmb.toml> --progress-file <logs\\prewarm-progress.json>, then --stream-budget and --card-budget when set, then -- with nothing for the title. Every other setting is lmb.toml's: larp.exe reads it at its start (apps\\larp\\src\\run.rs menu_choices) and sets each one's variable unless the environment already has it, with the settings registry's default for each key the file leaves out, a missing file included (crates\\larp-hle\\src\\settings\\lmb_config.rs). Here lmb.toml is in the runner's folder, so what F10 saves survives an update; its launcher keeps it beside itself. Environment, as v07_env sets it: LARP_CACHE_DIR and LARP_DATA_DIR (in the runner's folder here) and MIMALLOC_ALLOW_LARGE_OS_PAGES=1 (2 MB large pages where Windows grants them; 0 with Low RAM), on an environment with every LARP_* name taken out, as this entry clears every LARP_* name in the source at v0.8.1, v0.8.0 or v0.6.3. v0.8.1's v07_env also sets LARP_RR_RT_BLEND=off and, where raw reflections are asked without DLSS ray reconstruction, LARP_RR_RAW=0; larp.exe now does both itself from lmb.toml (crates\\larp-hle\\src\\settings\\lmb_config.rs resolve, settings\\boot.rs beer_rr_env), so the entry sets neither. Its MFG-Unlocker variables need that unlocker installed, which it is not here. Screenshots and HDR captures go to the runner's folder (LARP_SCREENSHOTS, LARP_HDR_SHOTS), not into the package. Each switch and choice here sets a variable larp.exe reads at its start; where lmb.toml has the same setting, the variable wins for that start (larp.exe lets the environment win over lmb.toml; F10 can still change it during play), and at Default it sets nothing, so lmb.toml or larp.exe's own default decides. Not followed: its launcher's leaving large pages off with 16 GB of RAM or less (on here unless Low RAM is on), its first-start setup (the game folder, a quality preset by video memory), its checks before a start (Windows' GPU preference and Game Bar entries for larp.exe, the health warnings), its AMD Zen 5 build, its presets (--profile), its mod manager's Clean launch, and from v0.8.1 its pagefile fix and the cache slot it locks while carrying the pipeline catalog to a new shader epoch.",
+        "the launch is larp-launcher.exe --play's at v0.8.1, its command line unchanged from v0.8.0 (launch.rs prepare and args_v07, frontier.rs v07_env): run <the game's program> --execute --console series-x|series-s --config <lmb.toml> --progress-file <logs\\prewarm-progress.json>, then --stream-budget and --card-budget when set, then -- with nothing for the title. Every other setting is lmb.toml's: larp.exe reads it at its start (apps\\larp\\src\\run.rs menu_choices) and sets each one's variable unless the environment already has it, with the settings registry's default for each key the file leaves out, a missing file included (crates\\larp-hle\\src\\settings\\lmb_config.rs). Here lmb.toml is in the runner's folder, so what F10 saves survives an update; its launcher keeps it beside itself. Environment, as v07_env sets it: LARP_CACHE_DIR and LARP_DATA_DIR (in the runner's folder here) and MIMALLOC_ALLOW_LARGE_OS_PAGES=1 (2 MB large pages where Windows grants them; 0 with Low RAM), on an environment with every LARP_* name taken out, as this entry clears every LARP_* name in the source at v0.8.1, v0.8.0 or v0.6.3. v0.8.1's v07_env also sets LARP_RR_RT_BLEND=off and, where raw reflections are asked without DLSS ray reconstruction, LARP_RR_RAW=0; larp.exe now does both itself from lmb.toml (crates\\larp-hle\\src\\settings\\lmb_config.rs resolve, settings\\boot.rs beer_rr_env), so the entry sets neither. Its MFG-Unlocker variables need that unlocker installed, which it is not here. Screenshots and HDR captures go to the runner's folder (LARP_SCREENSHOTS, LARP_HDR_SHOTS), not into the package. Each switch and choice here sets a variable larp.exe reads at its start (the lmb.toml rows set a key of lmb.toml instead); where lmb.toml has the same setting, the variable wins for that start (larp.exe lets the environment win over lmb.toml; F10 can still change it during play), and at Default it sets nothing, so lmb.toml or larp.exe's own default decides. Not followed: its launcher's leaving large pages off with 16 GB of RAM or less (on here unless Low RAM is on), its first-start setup (the game folder, a quality preset by video memory), its checks before a start (Windows' GPU preference and Game Bar entries for larp.exe, the health warnings), its AMD Zen 5 build, its presets (--profile), its mod manager's Clean launch, and from v0.8.1 its pagefile fix and the cache slot it locks while carrying the pipeline catalog to a new shader epoch.",
         "carrySettings: an install copied into XSEmu (Find existing installs, Copy) brings its lmb.toml into app\\ beside larp-launcher.exe, where its launcher keeps it; before the first run the launcher copies it to {runnerDir}\\lmb.toml, the file --config names, so the player's F10 settings and keys come along. It copies only while {runnerDir}\\lmb.toml is missing, so an update or a later run never replaces what F10 saved there. A fresh install has no app\\lmb.toml (the package ships none), and an install adopted in place already reads its own (its {runnerDir} is the package's folder).",
         "settings since v0.6.3, whose rows followed options.ini: Skip intro videos and HDR10 were switches that set a variable while on and nothing while off, so off would now leave lmb.toml's value in place; they are choices with new keys (Intro videos, HDR), at Default lmb.toml's (intro skipped, HDR off). The 0.6 switch for frame generation through Streamline is gone: the Frame generation backend choice (Auto by default) has it. Ultrawide size is gone: F10's output size has the ultrawide and 16:10 sizes, and larp.exe ignores LARP_RESOLUTION while F10 holds a size or matches the monitor (crates\\larp-hle\\src\\settings.rs use_saved_output). The 0.6 launch plan's fixed values are gone: v0.8.0's larp.exe has its own defaults, and its launcher sets none of them. Defaults that moved: the DLSS preset follows the quality mode (K through Balanced, M for Performance, L for Ultra Performance; dlss.rs); experimental ray tracing is on only when asked (rtultra.rs); the 12 GB streaming pool is on by default with 14 GiB of video memory or more (pager.rs); pipelines are all kept with more than 32 GB of RAM (crates\\larp-gpu\\src\\pipeline\\make.rs); CPU placement is automatic (placement.rs); DualSense haptics are 8 dB, 0 with the PS5 haptics (haptics.rs); XeSS frame generation is F10's choice. New in v0.8.1, and choices here since 2026-12-29: DualSense PS5 feel (Auto, on only with a Sony pad attached at the start, so an Xbox pad gets the game's own rumble; LARP_DS_PS5_FEEL), FG camera mode, MVFG as a frame generation backend and the VRAM cap, which larp.exe now applies itself (LARP_CARD_BUDGET_PERCENT); sharpening now defaults to CAS and the controller's first-person shortcut to off (crates\\larp-settings-core\\src\\registry.rs). Low RAM sets what lmb.toml's low_memory = on sets (LOW_MEMORY_VARS, LARP_LOW_MEMORY=1, essential prewarm) and turns large pages off, as its launcher does.",
-        "settings, 2026-12-29 (against its launcher's settings page at v0.8.1): its launcher lists every row of its settings registry (launcher\\crates\\larp-settings-core\\src\\registry.rs, the same as crates\\larp-settings-core) and the title block's raw rows, and writes each into lmb.toml; larp.exe reads lmb.toml at its start and sets each row's variable unless the environment has it (lmb_config.rs build_startup_plan, resolve; the frame generation and upscaler rows through larp-settings-core's pipeline.rs resolve_pipeline_intent, which reads the same variables and lowers what the card cannot do), and a key lmb.toml leaves out is the registry's default. So every row of the registry whose value reaches larp.exe as a variable is a choice here, with the value build_startup_plan or the pipeline would set, and at Default (labelled Default (F10's)) it sets nothing: lmb.toml decides, F10's saved choice, else the registry's default. Since the variable wins over what F10 saved, each such row also has a choice that sets the registry default's value, so Game settings can put the runner's own default back over a saved one (Upscaler's DLSS, Frame generation's Off, Latency mode's Reflex = on, Sync interval's VSync's = auto, the DualSense switches' Auto, and so on). Rows with none, said in each description: XeSS frame generation and Ray reconstruction size (no value names their Auto), Texture LOD bias, HDR tone mapping and HDR peak brightness (larp.exe lets a value saved in F10 win over these variables), Heatwave (a saved heatwave = false still skips its pipelines), Pipelines kept (lmb.toml's low_memory sets it) and the two budgets (larp.exe refuses 0). The rows lmb.toml never saves (Experimental ray tracing, Frame pacing, 12 GB streaming pool, CPU core placement, Recording threads, Shader compile threads) keep their engine Default. Warm-up: the entry has no pre-cache steps, so the Warm-up page builds nothing for it; larp.exe builds its pipelines at the start of Play with the same environment as the run, so no row here can leave Warm-up building pipelines Play does not reuse. Added: Upscaler (LARP_UPSCALER, with DLSS + RR as larp.exe's dlss-rr), Upscaling quality and Ray reconstruction size (LARP_UPSCALER_SCALE, LARP_DLSS_RR_SCALE, in larp.exe's own words: ultra quality, performance, ultra performance), Sharpening and its mode, Frame generation (LARP_FRAME_GENERATION), Frame generation backend (LARP_FG_BACKEND, the registry's tokens, which slfg.rs and xefg.rs read as they are), FG camera, Latency mode (LARP_REFLEX; its Frame Warp choice is left out), Texture detail, Texture LOD bias, Depth of field, Screen and Aim vignette, Heatwave (Off sets LARP_SKIP_PIPELINES to the three pipelines larp.exe skips for heatwave = false, HEATWAVE_SKIP_HASHES, which it adds to the variable's own), Ultra ray-traced GI, Rain fix, Water disturber order, Automatic HDR, HDR tone mapping, HDR peak brightness, HDR brightness, VRAM cap (LARP_CARD_BUDGET_PERCENT), Frame rate cap, VSync, Disable tearing, Sync interval, Background frame rate (LARP_UNFOCUSED_FPS), the F9 panel's size, style and corner, HUD hardware specs, Shader notification, Startup shortcut hint (LARP_OVERLAY_HINT=0), Every video (lmb.toml's movies = off, LARP_SKIP_BINK=all), First person (LARP_FIRST_PERSON), Achievements (LARP_ACHIEVEMENTS), Mixed input, First-person shortcut, Pad overlay shortcut, and the DualSense haptics, PS5 feel, adaptive triggers, trigger rumble, speaker, speaker gain, police radio, lightbar and touchpad map; Button prompts gained Steam. Each one's values are the numbers or words its stops in its launcher write, the sliders as a few stops around the default. Fixed: View distance (LARP_LOD_SCALE_DEFAULT) was labelled Object detail distance, which is the registry's title-block lod_scale; it is the registry's View distance and gains its launcher's 0.75 (larp.exe takes up to 8, so 2.00 stays). Every variable these set is out of clearEnvironment. Left out: the add-on rows (its [addons] switches and list of IDs; LARP_OWNED stays none), the window mode and monitor (XSEmu docks the window), the output size (as before), the console (the Console choice gives it), Shader prewarm (Warm-up's), Check for updates and Update channel, Frame Warp and Allow Frame Warp with frame generation, DLSS 5 neural rendering and its five rows (nvngx_dlssnr.dll is not in the package), DittoSR (its folder is not in the package), Shader replacements (the package has none), HUD and UI resolution (at v0.8.1 Default and Off both start at full size: LARP_UI_HALF is set only to 0), its Frame pacing row's Auto VRR (LARP_FRAME_PACING=auto, which frame.rs reads as the cap, the default) and its Memory mode's Auto (it only leaves large pages off at 16 GB of RAM or less; Low RAM is On). Not reachable by a variable, so not here: the graphics preset (meta.profile), the title-block rows (motion blur and its strength and limit, gamma, soft shadows, object detail distance, tree tessellation, the sun, local, volumetric, reflection and water qualities, title render scale, temporal anti-aliasing) and the Raw Engine Tweaks rows ([raw_block]), which larp.exe writes into the title's settings block from lmb.toml only; HDR paper white, which sets two variables (LARP_HDR_PAPER_WHITE for the HUD, LARP_HDR_GAME_NITS for the picture); Raw reflections (rr_raw), which larp.exe applies only once DLSS ray reconstruction resolved on (boot.rs beer_rr_env); and the keyboard and mouse rows (kbm_enabled, keyboard_driving, the control preset, first-person FOV, sensitivity, invert and the key bindings in [controls.bindings]), which go to its controls state from lmb.toml over any variable. F10 changes all of these.",
+        "settings, 2026-12-29 (against its launcher's settings page at v0.8.1): its launcher lists every row of its settings registry (launcher\\crates\\larp-settings-core\\src\\registry.rs, the same as crates\\larp-settings-core) and the title block's raw rows, and writes each into lmb.toml; larp.exe reads lmb.toml at its start and sets each row's variable unless the environment has it (lmb_config.rs build_startup_plan, resolve; the frame generation and upscaler rows through larp-settings-core's pipeline.rs resolve_pipeline_intent, which reads the same variables and lowers what the card cannot do), and a key lmb.toml leaves out is the registry's default. So every row of the registry whose value reaches larp.exe as a variable is a choice here, with the value build_startup_plan or the pipeline would set, and at Default (labelled Default (F10's)) it sets nothing: lmb.toml decides, F10's saved choice, else the registry's default. Since the variable wins over what F10 saved, each such row also has a choice that sets the registry default's value, so Game settings can put the runner's own default back over a saved one (Upscaler's DLSS, Frame generation's Off, Latency mode's Reflex = on, Sync interval's VSync's = auto, the DualSense switches' Auto, and so on). Rows with none, said in each description: XeSS frame generation and Ray reconstruction size (no value names their Auto), Texture LOD bias, HDR tone mapping and HDR peak brightness (larp.exe lets a value saved in F10 win over these variables), Heatwave (a saved heatwave = false still skips its pipelines), Pipelines kept (lmb.toml's low_memory sets it) and the two budgets (larp.exe refuses 0). The rows lmb.toml never saves (Experimental ray tracing, Frame pacing, 12 GB streaming pool, CPU core placement, Recording threads, Shader compile threads) keep their engine Default. Warm-up: the entry has no pre-cache steps, so the Warm-up page builds nothing for it; larp.exe builds its pipelines at the start of Play with the same environment as the run, so no row here can leave Warm-up building pipelines Play does not reuse. Added: Upscaler (LARP_UPSCALER, with DLSS + RR as larp.exe's dlss-rr), Upscaling quality and Ray reconstruction size (LARP_UPSCALER_SCALE, LARP_DLSS_RR_SCALE, in larp.exe's own words: ultra quality, performance, ultra performance), Sharpening and its mode, Frame generation (LARP_FRAME_GENERATION), Frame generation backend (LARP_FG_BACKEND, the registry's tokens, which slfg.rs and xefg.rs read as they are), FG camera, Latency mode (LARP_REFLEX; its Frame Warp choice is left out), Texture detail, Texture LOD bias, Depth of field, Screen and Aim vignette, Heatwave (Off sets LARP_SKIP_PIPELINES to the three pipelines larp.exe skips for heatwave = false, HEATWAVE_SKIP_HASHES, which it adds to the variable's own), Ultra ray-traced GI, Rain fix, Water disturber order, Automatic HDR, HDR tone mapping, HDR peak brightness, HDR brightness, VRAM cap (LARP_CARD_BUDGET_PERCENT), Frame rate cap, VSync, Disable tearing, Sync interval, Background frame rate (LARP_UNFOCUSED_FPS), the F9 panel's size, style and corner, HUD hardware specs, Shader notification, Startup shortcut hint (LARP_OVERLAY_HINT=0), Every video (lmb.toml's movies = off, LARP_SKIP_BINK=all), First person (LARP_FIRST_PERSON), Achievements (LARP_ACHIEVEMENTS), Mixed input, First-person shortcut, Pad overlay shortcut, and the DualSense haptics, PS5 feel, adaptive triggers, trigger rumble, speaker, speaker gain, police radio, lightbar and touchpad map; Button prompts gained Steam. Each one's values are the numbers or words its stops in its launcher write, the sliders as a few stops around the default. Fixed: View distance (LARP_LOD_SCALE_DEFAULT) was labelled Object detail distance, which is the registry's title-block lod_scale; it is the registry's View distance and gains its launcher's 0.75 (larp.exe takes up to 8, so 2.00 stays). Every variable these set is out of clearEnvironment. Left out: the add-on rows (its [addons] switches and list of IDs; LARP_OWNED stays none), the window mode and monitor (XSEmu docks the window), the output size (as before), the console (the Console choice gives it), Shader prewarm (Warm-up's), Check for updates and Update channel, Frame Warp and Allow Frame Warp with frame generation, DLSS 5 neural rendering and its five rows (nvngx_dlssnr.dll is not in the package), DittoSR (its folder is not in the package), Shader replacements (the package has none), HUD and UI resolution (at v0.8.1 Default and Off both start at full size: LARP_UI_HALF is set only to 0), its Frame pacing row's Auto VRR (LARP_FRAME_PACING=auto, which frame.rs reads as the cap, the default) and its Memory mode's Auto (it only leaves large pages off at 16 GB of RAM or less; Low RAM is On). Not reachable by a variable: the graphics preset (meta.profile), which writes many keys at once, and the Raw Engine Tweaks rows ([raw_block]) stay out; the title-block rows, HDR paper white, Raw reflections and the keyboard and mouse rows are keys of lmb.toml since 2026-12-29 (the next comment).",
+        "lmb.toml rows (2026-12-29): the settings of its launcher that reach larp.exe through lmb.toml only are choices with file {runnerDir}/lmb.toml (the file --config names) and fileKey: before every run and pre-cache, after carrySettings, the launcher sets that one key to the choice and leaves the rest of the file as it is; at Default (F10's) it does not touch the file, so what F10 or its launcher saved there stays, and a choice is never undone by going back to Default. Each key is in the table of its section in the settings registry (launcher\\crates\\larp-settings-core\\src\\registry.rs at the tag), as its launcher writes it: [graphics.game] is the layout before v0.7, which larp.exe moves into those tables at every start, the registry's table winning over a duplicate (larp-settings-core's toml\\migration.rs, crates\\larp-hle\\src\\settings\\canonical.rs), and a key left out is the registry's default, as is a file that holds only the key written here. Each value is the registry's token as its launcher saves it: a TOML boolean for a switch, a number for a slider (larp.exe drops one off its list of stops), a quoted word for a choice; as on the other rows, the registry's default comes right after Default as a choice of its own, which writes it back over a saved value: The title's where that is the title's own (\"default\", or 0 for the first-person FOV). The rows: Motion blur (motion_blur), its strength and limit (motion_blur_scale, motion_blur_limit), Soft shadows, the sun, local, volumetric, reflection and water qualities, Object detail distance (lod_scale), Title render scale (scaling_mode) and Title's TAA (taa), which larp.exe writes into the title's settings block; Raw reflections (rr_raw, used only once DLSS ray reconstruction resolved on: boot.rs beer_rr_env); HDR paper white (display.hdr_paper_white, 80 to 500, from which larp.exe sets both LARP_HDR_PAPER_WHITE and LARP_HDR_GAME_NITS: lmb_config.rs build_startup_plan); Gamma (display.gamma, 0 to 30); First-person FOV (controls.first_person_fov, 60 to 120); and Keyboard driving, the mouse and keyboard preset, Mouse sensitivity (F10's stops) and Invert mouse look, which go to its controls state from lmb.toml over LARP_KEYBOARD_DRIVING, LARP_MOUSE_SENS and LARP_MOUSE_INVERT_Y (gameinput\\mouse.rs). The preset applies only while no key is rebound: its launcher empties [controls.bindings] when it picks one, which one key cannot, and rebound keys make it Custom, which is left out. Left out: Tree tessellation (larp.exe turns tree_tessellation = on back off unless LARP_ALLOW_TREE_TESSELLATION=1, which this entry clears, as it makes foliage flicker: crates\\larp-hle\\src\\settings.rs), Keyboard and mouse (kbm_enabled = false leaves the keyboard pressing nothing at all, not even the pad table, so a player without a pad would be left with no input: gameinput.rs fallback), the graphics preset, the Raw Engine Tweaks, the key bindings and [overrides]. A launcher older than the file field ignores these rows' choices.",
         "add-ons: LARP_OWNED names the add-ons larp.exe calls owned (crates\\larp-hle\\src\\modules\\xstore.rs; unset or empty, only the game's own package licence is valid and every add-on is not owned). From v0.8.0 larp.exe also sets it itself from lmb.toml's [addons] (two switches and a list of IDs, all off by default, shown only in its launcher), unless the environment already has it (lmb_config.rs build_startup_plan and resolve); its launcher sets it only through lmb.toml. At v0.8.1 xstore.rs and the [addons] code are v0.8.0's; a LARP_OWNED under lmb.toml's [overrides] never replaces the environment's either, and an empty one unsets it, which claims none too (lmb_config.rs resolve). So the entry sets LARP_OWNED=none, which names no add-on (the store compares each add-on's store ID with the names given), and keeps an lmb.toml edited by hand or copied from another install from claiming any; before v0.8.0 it was cleared and never set.",
         "setup: larp.exe nv-profile --mb 2048 --heap-only puts a 2048 MiB shader heap (driver setting 0x001ABC0F) for larp.exe and the larp-znver5.exe beside it into a driver profile \"Larp (shader heap)\", as administrator, on every NVIDIA card. --heap-only is new in v0.8.1, and its launcher's button (launcher\\apps\\larp-launcher\\src\\nv_heap.rs nv_profile_install_args) and larp.exe's own fix both pass it: it leaves NVIDIA's shader disk cache as it is, where --mb 2048 alone, this step before v0.8.1, also pointed it at %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06\\dxcache, up to 16 GB, while LARP_CACHE_DIR was unset; a profile written so keeps that until Remove. larp.exe itself checks at every start and, below 2048 MiB, asks in a dialog whether to set it now (one administrator prompt, then it starts itself again) or go on (apps\\larp\\src\\nvprofile.rs guard_startup_shader_heap), so the step here is that fix ahead of Play. nv-profile --remove deletes the whole profile; it refuses while LARP_CACHE_DIR is set unless --force is given, hence --force. Mods: larp.exe's own loader (apps/larp/src/mods.rs) loads every .dll and .asi in mods\\ beside bin\\, in bin\\mods and in %LOCALAPPDATA%\\larp\\mods, after the title is mapped, as at v0.6.3. clearOnVersionChange: the cache keeps larp's layout (shaders\\, pipelines\\, dstorage\\ and images\\ under LARP_CACHE_DIR, apps\\larp\\src\\run.rs). larp.exe keys each translated shader by the translator that made it (crates\\larp-gpu\\src\\shader_cache.rs), so it never serves another build's, and its launcher keeps one cache folder per shader epoch (cache-<epoch>). Here the cache is one folder for every version, so the translated shaders and pipelines are emptied when the installed version changes, as for larp, so that a new epoch's do not pile onto the old ones. v0.8.1 keeps v0.8.0's epoch (v080-a, the same shader hash in bin\\version.json), so moving from v0.8.0 here rebuilds the shaders once, where its own drop-in update keeps them. Find existing installs knows its packages by bin\\BUILD.txt naming LarpMoreBetter (BUILD.txt naming larp-more-better before v0.8.0), reads the game folder from lmb.toml's game_dir (game-dir.txt before), keeps data\\ beside the package and finds the shader cache lmb.toml names, else %LOCALAPPDATA%\\larp-more-better\\cache-<its shader epoch> (cache-v080-a for v0.8.0 and v0.8.1), else the 0.6 one, %LOCALAPPDATA%\\larp-epoch3-frontier\\cache-v06.",
         "brokenVersions (2026-12-27): v0.9.0 and v0.9.1 carry no bin/larp.exe (see the first comment), and launchers offer a copy at the pin the forge's newest release as an update, where its install fails with 'larp-more-better was unpacked but bin/larp.exe is not in it.' Listing them keeps every launcher from offering them, and a copy at one is offered the pin. Each later v0.9.x release of the same kind is added here by the daily pass until XSEmu can build the program as its own launcher does."
@@ -18348,6 +18349,219 @@
           ]
         },
         {
+          "key": "motionBlur",
+          "label": "Motion blur",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] motion_blur: the title's motion blur. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.motion_blur",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "true"},
+            {"label": "Off", "value": "false"}
+          ]
+        },
+        {
+          "key": "motionBlurStrength",
+          "label": "Motion blur strength",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] motion_blur_scale: how strong the motion blur is, 1.0 the title's own. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.motion_blur_scale",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "1.0", "value": "1.0"},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.5", "value": "1.5"},
+            {"label": "2.0", "value": "2.0"}
+          ]
+        },
+        {
+          "key": "motionBlurLimit",
+          "label": "Motion blur limit",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] motion_blur_limit: the longest the blur gets, 16 the title's own. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.motion_blur_limit",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "16", "value": "16.0"},
+            {"label": "4", "value": "4.0"},
+            {"label": "8", "value": "8.0"},
+            {"label": "12", "value": "12.0"},
+            {"label": "24", "value": "24.0"},
+            {"label": "32", "value": "32.0"}
+          ]
+        },
+        {
+          "key": "softShadows",
+          "label": "Soft shadows",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] soft_shadows: how soft shadows are, in the title's own settings; The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.soft_shadows",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "Low", "value": "\"low\""},
+            {"label": "Medium", "value": "\"medium\""},
+            {"label": "High", "value": "\"high\""},
+            {"label": "Ultra", "value": "\"ultra\""}
+          ]
+        },
+        {
+          "key": "sunShadows",
+          "label": "Sun shadow quality",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] directional_shadow_quality: the quality of the sun's shadows, in the title's own settings; The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.directional_shadow_quality",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "Low", "value": "\"low\""},
+            {"label": "Medium", "value": "\"medium\""},
+            {"label": "High", "value": "\"high\""},
+            {"label": "Ultra", "value": "\"ultra\""}
+          ]
+        },
+        {
+          "key": "localShadows",
+          "label": "Local shadow quality",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] local_shadow_quality: the quality of the shadows of local lights, in the title's own settings; The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.local_shadow_quality",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "Low", "value": "\"low\""},
+            {"label": "Medium", "value": "\"medium\""},
+            {"label": "High", "value": "\"high\""},
+            {"label": "Ultra", "value": "\"ultra\""}
+          ]
+        },
+        {
+          "key": "volumetrics",
+          "label": "Volumetrics quality",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] volumetrics_quality: the quality of fog and light shafts, in the title's own settings; The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.volumetrics_quality",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "Low", "value": "\"low\""},
+            {"label": "Medium", "value": "\"medium\""},
+            {"label": "High", "value": "\"high\""},
+            {"label": "Ultra", "value": "\"ultra\""}
+          ]
+        },
+        {
+          "key": "reflections",
+          "label": "Reflection quality",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] reflection_quality: the quality of reflections, in the title's own settings; The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.reflection_quality",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "Low", "value": "\"low\""},
+            {"label": "Medium", "value": "\"medium\""},
+            {"label": "High", "value": "\"high\""},
+            {"label": "Ultra", "value": "\"ultra\""}
+          ]
+        },
+        {
+          "key": "water",
+          "label": "Water quality",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] water_quality: the quality of water, in the title's own settings; The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.water_quality",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "Low", "value": "\"low\""},
+            {"label": "Medium", "value": "\"medium\""},
+            {"label": "High", "value": "\"high\""},
+            {"label": "Ultra", "value": "\"ultra\""}
+          ]
+        },
+        {
+          "key": "objectDetail",
+          "label": "Object detail distance",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] lod_scale: how far objects keep their detail, in the title's own settings (not View distance); The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.lod_scale",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "0.25", "value": "\"0.25\""},
+            {"label": "0.5", "value": "\"0.5\""},
+            {"label": "0.75", "value": "\"0.75\""},
+            {"label": "1", "value": "\"1\""},
+            {"label": "1.5", "value": "\"1.5\""},
+            {"label": "2", "value": "\"2\""},
+            {"label": "4", "value": "\"4\""}
+          ]
+        },
+        {
+          "key": "renderScale",
+          "label": "Title render scale",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] scaling_mode: the title's own render size as a part of the output size; while DLSS, FSR or XeSS upscales, theirs is used instead. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.scaling_mode",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "1/1", "value": "\"1/1\""},
+            {"label": "1/2", "value": "\"1/2\""},
+            {"label": "2/3", "value": "\"2/3\""},
+            {"label": "3/4", "value": "\"3/4\""},
+            {"label": "4/5", "value": "\"4/5\""},
+            {"label": "5/6", "value": "\"5/6\""},
+            {"label": "7/8", "value": "\"7/8\""},
+            {"label": "9/10", "value": "\"9/10\""},
+            {"label": "11/12", "value": "\"11/12\""},
+            {"label": "14/15", "value": "\"14/15\""},
+            {"label": "29/30", "value": "\"29/30\""}
+          ]
+        },
+        {
+          "key": "titleTaa",
+          "label": "Title's TAA",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] taa: the title's own temporal anti-aliasing, 0 off. Under an upscaler the title runs its own path instead, so leave it at the title's. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.taa",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "\"default\""},
+            {"label": "Off (0)", "value": "\"0\""},
+            {"label": "1", "value": "\"1\""},
+            {"label": "2", "value": "\"2\""}
+          ]
+        },
+        {
+          "key": "rawReflections",
+          "label": "Raw reflections",
+          "category": "graphics",
+          "description": "lmb.toml's [graphics] rr_raw (Beer RR): raw reflections for DLSS ray reconstruction; larp.exe uses them only while DLSS with ray reconstruction runs. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "graphics.rr_raw",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "false"},
+            {"label": "On", "value": "true"}
+          ]
+        },
+        {
           "key": "upscaler",
           "label": "Upscaler",
           "category": "graphics",
@@ -18637,6 +18851,25 @@
           ]
         },
         {
+          "key": "hdrPaperWhite",
+          "label": "HDR paper white",
+          "category": "graphics",
+          "description": "lmb.toml's [display] hdr_paper_white: how bright white text and the HUD are in HDR; larp.exe sets LARP_HDR_PAPER_WHITE and LARP_HDR_GAME_NITS from it. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "display.hdr_paper_white",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "203 nits", "value": "203"},
+            {"label": "80 nits", "value": "80"},
+            {"label": "100 nits", "value": "100"},
+            {"label": "150 nits", "value": "150"},
+            {"label": "250 nits", "value": "250"},
+            {"label": "300 nits", "value": "300"},
+            {"label": "400 nits", "value": "400"},
+            {"label": "500 nits", "value": "500"}
+          ]
+        },
+        {
           "key": "hdrBrightness",
           "label": "HDR brightness",
           "category": "graphics",
@@ -18914,6 +19147,24 @@
           ]
         },
         {
+          "key": "gamma",
+          "label": "Gamma",
+          "category": "display",
+          "description": "lmb.toml's [display] gamma: the picture's gamma in the title's own settings, 0 to 30, 15 the title's (gamma 2.4). Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "display.gamma",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "15", "value": "15"},
+            {"label": "5", "value": "5"},
+            {"label": "10", "value": "10"},
+            {"label": "12", "value": "12"},
+            {"label": "18", "value": "18"},
+            {"label": "20", "value": "20"},
+            {"label": "25", "value": "25"}
+          ]
+        },
+        {
           "key": "introVideos",
           "label": "Intro videos",
           "category": "gameplay",
@@ -18959,6 +19210,24 @@
             {"label": "Default (F10's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
+          ]
+        },
+        {
+          "key": "firstPersonFov",
+          "label": "First-person FOV",
+          "category": "gameplay",
+          "description": "lmb.toml's [controls] first_person_fov: the field of view in first person, in degrees; The title's keeps its own. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "controls.first_person_fov",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "The title's", "value": "0"},
+            {"label": "70°", "value": "70"},
+            {"label": "80°", "value": "80"},
+            {"label": "90°", "value": "90"},
+            {"label": "100°", "value": "100"},
+            {"label": "110°", "value": "110"},
+            {"label": "120°", "value": "120"}
           ]
         },
         {
@@ -19165,6 +19434,65 @@
             {"label": "Default (F10's)", "value": ""},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
+          ]
+        },
+        {
+          "key": "keyboardDriving",
+          "label": "Keyboard driving",
+          "category": "controls",
+          "description": "lmb.toml's [controls] keyboard_driving: at the wheel the keys drive (W and S gas and brake, Space the handbrake) instead of the mouse buttons. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "controls.keyboard_driving",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "false"},
+            {"label": "On", "value": "true"}
+          ]
+        },
+        {
+          "key": "kbmPreset",
+          "label": "Mouse and keyboard preset",
+          "category": "controls",
+          "description": "lmb.toml's [controls] preset: the key layout; keys rebound in F10 make it Custom and stay, so a preset applies only while none are rebound. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "controls.preset",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Modern", "value": "\"default\""},
+            {"label": "Classic", "value": "\"classic\""},
+            {"label": "Vodka", "value": "\"vodka\""}
+          ]
+        },
+        {
+          "key": "mouseSensitivity",
+          "label": "Mouse sensitivity",
+          "category": "controls",
+          "description": "lmb.toml's [controls] sensitivity: how fast the mouse turns the camera, 1.0 its own. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "controls.sensitivity",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "1.0", "value": "1.0"},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.5", "value": "1.5"},
+            {"label": "2.0", "value": "2.0"},
+            {"label": "3.0", "value": "3.0"}
+          ]
+        },
+        {
+          "key": "invertMouseY",
+          "label": "Invert mouse look",
+          "category": "controls",
+          "description": "lmb.toml's [controls] invert_y: moving the mouse up looks down. Default leaves lmb.toml as F10 saved it.",
+          "file": "{runnerDir}/lmb.toml",
+          "fileKey": "controls.invert_y",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "false"},
+            {"label": "On", "value": "true"}
           ]
         }
       ],
