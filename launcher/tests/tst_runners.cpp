@@ -1024,6 +1024,15 @@ void TestRunners::jaxeOffersItsLaunchersOwnRows()
     QVERIFY(budget != j->settings.cend());
     QCOMPARE(budget->labels.at(budget->values.indexOf(QStringLiteral("8192"))), QStringLiteral("Game's own"));
     QVERIFY(budget->values.contains(QStringLiteral("1600")));
+
+    // Button icons: Default leaves F10's saved pick alone; Auto asks for jaxe.exe's own default over it
+    const auto icons = std::find_if(j->settings.cbegin(), j->settings.cend(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("buttonIcons"); });
+    QVERIFY(icons != j->settings.cend());
+    QCOMPARE(icons->values.first(), QString());
+    QCOMPARE(icons->labels.first(), QStringLiteral("Default (F10's)"));
+    QVERIFY(!defaults.contains(QStringLiteral("JAXE_PROMPTS")));
+    QCOMPARE(j->processEnvironment(tokens, {}, false, {{QStringLiteral("buttonIcons"), QStringLiteral("auto")}}).value(QStringLiteral("JAXE_PROMPTS")),
+             QStringLiteral("auto"));
 }
 
 // larp-more-better starts the way its package's larp-launcher.exe --play does: larp.exe run with --config naming
