@@ -22529,7 +22529,7 @@
         },
         {
           "key": "rrPreset",
-          "label": "Ray Reconstruction preset",
+          "label": "DLSS RR preset",
           "category": "graphics",
           "variable": "DARNER_RR_PRESET",
           "description": "DARNER_RR_PRESET: the model Ray Reconstruction uses, with Ray Reconstruction on. E can leave trails behind moving cars. Default: NVIDIA's pick.",
@@ -22542,7 +22542,7 @@
         },
         {
           "key": "supersampling",
-          "label": "Supersampling",
+          "label": "Supersample",
           "category": "graphics",
           "variable": "DARNER_SUPERSAMPLING",
           "description": "DARNER_SUPERSAMPLING: renders above the Resolution and filters it down, for a sharper, calmer picture; only a factor that gives 3840x2160 runs (1.5x at 2560x1440, 2x at 1920x1080). Default: what its F1 menu chose, off.",
