@@ -107,6 +107,7 @@ private slots:
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void larpMoreBetterOffersItsLaunchersSettingsAsVariables();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
+    void clancyPassesItsLaunchersChoicesOnlyWhenChosen();
     void larpGimzzyLaunchesAsItsPackage();
     void larpGimzzyOffersItsLaunchersSettings();
     void victoryLite();
@@ -1355,6 +1356,91 @@ void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
         QVERIFY2(!s.variable.contains(QLatin1String("OWNED")), qPrintable(s.key));
     for (const auto& [name, value] : c->environment)
         QVERIFY2(!name.contains(QLatin1String("OWNED")), qPrintable(name));
+}
+
+// Clancy's launcher writes most of its choices into the files its F10 menu keeps, and clancy.exe reads a variable
+// for each that wins over the file. Each such row here leaves its variable unset by default, so the F10 menu's
+// choice stays, and passes the value only once picked. GPU crash data is three-way: on an Intel card clancy.exe
+// turns it on by itself, and only a 0 turns it off.
+void TestRunners::clancyPassesItsLaunchersChoicesOnlyWhenChosen()
+{
+    const RunnerSpec* c = Runners::find(QStringLiteral("clancy"));
+    QVERIFY(c);
+    const auto tokens = c->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    for (const RunnerSpec::Setting& s : c->settings) {
+        QVERIFY2(!s.values.isEmpty() && s.values.first().isEmpty(), qPrintable(s.key));
+        QVERIFY2(s.labels.size() == s.values.size(), qPrintable(s.key));
+    }
+    const QProcessEnvironment defaults = c->processEnvironment(tokens, {}, false);
+    const struct {
+        const char* key;
+        const char* value;
+        const char* variable;
+    } chosen[] = {
+        {"upscaler", "dlss", "CLANCY_UPSCALER"},
+        {"upscaleQuality", "1.0", "CLANCY_UPSCALER_SCALE"},
+        {"sharpening", "off", "CLANCY_SHARPENING"},
+        {"frameGeneration", "2x", "CLANCY_FRAME_GENERATION"},
+        {"frameGenerator", "mvfg", "CLANCY_FRAME_GENERATOR"},
+        {"textureDetail", "1", "CLANCY_TEXTURE_DETAIL"},
+        {"reflex", "off", "CLANCY_REFLEX"},
+        {"resolution", "2560x1440", "CLANCY_RESOLUTION"},
+        {"exposure", "-0.5", "CLANCY_EXPOSURE"},
+        {"hdrPaperWhite", "200", "CLANCY_HDR_PAPER_WHITE"},
+        {"hdrPeakNits", "1000", "CLANCY_HDR_MAX_NITS"},
+        {"hudScale", "75%", "CLANCY_HUD_SCALE"},
+        {"perfOverlay", "mini", "CLANCY_PERF_OVERLAY"},
+        {"overlayLanguage", "pt-BR", "CLANCY_LANGUAGE"},
+        {"controls", "mnk", "CLANCY_CONTROLS"},
+        {"prompts", "playstation", "CLANCY_PROMPTS"},
+        {"dsTriggers", "0", "CLANCY_DS_TRIGGERS"},
+        {"mouseSens", "1.5", "CLANCY_MOUSE_SENS"},
+        {"crowdDensity", "50%", "CLANCY_CROWD_DENSITY"},
+        {"trafficDensity", "25%", "CLANCY_TRAFFIC_DENSITY"},
+        {"gpuCrashData", "0", "CLANCY_D3D12_DRED"},
+    };
+    for (const auto& row : chosen) {
+        const QString key = QString::fromLatin1(row.key);
+        const auto it = std::find_if(c->settings.cbegin(), c->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != c->settings.cend(), row.key);
+        QCOMPARE(it->variable, QString::fromLatin1(row.variable));
+        QVERIFY2(it->values.contains(QString::fromLatin1(row.value)), row.key);
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        const QProcessEnvironment env = c->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(row.value)}});
+        QCOMPARE(env.value(QString::fromLatin1(row.variable)), QString::fromLatin1(row.value));
+    }
+    const QProcessEnvironment crashDataOn = c->processEnvironment(tokens, {}, false, {{QStringLiteral("gpuCrashData"), QStringLiteral("1")}});
+    QCOMPARE(crashDataOn.value(QStringLiteral("CLANCY_D3D12_DRED")), QStringLiteral("1"));
+    QVERIFY(std::none_of(c->options.cbegin(), c->options.cend(), [](const RunnerSpec::Option& o) { return o.key == QLatin1String("gpuDebug"); }));
+
+    const struct {
+        const char* key;
+        const char* entry;
+    } switches[] = {
+        {"hdr", "CLANCY_HDR=1"},
+        {"vsync", "CLANCY_VSYNC=1"},
+        {"firstPerson", "CLANCY_FIRST_PERSON=1"},
+        {"streamlineFg", "CLANCY_FG_BACKEND=streamline"},
+        {"rayReconstruction", "CLANCY_DLSS_RR=1"},
+        {"fsrRayRegen", "CLANCY_FSR_RAY_REGEN=1"},
+        {"hudEdges", "CLANCY_HUD_PLACEMENT=screen edges"},
+        {"noUltrawideMenus", "CLANCY_UW_MENUS=0"},
+        {"noRainFix", "CLANCY_RAIN_FIX=0"},
+    };
+    for (const auto& row : switches) {
+        const QString key = QString::fromLatin1(row.key);
+        const auto it = std::find_if(c->options.cbegin(), c->options.cend(), [&key](const RunnerSpec::Option& o) { return o.key == key; });
+        QVERIFY2(it != c->options.cend(), row.key);
+        QVERIFY2(!it->on, row.key);
+        const QString name = QString::fromLatin1(row.entry).section(QLatin1Char('='), 0, 0);
+        const QString value = QString::fromLatin1(row.entry).section(QLatin1Char('='), 1);
+        QVERIFY2(!defaults.contains(name), row.entry);
+        QCOMPARE(c->processEnvironment(tokens, {{key, true}}, false).value(name), value);
+    }
+    const QProcessEnvironment metrics = c->processEnvironment(tokens, {{QStringLiteral("metricsFile"), true}}, false);
+    QVERIFY(!defaults.contains(QStringLiteral("CLANCY_METRICS")));
+    QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(metrics.value(QStringLiteral("CLANCY_METRICS")))),
+             QDir::cleanPath(QDir(c->homeDir()).filePath(QStringLiteral("metrics.csv"))));
 }
 
 // larp (AMD) starts the way its package's bin/launch2.ps1 does: larp's launch, plus the options.ini and
