@@ -442,52 +442,165 @@ QString RunnerSpec::renamedSettings(const QString& text, const QString& oldPrefi
     return lines.join(QLatin1Char('\n'));
 }
 
-QString RunnerSpec::withTomlValue(const QString& text, const QString& fileKey, const QString& value)
+namespace {
+
+bool startsWithPath(const QStringList& path, const QStringList& prefix)
 {
-    const qsizetype dot = fileKey.lastIndexOf(QLatin1Char('.'));
-    const QString table = fileKey.left(dot);
-    const QString key = fileKey.mid(dot + 1);
-    const QString entry = key + QStringLiteral(" = ") + value;
-    const bool crlf = text.contains(QLatin1String("\r\n"));
-    static const QRegularExpression header(QStringLiteral("^\\s*\\[([^\\[\\]]+)\\]\\s*(#.*)?$"));
-    const QRegularExpression keyLine(QStringLiteral("^(\\s*)(%1|\"%1\"|'%1')\\s*=").arg(QRegularExpression::escape(key)));
-    const auto tableName = [](const QString& inner) {
-        QStringList parts = inner.split(QLatin1Char('.'));
-        for (QString& part : parts) {
-            part = part.trimmed();
-            if (part.size() >= 2 && (part.front() == QLatin1Char('"') || part.front() == QLatin1Char('\'')) && part.back() == part.front())
-                part = part.mid(1, part.size() - 2);
-        }
-        return parts.join(QLatin1Char('.'));
+    return path.size() >= prefix.size() && path.mid(0, prefix.size()) == prefix;
+}
+
+// The key path at s[pos] ("a.\"b c\".d", a header's inside), its parts unquoted, with pos moved past it; empty when
+// it is not one.
+QStringList tomlKeyPath(const QString& s, qsizetype& pos)
+{
+    const auto skipSpace = [&] {
+        while (pos < s.size() && (s.at(pos) == QLatin1Char(' ') || s.at(pos) == QLatin1Char('\t')))
+            ++pos;
     };
+    QStringList parts;
+    for (;;) {
+        skipSpace();
+        if (pos >= s.size())
+            return {};
+        const QChar quote = s.at(pos);
+        QString part;
+        if (quote == QLatin1Char('"') || quote == QLatin1Char('\'')) {
+            ++pos;
+            bool closed = false;
+            while (pos < s.size() && !closed) {
+                const QChar c = s.at(pos++);
+                if (c == quote)
+                    closed = true;
+                else if (quote == QLatin1Char('"') && c == QLatin1Char('\\') && pos < s.size())
+                    part += s.at(pos++);
+                else
+                    part += c;
+            }
+            if (!closed)
+                return {};
+        } else {
+            while (pos < s.size() && s.at(pos).unicode() < 128
+                   && (s.at(pos).isLetterOrNumber() || s.at(pos) == QLatin1Char('_') || s.at(pos) == QLatin1Char('-')))
+                part += s.at(pos++);
+            if (part.isEmpty())
+                return {};
+        }
+        parts << part;
+        skipSpace();
+        if (pos >= s.size() || s.at(pos) != QLatin1Char('.'))
+            return parts;
+        ++pos;
+    }
+}
+
+// How deep a line leaves the brackets and braces it opens, outside strings and comments.
+int tomlDepth(const QString& s, int depth)
+{
+    QChar quote;
+    for (qsizetype i = 0; i < s.size(); ++i) {
+        const QChar c = s.at(i);
+        if (!quote.isNull()) {
+            if (c == QLatin1Char('\\') && quote == QLatin1Char('"'))
+                ++i;
+            else if (c == quote)
+                quote = QChar();
+        } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
+            quote = c;
+        } else if (c == QLatin1Char('#')) {
+            break;
+        } else if (c == QLatin1Char('[') || c == QLatin1Char('{')) {
+            ++depth;
+        } else if (c == QLatin1Char(']') || c == QLatin1Char('}')) {
+            --depth;
+        }
+    }
+    return depth;
+}
+
+} // namespace
+
+std::optional<QString> RunnerSpec::withTomlValue(const QString& text, const QString& fileKey, const QString& value)
+{
+    const QStringList target = fileKey.split(QLatin1Char('.'));
+    const QStringList table = target.mid(0, target.size() - 1);
+    const bool crlf = text.contains(QLatin1String("\r\n"));
+    const QString cr = crlf ? QStringLiteral("\r") : QString();
     QStringList lines = text.split(QLatin1Char('\n'));
-    qsizetype last = -1; // the table's header, then its last line with something on it
-    bool inTable = false;
-    for (qsizetype i = 0; i < lines.size(); ++i) {
+    const auto bare = [&lines](qsizetype i) {
         QString line = lines.at(i);
         if (line.endsWith(QLatin1Char('\r')))
             line.chop(1);
-        if (line.trimmed().startsWith(QLatin1String("[["))) {
-            inTable = false;
+        return line;
+    };
+    // every table header in turn, the root first; last: its header or its last line holding a key and value
+    struct Section {
+        QStringList path;
+        bool array = false;
+        qsizetype last = -1;
+    };
+    QList<Section> sections{Section{}};
+    qsizetype tableSection = -1;  // the target's [table]
+    qsizetype dottedSection = -1; // a section whose dotted keys define the target's table
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const QString line = bare(i);
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')))
+            continue;
+        if (trimmed.startsWith(QLatin1Char('['))) {
+            const bool array = trimmed.startsWith(QLatin1String("[["));
+            qsizetype pos = line.indexOf(QLatin1Char('[')) + (array ? 2 : 1);
+            const QStringList path = tomlKeyPath(line, pos);
+            // an array of tables over the key, or a table at the key itself: a layout this does not edit
+            if ((array && startsWithPath(target, path)) || (!array && startsWithPath(path, target)))
+                return std::nullopt;
+            sections << Section{path, array, i};
+            if (!array && path == table && tableSection < 0)
+                tableSection = sections.size() - 1;
             continue;
         }
-        if (const QRegularExpressionMatch m = header.match(line); m.hasMatch()) {
-            inTable = tableName(m.captured(1)) == table;
-            if (inTable && last < 0)
-                last = i;
+        qsizetype pos = 0;
+        const QStringList key = tomlKeyPath(line, pos);
+        if (key.isEmpty() || line.indexOf(QLatin1Char('='), pos) != pos)
             continue;
+        const qsizetype keyEnd = pos;
+        QString rest = line.mid(pos + 1).trimmed();
+        // a value over more than one line: a multi-line string, or an array or inline table left open
+        const qsizetype first = i;
+        bool plain = !rest.startsWith(QLatin1Char('{'));
+        if (rest.startsWith(QLatin1String("\"\"\"")) || rest.startsWith(QLatin1String("'''"))) {
+            const QString delimiter = rest.left(3);
+            if (!rest.mid(3).contains(delimiter)) {
+                plain = false;
+                while (i + 1 < lines.size() && !bare(++i).contains(delimiter)) {
+                }
+            }
+        } else if (int depth = tomlDepth(rest, 0); depth > 0) {
+            plain = false;
+            while (depth > 0 && i + 1 < lines.size())
+                depth = tomlDepth(bare(++i), depth);
         }
-        if (!inTable)
+        Section& section = sections.last();
+        section.last = i;
+        if (section.array)
             continue;
-        if (const QRegularExpressionMatch m = keyLine.match(line); m.hasMatch()) {
-            lines[i] = m.captured(1) + entry + (lines.at(i).endsWith(QLatin1Char('\r')) ? QStringLiteral("\r") : QString());
+        const QStringList full = section.path + key;
+        if (full == target) {
+            if (!plain)
+                return std::nullopt;
+            qsizetype start = 0;
+            while (start < line.size() && line.at(start).isSpace())
+                ++start;
+            // the key as the file spells it ("gamma", graphics.motion_blur), its indentation kept
+            lines[first] = line.left(start) + line.mid(start, keyEnd - start).trimmed() + QStringLiteral(" = ") + value
+                           + (lines.at(first).endsWith(QLatin1Char('\r')) ? QStringLiteral("\r") : QString());
             return lines.join(QLatin1Char('\n'));
         }
-        if (!line.trimmed().isEmpty() && !line.trimmed().startsWith(QLatin1Char('#')))
-            last = i;
+        if (startsWithPath(target, full))
+            return std::nullopt; // a value or an inline table holds the key's table
+        if (dottedSection < 0 && section.path.size() < table.size() && startsWithPath(full, table))
+            dottedSection = sections.size() - 1;
     }
-    const QString cr = crlf ? QStringLiteral("\r") : QString();
-    if (last >= 0) {
+    const auto insertAfter = [&](qsizetype last, const QString& entry) {
         if (last + 1 < lines.size()) {
             lines.insert(last + 1, entry + cr);
         } else {
@@ -496,6 +609,13 @@ QString RunnerSpec::withTomlValue(const QString& text, const QString& fileKey, c
             lines << entry;
         }
         return lines.join(QLatin1Char('\n'));
+    };
+    const QString key = target.last();
+    if (tableSection >= 0)
+        return insertAfter(sections.at(tableSection).last, key + QStringLiteral(" = ") + value);
+    if (dottedSection >= 0) {
+        const Section& s = sections.at(dottedSection);
+        return insertAfter(s.last, target.mid(s.path.size()).join(QLatin1Char('.')) + QStringLiteral(" = ") + value);
     }
     const QString eol = cr + QLatin1Char('\n');
     QString out = text;
@@ -503,7 +623,7 @@ QString RunnerSpec::withTomlValue(const QString& text, const QString& fileKey, c
         out += eol;
     if (!out.trimmed().isEmpty())
         out += eol;
-    return out + QLatin1Char('[') + table + QLatin1Char(']') + eol + entry + eol;
+    return out + QLatin1Char('[') + table.join(QLatin1Char('.')) + QLatin1Char(']') + eol + key + QStringLiteral(" = ") + value + eol;
 }
 
 QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values, const QVariantMap& overrides) const
@@ -548,8 +668,14 @@ QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values, co
             before = QString::fromUtf8(marked ? bytes.mid(bom.size()) : bytes);
         }
         QString text = before;
-        for (const auto& [key, value] : keys)
-            text = withTomlValue(text, key, value);
+        for (const auto& [key, value] : keys) {
+            if (const std::optional<QString> edited = withTomlValue(text, key, value))
+                text = *edited;
+            else
+                qWarning("runner settings: %s is left as it is in %s, which holds it in a form the launcher does not edit "
+                         "(an inline table, a value over several lines, or an array of tables)",
+                         qUtf8Printable(key), qUtf8Printable(QDir::toNativeSeparators(file)));
+        }
         if (exists && text == before)
             continue;
         QDir().mkpath(QFileInfo(file).absolutePath());

@@ -466,9 +466,12 @@ struct RunnerSpec {
     static bool isPlainFolder(const QString& folder);
     // `text` with every line whose name starts with oldPrefix (after its indentation) renamed to newPrefix.
     static QString renamedSettings(const QString& text, const QString& oldPrefix, const QString& newPrefix);
-    // TOML `text` with fileKey ("graphics.motion_blur") set to value, every other line as it was: the key's
-    // line in its table replaced, else the key added after the table's last line, else the table added at the end.
-    static QString withTomlValue(const QString& text, const QString& fileKey, const QString& value);
+    // TOML `text` with fileKey ("graphics.motion_blur") set to value, every other line as it was: the line that
+    // defines the key replaced (in its table, or as a dotted key at any level), else the key added after its table's
+    // last line (or beside the dotted keys that make the table), else the table added at the end. Nothing when the
+    // key, or a table over it, is held in a form this does not edit: an inline table, a value over several lines, an
+    // array of tables.
+    static std::optional<QString> withTomlValue(const QString& text, const QString& fileKey, const QString& value);
 
     // Replace {token} in each argument with values[token]; unknown tokens stay as written.
     static QStringList expand(const QStringList& args, const QList<QPair<QString, QString>>& values);

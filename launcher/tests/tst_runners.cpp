@@ -2993,7 +2993,7 @@ void TestRunners::sandbarInstallsFromItsZip()
 void TestRunners::aSettingSetsItsKeyInTheRunnersOwnFile()
 {
     const auto set = [](const char* text, const char* key, const char* value) {
-        return RunnerSpec::withTomlValue(QString::fromUtf8(text), QString::fromLatin1(key), QString::fromLatin1(value));
+        return RunnerSpec::withTomlValue(QString::fromUtf8(text), QString::fromLatin1(key), QString::fromLatin1(value)).value_or(QStringLiteral("(left)"));
     };
     const char* saved = "# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = true\n\n"
                         "# the title's\n[graphics.game]\nmotion_blur = true\n[display]\ngamma = 15\n";
@@ -3013,16 +3013,36 @@ void TestRunners::aSettingSetsItsKeyInTheRunnersOwnFile()
     QCOMPARE(set(saved, "controls.invert_y", "true"), QString::fromUtf8(saved) + QStringLiteral("\n[controls]\ninvert_y = true\n"));
     QCOMPARE(set("", "controls.invert_y", "true"), QStringLiteral("[controls]\ninvert_y = true\n"));
     QCOMPARE(set("[display]\ngamma = 15", "controls.invert_y", "true"), QStringLiteral("[display]\ngamma = 15\n\n[controls]\ninvert_y = true\n"));
-    // a quoted key and a spaced header are the same key and table; CRLF lines stay
-    QCOMPARE(set("[ display ]\r\n\"gamma\" = 15\r\n", "display.gamma", "20"), QStringLiteral("[ display ]\r\ngamma = 20\r\n"));
+    // a quoted key and a spaced header are the same key and table, the key kept as spelt; CRLF lines stay
+    QCOMPARE(set("[ display ]\r\n\"gamma\" = 15\r\n", "display.gamma", "20"), QStringLiteral("[ display ]\r\n\"gamma\" = 20\r\n"));
     QCOMPARE(set("[display]\r\nhdr = true\r\n", "display.gamma", "20"), QStringLiteral("[display]\r\nhdr = true\r\ngamma = 20\r\n"));
     QCOMPARE(set("[display]\r\nhdr = true", "display.gamma", "20"), QStringLiteral("[display]\r\nhdr = true\r\ngamma = 20"));
     QCOMPARE(set("[display]\r\n", "controls.preset", "\"vodka\""), QStringLiteral("[display]\r\n\r\n[controls]\r\npreset = \"vodka\"\r\n"));
     // a key whose name starts the same is another key; an array of tables is not the table
     QCOMPARE(set("[graphics]\nmotion_blur_scale = 1.0\n", "graphics.motion_blur", "false"),
              QStringLiteral("[graphics]\nmotion_blur_scale = 1.0\nmotion_blur = false\n"));
-    QCOMPARE(set("[[graphics]]\nmotion_blur = true\n", "graphics.motion_blur", "false"),
-             QStringLiteral("[[graphics]]\nmotion_blur = true\n\n[graphics]\nmotion_blur = false\n"));
+    // the key defined by a dotted key, at the root or under a parent table: that line
+    QCOMPARE(set("graphics.motion_blur = true\n[display]\ngamma = 15\n", "graphics.motion_blur", "false"),
+             QStringLiteral("graphics.motion_blur = false\n[display]\ngamma = 15\n"));
+    QCOMPARE(set("[graphics]\n  game.motion_blur = true # F10's\n", "graphics.game.motion_blur", "false"),
+             QStringLiteral("[graphics]\n  game.motion_blur = false\n"));
+    QCOMPARE(set("[graphics]\n\"game\" . 'motion_blur' = true\n", "graphics.game.motion_blur", "false"),
+             QStringLiteral("[graphics]\n\"game\" . 'motion_blur' = false\n"));
+    // its table made by dotted keys: the key goes beside them as one, since a [table] header would define it twice
+    QCOMPARE(set("graphics.upscaler = \"dlss\"\n\n[display]\ngamma = 15\n", "graphics.motion_blur", "false"),
+             QStringLiteral("graphics.upscaler = \"dlss\"\ngraphics.motion_blur = false\n\n[display]\ngamma = 15\n"));
+    QCOMPARE(set("[graphics]\ngame.lod = 1\n", "graphics.game.motion_blur", "false"), QStringLiteral("[graphics]\ngame.lod = 1\ngame.motion_blur = false\n"));
+    // a table header under the key's table is no definition of it: its own header is added
+    QCOMPARE(set("[graphics.game]\nlod = 1\n", "graphics.motion_blur", "false"), QStringLiteral("[graphics.game]\nlod = 1\n\n[graphics]\nmotion_blur = false\n"));
+    // a value over several lines is skipped whole: a line inside it is no key
+    QCOMPARE(set("[graphics]\nlist = [\n  \"x\",\n  { motion_blur = 1 },\n]\nnote = \"\"\"\nmotion_blur = 1\n\"\"\"\n", "graphics.motion_blur", "false"),
+             QStringLiteral("[graphics]\nlist = [\n  \"x\",\n  { motion_blur = 1 },\n]\nnote = \"\"\"\nmotion_blur = 1\n\"\"\"\nmotion_blur = false\n"));
+    // held in a form this does not edit: left as it is
+    for (const char* held : {"graphics = { motion_blur = true }\n", "graphics = { upscaler = \"dlss\" }\n", "[graphics]\nmotion_blur = { on = true }\n",
+                             "[graphics]\nmotion_blur = [\n  true,\n]\n", "[graphics]\nmotion_blur = \"\"\"\ntrue\n\"\"\"\n", "[[graphics]]\nmotion_blur = true\n",
+                             "[graphics.motion_blur]\non = true\n", "graphics = 1\n"})
+        QVERIFY2(!RunnerSpec::withTomlValue(QString::fromUtf8(held), QStringLiteral("graphics.motion_blur"), QStringLiteral("false")), held);
+    QVERIFY(!RunnerSpec::withTomlValue(QStringLiteral("[graphics]\ngame = { lod = 1 }\n"), QStringLiteral("graphics.game.motion_blur"), QStringLiteral("false")));
 
     resetLocations();
     RunnerSpec spec;
@@ -3078,6 +3098,17 @@ void TestRunners::aSettingSetsItsKeyInTheRunnersOwnFile()
     QCOMPARE(QFileInfo(file).lastModified(), written); // nothing to change: not written again
     QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("true")}, {QStringLiteral("gamma"), QStringLiteral("10")}}), QString());
     QCOMPARE(read(), QByteArray("# mine\n[display]\ngamma = 10\n\n[graphics]\nupscaler = \"fsr\"\nmotion_blur = true\n"));
+    // a key held in an inline table is left as it is, byte for byte, and the run goes on with the others set
+    const QRegularExpression warned(QStringLiteral("graphics\\.motion_blur is left as it is in .*lmb\\.toml"));
+    write("graphics = { motion_blur = true }\n[display]\ngamma = 12\n");
+    QTest::ignoreMessage(QtWarningMsg, warned);
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(read(), QByteArray("graphics = { motion_blur = true }\n[display]\ngamma = 20\n"));
+    const QByteArray inline_("graphics = { motion_blur = true }\n");
+    write(inline_);
+    QTest::ignoreMessage(QtWarningMsg, warned);
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("false")}}), QString());
+    QCOMPARE(read(), inline_);
     // a byte order mark stays
     write("\xEF\xBB\xBF[display]\r\ngamma = 12\r\n");
     QCOMPARE(spec.writeConfig(tokens, both), QString());
