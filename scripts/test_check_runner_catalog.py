@@ -122,6 +122,28 @@ class Check(unittest.TestCase):
         self.assertRefused(edited(lambda c: runner(c, "victory-lite")["configPaths"][0].update(create=True)), "victory-lite", "configPaths")
         self.assertRefused(edited(lambda c: runner(c, "victory-lite")["configPaths"][0].update(key="x\n[run]")), "victory-lite", "configPaths")
 
+    def test_a_choice_in_the_runners_own_file_stays_in_its_folders_and_writes_one_toml_value(self):
+        def file_setting(**fields):
+            setting = {"key": "motionBlur", "label": "Motion blur", "category": "graphics", "file": "{runnerDir}/lmb.toml",
+                       "fileKey": "graphics.motion_blur",
+                       "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "false"},
+                                   {"label": "High", "value": '"high"'}, {"label": "Half", "value": "0.5"}]}
+            setting.update(fields)
+            setting = {key: value for key, value in setting.items() if value is not None}
+            return edited(lambda c: runner(c, "sandbar").setdefault("settings", []).append(setting))
+
+        code, out = run(file_setting())
+        self.assertEqual(code, 0, out)
+        self.assertRefused(file_setting(file="{runnerDir}/../other/lmb.toml"), "sandbar", "file")
+        self.assertRefused(file_setting(file="{gameDir}/lmb.toml"), "sandbar", "file")
+        self.assertRefused(file_setting(fileKey="motion_blur"), "sandbar", "fileKey")
+        self.assertRefused(file_setting(fileKey=None), "sandbar", "fileKey")
+        self.assertRefused(file_setting(variable="LARP_MOTION_BLUR"), "sandbar", "also a variable")
+        self.assertRefused(file_setting(choices=[{"label": "Default", "value": ""}, {"label": "High", "value": "high"}]),
+                           "sandbar", "not one TOML value")
+        self.assertRefused(file_setting(choices=[{"label": "Default", "value": ""}, {"label": "Two", "value": "1\n[meta]"}]),
+                           "sandbar", "not one TOML value")
+
     def test_mods_name_a_way_to_load_them_and_plugins_stay_in_the_runners_folders(self):
         def plugins_into(into):
             return edited(lambda c: runner(c, "darner").update(mods={"plugins": {"into": into, "extensions": ["dll"]}}))

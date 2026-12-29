@@ -49,6 +49,7 @@ constexpr const char* kTag = "^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$";
 constexpr const char* kAsset = "^[0-9A-Za-z][0-9A-Za-z._+-]{0,127}$";
 constexpr const char* kVariable = "^[A-Za-z_][A-Za-z0-9_]*$";
 constexpr const char* kConfigKey = "^[A-Za-z0-9_.-]+$";
+constexpr const char* kFileKey = "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$";
 constexpr const char* kPluginExtension = "^[a-z0-9]{1,8}$";
 constexpr const char* kWinetricksVerb = "^[a-z0-9_]{1,64}$";
 const QStringList kToolchains = {QStringLiteral("git"), QStringLiteral("msvc"), QStringLiteral("rust"), QStringLiteral("cmake"), QStringLiteral("ninja")};
@@ -529,6 +530,16 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
         setting.variable = st.str("variable");
         setting.arguments = st.list("arguments");
         setting.runnerArguments = st.list("runnerArguments");
+        setting.file = st.str("file");
+        setting.fileKey = st.str("fileKey");
+        if (setting.file.isEmpty() != setting.fileKey.isEmpty())
+            st.fail(QStringLiteral("settings[] names file and fileKey together, or neither"));
+        if (!setting.file.isEmpty() && !isRunnerPath(setting.file))
+            st.failField(QStringLiteral("file"), QStringLiteral("is not inside {runnerDir}/ or {installDir}/"));
+        if (!setting.fileKey.isEmpty() && !matches(kFileKey, setting.fileKey))
+            st.failField(QStringLiteral("fileKey"), QStringLiteral("is not a table and a key, each of letters, digits, _ and -"));
+        if (!setting.file.isEmpty() && (!setting.variable.isEmpty() || !setting.arguments.isEmpty() || !setting.runnerArguments.isEmpty()))
+            st.fail(QStringLiteral("settings[] sets a file key and also a variable or arguments"));
         const QJsonArray choices = st.array("choices");
         if (choices.size() < 2)
             st.failField(QStringLiteral("choices"), QStringLiteral("needs the default and at least one more"));
@@ -538,6 +549,8 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
             if (!ch.has("value"))
                 ch.failField(QStringLiteral("value"), QStringLiteral("is missing"));
             setting.values << ch.str("value");
+            if (!setting.file.isEmpty() && (setting.values.last().contains(QLatin1Char('\n')) || setting.values.last().contains(QLatin1Char('\r'))))
+                ch.failField(QStringLiteral("value"), QStringLiteral("is more than one line, which a file key cannot hold"));
             st.fail(ch.problem());
         }
         r.fail(st.problem());

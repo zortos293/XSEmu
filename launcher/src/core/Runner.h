@@ -230,9 +230,10 @@ struct RunnerSpec {
     };
     QList<Option> options;
     // A choice one title needs and the runner reads for that game's runs only, offered on Game
-    // details: one environment variable, or launch arguments with {value} in them. values[0] is
-    // empty and means the runner's own default, so nothing is set; a stored choice the runner does
-    // not declare is ignored. AppSettings::gameOverrides keeps it under key.
+    // details: one environment variable, launch arguments with {value} in them, or one key of the
+    // runner's own config file. values[0] is empty and means the runner's own default, so nothing is
+    // set; a stored choice the runner does not declare is ignored. AppSettings::gameOverrides keeps it
+    // under key.
     struct Setting {
         QString key;           // "output"
         QString label;         // "Output size"
@@ -244,6 +245,11 @@ struct RunnerSpec {
         // arguments for the runner itself, put before any the game gets (from a switch's "--" on)
         // whatever the order; {value} becomes the value. Launchers older than this field ignore it.
         QStringList runnerArguments;
+        // or a key of the runner's own TOML file, set to the value (a TOML value as written: true,
+        // 0.5, "high") before every run and pre-cache; at the default the file is left as it is.
+        // Launchers older than these fields ignore them.
+        QString file;    // inside {runnerDir}/ or {installDir}/: "{runnerDir}/lmb.toml"
+        QString fileKey; // its table and key: "graphics.motion_blur"
         SettingCategory category = SettingCategory::Other; // where Game settings shows it
     };
     QList<Setting> settings;
@@ -446,9 +452,10 @@ struct RunnerSpec {
     QProcessEnvironment processEnvironment(const QList<QPair<QString, QString>>& tokens, const QHash<QString, bool>& choices,
                                            bool prepareDirectories = true, const QVariantMap& overrides = {}) const;
     static bool optionOn(const Option& option, const QHash<QString, bool>& choices) { return choices.value(option.key, option.on); }
-    // Before every run and pre-cache: carries settings over (carrySettings), then writes configFile
-    // atomically and makes the folders it names; returns why it could not (empty: done or nothing to do).
-    QString writeConfig(const QList<QPair<QString, QString>>& tokens) const;
+    // Before every run and pre-cache: carries settings over (carrySettings), sets the file key of each
+    // setting the game chose (overrides) in the runner's own file, then writes configFile; each file
+    // atomically, and configFile's folders made. Returns why it could not (empty: done or nothing to do).
+    QString writeConfig(const QList<QPair<QString, QString>>& tokens, const QVariantMap& overrides = {}) const;
     // Before every run and pre-cache: when the version runner.json names is not the one written to
     // <runnerDir>/caches-version, empties each clearOnVersionChange folder and then writes it there;
     // returns why it could not (empty: done or nothing to do).
@@ -459,6 +466,9 @@ struct RunnerSpec {
     static bool isPlainFolder(const QString& folder);
     // `text` with every line whose name starts with oldPrefix (after its indentation) renamed to newPrefix.
     static QString renamedSettings(const QString& text, const QString& oldPrefix, const QString& newPrefix);
+    // TOML `text` with fileKey ("graphics.motion_blur") set to value, every other line as it was: the key's
+    // line in its table replaced, else the key added after the table's last line, else the table added at the end.
+    static QString withTomlValue(const QString& text, const QString& fileKey, const QString& value);
 
     // Replace {token} in each argument with values[token]; unknown tokens stay as written.
     static QStringList expand(const QStringList& args, const QList<QPair<QString, QString>>& values);

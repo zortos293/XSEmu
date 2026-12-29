@@ -7,6 +7,7 @@
 #include "Runner.h"
 #include "TitleConfig.h"
 
+#include <QFileInfo>
 #include <QJsonObject>
 #include <QRegularExpression>
 
@@ -93,6 +94,8 @@ QString settingLaunch(const RunnerSpec::Setting& setting)
 {
     if (!setting.variable.isEmpty())
         return setting.variable;
+    if (!setting.fileKey.isEmpty())
+        return QFileInfo(setting.file).fileName() + QLatin1Char(' ') + setting.fileKey;
     return (setting.runnerArguments + setting.arguments).join(QLatin1Char(' '));
 }
 
