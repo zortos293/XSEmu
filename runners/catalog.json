@@ -17853,15 +17853,15 @@
         "SandBar-developer/VIctory-SandBar (GPL-3.0-or-later; not a GitHub fork, but it carries VIctory-NVIDIA's history up to 2026-11-29 and foxhound's work under it): VIctory-NVIDIA's `victory play`, F1 menu and switches, plus a memory model that places the title's memory in the card's own memory over resizable BAR. Each release is a zip with victory.exe at its root and a .sha256 beside it; the pin below is that file's SHA-256, which is also GitHub's digest of the asset. Asset names carry the version and the commit (VIctory-SandBar-<version>-<commit>.zip), which pin_runners.py and RunnerUpdate follow. Like VIctory-NVIDIA, `play` clears every VICTORY_* it was started with but its paths (play.rs, KEPT), and what its F1 menu saved in sandbar-settings.txt wins over its own flags, so every choice here is a `--set`, which wins over both (play.rs, settings()), but for four of its own flags (below).",
         "its README asks for 32 GB of RAM and an RTX card (mesh shaders and shader model 6.6); a 32 GB PC reports a little under 32 GiB, so the bar is 30 GiB, as Foxhound's is",
         "its README's requirement, as its author words it, tidied for the card",
-        "the game's console reaches --series-s until its F1 menu saves one; MFG Unlocker (someone else's DLL, which it would download and load into the game) and the switch that forces it on RTX 40 stay off",
+        "the game's console reaches it as --series-s or --series-x until its F1 menu saves one (from v0.3.2 neither flag lets the card's memory pick, Series S under 12 GB, so Series X is passed too, as its launcher's -Console series-x keeps it); MFG Unlocker (someone else's DLL, which it would download and load into the game) and the switch that forces it on RTX 40 stay off",
         "VICTORY_HOME keeps its F1 settings, logs, saves, caches and the NVIDIA and AMD files it fetches in its own runner folder, not in %LOCALAPPDATA%\\victory, which other VIctory builds share. Its cache is left to VICTORY_HOME (cache\\): with VICTORY_CACHE_DIR named it keeps the shaders of an older build after an update.",
         "kept by `play` from its surroundings, so a launcher-wide one would point it elsewhere",
         "A switch's runner-default side passes nothing, so its F1 menu's own choice rules until the switch is turned to the other side: the menu saves only rows changed in a run, and a \\`--set\\` passed at every start would undo such a change at the next one.",
         "its own launcher's options and its F1 menu's rows (Play-VIctory.cmd with scripts/play-nvidia.ps1, docs/settings.md; crates/victory-gpu/src/host/menu.rs, ITEMS), with its defaults; checked at the pin's commit (5f53e6a5) on 2026-12-29",
         "Settings pass (2026-12-29), against v0.3.2's code: DLSS mode, Resolution, Frame generation and Frame gen type are play's own flags (--dlss, --res, --framegen, --fg-type), as its launcher passes them, not a --set: F1's DLSS, RESOLUTION, FRAME GENERATION and FRAME GEN TYPE rows are VICTORY_MENU_* lines that play.rs reads over its flags and rewrites after --set, so a --set cannot reach them, and a choice saved in F1 wins over the flag (settings()). Each passes nothing at its default.",
-        "Added in that pass, each a --set on its non-default side only: What limits FPS (VICTORY_ADVISOR), Stats panel (VICTORY_PANEL) and its see-through, Ray tracing (VICTORY_BVH_BUILDER=1, F1's SOFTWARE, not in the shader cache's key), Neutral probe light (0.3, F1's ON; unset is off in ambient.rs, though docs/settings.md calls it on), Water light, Pause frame gen in movies, Repainted textures, Card reads game memory (VICTORY_INPLACE_VIEW), Soft views and Texture no wait (play.rs's on, off as 0: an empty VICTORY_SOFT_VIEWS reads as on in xmem.rs), Vehicle auto-center, and the input switches docs/settings.md lists (VICTORY_NATIVE_MOUSE, MENU_MOUSE, MOUSE_INVERT_Y, WHEEL_SCROLL_INVERT, MAP_DRAG_INVERT, WHEEL_SENS, MAP_DRAG_SENS, MENU_PAD, GENERIC_PADS, DUALSENSE); Frame gen ready is --framegen-ready.",
+        "Added in that pass, each a --set on its non-default side only: What limits FPS (VICTORY_ADVISOR), Stats panel (VICTORY_PANEL), its see-through and its eight parts (VICTORY_PANEL_*, shown unless 0), Ray tracing (VICTORY_BVH_BUILDER=1, F1's SOFTWARE, not in the shader cache's key), Neutral probe light (0.3, F1's ON; unset is off in ambient.rs, though docs/settings.md calls it on), Water light, Pause frame gen in movies, Repainted textures, Card reads game memory (VICTORY_INPLACE_VIEW), Soft views and Texture no wait (play.rs's on, off as 0: an empty VICTORY_SOFT_VIEWS reads as on in xmem.rs), Vehicle auto-center, and the input switches docs/settings.md lists (VICTORY_NATIVE_MOUSE, MENU_MOUSE, MOUSE_INVERT_Y, WHEEL_SCROLL_INVERT, MAP_DRAG_INVERT, WHEEL_SENS, MAP_DRAG_SENS, MENU_PAD, GENERIC_PADS, DUALSENSE); Frame gen ready is --framegen-ready.",
         "Borderless fullscreen (VICTORY_FULLSCREEN) is gone from the card: the in-game view docks the window, and with it play sizes its window to the screen and opens a black backdrop window behind it (lifecycle.rs, fullscreen and spawn_backdrop). The window is the launcher's.",
-        "Left out: hardware ray tracing (VICTORY_HW_RT is in the shader cache's key, and the Warm-up page's `victory preload` reads F1's file but never a --set, so it would build for the wrong key; F1's RAY TRACING HARDWARE keeps them matched), PRESETS and Series S RESOLUTION (VICTORY_MENU_* lines only F1's file holds; on Series S the DLSS mode sets the size), the GPU (VICTORY_ADAPTER, the PC's own card names), mouse sensitivity (VICTORY_MOUSE_SENS: one variable on two scales, 0.0015 for native aiming and 0.06 for the mouse-to-stick path), VICTORY_PAD_BUTTONS and KEY BINDINGS (bindings.ini), the stats panel's part rows, MFG Unlocker and its RTX 40 switch, the ADVANCED (FOR TESTS) page, F1's tools (preload, clear shaders, saves), and its launcher's -Preload, -Splash, -WarmUsed, -Build diag, -More and its ReShade host (NVIDIA_ADA_MFG).",
+        "Left out: hardware ray tracing (VICTORY_HW_RT is in the shader cache's key, and the Warm-up page's `victory preload` reads F1's file but never a --set, so it would build for the wrong key; F1's RAY TRACING HARDWARE keeps them matched), PRESETS and Series S RESOLUTION (VICTORY_MENU_* lines only F1's file holds; on Series S the DLSS mode sets the size), the GPU (VICTORY_ADAPTER, the PC's own card names), mouse sensitivity (VICTORY_MOUSE_SENS: one variable on two scales, 0.0015 for native aiming and 0.06 for the mouse-to-stick path), VICTORY_PAD_BUTTONS and KEY BINDINGS (bindings.ini), MFG Unlocker and its RTX 40 switch, the ADVANCED (FOR TESTS) page, F1's tools (preload, clear shaders, saves), and its launcher's -Preload, -Splash, -WarmUsed, -Build diag, -More and its ReShade host (NVIDIA_ADA_MFG).",
         "`victory preload` prints what Darner's does (the same translate.rs and warm.rs lines)",
         "mirrors: the copy on the community mirror serves the pinned zip with the same SHA-256 (checked 2026-12-03)",
         "mods: before the title starts it loads every .dll in <home>\\mods, home being VICTORY_HOME, which the environment above sets to {runnerDir} (apps/victory/src/play.rs), so plugins go into {runnerDir}/mods; it mounts the folder it is given as the game, so game-file mods play from the linked folder"
@@ -17945,7 +17945,7 @@
       "launchArgs": [
         "play",
         "{gameExe}",
-        "{seriesS}",
+        "--{console}",
         "--set",
         "VICTORY_MFG_UNLOCKER=0",
         "--set",
@@ -17984,6 +17984,70 @@
           "description": "The panel of frame times, card and memory numbers in the top corner (VICTORY_PANEL); F3 switches it in the game. Off: what its F1 menu chose.",
           "on": false,
           "arguments": ["--set", "VICTORY_PANEL=1"]
+        },
+        {
+          "key": "panelFps",
+          "label": "F3 panel: frame times",
+          "category": "display",
+          "description": "The stats panel (F3) shows frames a second, the frame time and the longest frame lately, 1% low and hitches (VICTORY_PANEL_FPS, shown unless 0). Off passes VICTORY_PANEL_FPS=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_FPS=0"]
+        },
+        {
+          "key": "panelGame",
+          "label": "F3 panel: console",
+          "category": "display",
+          "description": "The stats panel (F3) shows which console the game runs as and which build this is (VICTORY_PANEL_GAME, shown unless 0). Off passes VICTORY_PANEL_GAME=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_GAME=0"]
+        },
+        {
+          "key": "panelPicture",
+          "label": "F3 panel: picture",
+          "category": "display",
+          "description": "The stats panel (F3) shows the size drawn and shown, DLSS and its model, frame generation and ray tracing (VICTORY_PANEL_PICTURE, shown unless 0). Off passes VICTORY_PANEL_PICTURE=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_PICTURE=0"]
+        },
+        {
+          "key": "panelGpu",
+          "label": "F3 panel: GPU time",
+          "category": "display",
+          "description": "The stats panel (F3) shows how long the card works on a frame and the game waits for it, draws and draws skipped (VICTORY_PANEL_GPU, shown unless 0). Off passes VICTORY_PANEL_GPU=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_GPU=0"]
+        },
+        {
+          "key": "panelMemory",
+          "label": "F3 panel: memory",
+          "category": "display",
+          "description": "The stats panel (F3) shows the game's RAM and its video memory out of what Windows gives it (VICTORY_PANEL_MEMORY, shown unless 0). Off passes VICTORY_PANEL_MEMORY=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_MEMORY=0"]
+        },
+        {
+          "key": "panelCpu",
+          "label": "F3 panel: CPU and RAM",
+          "category": "display",
+          "description": "The stats panel (F3) shows how busy the CPU is, free RAM and how much more can be committed (VICTORY_PANEL_CPU, shown unless 0). Off passes VICTORY_PANEL_CPU=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_CPU=0"]
+        },
+        {
+          "key": "panelSpecs",
+          "label": "F3 panel: PC specs",
+          "category": "display",
+          "description": "The stats panel (F3) shows the CPU, RAM and GPU of the PC (VICTORY_PANEL_SPECS, shown unless 0). Off passes VICTORY_PANEL_SPECS=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_SPECS=0"]
+        },
+        {
+          "key": "panelGraphs",
+          "label": "F3 panel: graphs",
+          "category": "display",
+          "description": "The stats panel (F3) shows the last frames' times and two minutes of fps, CPU, RAM and video memory as graphs (VICTORY_PANEL_GRAPHS, shown unless 0). Off passes VICTORY_PANEL_GRAPHS=0; on: what its F1 menu chose.",
+          "on": true,
+          "offArguments": ["--set", "VICTORY_PANEL_GRAPHS=0"]
         },
         {
           "key": "rayTracing",

@@ -1835,7 +1835,8 @@ void TestRunners::sandbarRunner()
     const QStringList mfgOff = {QStringLiteral("--set"), QStringLiteral("VICTORY_MFG_UNLOCKER=0"), QStringLiteral("--set"), QStringLiteral("VICTORY_FORCE_MFG_RTX40=0")};
     QCOMPARE(sb->runArguments(seriesS, {}, {}), QStringList({QStringLiteral("play"), QDir::toNativeSeparators(gameExe), QStringLiteral("--series-s")}) + mfgOff);
     const auto seriesX = sb->tokens(QStringLiteral("C:/g"), gameExe, QStringLiteral("T"), QStringLiteral("anaconda"), 0);
-    QCOMPARE(sb->runArguments(seriesX, {}, {}), QStringList({QStringLiteral("play"), QDir::toNativeSeparators(gameExe)}) + mfgOff);
+    // Series X is asked for by name: from v0.3.2 play without either flag lets the card's memory pick
+    QCOMPARE(sb->runArguments(seriesX, {}, {}), QStringList({QStringLiteral("play"), QDir::toNativeSeparators(gameExe), QStringLiteral("--series-x")}) + mfgOff);
 
     // its home is the runner folder; a launcher-wide cache folder or config never reaches it
     qputenv("VICTORY_CACHE_DIR", "D:/elsewhere");
@@ -1903,6 +1904,14 @@ void TestRunners::sandbarSettingsReachItsRuns()
     const QList<QPair<QString, QStringList>> switches = {{QStringLiteral("fpsLine"), set("VICTORY_FPS_LINE=0")},
                                                          {QStringLiteral("advisor"), set("VICTORY_ADVISOR=1")},
                                                          {QStringLiteral("statsPanel"), set("VICTORY_PANEL=1")},
+                                                         {QStringLiteral("panelFps"), set("VICTORY_PANEL_FPS=0")},
+                                                         {QStringLiteral("panelGame"), set("VICTORY_PANEL_GAME=0")},
+                                                         {QStringLiteral("panelPicture"), set("VICTORY_PANEL_PICTURE=0")},
+                                                         {QStringLiteral("panelGpu"), set("VICTORY_PANEL_GPU=0")},
+                                                         {QStringLiteral("panelMemory"), set("VICTORY_PANEL_MEMORY=0")},
+                                                         {QStringLiteral("panelCpu"), set("VICTORY_PANEL_CPU=0")},
+                                                         {QStringLiteral("panelSpecs"), set("VICTORY_PANEL_SPECS=0")},
+                                                         {QStringLiteral("panelGraphs"), set("VICTORY_PANEL_GRAPHS=0")},
                                                          {QStringLiteral("rayTracing"), set("VICTORY_BVH_BUILDER=1")},
                                                          {QStringLiteral("reflections"), set("VICTORY_AMBIENT_SPECULAR=1")},
                                                          {QStringLiteral("probeNeutral"), set("VICTORY_PROBE_NEUTRAL=0.3")},
@@ -1943,7 +1952,8 @@ void TestRunners::sandbarSettingsReachItsRuns()
         {QStringLiteral("mapDragSens"), QStringLiteral("1.25"), set("VICTORY_MAP_DRAG_SENS=1.25")}};
     menuChoicesReachRuns(QStringLiteral("sandbar"), switches, settings);
     const RunnerSpec* sb = Runners::find(QStringLiteral("sandbar"));
-    for (const char* key : {"fpsLine", "softViews", "textureNoWait", "nativeMouse", "menuMouse", "genericPads"})
+    for (const char* key : {"fpsLine", "panelFps", "panelGame", "panelPicture", "panelGpu", "panelMemory", "panelCpu", "panelSpecs", "panelGraphs",
+                            "softViews", "textureNoWait", "nativeMouse", "menuMouse", "genericPads"})
         QVERIFY2(std::find_if(sb->options.begin(), sb->options.end(), [key](const RunnerSpec::Option& o) { return o.key == QLatin1String(key); })->on, key);
 }
 
