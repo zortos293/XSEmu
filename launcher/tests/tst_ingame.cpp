@@ -1276,7 +1276,7 @@ void TestInGame::modifiedOnlyListsChangesAndResetAllAsksFirst()
     m_s->settings.setGameOverride(id, QStringLiteral("frameRate"), QStringLiteral("40"));
     m_s->settings.setGameOverride(id, hdr, true);
     m_s->settings.setGameOverride(coast.titleId(), QStringLiteral("frameRate"), QStringLiteral("40"));
-    m_s->settings.setRunnerOption(gimzzy->id, QStringLiteral("ultraGraphics"), true);
+    m_s->settings.setRunnerOption(gimzzy->id, QStringLiteral("detailedLog"), true);
 
     GameSettingsPage* page = openSettings(garden);
     auto* chip = page->findChild<QAbstractButton*>(QStringLiteral("modifiedOnly"));
@@ -1331,7 +1331,7 @@ void TestInGame::modifiedOnlyListsChangesAndResetAllAsksFirst()
     QVERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("rayTracing")));
     QCOMPARE(m_s->settings.gameOverrides(id).value(QStringLiteral("runner")).toString(), gimzzy->id);
     QCOMPARE(m_s->settings.gameOverrides(coast.titleId()).value(QStringLiteral("frameRate")).toString(), QStringLiteral("40"));
-    QCOMPARE(m_s->settings.runnerOptions(gimzzy->id).value(QStringLiteral("ultraGraphics")), true);
+    QCOMPARE(m_s->settings.runnerOptions(gimzzy->id).value(QStringLiteral("detailedLog")), true);
     QTRY_VERIFY(listed().isEmpty());
     QCOMPARE(chip->accessibleName(), QStringLiteral("Modified only, 0"));
 }
