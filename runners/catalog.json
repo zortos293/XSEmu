@@ -24164,7 +24164,7 @@
         },
         {
           "key": "neuralForecast",
-          "label": "Neural forecast (experimental)",
+          "label": "Neural forecast (beta)",
           "category": "performance",
           "description": "XIAOHU_BRAIN_NEURAL: for Quicker controls, a small network learns while you play when the card will finish a frame, and is used only while it forecasts better than the plain rule. Saves and sends nothing. Changes at once. Default: on with NVIDIA and AMD cards.",
           "choices": [
@@ -26080,7 +26080,7 @@
         },
         {
           "key": "globalIlluminationQuality",
-          "label": "Global illumination quality",
+          "label": "Bounce light quality",
           "category": "other",
           "description": "XIAOHU_SETTING_GLOBAL_ILLUMINATION_QUALITY (F1's Untested page): quality of the global illumination. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
@@ -26163,7 +26163,7 @@
         },
         {
           "key": "subsurfaceScatterQuality",
-          "label": "Subsurface scattering",
+          "label": "Skin light scattering",
           "category": "other",
           "description": "XIAOHU_SETTING_SUBSURFACE_SCATTER_QUALITY (F1's Untested page): quality of subsurface scattering (skin and the like). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
@@ -26177,7 +26177,7 @@
         },
         {
           "key": "tessellation",
-          "label": "Tessellation",
+          "label": "Surface detail",
           "category": "other",
           "description": "XIAOHU_SETTING_TESSELLATION (F1's Untested page): tessellation level. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
@@ -26191,7 +26191,7 @@
         },
         {
           "key": "volumetricsQuality",
-          "label": "Volumetrics quality",
+          "label": "Fog and light shaft quality",
           "category": "other",
           "description": "XIAOHU_SETTING_VOLUMETRICS_QUALITY (F1's Untested page): quality of volumetric effects (fog, light shafts). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
@@ -26219,7 +26219,7 @@
         },
         {
           "key": "asyncComputeEnabled",
-          "label": "Asynchronous compute",
+          "label": "Async compute",
           "category": "other",
           "description": "XIAOHU_SETTING_ASYNC_COMPUTE_ENABLED (F1's Untested page): lets the title run work on its asynchronous compute queue. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
@@ -26863,7 +26863,7 @@
         },
         {
           "key": "treeTessellationEnabled",
-          "label": "Tree tessellation",
+          "label": "Tree surface detail",
           "category": "other",
           "description": "XIAOHU_SETTING_TREE_TESSELLATION_ENABLED (F1's Untested page): tessellation of trees. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
@@ -27043,7 +27043,7 @@
         },
         {
           "key": "waterTessellationQuality",
-          "label": "Water tessellation",
+          "label": "Water surface detail",
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_TESSELLATION_QUALITY (F1's Untested page): tessellation of water. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
@@ -27085,7 +27085,7 @@
         },
         {
           "key": "mapMsaa",
-          "label": "Map multisampling",
+          "label": "Map edge smoothing (MSAA)",
           "category": "other",
           "description": "XIAOHU_SETTING_MAP_MSAA (F1's Untested page): multisampling of the map. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
