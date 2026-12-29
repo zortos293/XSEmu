@@ -144,6 +144,23 @@ class Check(unittest.TestCase):
         self.assertRefused(file_setting(choices=[{"label": "Default", "value": ""}, {"label": "Two", "value": "1\n[meta]"}]),
                            "sandbar", "not one TOML value")
 
+    def test_a_row_too_long_for_the_smallest_window_is_refused(self):
+        def labelled(label, longest):
+            return {"key": "fits", "label": label, "category": "graphics", "variable": "SANDBAR_FITS",
+                    "choices": [{"label": "Default", "value": ""}, {"label": longest, "value": "1"}]}
+
+        def with_setting(setting):
+            return edited(lambda c: runner(c, "sandbar").setdefault("settings", []).append(setting))
+
+        def with_switch(label):
+            return edited(lambda c: runner(c, "sandbar").setdefault("options", []).append(
+                {"key": "fits", "label": label, "category": "graphics", "on": False, "environment": ["SANDBAR_FITS=1"]}))
+
+        self.assertNotIn("sandbar: the choice 'fits'", run(with_setting(labelled("x" * 30, "y" * 14)))[1])
+        self.assertRefused(with_setting(labelled("x" * 30, "y" * 15)), "sandbar", "the choice 'fits'")
+        self.assertNotIn("sandbar: the switch 'fits'", run(with_switch("x" * 31))[1])
+        self.assertRefused(with_switch("x" * 32), "sandbar", "the switch 'fits'")
+
     def test_mods_name_a_way_to_load_them_and_plugins_stay_in_the_runners_folders(self):
         def plugins_into(into):
             return edited(lambda c: runner(c, "darner").update(mods={"plugins": {"into": into, "extensions": ["dll"]}}))

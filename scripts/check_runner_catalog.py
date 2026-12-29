@@ -31,6 +31,8 @@ schema cannot say:
   * a choice set in the runner's own file (file and fileKey) sets no variable and passes no arguments as
     well, and each of its values is one TOML value the launcher writes as it is (true or false, a number,
     or a quoted string on one line),
+  * a choice's label and its longest choice label come to at most 44 characters, and a switch's label to at
+    most 31, or Game settings does not fit the launcher's smallest window with Windows' fonts,
   * a switch that passes "--" (what follows is the game's) is the last to pass arguments: the launcher
     passes each switch's arguments in order and then each setting's, so any that came later would
     reach the game,
@@ -62,6 +64,9 @@ WINE_OWN_VARIABLES = {"WINEPREFIX", "STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIE
                       "XSEMU_TREE"}
 # the label a source of each kind is shown with; a website's is its own name
 SOURCE_LABELS = {"github": "GitHub", "fluxer": "Fluxer", "discord": "Discord"}
+# the longest a Game settings row may be and still fit the smallest window (tst_ingame::gameSettingsFitsTheSmallestWindow)
+SETTING_ROW_CHARACTERS = 44
+SWITCH_LABEL_CHARACTERS = 31
 # a value a settings file key takes as the launcher writes it: a boolean, a number, or a string on one line
 TOML_VALUE = re.compile(r'true|false|[+-]?\d+(\.\d+)?|"([^"\\\n\r]|\\.)*"|\'[^\'\n\r]*\'')
 
@@ -204,6 +209,18 @@ def problems(path: Path, validator) -> list[str]:
                 if isinstance(path, str) and path not in pinned_files:
                     out.append(f"{runner_id}: fetchLists names {path!r}, which fileSha256 does not pin")
         listed = lambda value: [item for item in as_list(value) if isinstance(item, dict)]  # noqa: E731
+        for option in listed(runner.get("options")):
+            label = option.get("label")
+            if isinstance(label, str) and len(label) > SWITCH_LABEL_CHARACTERS:
+                out.append(f"{runner_id}: the switch {option.get('key')!r} is labelled {label!r}, {len(label)} characters, "
+                           f"over the {SWITCH_LABEL_CHARACTERS} that fit Game settings")
+        for setting in listed(runner.get("settings")):
+            label = setting.get("label") if isinstance(setting.get("label"), str) else ""
+            choices = [c.get("label") for c in listed(setting.get("choices")) if isinstance(c.get("label"), str)]
+            longest = max(choices, key=len, default="")
+            if len(label) + len(longest) > SETTING_ROW_CHARACTERS:
+                out.append(f"{runner_id}: the choice {setting.get('key')!r} ({label!r} with {longest!r}) is {len(label) + len(longest)} "
+                           f"characters, over the {SETTING_ROW_CHARACTERS} that fit Game settings")
         for setting in listed(runner.get("settings")):
             if "file" not in setting:
                 continue
