@@ -1169,31 +1169,39 @@ void TestRunners::clancyPassesItsLaunchersChoicesOnlyWhenChosen()
     QCOMPARE(crashDataOn.value(QStringLiteral("CLANCY_D3D12_DRED")), QStringLiteral("1"));
     QVERIFY(std::none_of(c->options.cbegin(), c->options.cend(), [](const RunnerSpec::Option& o) { return o.key == QLatin1String("gpuDebug"); }));
 
+    // what F10 also keeps is a setting, never a switch: Default leaves F10's, and both clancy.exe's own value and
+    // the other one are set outright
     const struct {
         const char* key;
-        const char* entry;
-    } switches[] = {
-        {"hdr", "CLANCY_HDR=1"},
-        {"vsync", "CLANCY_VSYNC=1"},
-        {"firstPerson", "CLANCY_FIRST_PERSON=1"},
-        {"streamlineFg", "CLANCY_FG_BACKEND=streamline"},
-        {"rayReconstruction", "CLANCY_DLSS_RR=1"},
-        {"fsrRayRegen", "CLANCY_FSR_RAY_REGEN=1"},
-        {"hudEdges", "CLANCY_HUD_PLACEMENT=screen edges"},
-        {"noUltrawideMenus", "CLANCY_UW_MENUS=0"},
-        {"noRainFix", "CLANCY_RAIN_FIX=0"},
-        {"panelNoDetail", "CLANCY_PANEL_SMALL_DETAIL=0"},
+        const char* own;
+        const char* other;
+        const char* variable;
+    } threeWay[] = {
+        {"hdrOutput", "0", "1", "CLANCY_HDR"},
+        {"vsync", "0", "1", "CLANCY_VSYNC"},
+        {"firstPerson", "0", "1", "CLANCY_FIRST_PERSON"},
+        {"fgBackend", "ngx", "streamline", "CLANCY_FG_BACKEND"},
+        {"rayReconstruction", "0", "1", "CLANCY_DLSS_RR"},
+        {"fsrRayRegen", "0", "1", "CLANCY_FSR_RAY_REGEN"},
+        {"hudPlacement", "centered", "screen edges", "CLANCY_HUD_PLACEMENT"},
+        {"ultrawideMenus", "1", "0", "CLANCY_UW_MENUS"},
+        {"rainFix", "1", "0", "CLANCY_RAIN_FIX"},
+        {"panelSmallDetail", "1", "0", "CLANCY_PANEL_SMALL_DETAIL"},
     };
-    for (const auto& row : switches) {
+    for (const auto& row : threeWay) {
         const QString key = QString::fromLatin1(row.key);
-        const auto it = std::find_if(c->options.cbegin(), c->options.cend(), [&key](const RunnerSpec::Option& o) { return o.key == key; });
-        QVERIFY2(it != c->options.cend(), row.key);
-        QVERIFY2(!it->on, row.key);
-        const QString name = QString::fromLatin1(row.entry).section(QLatin1Char('='), 0, 0);
-        const QString value = QString::fromLatin1(row.entry).section(QLatin1Char('='), 1);
-        QVERIFY2(!defaults.contains(name), row.entry);
-        QCOMPARE(c->processEnvironment(tokens, {{key, true}}, false).value(name), value);
+        const auto it = std::find_if(c->settings.cbegin(), c->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != c->settings.cend(), row.key);
+        QCOMPARE(it->variable, QString::fromLatin1(row.variable));
+        QCOMPARE(it->labels.first(), QStringLiteral("Default (F10's)"));
+        QCOMPARE(it->values, (QStringList{QString(), QString::fromLatin1(row.own), QString::fromLatin1(row.other)}));
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        for (const char* value : {row.own, row.other})
+            QCOMPARE(c->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(value)}}).value(QString::fromLatin1(row.variable)),
+                     QString::fromLatin1(value));
     }
+    for (const char* gone : {"hdr", "vsync", "firstPerson", "streamlineFg", "rayReconstruction", "fsrRayRegen", "hudEdges", "noUltrawideMenus", "noRainFix", "panelNoDetail"})
+        QVERIFY2(std::none_of(c->options.cbegin(), c->options.cend(), [gone](const RunnerSpec::Option& o) { return o.key == QLatin1String(gone); }), gone);
     const QProcessEnvironment metrics = c->processEnvironment(tokens, {{QStringLiteral("metricsFile"), true}}, false);
     QVERIFY(!defaults.contains(QStringLiteral("CLANCY_METRICS")));
     QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(metrics.value(QStringLiteral("CLANCY_METRICS")))),
