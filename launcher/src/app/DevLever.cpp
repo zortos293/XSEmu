@@ -934,11 +934,11 @@ void DevLever::apply(const Options& o, Services& s, MainWindow& w)
         s.settings.setGameOverride(coast.titleId(), QStringLiteral("renderScale"), QStringLiteral("0.75"));
         w.showGameDetails(coast);
     } else if (st == QLatin1String("details-overrides-runner")) {
-        // SandBar's switches and choices for one game: its fullscreen switch on, the Runners page's
+        // SandBar's switches and choices for one game: its stats panel switch on, the Runners page's
         // reflections switch off for every game, and a 60 fps cap
         s.settings.setGameOverride(coast.titleId(), QStringLiteral("runner"), QStringLiteral("sandbar"));
         s.settings.setRunnerOption(QStringLiteral("sandbar"), QStringLiteral("reflections"), false);
-        s.settings.setGameOverride(coast.titleId(), AppSettings::gameOptionKey(QStringLiteral("sandbar"), QStringLiteral("fullscreen")), true);
+        s.settings.setGameOverride(coast.titleId(), AppSettings::gameOptionKey(QStringLiteral("sandbar"), QStringLiteral("statsPanel")), true);
         if (const RunnerSpec* sandbar = Runners::find(QStringLiteral("sandbar"))) {
             for (const RunnerSpec::Setting& setting : sandbar->settings) {
                 if (setting.key == QLatin1String("fps") && setting.values.size() > 2)
