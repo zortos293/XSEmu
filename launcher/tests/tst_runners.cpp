@@ -808,8 +808,8 @@ void TestRunners::vodkaRdnaLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 // pixel shader guard and texture edge protection its AMD crash fix asks for there (since v2026.12.22.1 and v2026.12.23.3; jaxe.exe
 // applies both only on RX 6000), the low-memory
 // guard it passes on NVIDIA cards (since v2026.12.23.1; jaxe.exe applies it only on NVIDIA), Anti-Lag 2,
-// the rain fix and no heat haze on, 16x texture filtering and the speckle filter off (its defaults since v2026.12.18.8 and
-// v2026.12.23.3), the
+// the rain fix, no heat haze and no depth of field on (the last its default since v2026.12.24.1), 16x texture filtering
+// and the speckle filter off (its defaults since v2026.12.18.8 and v2026.12.23.3), the
 // budgets before "--" and -skipToIIS after it by default, with the package's bench\save as the startup profile and
 // the package's quick save mod switched on (both its launcher's defaults since v2026.12.19.2). Its store claims two paid add-ons unless JAXE_OWNED_ADDONS=0, which that launcher leaves
 // unset by default: here it is always 0, even when the launcher's own environment says otherwise.
@@ -852,7 +852,7 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
                              QStringLiteral("JAXE_SEND_AS_PREPARED"),
                              QStringLiteral("JAXE_SHADER_OPT"),     QStringLiteral("JAXE_SUBMIT_AHEAD"),  QStringLiteral("JAXE_TITLE_PRIO_CLAMP"),
                              QStringLiteral("JAXE_XESS_PATH")};
-    QStringList withDefaults = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_NVIDIA_MESH_GUARD"),
+    QStringList withDefaults = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_DOF"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_NVIDIA_MESH_GUARD"),
                                                     QStringLiteral("JAXE_PIPELINE_SMOOTH"), QStringLiteral("JAXE_QUICKSAVE"), QStringLiteral("JAXE_RAIN_FIX"),
                                                     QStringLiteral("JAXE_STARTUP_PROFILE")};
     withDefaults.sort();
@@ -874,6 +874,8 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
         QVERIFY2(defaults.value(QString::fromLatin1(name)) == QLatin1String("1"), name);
     QVERIFY(!defaults.contains(QStringLiteral("JAXE_ANISOTROPY")));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_HEAT_HAZE")), QStringLiteral("0"));
+    QCOMPARE(defaults.value(QStringLiteral("JAXE_DOF")), QStringLiteral("off"));
+    QVERIFY(!defaults.contains(QStringLiteral("JAXE_FAST_SIM")));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_RAIN_FIX")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("JAXE_QUICKSAVE")), QStringLiteral("1"));
     QVERIFY(!defaults.contains(QStringLiteral("JAXE_WEATHER_FIX")));
@@ -884,7 +886,7 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     QCOMPARE(native(defaults.value(QStringLiteral("JAXE_STARTUP_PROFILE"))), inInstall(QStringLiteral("bench/save")));
     const QProcessEnvironment plain = j->processEnvironment(lockhart, {{QStringLiteral("skipIntro"), false}, {QStringLiteral("quicksave"), false}}, false);
     QVERIFY(!plain.contains(QStringLiteral("JAXE_STARTUP_PROFILE")) && !plain.contains(QStringLiteral("JAXE_QUICKSAVE")));
-    QStringList withChoices = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_EVEN_PACING"), QStringLiteral("JAXE_FRAME_GENERATION"),
+    QStringList withChoices = always + QStringList{QStringLiteral("JAXE_ANTILAG2"), QStringLiteral("JAXE_DOF"), QStringLiteral("JAXE_EVEN_PACING"), QStringLiteral("JAXE_FRAME_GENERATION"),
                                                    QStringLiteral("JAXE_FRAME_GENERATOR"), QStringLiteral("JAXE_HEAT_HAZE"), QStringLiteral("JAXE_NVIDIA_MESH_GUARD"),
                                                    QStringLiteral("JAXE_QUICKSAVE"), QStringLiteral("JAXE_RAIN_FIX"),
                                                    QStringLiteral("JAXE_STARTUP_PROFILE"), QStringLiteral("JAXE_UPSCALER")};
