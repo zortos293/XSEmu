@@ -7504,7 +7504,7 @@
         },
         {
           "key": "perfOverlay",
-          "label": "Performance panel",
+          "label": "F9 panel",
           "category": "display",
           "description": "CLANCY_PERF_OVERLAY: the F9 panel (frame rate, frame times, memory, card) shows from the start, as one small line or full; F9 switches it either way. Default: the F10 menu's (off unless chosen there), as in Clancy's own launcher, whose switch shows it full.",
           "choices": [
@@ -7626,7 +7626,7 @@
         },
         {
           "key": "mouseSens",
-          "label": "Mouse sensitivity",
+          "label": "Mouse speed",
           "category": "controls",
           "description": "CLANCY_MOUSE_SENS: how far the camera turns for a mouse movement, unless the F10 menu's controls.ini says otherwise (its sensitivity wins). Default: controls.ini's, else 1, as in Clancy's own launcher; its steps. A value here cannot undo controls.ini's.",
           "choices": [
@@ -12810,7 +12810,7 @@
         },
         {
           "key": "rawReflections",
-          "label": "Raw reflections",
+          "label": "Raw reflection",
           "category": "graphics",
           "description": "LARP_RR_RAW: sharper, fuller reflections that the game hands on unfiltered for Ray Reconstruction to clean; costs GPU time, needs DLSS with Ray Reconstruction on at the start, and is chosen once at the start. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
           "choices": [
@@ -12887,7 +12887,7 @@
         },
         {
           "key": "anisotropicFiltering",
-          "label": "16x anisotropic filtering",
+          "label": "16x texture filtering",
           "category": "graphics",
           "description": "LARP_ANISO_16: keeps roads, floors and walls sharp at a low angle; Off uses the game's own, lower levels. A change makes the next start prepare some pipelines again. F10's default: on. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
           "choices": [
@@ -12899,7 +12899,7 @@
         },
         {
           "key": "fullReflections",
-          "label": "Full-detail reflections",
+          "label": "Full reflection detail",
           "category": "graphics",
           "description": "LARP_FULL_REFLECTIONS: ray-traced reflections at full detail at every quality level, as the game's Ultra has them; costs GPU time, chosen once at the start. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
           "choices": [
@@ -15086,7 +15086,7 @@
         },
         {
           "key": "fullReflections",
-          "label": "Full-detail reflections",
+          "label": "Full reflection detail",
           "category": "graphics",
           "description": "LARP_FULL_REFLECTIONS: ray-traced reflections at full detail at every quality level, as the game's Ultra does; costs GPU time; read at the start. F10's default is off. While one is chosen, F10's row is fixed to it; Default leaves the game's settings file and F10 in charge, as its own launcher does.",
           "choices": [
@@ -15449,7 +15449,7 @@
           "category": "controls",
           "description": "LARP_DS_PS5_FEEL: the PS5 version's haptic strength, engine haptics and pad shake. Default: on with a PlayStation pad, as in its own launcher.",
           "choices": [
-            {"label": "Default (PlayStation pad)", "value": ""},
+            {"label": "Default (PS pad)", "value": ""},
             {"label": "Always on", "value": "on"},
             {"label": "Off", "value": "off"}
           ],
