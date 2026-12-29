@@ -1416,6 +1416,35 @@ void TestRunners::clancyPassesItsLaunchersChoicesOnlyWhenChosen()
         const QProcessEnvironment env = c->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(row.value)}});
         QCOMPARE(env.value(QString::fromLatin1(row.variable)), QString::fromLatin1(row.value));
     }
+    // clancy.exe's own default as a value of its own, which the variable sets over a value the F10 menu saved
+    const struct {
+        const char* key;
+        const char* value;
+        const char* variable;
+    } ownDefaults[] = {
+        {"frameGeneration", "off", "CLANCY_FRAME_GENERATION"}, {"upscaleQuality", "0.5", "CLANCY_UPSCALER_SCALE"},
+        {"sharpening", "0.5", "CLANCY_SHARPENING"},           {"textureDetail", "full", "CLANCY_TEXTURE_DETAIL"},
+        {"reflex", "on", "CLANCY_REFLEX"},                    {"exposure", "0", "CLANCY_EXPOSURE"},
+        {"hdrPaperWhite", "150", "CLANCY_HDR_PAPER_WHITE"},   {"hudScale", "100%", "CLANCY_HUD_SCALE"},
+        {"perfOverlay", "0", "CLANCY_PERF_OVERLAY"},          {"perfPanelCorner", "top-left", "CLANCY_PANEL_CORNER"},
+        {"perfPanelSize", "100", "CLANCY_PANEL_SCALE"},       {"perfPanelShade", "50", "CLANCY_PANEL_OPACITY"},
+        {"overlayLanguage", "auto", "CLANCY_LANGUAGE"},       {"controls", "auto", "CLANCY_CONTROLS"},
+        {"prompts", "auto", "CLANCY_PROMPTS"},                {"dsTriggers", "auto", "CLANCY_DS_TRIGGERS"},
+        {"dsTriggerStrength", "strong", "CLANCY_DS_TRIGGER_STRENGTH"}, {"dsLightbar", "dynamic", "CLANCY_DS_LIGHTBAR"},
+        {"dsHaptics", "auto", "CLANCY_DS_HAPTICS"},           {"dualSenseHaptics", "8", "CLANCY_HAPTICS_GAIN_DB"},
+        {"crowdDensity", "100%", "CLANCY_CROWD_DENSITY"},     {"trafficDensity", "100%", "CLANCY_TRAFFIC_DENSITY"},
+        {"frameRate", "30", "CLANCY_FRAME_RATE"},             {"antiLag2", "1", "CLANCY_ANTILAG2"},
+    };
+    for (const auto& row : ownDefaults) {
+        const QString key = QString::fromLatin1(row.key);
+        const auto it = std::find_if(c->settings.cbegin(), c->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != c->settings.cend(), row.key);
+        QCOMPARE(it->labels.first(), QStringLiteral("Default (F10's)"));
+        QVERIFY2(it->values.indexOf(QString::fromLatin1(row.value)) > 0, row.key);
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        QCOMPARE(c->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(row.value)}}).value(QString::fromLatin1(row.variable)),
+                 QString::fromLatin1(row.value));
+    }
     const QProcessEnvironment crashDataOn = c->processEnvironment(tokens, {}, false, {{QStringLiteral("gpuCrashData"), QStringLiteral("1")}});
     QCOMPARE(crashDataOn.value(QStringLiteral("CLANCY_D3D12_DRED")), QStringLiteral("1"));
     QVERIFY(std::none_of(c->options.cbegin(), c->options.cend(), [](const RunnerSpec::Option& o) { return o.key == QLatin1String("gpuDebug"); }));

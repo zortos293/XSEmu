@@ -5553,7 +5553,7 @@
         "the package keeps the program under bin\\: clancy.exe (bin/clancy.exe below; VERSION says 3.1.3), since 2.0 clancy-crash-dump.exe (Clancy's own helper that clancy.exe starts to write a crash's dump), shader-replace\\ (293 files: compiled replacement shaders with their .views and .interface files; unguarded\\ since 1.11, the builds of 13 of them from before their ray query hit reads were guarded, for CLANCY_RT_HIT_GUARD=0; since 2.0 atlas-console\\, 7 local shadow programs in the console's atlas layout, for CLANCY_SHADOW_ATLAS=0, and wave-any\\, one program built for waves of any width, which an Intel card takes; since 2.2 also the final picture's program with motion blur on; all made from one title's own shader programs, game-derived), since 3.0 native\\ (its native engine, which its own launcher starts by default on Windows: clancy-native.exe, which makes the game's own Windows program clancy-game.exe and its render.pack there from the player's game files before the first game, clancy_native.dll, the library that program begins in, render.pipelines, a list of the game's pipelines from its author's runs, and that engine's NOTICE.md and THIRD-PARTY-NOTICES.md, Darner's credits unchanged), and two WHAT-GOES-HERE.txt notes in D3D12\\ and fsr\\. Its root has Clancy Launcher.exe (the author's own launcher, GPL like the rest, built from apps/clancy-launcher, with the Barlow font (OFL-1.1) built in), Clancy.cmd, nvidia-shader-heap.cmd, README.txt, LEIA-ME.txt, LICENSE, NOTICE and VERSION. 2.0.0, 2.0.1 and 2.1.0 have the same 303 files: 1.11.0's 286, clancy-crash-dump.exe and the 16 files of atlas-console\\ and wave-any\\ (each program at both view heap sizes); 2.2.0 has 305 (the new program at both sizes) and 3.0.0 to 3.1.3 310 (2.2.0's and the five of native\\). From 2.1.0 to 2.2.0 clancy.exe, clancy-crash-dump.exe, Clancy Launcher.exe, NOTICE, VERSION and 20 builds of 10 replacement programs changed; from 2.2.0 to 3.0.0 only the first five, with native\\ added; from 3.0.0 to 3.1.3 the same five and native\\'s clancy-native.exe, clancy_native.dll and NOTICE.md; every other file, README.txt, LICENSE, the replacement programs and native\\'s render.pipelines and THIRD-PARTY-NOTICES.md among them, is 2.1.0's or 3.0.0's byte for byte. XSEmu Launcher does not run the author's launcher or scripts; it starts bin\\clancy.exe as the author's launcher does with its Normal engine (apps/clancy-launcher/src/play.rs, engine = normal), never the native one, whose program is made from the game's files by a setup step XSEmu Launcher does not run and lives on after clancy.exe, so native\\ is installed and unused here. Its 3.0 release notes say the Normal engine keeps every option; clancy.exe from 2.2.0 to 3.0.0 gained only a test and the order of one F10 note, and from 3.0.0 to 3.1.3 only a settings.ini written whole through a new file (crates/clancy-hle/src/settings.rs; nothing else of crates\\ or apps\\clancy changed). 3.1's release notes are about the native engine and the author's launcher: its launcher's Engine choice is still Native by default with Normal beside it (settings.rs engine = native), its Run::Play still starts bin\\clancy.exe with the same arguments, and the Normal engine's rows are marked so where Native is chosen.",
         "fetches: the author's package carries no third-party DLL; its launcher (apps/clancy-launcher/src/deps.rs at the tag; the list is compiled into Clancy Launcher.exe, so there is no list file for fetchLists) downloads them, each checked by SHA-256 and its publisher's signature: the Agility SDK and FSR at its first start, DLSS with ray reconstruction on an NVIDIA card, XeSS's frame generation (offered at once for a new folder since 2.0), and when asked XeSS's upscaler (since 2.0, when it is picked), FSR Ray Regeneration's denoiser (since 2.0, when that F10 row is turned on, on an RX 9000), NVIDIA Streamline and SDL3. XSEmu Launcher fetches the same files at the same versions and SHA-256s when it installs Clancy, so the runner is complete without the author's launcher: Microsoft's Agility SDK 1.620.2 (D3D12Core.dll and d3d12SDKLayers.dll, both in the package's distributable files list) from nuget.org into bin\\D3D12 (without it clancy.exe falls back to Windows' own Direct3D 12 and its buffer views by element), AMD FidelityFX SDK v2.4.0's loader, upscaler, frame generation and, since 2.0, Ray Regeneration denoiser (amd_fidelityfx_denoiser_dx12.dll 1.2.1, 9 MB, which clancy.exe looks for beside FSR's files, for the F10 menu's FSR Ray Regeneration row) into bin\\fsr, NVIDIA DLSS 310.9.16's upscaler, frame generation and ray reconstruction (nvngx_dlssd.dll, fetched since 1.9 for the F10 menu's Ray Reconstruction switch) into bin\\dlss, Intel XeSS SDK 3.0.2's frame generation, XeLL and, since 2.0, its upscaler (libxess.dll 2.0.2, 77.8 MB from the same SDK zip, for the F10 menu's XeSS upscaler) into bin\\xess, NVIDIA Streamline 2.14.16's five DLLs into bin\\streamline (where clancy.exe looks for the F10 menu's Streamline backend of DLSS frame generation; 276 MB SDK zip, of which these are kept) and SDL3 3.4.22's SDL3.dll into bin\\sdl (read only with the SDL3 switch, CLANCY_SDL_PATH). The XeSS upscaler, the denoiser, Streamline and SDL3 are fetched always here, so their F10 rows and switches work. Each licence goes beside its files: the Agility SDK's LICENSE.txt, AMD's license.md for the signed binaries (it lists the denoiser among them), NVIDIA's LICENSE.txt, Intel's LICENSE.txt with third-party-programs.txt, Streamline's license.txt with 3rd-party-licenses.md and SDL's LICENSE.txt. The MIT licences of D3D12 Memory Allocator and NVIDIA Image Scaling, which clancy.exe compiles in, and the OFL of the Barlow font built into Clancy Launcher.exe, whose files the package leaves in the source only, go into licenses\\ from v2.0.0's commit 3e0c16d (the same files as at 1.9.5 and at v3.1.3); so does libdeflate's MIT licence (COPYING) from its own repository at v1.27, the version the libdeflate-sys 1.27.1 crate in Cargo.lock bundles (still at v3.1.3) (the same file byte for byte). fast-bcpack's MIT licence, with the MIT notices of the code it carries, is in the package's own NOTICE, so nothing is fetched for it. From v1.11.0 to v2.0.0 deps.rs gained only the denoiser and the XeSS upscaler (both downloaded here from their publishers and checked against its SHA-256s); every other version and SHA-256 is 1.9.1's. deps.rs and neural.rs are unchanged from v2.0.0 to v3.1.3, and no other download came in 3.1. Since 3.0 Opus 1.5.2's BSD-3-Clause COPYING is fetched into licenses\\ too, from Xiph.Org's repository at v1.5.2 (byte for byte the native\\third-party\\opus-1.5.2\\COPYING of v3.0.0), for the libopus its native engine's clancy_native.dll compiles in (clancy.exe decodes Opus with the opus-pure crate); that engine's libdeflate is the same 1.27, and its NVIDIA Image Scaling has the same licence. Since 3.1 AMD's Anti-Lag 2 SDK LICENSE.txt (MIT) is fetched into licenses\\ too, from AMD's AntiLag2-SDK repository at v2.0.0a (390aa4a), for the interface of its ffx_antilag2_dx12.h that the native engine's clancy_native.dll carries (its NOTICE.md names it, with no licence text in the package); clancy.exe's own Anti-Lag 2 comes from jaxe. Not fetched: the older DLSS upscalers (310.5.3, 3.7.20) its Graphics page fetches on request (an older one needs CLANCY_DLSS_PATH and, for 3.7.20, CLANCY_DLSS_PRESET=0 together, which no single setting here sets), OptiScaler and truekeys (its Mods page's optional third-party tools; truekeys installs into the game's own folder), and, new in 2.0 and asked for in its launcher only: the DLSS INT8 package for RTX 20 and 30 (sdli1995's dlssg_for_sm86 0.4.3-bugfix2, 146 MB, with NVIDIA's libraries and kernels derived from NVIDIA's networks; CLANCY_DLSS_INT8 is not offered here), the neural rendering runtime for RX 7000 and 9000 (clancy-nr-runtime-2.0.0.zip, an asset of the v2.0.0 release, which 3.0.0's launcher still downloads: vodka-rdna's library, whose model that launcher makes from a copy of NVIDIA's nvngx_dlssnr.dll it looks for on the PC, which XSEmu does not do, so F10's Neural rendering row finds no runtime here), the benchmark's scene (a story save from another project; the benchmark is not offered) and its Mods page's catalogue of community mods. An update copies each fetched file from the installed copy when its SHA-256 still matches, so only a changed one is downloaded again.",
         "the launch is the one Clancy Launcher.exe starts (play.rs environment_for and arguments at v3.1.3, unchanged from v2.0.0): every CLANCY_* variable it inherited cleared (clearEnvironment: every CLANCY_* name in the source at v3.0.0 or v3.1.3 but those set here (365 more at v3.0.0 than at v2.1.0: 32 new in 2.2, 3 in 3.0 outside native\\ and 330 only in the native engine's source, which XSEmu does not start; 87 more at v3.1.3, all for the native engine or the author's launcher and its tests, as clancy.exe reads no new name; four the native engine no longer has are kept; CLANCY_KEEP_DRAWN, gone from its docs, is left out), as that launcher removes every inherited CLANCY_* name), then CLANCY_CACHE_DIR and CLANCY_DATA_DIR (the runner's own folder here; the author's launcher uses cache\\ and data\\ beside the package, or since 1.9.2 a data folder picked in it), CLANCY_FSR_PATH, CLANCY_DLSS_PATH and CLANCY_XESS_PATH, and run <exe> --execute --console series-x|series-s, with --stream-budget when chosen. Here CLANCY_XESS_FG_UNLOCK=0 is set too, which its launcher does not: with XeSS frame generation at 3x or 4x on a card that is not Intel's, clancy.exe otherwise changes 4 bytes of Intel's libxess_fg.dll in memory to lift Intel's 2x limit (on by default since 2.0), and its docs/environment-variables.md says Intel's licence for the XeSS SDK does not permit altering the library, in memory included; with 0 the library stays as Intel made it and F10's 3x and 4x run at 2x there, with a line in the log. Since 2.0.1 its launcher offers XeSS frame generation at 3x and 4x on every card, which rests on that change. The author's launcher writes most choices into the game's settings.ini, menu_style.ini and controls.ini for the F10 menu to keep changing; XSEmu leaves those files to F10 and offers only what it passes as variables or switches (an option fixed by a variable is fixed for the run, so each setting's default leaves the variable unset): skip intro, picture at the screen's size (on, its launcher's default), every pipeline at the start (since 2.2 its launcher leaves it out on a PC with under 40 GB of RAM or a card under 10 GB; here it is passed as chosen), invert Y, frame-rate cap (30 by default in its launcher since 2.0, 60 before), frame pacing (CLANCY_PACING since 2.0: adaptive by default, and its launcher passes off with its Frame pacing switch off; Even is the even pacing of before), FSR version, pipeline wait, audio lock, the stream budget (its launcher's steps since 1.9: 2200 to 3977 MB), opacity micromaps, other controllers through SDL3, anisotropic filtering 16x and sharper distant textures on AMD cards of 11 GB or more (both on its Graphics page since 1.9.4, off by default; since 1.9.9 clancy.exe filters at 16x on an NVIDIA card with CLANCY_ANISOTROPY unset, and there also makes the wrapping trilinear samplers anisotropic), priority above normal (on, its launcher's default since 1.9) and the Games task (on by default in clancy.exe since 2.0, so only Off is passed, CLANCY_MMCSS=0, as its launcher does), and from its variable list the card budget, CPU cores, shader build threads, Anti-Lag 2 (on by default since 2.0 where the AMD driver has it), the MFG unlocker and GPU crash data; the settings audit below added the rest of its launcher's choices that clancy.exe takes by variable. Rows gone in the 2.0 audit, whose keys are not reused: Even frame pacing (CLANCY_EVEN_PACING=1, now Frame pacing's Even), Windows game priority (it set CLANCY_MMCSS=1, now the default, so off no longer turned it off; now the Games task row), XeSS frame generation (CLANCY_XESS_FG, which wins over F10; its launcher now writes frame_generator = xess into settings.ini, so XeSS is F10's Frame generator, with the multiplier in Frame generation) and the weather fix (CLANCY_WEATHER_FIX=1; off by default and experimental since 2.0, it writes the season into every later save, and its launcher now keeps it in settings.ini for F10's weather_fix row, passing only 0 where it cannot find the title's saves; clancy.exe copies the saves into backups\\before-weather-fix-<time> before it first acts). Gone since v1.6.5: the Darner mouse camera switch (CLANCY_MNK; Darner's input layer was removed for larp's own 1:1 mouse camera in 248d74b and 161d5cf, and clancy.exe no longer reads it). Left to F10 (the settings audit below says why): the weather fix, heat haze and the game's other screen effects, the performance warnings (on), and the experimental FSR 4 model, DLSS stabiliser, GI after Ultra, neural rendering and flying with the mouse. Since 1.11 clancy.exe takes the window's mode at the start from F10's one Display mode row (windowed, borderless, full screen) where no variable sets it, moving the old Borderless fullscreen option of settings.ini into that row once; XSEmu sets neither CLANCY_DISPLAY_MODE nor CLANCY_BORDERLESS, so the row is left to F10 as the old option was. Not offered: CLANCY_DISPLAY_MODE and CLANCY_MONITOR (the launcher docks the window), CLANCY_NO_MODS (XSEmu deploys only the mods a game has on), CLANCY_SHADER_THREADS (since 2.0 its launcher's cap on the same pipeline workers, unset by default; Shader build threads sets their count here), DLSS INT8 (above), the native keyboard and mouse mod (CLANCY_CONTROLS=pad with truekeys), its Prepare shaders (a CLANCY_PRELOAD=1 run, for which the launcher has no progress parser), its benchmark and automatic settings (clancy benchmark and clancy autoconfig, which play a copy of the data and propose settings for the files), its page file button (a system registry change through reg.exe) and its GPU timeout tool (clancy.exe tdr, a system registry change as administrator that takes effect after a restart). Its launcher's PS5 Pro profile (since 1.9.3) and, since 2.0, the suggestion for the card it applies at a new folder's first Play write the game's own options into settings.ini, so they are left to F10 too. Its launcher's warnings before Play since 1.9.4 (the game's package files missing, renamed or not beside its program, and Fullscreen with HDR on in the title's settings.ini) start nothing and are not repeated here; since 1.9.9 it also refuses Play on an NVIDIA GeForce GTX (by the card's name; its README supports RTX 20 or newer only), while clancy.exe checks only the card's capabilities, so here the note says it and Play is not blocked. Since 1.9.3 clancy.exe writes the game's photos to CLANCY_PHOTOS, else %USERPROFILE%\\Pictures\\Clancy, which is left as it is; since 1.10 it also copies the in-game phone's photos there (CLANCY_PHONE_PHOTOS, on). New in 1.10 with every variable unset, and left so here: F10's upscaler and its mode change while playing (CLANCY_UPSCALER_LIVE; since 2.0 on AMD a mode change waits for the next start, CLANCY_AMD_UPSCALER_AT_START), the card's memory is reserved for the game on a card under 10 GiB or with a card budget under that (CLANCY_VRAM_RESERVE=auto), AMD cards run the seven ray-walk passes' own translations in place of their replacements (CLANCY_RT_WALK_REPLACE) and Intel cards have device-removed data on (CLANCY_D3D12_DRED; GPU crash data's Default, whose Off turns it off there). New in 1.11 with every variable unset, and left so here: smaller card heaps on a card under 10 GB or with a card budget under that (CLANCY_SMALL_HEAPS), the translated shaders' code let go from the PC's memory once the start's pipelines are made (CLANCY_RELEASE_SHADER_CODE), MSAA resolves Direct3D 12 refuses skipped (CLANCY_RESOLVE_CHECK), the replacements' ray query hit reads behind the hit test (CLANCY_RT_HIT_GUARD; 0 runs shader-replace\\unguarded), MVFG sized by the motion vectors (CLANCY_MVFG_MOTION_GRID) and the game's constant heap watched in the log (CLANCY_CONSTANT_HEAP_WATCH). New in 2.0 with every variable unset, and left so here: the F10 menu as a card that works with the mouse (CLANCY_MENU_CARD), menus over the whole width from 1.85:1 (CLANCY_UW_MENUS), the performance warnings (CLANCY_PERF_WARNINGS), the rain fix (CLANCY_RAIN_FIX), the VISE script host started from mods\\vise when one is there (CLANCY_VISE), memory recovery after the card or the PC ran out (CLANCY_MEM_RECOVER=idle), three of 2.0's four small-card items below 10 GB (the fourth, fewer pipelines kept, CLANCY_SMALL_CARD_PIPELINES, is off by default again since 2.0.1, after freezes on 8 GB cards), the shadow atlas layout (CLANCY_SHADOW_ATLAS) and the many processor, storage and stability changes its release notes list, each on by default with a variable of its own in docs/environment-variables.md; the loop exit, loop-invariant hoisting and AMD multiply translation switches are off in 2.0. New in 2.1 with every variable unset, and left so here: a thread waiting its turn in one of the game's queues woken at its turn (CLANCY_QUEUE_PUT_YIELD, no longer 1 ms sleeps), the pipelines the game is known to draw kept ready from the first run and about 630 it makes only in play made at the start (CLANCY_KNOWN_DRAWN, CLANCY_KNOWN_VARIANTS, lists clancy.exe carries), empty heaps of placed buffers kept for a while (CLANCY_HEAP_KEEP), the buffer views looked at while the title loads (CLANCY_HEAP_FIRST_AHEAD), uploads that found no memory sent again (CLANCY_UPLOAD_RETRY), the storage staging buffer sized by the PC's memory (CLANCY_DSTORAGE_STAGING_MB) and, on RX 7000 cards under Windows, conservative rasterization left out of the hanging cables' draws, against a driver hang (CLANCY_MESH_CONSERVATIVE); off in 2.1: the storage queues in submission order (CLANCY_DSTORAGE_IN_ORDER), the segment heap (CLANCY_ALLOCATOR=segment) and the diagnostics CLANCY_HITCH_STACKS and CLANCY_CARD_STALL_REMOVE. New in 2.2 with every variable unset, and left so here: frame generation's pictures shown from a queue of their own on NVIDIA and AMD cards under Windows (CLANCY_FG_SHOW_QUEUE; off under Wine and Proton), the mouse read on a thread of its own (CLANCY_MOUSE_THREAD), on AMD cards under Windows a driver that lost its compiled shaders noticed (CLANCY_DRIVER_SHADERS_CHECK; its launcher then prepares them again before the next game, at most once a day, which XSEmu does not, so they are compiled again in play), ray tracing memory kept mapped on AMD cards (CLANCY_RT_STAYS_MAPPED), the storage workers below the game's threads only while they decompress on a processor of more than 12 logical processors (CLANCY_DSTORAGE_PRIORITY=computing) and the crash and picture fixes its release notes list (CLANCY_SLOT_POOLS, CLANCY_BROKEN_HALVES, CLANCY_FAST_TURNS, CLANCY_WATER_GLASS and others), each on by default with a variable of its own in docs/environment-variables.md. Since 3.0 its launcher's Engine choice (Native by default, Normal) picks the program; XSEmu always starts the Normal one. 3.1's new rows (reflections in full detail, picture filters, calmer reflections, menus at 60, the lighting in parts, Frame Warp on every card) and 3.1.3's (ray tracing always on, the trees' longer fade, CLANCY_CARD_RECLAIM, CLANCY_SERIES_S_POOL, CLANCY_SKIP_SHADERS) are the native engine's alone (docs/environment-variables.md says so; clancy.exe has none of their names), so nothing is added here. CLANCY_RESIDENCY_VIEW_HEAPS is refused since 1.11.",
-        "settings, checked on 2026-12-29 against its launcher's pages at v3.1.3 (apps/clancy-launcher/src/settings.rs DEFAULTS, ui/mod.rs choices, play.rs environment_for and menu_choices) and clancy.exe's settings catalogue (crates/clancy-game/src/settings.rs SETTINGS and crates/clancy-hle/src/settings/extra.rs STARTS, each with the variable that wins over its file): every choice of that launcher's own pages that clancy.exe also takes by variable is a row here, and each row's default leaves its variable unset, so what the F10 menu saved in settings.ini, menu_style.ini or controls.ini stays (a value picked here is fixed for the run, as F10 then shows). Added in that audit: the upscaler (CLANCY_UPSCALER: DLSS, FSR, XeSS or off; unset, DLSS where the card has it, else FSR), its mode (CLANCY_UPSCALER_SCALE, the numbers its launcher passes where it writes no file; unset, Performance, where its launcher writes Native at its first Play), sharpening (its steps), frame generation and the frame generator (the two halves of its picker), Streamline for DLSS frame generation (CLANCY_FG_BACKEND=streamline, its fg_backend), texture detail, resolution (the game's five sizes), exposure, HDR10 output and V-Sync (switches that set 1 only when on, as its launcher's off is the F10 menu's default), the performance panel (its switch passes 1, full), the F10 menu language (CLANCY_LANGUAGE; its Automatic is unset), controls, button prompts, DualSense adaptive triggers (unset is clancy.exe's automatic, on while a DualSense is connected, where its launcher writes 0 unless its switch is on, so On and Off are offered), mouse sensitivity (controls.ini's wins, as with invert Y), start in first person and the frame metrics file (CLANCY_METRICS, into the runner's folder in place of its logs folder); and of the F10 rows its Game Options page shows, those with a variable that need nothing more: NVIDIA Reflex (on by default, so Off and Boost), DLSS Ray Reconstruction and FSR Ray Regeneration (their DLLs are fetched), the HUD at the screen edges, HUD scale, HDR paper white and peak brightness, pedestrian and traffic density, the DualSense's trigger strength, light bar, haptics and haptics gain, the F9 panel's corner, size, shade and its small panel's detail (CLANCY_PANEL_SMALL_DETAIL=0, the Plain small F9 panel switch), and the ultrawide menus and the rain fix, both on in clancy.exe, as No switches. GPU crash data is a setting since then (gpuCrashData; the gpuDebug switch is gone and its key is not reused): unset, clancy.exe turns it on by itself on an Intel card under Windows (crates/clancy-gpu/src/host.rs dred_on, still at v3.1.3), so a switch that only set 1 could not turn it off there; Off passes 0. Every other row was checked against its reader at v3.1.3 and is unchanged; Shader build threads keeps CLANCY_PRELOAD_THREADS (the count, Max included), where its launcher passes CLANCY_SHADER_THREADS, a ceiling over that count that cannot raise it. Keys shared with other runners' rows of the same values: upscaler, upscaleQuality, resolution, sharpening, hdrPaperWhite, prompts, controls, dsTriggers, mouseSens, perfOverlay, overlayLanguage, dsTriggerStrength, dsLightbar, dsHaptics, dualSenseHaptics and perfPanelCorner (crowdDensity and trafficDensity too, though Clancy's take 75%, 50% and 25%). Left out: the weather fix (it writes the season into every later save for good; F10's row keeps it, and its launcher's Saves page), its launcher's Ultra quality switch and texture upgrades a frame (lines of the title's settings.ini under data\\<title id>\\ with no variable, which XSEmu Launcher has no writer for: quality_ultra sets 37 of the title's quality options to ultra, texture_upgrades_a_frame takes 10, 20 or 40), its Game Options page's other options (the title's own settings fields, motion blur and the screen effects, the fields of view, none with a variable) and controls.ini's key bindings, its free CLANCY_* text field, the older DLSS upscalers and DLSS INT8 (downloads), Frame Warp (ruled out), neural rendering (its runtime is not fetched), the experimental FSR 4 model, DLSS stabiliser, title RT denoisers, GI after Ultra and NVAPI CPU-visible memory rows, the F9 panel's colour (left to F10), and what XSEmu Launcher owns: the engine, the window mode and monitor, the mods switch, save backups, the memory check and Prepare shaders before Play, the data and cache folders, closing at Play and its own updates.",
+        "settings, checked on 2026-12-29 against its launcher's pages at v3.1.3 (apps/clancy-launcher/src/settings.rs DEFAULTS, ui/mod.rs choices, play.rs environment_for and menu_choices) and clancy.exe's settings catalogue (crates/clancy-game/src/settings.rs SETTINGS and crates/clancy-hle/src/settings/extra.rs STARTS, each with the variable that wins over its file): every choice of that launcher's own pages that clancy.exe also takes by variable is a row here, and each row's default leaves its variable unset, so what the F10 menu saved in settings.ini, menu_style.ini or controls.ini stays (a value picked here is fixed for the run, as F10 then shows). Added in that audit: the upscaler (CLANCY_UPSCALER: DLSS, FSR, XeSS or off; unset, DLSS where the card has it, else FSR), its mode (CLANCY_UPSCALER_SCALE, the numbers its launcher passes where it writes no file; unset, Performance, where its launcher writes Native at its first Play), sharpening (its steps), frame generation and the frame generator (the two halves of its picker), Streamline for DLSS frame generation (CLANCY_FG_BACKEND=streamline, its fg_backend), texture detail, resolution (the game's five sizes), exposure, HDR10 output and V-Sync (switches that set 1 only when on, as its launcher's off is the F10 menu's default), the performance panel (its switch passes 1, full), the F10 menu language (CLANCY_LANGUAGE; its Automatic is unset), controls, button prompts, DualSense adaptive triggers (unset is clancy.exe's automatic, on while a DualSense is connected, where its launcher writes 0 unless its switch is on, so On and Off are offered), mouse sensitivity (controls.ini's wins, as with invert Y), start in first person and the frame metrics file (CLANCY_METRICS, into the runner's folder in place of its logs folder); and of the F10 rows its Game Options page shows, those with a variable that need nothing more: NVIDIA Reflex (on by default, so Off and Boost), DLSS Ray Reconstruction and FSR Ray Regeneration (their DLLs are fetched), the HUD at the screen edges, HUD scale, HDR paper white and peak brightness, pedestrian and traffic density, the DualSense's trigger strength, light bar, haptics and haptics gain, the F9 panel's corner, size, shade and its small panel's detail (CLANCY_PANEL_SMALL_DETAIL=0, the Plain small F9 panel switch), and the ultrawide menus and the rain fix, both on in clancy.exe, as No switches. GPU crash data is a setting since then (gpuCrashData; the gpuDebug switch is gone and its key is not reused): unset, clancy.exe turns it on by itself on an Intel card under Windows (crates/clancy-gpu/src/host.rs dred_on, still at v3.1.3), so a switch that only set 1 could not turn it off there; Off passes 0. Every other row was checked against its reader at v3.1.3 and is unchanged; Shader build threads keeps CLANCY_PRELOAD_THREADS (the count, Max included), where its launcher passes CLANCY_SHADER_THREADS, a ceiling over that count that cannot raise it. Each such row also offers clancy.exe's own default as a value of its own (Off, Full, On, 0 EV, 150, 100%, Top left, 50%, Automatic, Auto, Strong, The game's light bar, 8 dB), which the variable sets over a value F10 saved; Default stays first and leaves F10's. The upscaler, frame generator, resolution and HDR peak brightness have no value for clancy.exe's own pick (by card, the game's own size, the display's), the stream and card budgets none for automatic, and mouse sensitivity loses to controls.ini anyway, each said in its description. Warm-up does nothing for Clancy (the entry has no precache step; its Prepare shaders is not offered), so its pipelines are built by Play alone, with Play's environment; of the variables these rows set only CLANCY_HDR is part of clancy.exe's pipeline record's identity (crates/clancy-gpu/src/pipeline/manifest.rs RUNTIME_ONLY), and F10's HDR row sets the same variable at the start. Keys shared with other runners' rows of the same values: upscaler, upscaleQuality, resolution, sharpening, hdrPaperWhite, prompts, controls, dsTriggers, mouseSens, perfOverlay, overlayLanguage, dsTriggerStrength, dsLightbar, dsHaptics, dualSenseHaptics and perfPanelCorner (crowdDensity and trafficDensity too, though Clancy's take 75%, 50% and 25%). Left out: the weather fix (it writes the season into every later save for good; F10's row keeps it, and its launcher's Saves page), its launcher's Ultra quality switch and texture upgrades a frame (lines of the title's settings.ini under data\\<title id>\\ with no variable, which XSEmu Launcher has no writer for: quality_ultra sets 37 of the title's quality options to ultra, texture_upgrades_a_frame takes 10, 20 or 40), its Game Options page's other options (the title's own settings fields, motion blur and the screen effects, the fields of view, none with a variable) and controls.ini's key bindings, its free CLANCY_* text field, the older DLSS upscalers and DLSS INT8 (downloads), Frame Warp (ruled out), neural rendering (its runtime is not fetched), the experimental FSR 4 model, DLSS stabiliser, title RT denoisers, GI after Ultra and NVAPI CPU-visible memory rows, the F9 panel's colour (left to F10), and what XSEmu Launcher owns: the engine, the window mode and monitor, the mods switch, save backups, the memory check and Prepare shaders before Play, the data and cache folders, closing at Play and its own updates.",
         "add-ons: since v1.9.0 Clancy's store answers (crates/clancy-hle/src/modules/xstore.rs at the tag; it and crates/clancy-core/src/config.rs are unchanged from v1.9.1 to v3.1.3, and apps/clancy/src/run.rs still hands store.owned to it at the start) hold the game's own licence valid and a durable add-on licence valid only when its store ID is in store.owned, which config.rs reads from CLANCY_OWNED when set, else from [store] owned of a clancy.toml (looked for beside bin\\, in bin\\, beside and in the data folder and in the working folder; none is in the package and nothing here writes one), else empty. The author's launcher sets CLANCY_OWNED from two add-on switches and a list of its own (play.rs and settings.rs at v3.1.3, their store parts unchanged from v2.0.0); since 2.0 both switches are on by default and are turned on once in settings saved before (settings.rs STORE_VERSION, play.rs store_on_once), so that launcher now claims both add-ons unless the player turns them off. Here CLANCY_OWNED is cleared and never set, so with it unset and no clancy.toml every add-on licence is invalid, with an empty list of entitled products. Its native engine since 3.0, which XSEmu does not start, reads CLANCY_OWNED, else CLANCY_XSTORE_LOCAL_DURABLE_IDS, and CLANCY_DLC_OWNED (native/crates/clancy-native-pc/src/start.rs, still at v3.1.3); all three are cleared here too.",
         "saves: data\\<title id>\\saves\\<XUID 0009000000000001>\\<SCID>\\, the container layout every larp build keeps (crates/clancy-hle/src/runtime.rs, modules/xgamesave.rs; unchanged from 2.0 to 3.1.3, whose native engine keeps the same saves; 2.0's save import and weather fix back the saves up into backups\\ beside them first), under CLANCY_DATA_DIR; SaveTransfer reads it from that variable. A standalone install keeps data\\ beside the package (RunnerDetect: the folder with Clancy Launcher.exe) and cache\\ there or where its launcher's cache_dir says, and clancy.exe started without its launcher uses %LOCALAPPDATA%\\clancy\\data, which RunnerDetect also lists. Its launcher keeps the game folder as game_dir in launcher.ini.",
         "cache: since 1.7.6 a translated shader's key is the translator manifest's epoch for that program, else the translator's own sources (docs/shader-cache.md), and its launcher says when a version translates the shaders again (2.0 translates 2 programs again on AMD cards, 4 on Intel cards and 27 on NVIDIA cards of 25,985, by their epochs; 2.0.1 to 3.1.3 translate none again: the shader translator's crates are 2.0.1's at v3.1.3), and a mesh pipeline CLANCY_MESH_CONSERVATIVE changes on an RX 7000 gets a blob name of its own, made at its first draw, so no clearOnVersionChange.",
@@ -7116,7 +7116,7 @@
         },
         {
           "key": "pipelinesAll",
-          "label": "Build every pipeline at the start",
+          "label": "Build all pipelines at start",
           "category": "performance",
           "description": "CLANCY_PIPELINES_ALL=1: every graphics pipeline of earlier runs is made while the game waits at its menu, for fewer hitches later; about a minute longer at the menu, about 1 GB more video memory and 5.6 GB more committed memory. Clancy's own launcher since 2.2 leaves it off on a PC with under 40 GB of RAM or a card under 10 GB: on two PCs of 32 GB the game took about 13 GB in place of 8 and the city froze many times a minute.",
           "on": false,
@@ -7132,7 +7132,7 @@
         },
         {
           "key": "sdlPads",
-          "label": "Nintendo and other controllers (SDL3)",
+          "label": "Other controllers (SDL3)",
           "category": "controls",
           "description": "CLANCY_SDL_PATH: pads Windows does not read as Xbox pads (Switch Pro, Switch 2 Pro Controller over USB, 8BitDo and others) through SDL3. With it on, a DualSense gets no adaptive triggers or light bar. Buttons go by position: the bottom button is the game's A. Off by default, as in Clancy's own launcher.",
           "on": false,
@@ -7300,16 +7300,16 @@
           "label": "Opacity micromaps",
           "category": "graphics",
           "description": "CLANCY_RT_OMM: ray tracing settles the see-through parts of leaves, fences and grilles in the card's hardware, for less work in ray-traced shadows and reflections. By default on where the card takes them (DirectX ray tracing 1.2: GeForce RTX 40 and 50 with a recent driver) and off elsewhere, as in Clancy's own launcher. The first start after a change makes the ray tracing pipelines again.",
-          "choices": [{"label": "Default (where the card takes them)", "value": ""}, {"label": "Off", "value": "0"}],
+          "choices": [{"label": "Default (by card)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "CLANCY_RT_OMM"
         },
         {
           "key": "streamBudget",
           "label": "Stream budget",
           "category": "performance",
-          "description": "--stream-budget: where the game's budget for streamed textures and geometry starts, for a card whose memory fills; it drops texture detail to fit. Since 1.9.2 it grows as the automatic one does while the card has room, up to the game's own (3977 MB as Series S), so one at or above that changes nothing. Automatic: sized to the card (2300 MB on 6 GB, 3000 MB on 8 GB, the game's own from 10 GB). Below 2200 MB textures can stay blurry and loading never end; above the automatic on 6 to 8 GB the card runs out of memory.",
+          "description": "--stream-budget: where the game's budget for streamed textures and geometry starts, for a card whose memory fills; it drops texture detail to fit. Since 1.9.2 it grows as the automatic one does while the card has room, up to the game's own (3977 MB as Series S), so one at or above that changes nothing. Default: the F10 menu's stream budget, which this argument wins over; unset there, automatic, sized to the card (2300 MB on 6 GB, 3000 MB on 8 GB, the game's own from 10 GB). No value brings the automatic budget back once F10 saved one. Below 2200 MB textures can stay blurry and loading never end; above the automatic on 6 to 8 GB the card runs out of memory.",
           "choices": [
-            {"label": "Default (automatic)", "value": ""},
+            {"label": "Default (F10's)", "value": ""},
             {"label": "3977 MB", "value": "3977"},
             {"label": "3500 MB", "value": "3500"},
             {"label": "3000 MB", "value": "3000"},
@@ -7323,9 +7323,9 @@
           "key": "cardBudget",
           "label": "Card memory budget",
           "category": "performance",
-          "description": "--card-budget: the video memory Clancy goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Since 1.10 a budget under 10 GB also has Clancy reserve that much of the card's memory for the game, and since 1.11 use the smaller heaps and render target sharing of a card that size. Default: the card's own.",
+          "description": "--card-budget: the video memory Clancy goes by, in place of the card's own where that is more: for a card other programs share, or to play as a smaller card. Since 1.10 a budget under 10 GB also has Clancy reserve that much of the card's memory for the game, and since 1.11 use the smaller heaps and render target sharing of a card that size. Default: the F10 menu's card budget, which this argument wins over; unset there, the card's own. No value brings that back once F10 saved one.",
           "choices": [
-            {"label": "Default (the card's)", "value": ""},
+            {"label": "Default (F10's)", "value": ""},
             {"label": "4 GB", "value": "4096"},
             {"label": "6 GB", "value": "6144"},
             {"label": "8 GB", "value": "8192"},
@@ -7409,7 +7409,7 @@
           "key": "upscaler",
           "label": "Upscaler",
           "category": "graphics",
-          "description": "CLANCY_UPSCALER: what answers the game's upscaler, over the F10 menu's. Default: the F10 menu's (unset there: DLSS where the card has it, else FSR). Off is the game's own TAA. XeSS (Intel's library, fetched into bin\\xess) is experimental in Clancy. Takes effect at the start.",
+          "description": "CLANCY_UPSCALER: what answers the game's upscaler, over the F10 menu's. Default: the F10 menu's (unset there: DLSS where the card has it, else FSR). Off is the game's own TAA. XeSS (Intel's library, fetched into bin\\xess) is experimental in Clancy. No value brings back that pick by card once F10 saved another: DLSS or FSR sets it outright. Takes effect at the start.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
             {"label": "DLSS", "value": "dlss"},
@@ -7445,6 +7445,7 @@
             {"label": "Off", "value": "off"},
             {"label": "0.2", "value": "0.2"},
             {"label": "0.4", "value": "0.4"},
+            {"label": "0.5", "value": "0.5"},
             {"label": "0.6", "value": "0.6"},
             {"label": "0.8", "value": "0.8"},
             {"label": "1", "value": "1"}
@@ -7469,7 +7470,7 @@
           "key": "frameGenerator",
           "label": "Frame generator",
           "category": "graphics",
-          "description": "CLANCY_FRAME_GENERATOR: what makes those pictures: NVIDIA DLSS (RTX 40 and 50), AMD FSR, MVFG (Clancy's own, any card) or Intel XeSS. Default: the F10 menu's (unset there: DLSS where the card can, else FSR; never FSR on an NVIDIA card).",
+          "description": "CLANCY_FRAME_GENERATOR: what makes those pictures: NVIDIA DLSS (RTX 40 and 50), AMD FSR, MVFG (Clancy's own, any card) or Intel XeSS. Default: the F10 menu's (unset there: DLSS where the card can, else FSR; never FSR on an NVIDIA card); no value brings that pick back once F10 saved another.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
             {"label": "DLSS", "value": "dlss"},
@@ -7486,6 +7487,7 @@
           "description": "CLANCY_TEXTURE_DETAIL: streamed textures one or two levels coarser than the game asks for, at every distance, for a card whose memory fills. Default: the F10 menu's (full unless chosen there), as in Clancy's own launcher.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Full", "value": "full"},
             {"label": "1 level down", "value": "1"},
             {"label": "2 levels down", "value": "2"}
           ],
@@ -7498,6 +7500,7 @@
           "description": "CLANCY_REFLEX: NVIDIA's low-latency mode, each frame's game tick started as late as the card can take it; Boost also holds the card at its highest clock. NVIDIA cards only. Default: the F10 menu's (on unless chosen there).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
             {"label": "Off", "value": "off"},
             {"label": "Boost", "value": "boost"}
           ],
@@ -7507,7 +7510,7 @@
           "key": "resolution",
           "label": "Resolution",
           "category": "display",
-          "description": "CLANCY_RESOLUTION: the size the game draws its picture at, at the start; below 4K it also takes less card memory. Default: the F10 menu's (the game's own unless chosen there), as in Clancy's own launcher.",
+          "description": "CLANCY_RESOLUTION: the size the game draws its picture at, at the start; below 4K it also takes less card memory. Default: the F10 menu's (the game's own unless chosen there; no value brings that back once F10 saved a size), as in Clancy's own launcher.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
             {"label": "3840x2160", "value": "3840x2160"},
@@ -7527,6 +7530,7 @@
             {"label": "Default (F10's)", "value": ""},
             {"label": "-1.0 EV", "value": "-1"},
             {"label": "-0.5 EV", "value": "-0.5"},
+            {"label": "0 EV", "value": "0"},
             {"label": "+0.5 EV", "value": "0.5"},
             {"label": "+1.0 EV", "value": "1"}
           ],
@@ -7539,6 +7543,7 @@
           "description": "CLANCY_HDR_PAPER_WHITE: with HDR10 on, how bright menus, the HUD and white surfaces are, in nits. Default: the F10 menu's (150 unless chosen there).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "150", "value": "150"},
             {"label": "100", "value": "100"},
             {"label": "200", "value": "200"},
             {"label": "250", "value": "250"},
@@ -7551,7 +7556,7 @@
           "key": "hdrPeakNits",
           "label": "HDR peak brightness",
           "category": "display",
-          "description": "CLANCY_HDR_MAX_NITS: with HDR10 on, the peak brightness in nits the game is told the display has. Default: the F10 menu's (unset there: what the display reports). Takes effect at the start.",
+          "description": "CLANCY_HDR_MAX_NITS: with HDR10 on, the peak brightness in nits the game is told the display has. Default: the F10 menu's (unset there: what the display reports, which no value brings back once F10 saved one). Takes effect at the start.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
             {"label": "400", "value": "400"},
@@ -7571,6 +7576,7 @@
             {"label": "Default (F10's)", "value": ""},
             {"label": "50%", "value": "50%"},
             {"label": "75%", "value": "75%"},
+            {"label": "100%", "value": "100%"},
             {"label": "125%", "value": "125%"},
             {"label": "150%", "value": "150%"}
           ],
@@ -7583,6 +7589,7 @@
           "description": "CLANCY_PERF_OVERLAY: the F9 panel (frame rate, frame times, memory, card) shows from the start, as one small line or full; F9 switches it either way. Default: the F10 menu's (off unless chosen there), as in Clancy's own launcher, whose switch shows it full.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "0"},
             {"label": "Small", "value": "mini"},
             {"label": "Full", "value": "1"}
           ],
@@ -7595,6 +7602,7 @@
           "description": "CLANCY_PANEL_CORNER: the corner the F9 panel sits in. Default: the F10 menu's (top left unless chosen there).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Top left", "value": "top-left"},
             {"label": "Top right", "value": "top-right"},
             {"label": "Bottom left", "value": "bottom-left"},
             {"label": "Bottom right", "value": "bottom-right"}
@@ -7612,6 +7620,7 @@
             {"label": "70%", "value": "70"},
             {"label": "80%", "value": "80"},
             {"label": "90%", "value": "90"},
+            {"label": "100%", "value": "100"},
             {"label": "120%", "value": "120"},
             {"label": "150%", "value": "150"}
           ],
@@ -7626,6 +7635,7 @@
             {"label": "Default (F10's)", "value": ""},
             {"label": "0%", "value": "0"},
             {"label": "25%", "value": "25"},
+            {"label": "50%", "value": "50"},
             {"label": "75%", "value": "75"},
             {"label": "100%", "value": "100"}
           ],
@@ -7638,6 +7648,7 @@
           "description": "CLANCY_LANGUAGE: the language of Clancy's F10 menu, F9 panel and notes (not the game's own text). Default: the F10 menu's (unset there: Windows' language), as in Clancy's own launcher's Automatic.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Automatic", "value": "auto"},
             {"label": "English", "value": "en"},
             {"label": "German", "value": "de"},
             {"label": "French", "value": "fr"},
@@ -7659,6 +7670,7 @@
           "description": "CLANCY_CONTROLS: Auto mixes pad, mouse and keyboard; Mouse and keyboard turns the camera with the mouse 1:1; Controller only reads pads and leaves the keyboard and mouse mapping off. Default: the F10 menu's (Auto unless chosen there), as in Clancy's own launcher.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "Mouse and keyboard", "value": "mnk"},
             {"label": "Controller only", "value": "pad"}
           ],
@@ -7671,6 +7683,7 @@
           "description": "CLANCY_PROMPTS: the button icons the game shows. Default: the F10 menu's (Auto unless chosen there: they follow the controller or keyboard in use), as in Clancy's own launcher.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "Xbox", "value": "xbox"},
             {"label": "PlayStation", "value": "playstation"},
             {"label": "Nintendo", "value": "nintendo"},
@@ -7682,9 +7695,10 @@
           "key": "dsTriggers",
           "label": "DualSense adaptive triggers",
           "category": "controls",
-          "description": "CLANCY_DS_TRIGGERS: the DualSense's trigger effects. Default: the F10 menu's (unset there: on while a DualSense is connected). Clancy's own launcher writes off unless its switch is on. Not with Nintendo and other controllers (SDL3) on.",
+          "description": "CLANCY_DS_TRIGGERS: the DualSense's trigger effects. Default: the F10 menu's (unset there: on while a DualSense is connected). Clancy's own launcher writes off unless its switch is on. Not with Other controllers (SDL3) on.",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ],
@@ -7694,9 +7708,9 @@
           "key": "mouseSens",
           "label": "Mouse sensitivity",
           "category": "controls",
-          "description": "CLANCY_MOUSE_SENS: how far the camera turns for a mouse movement, unless the F10 menu's controls.ini says otherwise (its sensitivity wins). Default: 1, as in Clancy's own launcher; its steps.",
+          "description": "CLANCY_MOUSE_SENS: how far the camera turns for a mouse movement, unless the F10 menu's controls.ini says otherwise (its sensitivity wins). Default: controls.ini's, else 1, as in Clancy's own launcher; its steps. A value here cannot undo controls.ini's.",
           "choices": [
-            {"label": "Default (1.0)", "value": ""},
+            {"label": "Default (F10's)", "value": ""},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
             {"label": "1.25", "value": "1.25"},
@@ -7712,6 +7726,7 @@
           "description": "CLANCY_DS_TRIGGER_STRENGTH: how hard the DualSense's adaptive triggers push back, as the console's trigger intensity setting. Default: the F10 menu's (strong unless chosen there).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Strong", "value": "strong"},
             {"label": "Medium", "value": "medium"},
             {"label": "Weak", "value": "weak"},
             {"label": "Off", "value": "off"}
@@ -7722,9 +7737,10 @@
           "key": "dsLightbar",
           "label": "DualSense light bar",
           "category": "controls",
-          "description": "CLANCY_DS_LIGHTBAR: one fixed colour for the DualSense's light bar, or off. Default: the F10 menu's (unset there: the game's own light bar, police lights and the like).",
+          "description": "CLANCY_DS_LIGHTBAR: one fixed colour for the DualSense's light bar, or off. Default: the F10 menu's (unset there: the game's own light bar, police lights and the like, which The game's asks for outright).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "The game's", "value": "dynamic"},
             {"label": "Off", "value": "off"},
             {"label": "Blue", "value": "blue"},
             {"label": "Red", "value": "red"},
@@ -7741,6 +7757,7 @@
           "description": "CLANCY_DS_HAPTICS: the game's pad haptics played on a DualSense over USB through its actuators, with its speaker left silent. Default: the F10 menu's (unset there: on once a PlayStation pad is connected).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ],
@@ -7756,6 +7773,7 @@
             {"label": "0 dB", "value": "0"},
             {"label": "4 dB", "value": "4"},
             {"label": "6 dB", "value": "6"},
+            {"label": "8 dB", "value": "8"},
             {"label": "10 dB", "value": "10"},
             {"label": "12 dB", "value": "12"},
             {"label": "14 dB", "value": "14"}
@@ -7769,6 +7787,7 @@
           "description": "CLANCY_CROWD_DENSITY: the share of the game's own number of pedestrians it keeps around; fewer gives more frames in busy streets. Default: the F10 menu's (100% unless chosen there).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "100%", "value": "100%"},
             {"label": "75%", "value": "75%"},
             {"label": "50%", "value": "50%"},
             {"label": "25%", "value": "25%"}
@@ -7782,6 +7801,7 @@
           "description": "CLANCY_TRAFFIC_DENSITY: the share of the game's own number of vehicles on its roads and parked. Default: the F10 menu's (100% unless chosen there).",
           "choices": [
             {"label": "Default (F10's)", "value": ""},
+            {"label": "100%", "value": "100%"},
             {"label": "75%", "value": "75%"},
             {"label": "50%", "value": "50%"},
             {"label": "25%", "value": "25%"}
