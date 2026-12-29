@@ -7790,7 +7790,7 @@
         },
         {
           "key": "rayReconstruction",
-          "label": "DLSS Ray Reconstruction",
+          "label": "DLSS RR",
           "category": "graphics",
           "description": "CLANCY_DLSS_RR: with DLSS upscaling on a GeForce RTX card, NVIDIA's ray reconstruction (nvngx_dlssd.dll, fetched into bin\\dlss) denoises the ray-traced light in place of the game's own denoisers. Default: the F10 menu's (off unless chosen there; Clancy's own launcher leaves it to F10).",
           "choices": [
@@ -7802,7 +7802,7 @@
         },
         {
           "key": "fsrRayRegen",
-          "label": "FSR Ray Regeneration",
+          "label": "FSR ray regen",
           "category": "graphics",
           "description": "CLANCY_FSR_RAY_REGEN: on a Radeon RX 9000 with FSR upscaling, AMD's Ray Regeneration denoiser (fetched into bin\\fsr) cleans the ray-traced light before FSR upscales. Experimental in Clancy. Default: the F10 menu's (off unless chosen there).",
           "choices": [
@@ -12798,7 +12798,7 @@
         },
         {
           "key": "rayReconstruction",
-          "label": "Ray Reconstruction",
+          "label": "DLSS RR",
           "category": "graphics",
           "description": "LARP_RR: DLSS Ray Reconstruction denoises ray-traced reflections and shadows in place of the game's own filters; needs DLSS upscaling and nvngx_dlssd.dll (fetched into dlss\\). F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
           "choices": [
@@ -13114,7 +13114,7 @@
         },
         {
           "key": "directStorageCache",
-          "label": "DirectStorage cache",
+          "label": "Storage cache",
           "category": "performance",
           "description": "LARP_DSTORAGE_CACHE_GB: the most disk space, in GB, the decompressed game data it keeps in the shader cache folder between runs may take, which speeds up loading. Default: 16 GB, as its own launcher leaves it unset.",
           "choices": [
@@ -13307,7 +13307,7 @@
           "label": "Keyboard and mouse",
           "category": "controls",
           "description": "LARP_MNK: Off reads no keyboard or mouse at all, for playing with a controller only, the cursor left free; its own launcher's switch writes Enabled into bindings.ini instead. Default: bindings.ini's, on unless Enabled = 0 there; the variable can only turn them off, so a saved Enabled = 0 stays off whatever is chosen here.",
-          "choices": [{"label": "Default (bindings.ini's)", "value": ""}, {"label": "Off", "value": "0"}],
+          "choices": [{"label": "Default (saved)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_MNK"
         }
       ],
@@ -14972,7 +14972,7 @@
         },
         {
           "key": "rayReconstruction",
-          "label": "Ray Reconstruction",
+          "label": "DLSS RR",
           "category": "graphics",
           "description": "LARP_RR: DLSS Ray Reconstruction cleans up the ray tracing in place of the game's own denoisers (nvngx_dlssd.dll in dlss\\). F10's default is off; F10's Force on, which keeps it on cards under 10 GB, has no variable and stays F10's. While one is chosen, F10's row is fixed to it; Default leaves the game's settings file and F10 in charge, as its own launcher does.",
           "choices": [
@@ -15283,7 +15283,7 @@
         },
         {
           "key": "dstorageCache",
-          "label": "DirectStorage cache cap",
+          "label": "Storage cache cap",
           "category": "performance",
           "description": "LARP_DSTORAGE_CACHE_GB: the most decoded game data tequila.exe keeps in its DirectStorage disk cache, in the runner's cache folder. Default: 256 GB, tequila.exe's own, as in its own launcher.",
           "choices": [
@@ -15363,7 +15363,7 @@
           "category": "controls",
           "description": "LARP_PROMPTS: the on-screen button prompts: PC key caps, the game's own Xbox ones, or PlayStation ones. Its own launcher writes Prompts into bindings.ini, which F10's Controls also set; Default leaves bindings.ini's, auto unless saved; Auto, its own default (key caps while the keyboard and mouse are on), and every other choice here win over it.",
           "choices": [
-            {"label": "Default (bindings.ini's)", "value": ""},
+            {"label": "Default (saved)", "value": ""},
             {"label": "Auto", "value": "auto"},
             {"label": "PC keys", "value": "keys"},
             {"label": "Xbox", "value": "xbox"},
@@ -15473,7 +15473,7 @@
         },
         {
           "key": "xboxLed",
-          "label": "Other controllers' lights",
+          "label": "Other pads' lights",
           "category": "controls",
           "description": "LARP_XBOX_LED: an Xbox pad's Guide light, SDL RGB controllers and GameSir pads (PadLights by WaterFB). Default: on for those pads and off while a DualSense is connected; Dynamic keeps it on.",
           "choices": [
