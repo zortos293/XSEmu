@@ -644,6 +644,39 @@ private slots:
         QCOMPARE(data.size(), 2);
     }
 
+    // Xiaohu's package keeps its program in target\release\victory.exe below the folder with its own launcher,
+    // Xiaohu-Launcher.cmd, and is found as Xiaohu, not as another VIctory build named victory.exe. Its launcher keeps
+    // the game folder in game_dir.txt beside it, and VICTORY_HOME's default, %LOCALAPPDATA%\victory, is its home.
+    void findsXiaohu()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        RunnerDetect::Places places;
+        places.shallow = {at(u"Downloads"_s)};
+        places.appData = at(u"AppData/Roaming"_s);
+        places.localAppData = at(u"AppData/Local"_s);
+        const QString pkg = at(u"Downloads/Xiaohu-Victory-Nvidia"_s);
+        QVERIFY(put(pkg + u"/target/release/victory.exe"_s, "xiaohu stand-in"));
+        QVERIFY(put(pkg + u"/Xiaohu-Launcher.cmd"_s, ""));
+        const QString theGame = at(u"F/Elsewhere/xiaohu/game"_s);
+        QVERIFY(game(theGame));
+        QVERIFY(put(pkg + u"/game_dir.txt"_s, QDir::toNativeSeparators(theGame).toUtf8()));
+        QVERIFY(save(places.localAppData + u"/victory/data"_s, slot(u"slot_1"_s, "xiaohu")));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        QCOMPARE(found.installs.size(), 1);
+        const auto* x = byId(found, u"xiaohu"_s);
+        QVERIFY(x);
+        QCOMPARE(x->folder, pkg);
+        QCOMPARE(x->program, pkg);
+        QCOMPARE(x->executable, pkg + u"/target/release/victory.exe"_s);
+        QCOMPARE(x->home, places.localAppData + u"/victory"_s);
+        QCOMPARE(x->saves, 1);
+        QVERIFY(!byId(found, u"sandbar"_s));
+        QVERIFY(found.games.contains(theGame));
+    }
+
     // larp-more-better's package is larp's layout (bin\larp.exe, launcher.cmd) with a BUILD.txt naming it, and
     // is found as itself, not as larp (AMD), whose packages also carry launcher.cmd. Its launchers keep the game
     // folder in game-dir.txt and the saves in data\ beside it, and one shader cache for every install in

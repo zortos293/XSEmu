@@ -1239,6 +1239,40 @@ class Tequila(unittest.TestCase):
                 self.assertIn(f"skip tequila: {self.next_tag} is newer, but it changes scripts/get-runtimes.ps1", out.getvalue())
 
 
+class Xiaohu(unittest.TestCase):
+    """The catalog's own Xiaohu pin: GitHub only, a zip named for its version beside its signature, the next
+    release's zip of that shape its next pin, and its flagged pre-releases (its AMD and Intel Arc test builds,
+    whose zips are named otherwise) never its pin."""
+
+    def setUp(self):
+        self.catalog = runner_catalog.load()
+        self.pin = next(p for p in pin_runners.read_pins(self.catalog) if p.runner_id == "xiaohu")
+        number = self.pin.tag[1:].split(".")
+        self.next_tag = "v" + ".".join(number[:-1] + [str(int(number[-1]) + 1)])
+
+    def release(self, tag: str, asset: str | None = None, **extra) -> dict:
+        asset = asset or f"Xiaohu-Victory-Nvidia-{tag}.zip"
+        return dict({"tag_name": tag, "draft": False, "prerelease": False,
+                     "assets": [{"name": asset, "digest": "sha256:" + "ab" * 32},
+                                {"name": asset + ".sig", "digest": "sha256:" + "cd" * 32}]}, **extra)
+
+    def test_the_next_release_moves_the_pin_to_its_own_zip(self):
+        self.assertEqual((self.pin.forge, self.pin.repo), ("", "larpxiaohu/xiaohu-launcher"))
+        self.assertEqual(self.pin.asset, f"Xiaohu-Victory-Nvidia-{self.pin.tag}.zip")
+        self.assertEqual(self.pin.executable, "target/release/victory.exe")
+        release = self.release(self.next_tag)
+        moved = pin_runners.decide(self.pin, release)
+        self.assertIsNotNone(moved)
+        self.assertEqual(moved[:2], (self.next_tag, "ab" * 32))
+        self.assertEqual(pin_runners.matching_asset(self.pin, release)["name"], f"Xiaohu-Victory-Nvidia-{self.next_tag}.zip")
+
+    def test_a_pre_release_is_never_its_pin(self):
+        for tag, asset in ((self.next_tag + "-amd1", f"Xiaohu-RADEON-TEST-{self.next_tag[1:]}-amd1.zip"),
+                           (self.next_tag + "-arctest1", None)):
+            self.assertIsNone(pin_runners.decide(self.pin, self.release(tag, asset, prerelease=True)), tag)
+        self.assertIsNone(pin_runners.decide(self.pin, self.release(self.next_tag, draft=True)))
+
+
 class LarpMoreBetter(unittest.TestCase):
     """The catalog's own larp-more-better pin: its zip's name carries the plain version (and so does the one
     folder in it), the next release's zip of the same shape takes its place beside the release's checksum file and

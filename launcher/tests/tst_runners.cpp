@@ -104,6 +104,7 @@ private slots:
     void vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefaultSideOnly();
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
     void tequilaOffersItsLaunchersRowsUnsetUntilChosen();
+    void xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
@@ -388,7 +389,8 @@ void TestRunners::curatedList()
     const QStringList catalogIds{QStringLiteral("larp"), QStringLiteral("larp-gimzzy"), QStringLiteral("larp-community"), QStringLiteral("larp-community-amd"),
                                  QStringLiteral("larp-amd"), QStringLiteral("clancy"), QStringLiteral("vodka"), QStringLiteral("vodka-rdna"), QStringLiteral("vodka-continued"),
                                  QStringLiteral("tequila"), QStringLiteral("jaxe"),
-                                 QStringLiteral("larp-more-better"), QStringLiteral("sandbar"), QStringLiteral("darner"), QStringLiteral("victory-lite")};
+                                 QStringLiteral("larp-more-better"), QStringLiteral("sandbar"), QStringLiteral("xiaohu"), QStringLiteral("darner"),
+                                 QStringLiteral("victory-lite")};
     const QStringList fixtureIds{QStringLiteral("fixture-release"), QStringLiteral("fixture-wrong-hash"), QStringLiteral("fixture-source"),
                                  QStringLiteral("fixture-remotes"), QStringLiteral("fixture-archive"), QStringLiteral("fixture-archive-wrong-hash"),
                                  QStringLiteral("fixture-replaced")};
@@ -811,6 +813,55 @@ void TestRunners::vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefau
     const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
     QCOMPARE(v->runArguments(lockhart, {{QStringLiteral("lazyPipelines"), true}, {QStringLiteral("dsNative"), true}}, chosen),
              (QStringList{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console"), QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
+}
+
+// Xiaohu starts victory.exe, its Classic engine, the way its launch script starts its recommended mode: run <exe>
+// --execute --console <console>, with its documented --direct, since victory.exe refuses a start from any launcher
+// but its own otherwise. Its Native engine is never asked for, its launcher's token never passed, and no add-on is
+// called owned, even when the launcher's own environment holds those variables. Its saves go in the runner's data\.
+void TestRunners::xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn()
+{
+    const RunnerSpec* x = Runners::find(QStringLiteral("xiaohu"));
+    QVERIFY(x);
+    QCOMPARE(x->executable, QStringLiteral("target/release/victory.exe"));
+    QCOMPARE(x->recommendFor, RunnerSpec::Vendor::Any);
+    const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
+    const auto lockhart = x->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const auto anaconda = x->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
+    const QStringList start{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--direct"), QStringLiteral("--console")};
+    QCOMPARE(x->runArguments(lockhart, {}, {}).mid(0, start.size() + 1), (start + QStringList{QStringLiteral("series-s")}));
+    QCOMPARE(x->runArguments(anaconda, {}, {}).mid(0, start.size() + 1), (start + QStringList{QStringLiteral("series-x")}));
+
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "XIAOHU_DLC"})
+        qputenv(name, "all");
+    qputenv("XIAOHU_ENGINE", "native");
+    qputenv("XIAOHU_LAUNCHED_BY", "xiaohu-launcher");
+    qputenv("XIAOHU_MFG_UNLOCKER", "1");
+    const QProcessEnvironment env = x->processEnvironment(lockhart, {}, false);
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "XIAOHU_DLC", "XIAOHU_ENGINE", "XIAOHU_LAUNCHED_BY", "XIAOHU_MFG_UNLOCKER"}) {
+        qunsetenv(name);
+        QVERIFY2(!env.contains(QString::fromLatin1(name)), name);
+    }
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "XIAOHU_DLC", "XIAOHU_ENGINE", "XIAOHU_LAUNCHED_BY"})
+        QVERIFY2(x->clearEnvironment.contains(QString::fromLatin1(name)), name);
+    const auto native = [](QString value) { return QDir::toNativeSeparators(value.replace(QLatin1Char('\\'), QLatin1Char('/'))); };
+    const QString data = QDir::toNativeSeparators(QDir(x->homeDir()).filePath(QStringLiteral("data")));
+    QCOMPARE(native(env.value(QStringLiteral("VICTORY_DATA_DIR"))), data);
+    QCOMPARE(native(env.value(QStringLiteral("XIAOHU_DATA_DIR"))), data);
+    QCOMPARE(env.value(QStringLiteral("XIAOHU_FRAME_GENERATION")), QStringLiteral("2x"));
+
+    QStringList declared;
+    for (const auto& [name, value] : x->environment)
+        declared << name;
+    for (const RunnerSpec::Option& o : x->options) {
+        for (const auto& [name, value] : o.environment)
+            declared << name;
+    }
+    for (const RunnerSpec::Setting& s : x->settings)
+        declared << s.variable;
+    const QString all = declared.join(QLatin1Char(' '));
+    for (const char* word : {"OWNED", "DLC", "ENTITLE", "UNLOCK_ADDON", "XIAOHU_ENGINE", "LAUNCHED_BY"})
+        QVERIFY2(!all.contains(QLatin1String(word)), word);
 }
 
 // Tequila starts the way its own launcher starts its classic version (launcher/src-tauri/src/process.rs

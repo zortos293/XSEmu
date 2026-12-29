@@ -128,6 +128,8 @@ bool marked(const QString& id, const QString& pkg)
         return says(pkg, QStringLiteral("XSEMU-PACKAGE.txt"), QStringLiteral("repackaging of larp ")) || says(pkg, QStringLiteral("BUILD.txt"), QStringLiteral("cross-built"));
     if (id == QLatin1String("sandbar"))
         return says(pkg, QStringLiteral("SOURCE.txt"), QStringLiteral("SandBar"));
+    if (id == QLatin1String("xiaohu"))
+        return has(pkg, QStringLiteral("Xiaohu-Launcher.cmd")) || has(pkg, QStringLiteral(".xiaohu-root"));
     if (id == QLatin1String("clancy"))
         return has(pkg, QStringLiteral("Clancy Launcher.exe"));
     if (id == QLatin1String("vodka"))
@@ -245,7 +247,7 @@ void placeHome(Install& found, const Places& places)
         // DARNER_HOME's default; its first start moves %LOCALAPPDATA%\victory there
         const QString darner = localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("darner"));
         found.home = isDir(darner) ? darner : isDir(victory) ? victory : found.folder;
-    } else if (found.runnerId == QLatin1String("sandbar") || found.runnerId == QLatin1String("victory-lite")) {
+    } else if (found.runnerId == QLatin1String("sandbar") || found.runnerId == QLatin1String("victory-lite") || found.runnerId == QLatin1String("xiaohu")) {
         // VICTORY_HOME's default, which every VIctory build shares
         if (isDir(victory))
             found.home = victory;
@@ -487,7 +489,7 @@ QString RunnerDetect::configuredGame(const QString& folder)
 {
     // options.ini: larp's scripts; launcher.ini: Clancy's own launcher; jaxe.ini: jaxe's; lmb.toml: larp-more-better's
     // from v0.8.0; launcher-config.json: VODKA's, vodka-rdna's, Vodka Continued's and Tequila's; play.txt: vodka-rdna's play.ps1; game-dir.txt:
-    // larp-more-better's launchers before v0.8.0
+    // larp-more-better's launchers before v0.8.0; game_dir.txt: Xiaohu's
     for (const QString& file : {QStringLiteral("options.ini"), QStringLiteral("launcher.ini"), QStringLiteral("jaxe.ini"), QStringLiteral("lmb.toml"),
                                 QStringLiteral("data/victory.toml"), QStringLiteral("victory.toml")}) {
         const QString root = gameRoot(readGameDir(QDir(folder).filePath(file)));
@@ -496,7 +498,8 @@ QString RunnerDetect::configuredGame(const QString& folder)
     }
     for (const QString& root : {gameRoot(readJsonGameDir(QDir(folder).filePath(QStringLiteral("launcher-config.json")))),
                                 gameRoot(readFirstLine(QDir(folder).filePath(QStringLiteral("play.txt")))),
-                                gameRoot(readFirstLine(QDir(folder).filePath(QStringLiteral("game-dir.txt"))))}) {
+                                gameRoot(readFirstLine(QDir(folder).filePath(QStringLiteral("game-dir.txt")))),
+                                gameRoot(readFirstLine(QDir(folder).filePath(QStringLiteral("game_dir.txt"))))}) {
         if (!root.isEmpty())
             return root;
     }
@@ -512,7 +515,11 @@ std::optional<RunnerDetect::Install> RunnerDetect::identify(const QString& exe, 
     const QString dir = clean(program.absolutePath());
     Install found;
     found.executable = path;
-    found.folder = QFileInfo(dir).fileName().compare(QLatin1String("bin"), Qt::CaseInsensitive) == 0 ? clean(QFileInfo(dir).absolutePath()) : dir;
+    // the package is the folder above bin\ (larp's layout), or above target\release\ (a VIctory build's, Xiaohu's)
+    const QString parent = clean(QFileInfo(dir).absolutePath());
+    found.folder = QFileInfo(dir).fileName().compare(QLatin1String("bin"), Qt::CaseInsensitive) == 0 ? parent
+                 : endsWithPath(dir, QStringLiteral("target/release"))                               ? clean(QFileInfo(parent).absolutePath())
+                                                                                                      : dir;
 
     // a runner folder an XSEmu copy kept: its install record says what it is
     QString up = dir;

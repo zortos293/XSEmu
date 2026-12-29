@@ -141,6 +141,7 @@ private slots:
     void vodkaRdnaIsItsAuthorsPackageFromTheCommunityMirrorWithEveryFileItsLauncherFetches();
     void vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorWithItsShadersAndTheFilesItsLauncherFetches();
     void tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLauncherFetchesAndItsClassicVersionOnly();
+    void xiaohuIsItsAuthorsPackageFromGitHubWithTheFilesItsScriptsFetchAndItsClassicEngineOnly();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
     void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
@@ -1180,7 +1181,7 @@ void TestRunnerCatalog::theLinuxBlockIsReadAndForLinuxAppliesIt()
     QCOMPARE(twice.assetName, onLinux.assetName);
     QCOMPARE(twice.disclaimer, onLinux.disclaimer);
 
-    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "tequila", "jaxe", "larp-more-better", "sandbar", "darner"}) {
+    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "tequila", "jaxe", "larp-more-better", "sandbar", "xiaohu", "darner"}) {
         const RunnerSpec r = byId(id);
         QCOMPARE(r.linuxBuild.support, S::Experimental);
         const RunnerSpec l = r.forLinux();
@@ -1898,6 +1899,83 @@ void TestRunnerCatalog::tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLaunc
     QCOMPARE(t.setup.size(), 1);
     QCOMPARE(t.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
     QCOMPARE(t.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
+}
+
+// Xiaohu's release zip on GitHub carries victory.exe (its Classic engine), its replacement shaders, its Native engine
+// and Microsoft's Agility SDK, but none of what its get-*.ps1 scripts download: the catalog fetches those from their
+// publishers, each licence beside its files. It always starts victory.exe with --direct, never the Native engine, and
+// claims no add-on.
+void TestRunnerCatalog::xiaohuIsItsAuthorsPackageFromGitHubWithTheFilesItsScriptsFetchAndItsClassicEngineOnly()
+{
+    const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("xiaohu"); });
+    QVERIFY(it != c.runners.end());
+    const RunnerSpec& x = *it;
+    QCOMPARE(x.name, QStringLiteral("Xiaohu"));
+    QCOMPARE(x.repo, QStringLiteral("larpxiaohu/xiaohu-launcher"));
+    QVERIFY(x.fromGitHub() && x.assetUrl.isEmpty());
+    QCOMPARE(x.source.url, QStringLiteral("https://github.com/larpxiaohu/xiaohu-launcher"));
+    QCOMPARE(x.source.label, QStringLiteral("GitHub"));
+    QCOMPARE(x.downloadUrls().first(), QStringLiteral("https://github.com/larpxiaohu/xiaohu-launcher/releases/download/%1/%2").arg(x.releaseTag, x.assetName));
+    QCOMPARE(x.licence, QStringLiteral("GPL-3.0-or-later"));
+    QVERIFY(x.assetName.startsWith(QLatin1String("Xiaohu-Victory-Nvidia-")) && x.assetName.endsWith(QLatin1String(".zip")));
+    QCOMPARE(x.recommendFor, RunnerSpec::Vendor::Any);
+    QVERIFY(!x.isBrokenVersion(x.releaseTag));
+    QCOMPARE(x.executable, QStringLiteral("target/release/victory.exe"));
+    for (const char* file : {"target/release/victory.exe", "scripts/get-nvidia-sdks.ps1", "scripts/get-amd-fsr.ps1", "scripts/get-intel-xess.ps1",
+                             "scripts/get-mfg-unlocker.ps1"})
+        QVERIFY2(std::any_of(x.fileSha256.cbegin(), x.fileSha256.cend(), [file](const auto& f) { return f.first == QLatin1String(file); }), file);
+    QVERIFY(x.launchArgs.contains(QStringLiteral("--direct")));
+
+    QSet<QString> places;
+    for (const RunnerSpec::Fetch& f : x.fetches) {
+        QVERIFY2(f.url.startsWith(QLatin1String("https://")) && !f.url.contains(QLatin1String("gtahub.st")), qPrintable(f.url));
+        QVERIFY2(!f.to.startsWith(QLatin1String("target/")), qPrintable(f.to));
+        QVERIFY2(!places.contains(f.to), qPrintable(f.to));
+        places.insert(f.to);
+        QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
+    }
+    for (const char* dll : {"nvidia-sdk/Streamline/bin/x64/sl.interposer.dll", "nvidia-sdk/Streamline/bin/x64/sl.dlss_g.dll",
+                            "nvidia-sdk/Streamline/bin/x64/nvngx_dlss.dll", "nvidia-sdk/Streamline/bin/x64/nvngx_dlssg.dll",
+                            "amd-sdk/FidelityFX/bin/amd_fidelityfx_loader_dx12.dll", "amd-sdk/FidelityFX/bin/amd_fidelityfx_framegeneration_dx12.dll",
+                            "xess/libxess.dll", "xess/libxess_fg.dll", "mfg-unlocker/MFGUnlocker.dll"})
+        QVERIFY2(places.contains(QString::fromLatin1(dll)), dll);
+    for (const char* folder : {"nvidia-sdk/", "amd-sdk/", "xess/", "mfg-unlocker/"}) {
+        QVERIFY2(std::any_of(places.cbegin(), places.cend(), [folder](const QString& to) {
+                     return to.startsWith(QLatin1String(folder)) && to.contains(QLatin1String("icense"), Qt::CaseInsensitive);
+                 }),
+                 folder);
+    }
+    QVERIFY(!x.terms.isEmpty());
+    QCOMPARE(x.terms.first().name, QStringLiteral("Xiaohu"));
+    QCOMPARE(x.terms.first().from, RunnerSpec::Term::From::Runner);
+    QVERIFY(std::any_of(x.terms.cbegin(), x.terms.cend(), [](const RunnerSpec::Term& term) {
+        return term.from == RunnerSpec::Term::From::Package && term.name.contains(QStringLiteral("shaders")) && term.unknown();
+    }));
+    QVERIFY(std::any_of(x.terms.cbegin(), x.terms.cend(), [](const RunnerSpec::Term& term) {
+        return term.from == RunnerSpec::Term::From::Package && term.name.contains(QStringLiteral("Native"));
+    }));
+    for (const RunnerSpec::Term& term : x.terms)
+        QVERIFY2(!term.url.contains(QLatin1String("gtahub.st")), qPrintable(term.url));
+
+    QStringList set;
+    for (const auto& [name, value] : x.environment)
+        set << name;
+    for (const RunnerSpec::Option& o : x.options) {
+        for (const auto& [name, value] : o.environment)
+            set << name;
+    }
+    for (const RunnerSpec::Setting& s : x.settings)
+        set << s.variable;
+    const QString all = set.join(QLatin1Char(' '));
+    for (const char* word : {"OWNED", "DLC", "DURABLE", "XIAOHU_ENGINE", "LAUNCHED_BY"})
+        QVERIFY2(!all.contains(QLatin1String(word)), word);
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "XIAOHU_ENGINE", "XIAOHU_LAUNCHED_BY", "XIAOHU_DLC"})
+        QVERIFY2(x.clearEnvironment.contains(QString::fromLatin1(name)), name);
+    QVERIFY(std::none_of(x.options.cbegin(), x.options.cend(), [](const RunnerSpec::Option& o) { return o.on && o.key.startsWith(QLatin1String("mfgUnlocker")); }));
+    QCOMPARE(x.setup.size(), 1);
+    QCOMPARE(x.setup.first().apply.args.first(), QStringLiteral("nv-profile"));
+    QCOMPARE(x.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
 }
 
 // jaxe's package carries its third-party DLLs but not their licences, and leaves XeSS to its own

@@ -22,7 +22,7 @@ each runner a support level:
 
 Today larp (Community) is `supported`, with the Linux package its maintainers publish
 in each release beside the Windows ones (`v1.3.0`, `larp-v1.3.0-linux-linux-FULL.zip`); larp, larp (AMD),
-larp (GIMZZY), Clancy, VODKA, vodka-rdna, Vodka Continued, Tequila, jaxe, larp-more-better, SandBar and Darner are `experimental` with their Windows packages (larp (AMD), VODKA and vodka-rdna are withdrawn, so only copies installed before run); victory-lite and
+larp (GIMZZY), Clancy, VODKA, vodka-rdna, Vodka Continued, Tequila, jaxe, larp-more-better, SandBar, Xiaohu and Darner are `experimental` with their Windows packages (larp (AMD), VODKA and vodka-rdna are withdrawn, so only copies installed before run); victory-lite and
 larp (Community, AMD) are `none` (the first builds from source with Visual Studio's C++ tools; on
 Linux larp (Community)'s own Linux package serves AMD cards). Custom runners are `none`.
 
@@ -97,7 +97,7 @@ folder's Games, Downloads, Desktop and Documents and in `~/.local/share`, and in
 finds: the launcher's own `prefixes/<id>/pfx`, Steam's `steamapps/compatdata/<id>/pfx` in every
 library, `~/.wine` and larp's own `~/.local/share/larp/pfx/pfx`. In a prefix it looks in
 `drive_c/users/<user>`'s Downloads, Desktop and Documents and in `drive_c/Games`. A runner whose Windows
-home is in AppData (larp (GIMZZY), Darner, SandBar and the other VIctory builds) keeps it in that
+home is in AppData (larp (GIMZZY), Darner, SandBar, Xiaohu and the other VIctory builds) keeps it in that
 prefix's `AppData` when it is installed inside a prefix (`RunnerDetect::Places::prefixOf`); other
 larp packages keep theirs in their own folder, as on Windows; larp's Linux
 package (a `Larp/` with `linux/run.sh`) keeps its home and cache where its scripts put them by
