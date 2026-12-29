@@ -2486,7 +2486,7 @@
         },
         {
           "key": "rrMode",
-          "label": "Ray Reconstruction mode",
+          "label": "DLSS RR mode",
           "category": "graphics",
           "description": "LARP_DLSS_RR_SCALE: the render scale while DLSS Ray Reconstruction is on. Default, as Upscaler mode. Set here, it holds F10's Ray Reconstruction mode row for the run; Default leaves F10's saved mode, else it follows Upscaler mode; no value sets that back.",
           "choices": [
@@ -2501,7 +2501,7 @@
         },
         {
           "key": "rrPreset",
-          "label": "Ray Reconstruction preset",
+          "label": "DLSS RR preset",
           "category": "graphics",
           "description": "LARP_DLSS_RR_PRESET: the DLSS Ray Reconstruction model: F (larp.exe's default), E, D or NVIDIA's own pick. Set here, it holds F10's Ray Reconstruction preset row for the run; Default leaves F10's saved value; F sets larp.exe's own default whatever F10 saved.",
           "choices": [
@@ -18031,7 +18031,7 @@
         },
         {
           "key": "rtExperimental",
-          "label": "Experimental ray tracing",
+          "label": "Ray tracing (beta)",
           "category": "graphics",
           "description": "LARP_RT_EXPERIMENTAL: higher-resolution ray-traced lighting, off unless asked, because it can over-brighten some interior mirrors; larp.exe never turns it on by itself.",
           "variable": "LARP_RT_EXPERIMENTAL",
@@ -18109,7 +18109,7 @@
         },
         {
           "key": "rrMode",
-          "label": "Ray reconstruction size",
+          "label": "DLSS RR size",
           "category": "graphics",
           "description": "LARP_DLSS_RR_SCALE: the render size while DLSS ray reconstruction runs. Default follows Upscaling quality, as lmb.toml's default has it. Default is F10's; no value names 'as upscaling', so a size saved in F10 stays at Default.",
           "variable": "LARP_DLSS_RR_SCALE",
@@ -18620,7 +18620,7 @@
         },
         {
           "key": "shaderToast",
-          "label": "Shader notification",
+          "label": "Shader notice",
           "category": "display",
           "description": "LARP_SHADER_TOAST: the note while shaders compile, on as lmb.toml's default has it.",
           "variable": "LARP_SHADER_TOAST",
@@ -18692,7 +18692,7 @@
         },
         {
           "key": "achievements",
-          "label": "Achievements",
+          "label": "Achievement alerts",
           "category": "gameplay",
           "description": "LARP_ACHIEVEMENTS: larp's own achievements and their notes in play, on as lmb.toml's default has them.",
           "variable": "LARP_ACHIEVEMENTS",
