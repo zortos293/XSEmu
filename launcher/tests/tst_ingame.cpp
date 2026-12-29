@@ -1232,7 +1232,21 @@ void TestInGame::categoriesCountTheRowsAndSearchFindsLaunchVariables()
     page->searchBox()->setText(QStringLiteral("larp_hdr"));
     QTRY_COMPARE(railShows(), QStringList{QStringLiteral("Graphics")});
     QCOMPARE(page->category(), SettingCategory::Graphics);
-    QCOMPARE(settingCaptions(), QStringList{QStringLiteral("HDR10")});
+    // HDR10 and the HDR page's rows, each set through a LARP_HDR* variable
+    QStringList hdrRows;
+    for (const RunnerSpec::Option& option : gimzzy->options) {
+        if (std::any_of(option.environment.cbegin(), option.environment.cend(), [](const auto& v) { return v.first.startsWith(QLatin1String("LARP_HDR")); }))
+            hdrRows << option.label;
+    }
+    for (const RunnerSpec::Setting& setting : gimzzy->settings) {
+        if (setting.variable.startsWith(QLatin1String("LARP_HDR")))
+            hdrRows << setting.label;
+    }
+    QVERIFY(hdrRows.contains(QStringLiteral("HDR10")) && hdrRows.size() > 1);
+    QStringList found = settingCaptions();
+    found.sort();
+    hdrRows.sort();
+    QCOMPARE(found, hdrRows);
     // and words of a name, in any order and case
     page->searchBox()->setText(QStringLiteral("RATE frame"));
     QTRY_COMPARE(railShows(), QStringList{QStringLiteral("Performance")});

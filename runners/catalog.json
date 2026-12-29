@@ -342,7 +342,7 @@
         "warm-up: none. The first start compiles every pipeline while the title waits at its loading screen (\"The first start prepares your shaders\", V6's notes); Gimzzy Launcher.exe runs nothing before it. Play without waiting for pipelines plays at once instead.",
         "the cache is laid out as larp's (LARP_CACHE_DIR: shaders\\, pipelines\\, dstorage\\, images\\, the same in V6), so clearOnVersionChange empties the translated shaders and the pipeline blobs when the installed version changes, as for larp; V6's own installer gives it a new cache folder (cache\\V6), so nothing of 5.2.1's is kept there either.",
         "cardBudget: larp.exe run's own --card-budget <MB>, as for larp, through runnerArguments. keys: V6's own (crates/larp-hle/src/modules/gameinput.rs and gameinput/mouse.rs: F10 the menu, F9 the panel, F7 first-person view, F6 frees the mouse, F5 on-foot keys in a vehicle, F8 the driving camera's centring, [ and ] the mouse speed, F11 puts a performance alert away and takes an HDR screenshot with HDR on, Ctrl+F12 a bug report bundle) and the package's bin\\bindings.ini as V6 reads it (5.2.1's file; two keys per action and chords are F10 > Keys's). mfgUnlocker: MFG Unlocker, off by default (on: LARP_MFG_UNLOCKER=on; V6 reads it as V5 did, apps/larp/src/mods.rs and crates/larp-gpu/src/mfg.rs: unset is auto, the engine's own RTX 40 unlock, and an external DLL in bin\\mfg loads only when it is on; its menu key is set to F7 where none is). speedupsOff, speedupsMemory: off by default; keyboardDriving: on (above). F10's rows that take a variable are offered too (next comment).",
-        "settings parity with V6's own launcher (checked 2026-12-29 against the tag's source, GimzzyLarp-V6-source.zip): Gimzzy Launcher.exe offers its startup choices (apps/launcher-tauri/src/options.rs: speedups all, memory or off; shader pack; stream budget; recording threads; shader wait; detailed log; graphics; ray tracing; keyboard; frame rate) and, on its Picture, HDR, Effects, Performance, Controls, DualSense, Keys, Misc, HUD & Interface, DLSS NR and Untested pages, every row of F10, which it writes into settings.ini through bridge\\Profile.dll (apps/launcher-win/native.json lists them). larp.exe reads a row's variable over settings.ini (crates/larp-game/src/settings.rs, Setting.env, and crates/larp-hle/src/settings.rs, env_value: a choice's own text), and a switch row of its own (Target::Switch) saved in F10 sets its variable at the start over the launcher's (apps/larp/src/run.rs, menu_choices), so every row here sets its variable only off its default: Default sets nothing and F10's choice stands; a row whose variable is not a switch row's holds F10's row while it is set, and its description says so. Changed: the streamBudget option (2000 only) is the Stream budget choice with its launcher's stops (2000 to 6000, the same key as other runners' stream budget, as a choice); ultraGraphics is the Graphics choice (all six presets); controllerOnly is Input mode (both, mouse and keyboard, controller only: F10's LARP_CONTROLS, under jaxe's key), so a game that had one of them on is back at its default once. Added: speedupsMemory (its Engine optimizations: Memory); the startup rows pipeline_sync (LARP_PIPELINE_SYNC=0), fg_backend, stretch and mixed_input (LARP_MIXED_INPUT=0); F10's upscaler (DLSS, DLSS RR, FSR or the title's own), upscaler mode, sharpening, the Ray Reconstruction mode and preset, frame generation and generator (DLSS, FSR, MVFG, Skodar), the ray tracing denoiser (LARP_RT_ULTRA, auto when unset), exposure, extra sharpening, colour boost, less yellow, anisotropy, texture bias, draw distance, crowd and traffic density, field of view and its first-person one, the HUD placement and scale, Reflex, texture detail, the video memory limit, the texture cache cap (LARP_KEPT_MIPS_MB, F10's Kept texture limit and Texture cache cap in one row), Memory Saver, CVV, even pacing, the Reflex limit, the present queue, heaps ahead, depth of field, the vignettes, dark edges, heat haze, the speckle filter, skipping the title's TAA, raw reflections, the water colour and water dot fixes, the black square guard, the two frame generation motion flags, V-Sync, the rain fix, performance alerts, the menu language (LARP_LANGUAGE, larp's own menus; not Gimzzy Launcher.exe's LARP_UI_LANGUAGE), the button icons, the driving camera, the mouse wheel, rumble, the cursor and keys with a pad, the sticks' speed and curve, Hold View, F6, mouse capture, true keys, and the DualSense rows (triggers, their strength, buzz, notch, brake click and per-vehicle steps, haptics, their strength, boost and softening, Bluetooth haptics, comfort, motor rumble and its boost, turbulence, quiet menus, light bar, speaker and its volume, police radio). Each default is larp.exe's own, as before (not bin\\default-settings.ini's first-start picks, comment above). Not offered: the window rows (fullscreen, window mode, monitor; the window is docked), Reflex 2 / Frame Warp and its reach, the XeSS and DittoSR upscalers and the XeSS and DittoSR frame generators (their files are not carried), the DLSS NR page (the NR engine is not carried), the shader pack (none is carried), the HDR tone mapping and grading rows (tone mapper, peak, scene and HUD white, full-frame nits, black floor and the RenoDX sliders: live picture tuning, left to F10's HDR page), the F9 panel's and F10 menu's looks, the DualSense debug log and pictures, LARP_OWNED (always none), and the mouse sensitivity and Y inversion: the package's bin\\bindings.ini sets Sensitivity and InvertY, which larp.exe reads over LARP_MOUSE_SENS and LARP_MOUSE_INVERT_Y (crates/larp-hle/src/modules/gameinput/mouse.rs, apply_scalar_options_from). The rows with no variable (the title's own quality fields on the Untested page, motion blur, gamma, TAA, the render scale, the screen effects, the F9 panel at start and the like) live only in settings.ini, which the launcher does not write; key bindings are bin\\bindings.ini's and F10 > Keys'.",
+        "settings parity with V6's own launcher (checked 2026-12-29 against the tag's source, GimzzyLarp-V6-source.zip): Gimzzy Launcher.exe offers its startup choices (apps/launcher-tauri/src/options.rs: speedups all, memory or off; shader pack; stream budget; recording threads; shader wait; detailed log; graphics; ray tracing; keyboard; frame rate) and, on its Picture, HDR, Effects, Performance, Controls, DualSense, Keys, Misc, HUD & Interface, DLSS NR and Untested pages, every row of F10, which it writes into settings.ini through bridge\\Profile.dll (apps/launcher-win/native.json lists them). larp.exe reads a row's variable over settings.ini (crates/larp-game/src/settings.rs, Setting.env, and crates/larp-hle/src/settings.rs, env_value: a choice's own text), and a switch row of its own (Target::Switch) saved in F10 sets its variable at the start over the launcher's (apps/larp/src/run.rs, menu_choices), so every row here sets its variable only off its default: Default sets nothing and F10's choice stands; a row whose variable is not a switch row's holds F10's row while it is set, and its description says so. Changed: the streamBudget option (2000 only) is the Stream budget choice with its launcher's stops (2000 to 6000, the same key as other runners' stream budget, as a choice); ultraGraphics is the Graphics choice (all six presets); controllerOnly is Input mode (both, mouse and keyboard, controller only: F10's LARP_CONTROLS, under jaxe's key), so a game that had one of them on is back at its default once. Added: speedupsMemory (its Engine optimizations: Memory); the startup rows pipeline_sync (LARP_PIPELINE_SYNC=0), fg_backend, stretch and mixed_input (LARP_MIXED_INPUT=0); F10's upscaler (DLSS, DLSS RR, FSR or the title's own), upscaler mode, sharpening, the Ray Reconstruction mode and preset, frame generation and generator (DLSS, FSR, MVFG, Skodar), the ray tracing denoiser (LARP_RT_ULTRA, auto when unset), exposure, extra sharpening, colour boost, less yellow, anisotropy, texture bias, draw distance, crowd and traffic density, field of view and its first-person one, the HUD placement and scale, Reflex, texture detail, the video memory limit, the texture cache cap (LARP_KEPT_MIPS_MB, F10's Kept texture limit and Texture cache cap in one row), Memory Saver, CVV, even pacing, the Reflex limit, the present queue, heaps ahead, depth of field, the vignettes, dark edges, heat haze, the speckle filter, skipping the title's TAA, raw reflections, the water colour and water dot fixes, the black square guard, the two frame generation motion flags, V-Sync, the rain fix, performance alerts, the menu language (LARP_LANGUAGE, larp's own menus; not Gimzzy Launcher.exe's LARP_UI_LANGUAGE), the button icons, the driving camera, the mouse wheel, rumble, the cursor and keys with a pad, the sticks' speed and curve, Hold View, F6, mouse capture, true keys, and the DualSense rows (triggers, their strength, buzz, notch, brake click and per-vehicle steps, haptics, their strength, boost and softening, Bluetooth haptics, comfort, motor rumble and its boost, turbulence, quiet menus, light bar, speaker and its volume, police radio). The HDR page too: the tone mapper, the peak and full-frame nits, the scene and HUD white (LARP_HDR_PAPER_WHITE, 150 when unset), the black floor and every grading row, the RenoDX rows among them; larp.exe takes a LARP_HDR_* value at the start only while settings.ini has none saved for that row (crates/larp-hle/src/settings.rs, seed_unlocked_env_value), so F10's HDR choices stay the player's. Their choices are presets from F10's own steps, which run to hundreds of values. Each default is larp.exe's own, as before (not bin\\default-settings.ini's first-start picks, comment above). Not offered: the window rows (fullscreen, window mode, monitor; the window is docked), Reflex 2 / Frame Warp and its reach, the XeSS and DittoSR upscalers and the XeSS and DittoSR frame generators (their files are not carried), the DLSS NR page (the NR engine is not carried), the shader pack (none is carried), the F9 panel's and F10 menu's looks, the DualSense debug log and pictures, LARP_OWNED (always none), and the mouse sensitivity and Y inversion: the package's bin\\bindings.ini sets Sensitivity and InvertY, which larp.exe reads over LARP_MOUSE_SENS and LARP_MOUSE_INVERT_Y (crates/larp-hle/src/modules/gameinput/mouse.rs, apply_scalar_options_from). The rows with no variable (the title's own quality fields on the Untested page, motion blur, gamma, TAA, the render scale, the screen effects, the F9 panel at start and the like) live only in settings.ini, which the launcher does not write; key bindings are bin\\bindings.ini's and F10 > Keys'.",
         "mods: with LARP_NO_MODS and LARP_LOCAL_MOD_FILES unset, V6's larp.exe loads every .dll and .asi in Gimzzy-Larp1\\mods, bin\\mods and %LOCALAPPDATA%\\larp\\mods (apps/larp/src/mods.rs, plan_installed_mods): proxy names (dxgi.dll, dinput8.dll, the XInput DLLs) early, the rest once the title image is ready. Gimzzy Launcher.exe instead sets LARP_NO_MODS=1 and names the plugins its Mods page approved in LARP_LOCAL_MOD_FILES; its game archive mods need ViceRPF, which the package does not carry. So a plugin is copied into Gimzzy-Larp1\\mods for the run and removed after it, as for 5.2.1. The game is read only from the folder it is given, so game-file mods play from the linked folder"
       ],
       "summary": "GIMZZY's larp, version 6: DLSS, FSR and XeSS upscaling with frame generation up to 6x, DLSS Ray Reconstruction, HDR10 with tone mapping controls, a first-person view, ultrawide and 16:10 sizes, a frame-rate cap to 240 or none, rebindable mouse and keyboard controls with two keys per action, DualSense and DualShock 4 support, a weather fix, and fixes for shadows, water, video memory and flicker.",
@@ -1909,6 +1909,22 @@
           "environment": ["LARP_HDR=1"]
         },
         {
+          "key": "hdrPerChannel",
+          "label": "HDR per-channel mapping",
+          "category": "graphics",
+          "description": "LARP_HDR_PER_CHANNEL=1: For the RenoDX tone mapper. each colour channel is tone mapped on its own (bright colours drift toward white, as film does) instead of by luminance. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "on": false,
+          "environment": ["LARP_HDR_PER_CHANNEL=1"]
+        },
+        {
+          "key": "hdrNoGradeUpgrade",
+          "label": "HDR grade upgrade off",
+          "category": "graphics",
+          "description": "LARP_HDR_RENODX_UPGRADE=0: with the RenoDX tone mappers, the older path in place of RenoDX's UpgradeToneMap, which carries the game's SDR grade into HDR (on by default). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "on": false,
+          "environment": ["LARP_HDR_RENODX_UPGRADE=0"]
+        },
+        {
           "key": "firstPerson",
           "label": "First-person view",
           "category": "controls",
@@ -3218,6 +3234,370 @@
             {"label": "Russian", "value": "ru"}
           ],
           "variable": "LARP_LANGUAGE"
+        },
+        {
+          "key": "hdrToneMapper",
+          "label": "HDR tone mapper",
+          "category": "graphics",
+          "description": "LARP_HDR_TONEMAP: tone mapping and grading before the HUD: RenoDRT (the reference), ACES, DICE, Reinhard, RenoDX (clshortfuse's own RenoDRT and grading, with the RenoDX rows) or PsychoV; off leaves the picture untouched. Default, the game's own curve with the grading rows. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (the game's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "RenoDRT", "value": "renodrt"},
+            {"label": "ACES", "value": "aces"},
+            {"label": "DICE", "value": "dice"},
+            {"label": "Reinhard", "value": "reinhard"},
+            {"label": "RenoDX", "value": "renodx"},
+            {"label": "PsychoV", "value": "psychov"}
+          ],
+          "variable": "LARP_HDR_TONEMAP"
+        },
+        {
+          "key": "hdrPeak",
+          "label": "HDR peak brightness",
+          "category": "graphics",
+          "description": "LARP_HDR_PEAK_NITS: the brightest highlights may go, in nits. Default, what Windows reports for the display (Windows HDR Calibration makes it right). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (the display's)", "value": ""},
+            {"label": "400 nits", "value": "400"},
+            {"label": "600 nits", "value": "600"},
+            {"label": "800 nits", "value": "800"},
+            {"label": "1000 nits", "value": "1000"},
+            {"label": "1400 nits", "value": "1400"},
+            {"label": "2000 nits", "value": "2000"},
+            {"label": "4000 nits", "value": "4000"},
+            {"label": "10000 nits", "value": "10000"}
+          ],
+          "variable": "LARP_HDR_PEAK_NITS"
+        },
+        {
+          "key": "hdrFullFrame",
+          "label": "HDR full frame",
+          "category": "graphics",
+          "description": "LARP_HDR_FULL_FRAME_NITS: how bright the whole screen may be at once (MaxFALL), told to the tone mapper and the display; lower it if bright skies or menus look too strong. Never above the peak. Default, what Windows reports. Applies at the start. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (the display's)", "value": ""},
+            {"label": "200 nits", "value": "200"},
+            {"label": "300 nits", "value": "300"},
+            {"label": "400 nits", "value": "400"},
+            {"label": "600 nits", "value": "600"},
+            {"label": "800 nits", "value": "800"},
+            {"label": "1000 nits", "value": "1000"}
+          ],
+          "variable": "LARP_HDR_FULL_FRAME_NITS"
+        },
+        {
+          "key": "hdrSceneWhite",
+          "label": "HDR scene white",
+          "category": "graphics",
+          "description": "LARP_HDR_GAME_NITS: how bright the scene's white is, in nits (203 the reference; 150 to 300 to taste). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (203 nits)", "value": ""},
+            {"label": "100 nits", "value": "100"},
+            {"label": "150 nits", "value": "150"},
+            {"label": "180 nits", "value": "180"},
+            {"label": "250 nits", "value": "250"},
+            {"label": "300 nits", "value": "300"},
+            {"label": "400 nits", "value": "400"}
+          ],
+          "variable": "LARP_HDR_GAME_NITS"
+        },
+        {
+          "key": "hdrHudWhite",
+          "label": "HDR HUD white",
+          "category": "graphics",
+          "description": "LARP_HDR_PAPER_WHITE: how bright the menus and the HUD are, in nits (40 to 1000). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (150 nits)", "value": ""},
+            {"label": "80 nits", "value": "80"},
+            {"label": "100 nits", "value": "100"},
+            {"label": "200 nits", "value": "200"},
+            {"label": "250 nits", "value": "250"},
+            {"label": "300 nits", "value": "300"},
+            {"label": "400 nits", "value": "400"}
+          ],
+          "variable": "LARP_HDR_PAPER_WHITE"
+        },
+        {
+          "key": "hdrBlackFloor",
+          "label": "HDR black floor",
+          "category": "graphics",
+          "description": "LARP_HDR_FLARE: lowers raised blacks toward true black without crushing shadows (0.05 to 0.2 on an OLED). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (0.000)", "value": ""},
+            {"label": "0.005", "value": "0.005"},
+            {"label": "0.010", "value": "0.010"},
+            {"label": "0.020", "value": "0.020"},
+            {"label": "0.050", "value": "0.050"},
+            {"label": "0.100", "value": "0.100"},
+            {"label": "0.200", "value": "0.200"}
+          ],
+          "variable": "LARP_HDR_FLARE"
+        },
+        {
+          "key": "hdrExposure",
+          "label": "HDR exposure",
+          "category": "graphics",
+          "description": "LARP_HDR_EXPOSURE: the HDR picture's exposure (0.05 to 8). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "0.90", "value": "0.90"},
+            {"label": "1.10", "value": "1.10"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_EXPOSURE"
+        },
+        {
+          "key": "hdrHighlights",
+          "label": "HDR highlights",
+          "category": "graphics",
+          "description": "LARP_HDR_HIGHLIGHTS: the strength of the highlights (0 to 4). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "0.90", "value": "0.90"},
+            {"label": "1.10", "value": "1.10"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_HIGHLIGHTS"
+        },
+        {
+          "key": "hdrShadows",
+          "label": "HDR shadows",
+          "category": "graphics",
+          "description": "LARP_HDR_SHADOWS: the strength of the shadows (0 to 4). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "0.90", "value": "0.90"},
+            {"label": "1.10", "value": "1.10"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_SHADOWS"
+        },
+        {
+          "key": "hdrContrast",
+          "label": "HDR contrast",
+          "category": "graphics",
+          "description": "LARP_HDR_CONTRAST: the contrast (0 to 4). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "0.90", "value": "0.90"},
+            {"label": "1.10", "value": "1.10"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_CONTRAST"
+        },
+        {
+          "key": "hdrSaturation",
+          "label": "HDR saturation",
+          "category": "graphics",
+          "description": "LARP_HDR_SATURATION: the saturation (0 to 4). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "0.90", "value": "0.90"},
+            {"label": "1.10", "value": "1.10"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_SATURATION"
+        },
+        {
+          "key": "hdrHighlightSaturation",
+          "label": "HDR highlight colour",
+          "category": "graphics",
+          "description": "LARP_HDR_HIGHLIGHT_SATURATION: the saturation of the highlights alone (0 to 4). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "0.90", "value": "0.90"},
+            {"label": "1.10", "value": "1.10"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_HIGHLIGHT_SATURATION"
+        },
+        {
+          "key": "hdrBlowout",
+          "label": "HDR blowout",
+          "category": "graphics",
+          "description": "LARP_HDR_BLOWOUT: desaturates the brightest highlights toward white (0 off, to 1). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (0.00)", "value": ""},
+            {"label": "0.10", "value": "0.10"},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.00", "value": "1.00"}
+          ],
+          "variable": "LARP_HDR_BLOWOUT"
+        },
+        {
+          "key": "hdrHueCorrection",
+          "label": "HDR hue correction",
+          "category": "graphics",
+          "description": "LARP_HDR_HUE_CORRECTION: keeps hues as the game graded them through the curve (1 the game's, 0.5 the reference, 0 none). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.00", "value": "0.00"},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"}
+          ],
+          "variable": "LARP_HDR_HUE_CORRECTION"
+        },
+        {
+          "key": "hdrGradeStrength",
+          "label": "HDR colour grade",
+          "category": "graphics",
+          "description": "LARP_HDR_GRADE_STRENGTH: how much of the game's own colour grade (its LUT) is kept, 0 to 2. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.00", "value": "0.00"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_GRADE_STRENGTH"
+        },
+        {
+          "key": "hdrVignette",
+          "label": "HDR vignette",
+          "category": "graphics",
+          "description": "LARP_HDR_VIGNETTE: the vignette's strength in HDR: 1 the game's, 0 none, up to 2. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.00", "value": "0.00"},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.25", "value": "1.25"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"}
+          ],
+          "variable": "LARP_HDR_VIGNETTE"
+        },
+        {
+          "key": "hdrDither",
+          "label": "HDR dither",
+          "category": "graphics",
+          "description": "LARP_HDR_DITHER: fine noise against banding in smooth gradients (sky, fog, dark scenes), in 10-bit steps: 0 none, higher if steps still show. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.00", "value": "0.00"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "1.50", "value": "1.50"},
+            {"label": "2.00", "value": "2.00"},
+            {"label": "3.00", "value": "3.00"},
+            {"label": "4.00", "value": "4.00"}
+          ],
+          "variable": "LARP_HDR_DITHER"
+        },
+        {
+          "key": "hdrWhiteClip",
+          "label": "HDR white clip",
+          "category": "graphics",
+          "description": "LARP_HDR_WHITE_CLIP: For the RenoDX tone mapper. where RenoDRT's curve reaches white, in scene units; lower brings highlights to the peak sooner. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (100)", "value": ""},
+            {"label": "25", "value": "25"},
+            {"label": "50", "value": "50"},
+            {"label": "75", "value": "75"},
+            {"label": "150", "value": "150"},
+            {"label": "200", "value": "200"},
+            {"label": "300", "value": "300"},
+            {"label": "500", "value": "500"}
+          ],
+          "variable": "LARP_HDR_WHITE_CLIP"
+        },
+        {
+          "key": "hdrGammaCorrection",
+          "label": "HDR gamma correction",
+          "category": "graphics",
+          "description": "LARP_HDR_GAMMA_CORRECTION: For the RenoDX tone mapper. a 2.2 or 2.4 gamma correction. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (none)", "value": ""},
+            {"label": "2.2", "value": "2.2"},
+            {"label": "2.4", "value": "2.4"}
+          ],
+          "variable": "LARP_HDR_GAMMA_CORRECTION"
+        },
+        {
+          "key": "hdrHueProcessor",
+          "label": "HDR hue processor",
+          "category": "graphics",
+          "description": "LARP_HDR_HUE_PROCESSOR: For the RenoDX tone mapper. the colour space its hue correction works in. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (OKLab)", "value": ""},
+            {"label": "ICtCp", "value": "1"},
+            {"label": "darktable UCS", "value": "2"}
+          ],
+          "variable": "LARP_HDR_HUE_PROCESSOR"
+        },
+        {
+          "key": "hdrBlowoutRestoration",
+          "label": "HDR blowout restore",
+          "category": "graphics",
+          "description": "LARP_HDR_BLOWOUT_RESTORATION: For the RenoDX tone mapper. how much colour it brings back into highlights the game's grade blew out to white (RenoDX's own 0.2). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (0.00)", "value": ""},
+            {"label": "0.10", "value": "0.10"},
+            {"label": "0.20", "value": "0.20"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.00", "value": "1.00"}
+          ],
+          "variable": "LARP_HDR_BLOWOUT_RESTORATION"
+        },
+        {
+          "key": "hdrSaturationCorrection",
+          "label": "HDR saturation keep",
+          "category": "graphics",
+          "description": "LARP_HDR_SATURATION_CORRECTION: For the RenoDX tone mapper. how much of the graded picture's saturation it keeps against the untonemapped one. With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (1.00)", "value": ""},
+            {"label": "0.00", "value": "0.00"},
+            {"label": "0.25", "value": "0.25"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"}
+          ],
+          "variable": "LARP_HDR_SATURATION_CORRECTION"
+        },
+        {
+          "key": "hdrGradeHueCorrection",
+          "label": "HDR grade hue",
+          "category": "graphics",
+          "description": "LARP_HDR_GRADE_HUE_CORRECTION: For the RenoDX tone mapper. how far hues are pulled back toward the untonemapped picture's (RenoDX's own 0.2). With HDR10 on. It sets the start only while F10's HDR page has no saved value for the row, so a value saved there wins.",
+          "choices": [
+            {"label": "Default (0.00)", "value": ""},
+            {"label": "0.10", "value": "0.10"},
+            {"label": "0.20", "value": "0.20"},
+            {"label": "0.50", "value": "0.50"},
+            {"label": "0.75", "value": "0.75"},
+            {"label": "1.00", "value": "1.00"}
+          ],
+          "variable": "LARP_HDR_GRADE_HUE_CORRECTION"
         }
       ],
       "setup": [
