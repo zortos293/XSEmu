@@ -1352,7 +1352,7 @@ void TestRunners::victoryLite()
     QCOMPARE(RunnerSpec::expand(lite->launchArgs, liteTokens),
              (QStringList{QStringLiteral("run"), QDir::toNativeSeparators(gameExe), QStringLiteral("--console"), QStringLiteral("series-s"), QStringLiteral("--execute")}));
     // the switches are its own, each read from the environment for this game only
-    QCOMPARE(lite->settings.size(), 10);
+    QCOMPARE(lite->settings.size(), 15);
     QStringList declared;
     for (const RunnerSpec::Setting& setting : lite->settings) {
         QCOMPARE(setting.values.first(), QString()); // Default: nothing set, the profile's value stays
@@ -1360,18 +1360,23 @@ void TestRunners::victoryLite()
         QVERIFY(setting.arguments.isEmpty());
         declared << setting.variable;
     }
-    QCOMPARE(declared, (QStringList{QStringLiteral("VICTORY_RENDER_SCALE"), QStringLiteral("VICTORY_DISPLAY_MODE"),
-                                    QStringLiteral("VICTORY_TEXTURE_MAX_DIM"), QStringLiteral("VICTORY_TEXTURE_PRESSURE_CAP"), QStringLiteral("VICTORY_SHARPEN"),
-                                    QStringLiteral("VICTORY_MAX_ANISO"), QStringLiteral("VICTORY_AMBIENT"), QStringLiteral("VICTORY_MOUSE_SENS"),
-                                    QStringLiteral("VICTORY_MOUSE_INVERT_Y"), QStringLiteral("VICTORY_WINDOW_MAX")}));
-    QCOMPARE(lite->options.size(), 2); // its HUD and its 8 GB RAM profile: liteSettingsReachItsRuns
+    QCOMPARE(declared, (QStringList{QStringLiteral("VICTORY_RENDER_SCALE"), QStringLiteral("VICTORY_OWN_UPSCALER"), QStringLiteral("VICTORY_DISPLAY_MODE"),
+                                    QStringLiteral("VICTORY_TEXTURE_MAX_DIM"), QStringLiteral("VICTORY_TEXTURE_MAX_DIM_AUX"), QStringLiteral("VICTORY_TEXTURE_DROP_MIPS"),
+                                    QStringLiteral("VICTORY_TEXTURE_PRESSURE_CAP"), QStringLiteral("VICTORY_SHARPEN"), QStringLiteral("VICTORY_MAX_ANISO"),
+                                    QStringLiteral("VICTORY_AMBIENT"), QStringLiteral("VICTORY_SHADOW_LIFT"), QStringLiteral("VICTORY_AMBIENT_FLOOR"),
+                                    QStringLiteral("VICTORY_MOUSE_SENS"), QStringLiteral("VICTORY_MOUSE_INVERT_Y"), QStringLiteral("VICTORY_WINDOW_MAX")}));
+    // its HUD, its keyboard and mouse pad, its 8 GB RAM profile and play.ps1's Safe mode: liteSettingsReachItsRuns
+    QStringList switches;
+    for (const RunnerSpec::Option& option : lite->options)
+        switches << option.key;
+    QCOMPARE(switches, (QStringList{QStringLiteral("panel"), QStringLiteral("kbm"), QStringLiteral("ram8gb"), QStringLiteral("safe")}));
     QVERIFY(lite->settingEnvironment({}).isEmpty());
     const auto chosen = lite->settingEnvironment({{QStringLiteral("renderScale"), QStringLiteral("0.75")},
                                                   {QStringLiteral("texturePressure"), QStringLiteral("0")},
                                                   {QStringLiteral("textureMaxDim"), QStringLiteral("not a value it declares")}});
     QCOMPARE(chosen.size(), 2); // a value the runner does not declare is the runner's own default
     QVERIFY2(chosen.contains(qMakePair(QStringLiteral("VICTORY_RENDER_SCALE"), QStringLiteral("0.75"))), qPrintable(lite->settings.first().variable));
-    QVERIFY2(chosen.contains(qMakePair(QStringLiteral("VICTORY_TEXTURE_PRESSURE_CAP"), QStringLiteral("0"))), qPrintable(lite->settings.at(3).variable));
+    QVERIFY2(chosen.contains(qMakePair(QStringLiteral("VICTORY_TEXTURE_PRESSURE_CAP"), QStringLiteral("0"))), qPrintable(lite->settings.at(6).variable));
     // its environment is its Play-4GB-VRAM.cmd profile, so an unchanged setting keeps those values
     QStringList liteEnv;
     for (const auto& [key, value] : lite->environment)
@@ -1380,6 +1385,11 @@ void TestRunners::victoryLite()
     QVERIFY2(liteEnv.contains(QStringLiteral("VICTORY_RENDER_SCALE=0.5")), qPrintable(liteEnv.join(QLatin1Char(' '))));
     QVERIFY2(liteEnv.contains(QStringLiteral("VICTORY_TEXTURE_MAX_DIM=512")), qPrintable(liteEnv.join(QLatin1Char(' '))));
     QVERIFY2(liteEnv.contains(QStringLiteral("VICTORY_TEXTURE_PRESSURE_CAP=1")), qPrintable(liteEnv.join(QLatin1Char(' '))));
+    // what the new rows' defaults stand for is the profile's, as Play-4GB-VRAM.cmd sets it
+    for (const char* entry : {"VICTORY_OWN_UPSCALER=1", "VICTORY_TEXTURE_MAX_DIM_AUX=256", "VICTORY_TEXTURE_DROP_MIPS=0", "VICTORY_SHADOW_LIFT=0", "VICTORY_AMBIENT_FLOOR=0"})
+        QVERIFY2(liteEnv.contains(QString::fromLatin1(entry)), entry);
+    // the keyboard and mouse pad is its switch's, so a player can turn it off
+    QVERIFY(std::none_of(liteEnv.begin(), liteEnv.end(), [](const QString& e) { return e.startsWith(QLatin1String("VICTORY_KBM_GTA=")); }));
     QString skip;
     for (const QString& entry : liteEnv) {
         if (entry.startsWith(QStringLiteral("VICTORY_SKIP_PIPELINES=")))
