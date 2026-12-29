@@ -1187,9 +1187,9 @@ void TestRunners::larpAmdLaunchesAsItsRelease()
     QVERIFY(l->isSupersededVersion(QStringLiteral("v2026.12.06-amd-4.5.1")));
 }
 
-// larp (GIMZZY) starts the way its package's bin/launch.ps1 does, from inside the package's one
-// top-level folder: larp's launch, the resolution its menu always passes, and its options.ini
-// switches as LARP_* variables, each unset at its default; nothing inherited reaches it.
+// larp (GIMZZY) starts the way its own launcher window's Play does (V6's apps/launcher-tauri), from inside
+// the package's one top-level folder: larp's launch and its startup choices as LARP_* variables, each unset
+// at its default; nothing inherited reaches it.
 void TestRunners::larpGimzzyLaunchesAsItsPackage()
 {
     const RunnerSpec* g = Runners::find(QStringLiteral("larp-gimzzy"));
@@ -1226,9 +1226,9 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     qputenv("LARP_TILED_SHADOWS", "full");
     qputenv("LARP_NR_PAIR", "a:b");
     const QProcessEnvironment defaults = g->processEnvironment(lockhart, {}, false);
-    const QProcessEnvironment chosen = g->processEnvironment(lockhart, {{QStringLiteral("controllerOnly"), true}, {QStringLiteral("flickerFix"), false}, {QStringLiteral("skipShaderWait"), true},
-                                                                        {QStringLiteral("ultraGraphics"), true}, {QStringLiteral("authorSwitches"), false},
-                                                                        {QStringLiteral("keyboardDriving"), false}, {QStringLiteral("detailedLog"), true}}, false,
+    const QProcessEnvironment chosen = g->processEnvironment(lockhart, {{QStringLiteral("controllerOnly"), true}, {QStringLiteral("skipShaderWait"), true},
+                                                                        {QStringLiteral("ultraGraphics"), true}, {QStringLiteral("keyboardDriving"), false},
+                                                                        {QStringLiteral("detailedLog"), true}}, false,
                                                              {{QStringLiteral("resolution"), QStringLiteral("3440x1440")}, {QStringLiteral("rayTracing"), QStringLiteral("reduced")},
                                                               {QStringLiteral("recordingThreads"), QStringLiteral("5")}, {QStringLiteral("frameRate"), QStringLiteral("40")}});
     const QProcessEnvironment rows = g->processEnvironment(lockhart, {{QStringLiteral("hdr10"), true}, {QStringLiteral("firstPerson"), true},
@@ -1246,26 +1246,21 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     qunsetenv("LARP_CONTROLS");
     qunsetenv("LARP_TILED_SHADOWS");
     qunsetenv("LARP_NR_PAIR");
-    // the package's launch.ps1 (V5-1's): bin\extra-env.txt's seven switches, its 25 switches against flicker and no
-    // frame-rate cap or size of its own (F10's); the samplers' fixed order is larp.exe's own default since V4.8, so it is
-    // cleared like the rest, and so are the NR engine's variables, which the script sets only for an install it vouches for
-    const QStringList flicker{QStringLiteral("LARP_ASYNC_RESIDENT"), QStringLiteral("LARP_BARRIERS_SORTED_RT"), QStringLiteral("LARP_BUFOBJ_DIRTY_UPLOAD"), QStringLiteral("LARP_DESC_READ_YIELD"),
-                              QStringLiteral("LARP_DRAW_BORROW_FED"), QStringLiteral("LARP_DRAW_BYTE_VIEWS_CACHE"), QStringLiteral("LARP_MESH_GUARD_MERGE"), QStringLiteral("LARP_MIPS_FAST_EMPTY_DRAIN"),
-                              QStringLiteral("LARP_MIPS_READ_POOL"), QStringLiteral("LARP_OPT_COPY_BATCH"), QStringLiteral("LARP_RT_FAST_READ"), QStringLiteral("LARP_RT_LEAN_BARRIERS"),
-                              QStringLiteral("LARP_RT_LIVE_CACHE"), QStringLiteral("LARP_RT_LIVE_CHUNKED"), QStringLiteral("LARP_RT_PARALLEL_BLAS"), QStringLiteral("LARP_RT_TRANSIENT_POOL"),
-                              QStringLiteral("LARP_SHADER_TUNE_JSON"), QStringLiteral("LARP_SMART_SPLIT"), QStringLiteral("LARP_TEXEVENTS_OURS_ASYNC"), QStringLiteral("LARP_TEXHEAP_FAST_SEARCH"),
-                              QStringLiteral("LARP_TILED_SHADOWS"), QStringLiteral("LARP_UPLOAD_POOL"), QStringLiteral("LARP_V2_NARROW_RT_BARRIERS"), QStringLiteral("LARP_W4_EARLY_COUNTS"),
-                              QStringLiteral("LARP_WDDM_BATCH")};
-    QCOMPARE(flicker.size(), 25);
-    const QStringList author = QStringList{QStringLiteral("LARP_ASYNC_GRACE"), QStringLiteral("LARP_AUDIO_BUFFER_MS"), QStringLiteral("LARP_COMPILE_ASYNC"), QStringLiteral("LARP_KEEP_SIBLINGS"), QStringLiteral("LARP_SLFG_MATRICES"), QStringLiteral("LARP_URGENT_HELP"), QStringLiteral("LARP_URGENT_THREADS")};
-    const QStringList always{QStringLiteral("LARP_CACHE_DIR"), QStringLiteral("LARP_DATA_DIR"), QStringLiteral("LARP_DLSS_PATH"), QStringLiteral("LARP_FSR_PATH"), QStringLiteral("LARP_MNK_BINDINGS"), QStringLiteral("LARP_OWNED")};
-    // keyboard driving, which the package's bin\bindings.ini asks for in a line V5 no longer reads
-    QStringList atDefaults = always + author + flicker + QStringList{QStringLiteral("LARP_KEYBOARD_DRIVING")};
+    // its launcher's Play (V6's): five of V5-1's switches against flicker in every mode, no shader pack, its pipeline
+    // wait budget and audio buffer, and no frame-rate cap or size of its own (F10's); the samplers' fixed order is
+    // larp.exe's own default since V4.8, so it is cleared like the rest, and so are the NR engine's variables
+    const QStringList flicker{QStringLiteral("LARP_MESH_GUARD_MERGE"), QStringLiteral("LARP_SHADER_TUNE_JSON"), QStringLiteral("LARP_SMART_SPLIT"), QStringLiteral("LARP_TILED_SHADOWS"),
+                              QStringLiteral("LARP_W4_EARLY_COUNTS")};
+    const QStringList always = flicker + QStringList{QStringLiteral("LARP_AUDIO_BUFFER_MS"), QStringLiteral("LARP_CACHE_DIR"), QStringLiteral("LARP_DATA_DIR"), QStringLiteral("LARP_DLSS_PATH"), QStringLiteral("LARP_FSR_PATH"),
+                                                 QStringLiteral("LARP_MNK_BINDINGS"), QStringLiteral("LARP_OWNED"), QStringLiteral("LARP_PIPELINE_WAIT_MS"), QStringLiteral("LARP_SHADER_REPLACE")};
+    // keyboard driving, which the package's bin\bindings.ini asks for in a line V6 does not read
+    QStringList atDefaults = always + QStringList{QStringLiteral("LARP_KEYBOARD_DRIVING")};
     atDefaults.sort();
     QCOMPARE(larpNames(defaults), atDefaults);
     // nothing the launcher inherited reaches the run: LARP_OWNED is always none, an id no add-on has, so no add-on
-    // is owned by V5-1 or by an older copy still installed (4.0.0 took two paid add-ons' ids when it was unset);
-    // LARP_MFG_UNLOCKER is left unset (V5's auto: its own RTX 40 unlock, and the fetched DLL loaded only when chosen)
+    // is owned by V6 or by an older copy still installed (4.0.0 took two paid add-ons' ids when it was unset, and V6's
+    // own launcher passes two when the player has picked none); LARP_MFG_UNLOCKER is left unset (V6's auto: its own
+    // RTX 40 unlock, and the fetched DLL loaded only when chosen)
     QVERIFY(g->clearEnvironment.contains(QStringLiteral("LARP_SAMPLER_ORDER")));
     for (const auto& variable : g->environment)
         QVERIFY(variable.first != QLatin1String("LARP_SAMPLER_ORDER"));
@@ -1274,12 +1269,19 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     QVERIFY(!defaults.contains(QStringLiteral("LARP_MFG_UNLOCKER")) && !defaults.contains(QStringLiteral("LARP_MFG_UNLOCKER_DLL")));
     QVERIFY(g->clearEnvironment.contains(QStringLiteral("LARP_MFG_UNLOCKER")) && g->clearEnvironment.contains(QStringLiteral("LARP_MFG_UNLOCKER_DLL")));
     QCOMPARE(defaults.value(QStringLiteral("LARP_KEYBOARD_DRIVING")), QStringLiteral("1"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_COMPILE_ASYNC")), QStringLiteral("1"));
     QCOMPARE(defaults.value(QStringLiteral("LARP_AUDIO_BUFFER_MS")), QStringLiteral("250"));
-    QCOMPARE(defaults.value(QStringLiteral("LARP_ASYNC_GRACE")), QStringLiteral("8"));
+    QCOMPARE(defaults.value(QStringLiteral("LARP_PIPELINE_WAIT_MS")), QStringLiteral("8"));
+    QCOMPARE(defaults.value(QStringLiteral("LARP_SHADER_REPLACE")), QStringLiteral("0"));
     QCOMPARE(defaults.value(QStringLiteral("LARP_TILED_SHADOWS")), QStringLiteral("stripped"));
     QCOMPARE(defaults.value(QStringLiteral("LARP_SHADER_TUNE_JSON")), QStringLiteral("off"));
     QCOMPARE(defaults.value(QStringLiteral("LARP_SMART_SPLIT")), QStringLiteral("0"));
+    // V6 draws with its newer shortcuts by default; Speedups off is its launcher's Engine optimizations: Off
+    QVERIFY(!defaults.contains(QStringLiteral("LARP_UPLOAD_POOL")) && !defaults.contains(QStringLiteral("LARP_LISTS_IN_AIR")));
+    const QProcessEnvironment slow = g->processEnvironment(lockhart, {{QStringLiteral("speedupsOff"), true}}, false);
+    QCOMPARE(slow.value(QStringLiteral("LARP_UPLOAD_POOL")), QStringLiteral("0"));
+    QCOMPARE(slow.value(QStringLiteral("LARP_MATERIAL_READS")), QStringLiteral("0"));
+    QCOMPARE(slow.value(QStringLiteral("LARP_LISTS_IN_AIR")), QStringLiteral("256"));
+    QCOMPARE(larpNames(slow).size(), atDefaults.size() + 28);
     // the mouse and keyboard play beside a controller unless Controller only is on (V5 reads LARP_CONTROLS=pad)
     QVERIFY(!defaults.contains(QStringLiteral("LARP_CONTROLS")));
     QVERIFY(g->clearEnvironment.contains(QStringLiteral("LARP_NR_PAIR")) && g->clearEnvironment.contains(QStringLiteral("LARP_DIRECT_NR")));
@@ -1287,7 +1289,7 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     auto slashes = [](QString path) { return path.replace(QLatin1Char('\\'), QLatin1Char('/')); };
     QCOMPARE(slashes(defaults.value(QStringLiteral("LARP_MNK_BINDINGS"))), slashes(bin + QStringLiteral("/bindings.ini")));
     QCOMPARE(slashes(defaults.value(QStringLiteral("LARP_DLSS_PATH"))), slashes(bin + QStringLiteral("/dlss")));
-    // the extra switches, the flicker switches and keyboard driving off, the controller alone, V5's own pipeline wait off,
+    // keyboard driving off, the controller alone, the pipeline wait off (its budget at 0, which larp.exe reads as unset),
     // and the detailed log
     QStringList picked = always + QStringList{QStringLiteral("LARP_CARD_TIMES"), QStringLiteral("LARP_CONTROLS"), QStringLiteral("LARP_FRAME_RATE"), QStringLiteral("LARP_GRAPHICS"), QStringLiteral("LARP_LOG"), QStringLiteral("LARP_PIPELINE_WAIT"), QStringLiteral("LARP_RAY_TRACING"), QStringLiteral("LARP_RESOLUTION"), QStringLiteral("LARP_SUBRENDER_WORKERS")};
     picked.sort();
@@ -1298,11 +1300,12 @@ void TestRunners::larpGimzzyLaunchesAsItsPackage()
     QCOMPARE(chosen.value(QStringLiteral("LARP_SUBRENDER_WORKERS")), QStringLiteral("5"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_FRAME_RATE")), QStringLiteral("40"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_PIPELINE_WAIT")), QStringLiteral("0"));
+    QCOMPARE(chosen.value(QStringLiteral("LARP_PIPELINE_WAIT_MS")), QStringLiteral("0"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_GRAPHICS")), QStringLiteral("ultra"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_LOG")), QStringLiteral("info,larp=trace"));
     QCOMPARE(chosen.value(QStringLiteral("LARP_CARD_TIMES")), QStringLiteral("1"));
     // larp.exe's own weather fix stays on unless turned off, and HDR10, first person and the DLSS model only when chosen
-    QStringList withRows = always + author + flicker + QStringList{QStringLiteral("LARP_DLSS_PRESET"), QStringLiteral("LARP_FIRST_PERSON"), QStringLiteral("LARP_FRAME_RATE"), QStringLiteral("LARP_HDR"), QStringLiteral("LARP_KEYBOARD_DRIVING"), QStringLiteral("LARP_MFG_UNLOCKER"), QStringLiteral("LARP_WEATHER_FIX")};
+    QStringList withRows = always + QStringList{QStringLiteral("LARP_DLSS_PRESET"), QStringLiteral("LARP_FIRST_PERSON"), QStringLiteral("LARP_FRAME_RATE"), QStringLiteral("LARP_HDR"), QStringLiteral("LARP_KEYBOARD_DRIVING"), QStringLiteral("LARP_MFG_UNLOCKER"), QStringLiteral("LARP_WEATHER_FIX")};
     withRows.sort();
     QCOMPARE(larpNames(rows), withRows);
     QCOMPARE(rows.value(QStringLiteral("LARP_MFG_UNLOCKER")), QStringLiteral("on"));
