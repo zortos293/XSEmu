@@ -11961,7 +11961,8 @@
         "The zip has everything at its root: vodka-continued.exe (the program), vodka-continued-launcher.exe (the author's own Tauri launcher, GPL like the rest, built from launcher/), shader-replace\\ (184 files: 97 compiled replacement shaders, one more for NVIDIA cards in nvidia-od\\, with their .views, .interface and binding files; made from one title's own shader programs, hand-written or adapted from the layer's translation of them, game-derived; VODKA v0.9.2's set with five lamp-shadow compute shaders rebuilt, byte for byte the same as 1.0.2's), licenses\\ (D3D12 Memory Allocator's MIT licence and notices, NVIDIA Image Scaling's MIT licence, the Outfit font's SIL Open Font License, which replaces VODKA's Archivo, and the credits note for outcome's ultrawide mod), linux\\ (the author's Proton and Wine scripts and guide), scripts\\get-runtimes.ps1, LICENSE, README.md, CHANGELOG.md and, new at 1.1.2, native\\: an experimental second renderer, off by default, from Hustler by CoinTosser and contributors with this fork's changes (vodka-native.exe, hustler.exe, hustler_game.dll, packtool.exe and shadermaker.exe, GPL-3.0-or-later, built from native/ in its repository; README.md, NOTICE.md, CREDITS.md and THIRD-PARTY-LICENSES.txt with the licences of the 58 libraries built in, all MIT, Apache-2.0, BSD-3-Clause, Zlib, CC0 or Unlicense; no game files, packs, or Microsoft or NVIDIA files). Its own launcher starts native\\vodka-native.exe in place of vodka-continued.exe only when a player picks Native (launcher/src-tauri/src/process/native.rs): it makes a program and a shader pack of its own from the game's files, which runs the game, a way XSEmu cannot run yet; vodka-continued.exe turns to it only when its first argument is --native (native/bridge.rs, apps/larp/src/main.rs), and XSEmu's arguments start with run, so the folder is installed with the package and never started. Every file but the programs, README.md, CHANGELOG.md, linux\\README.md and scripts\\get-runtimes.ps1 (MFG Unlocker 1.8.1 since 1.1.2) is the same text as at 1.0.2 (the 1.1.x zips have Windows line endings in their text files). Its Linux tarball (vodka-continued-linux-x86_64.tar.gz, new at 1.0.2) is the same vodka-continued.exe (same SHA-256 at 1.1.3), shaders, licences and scripts with a Linux build of its launcher in place of vodka-continued-launcher.exe and without get-runtimes.ps1 and native\\; XSEmu installs vodka-continued-win64.zip everywhere and runs neither launcher nor the scripts. Unlike vodka-rdna's, this package carries the replacement shaders itself, so nothing is fetched from VODKA's homes, which are gone.",
         "fetches: the package carries no third-party DLL; its launcher (launcher/src-tauri/src/runtimes.rs, the same packages, versions and SHA-256s as VODKA v0.9.2's but MFG Unlocker's; 1.1.0 only stops calling a package missing when nothing but a licence text is) and scripts\\get-runtimes.ps1 download them, each checked by SHA-256, and XSEmu Launcher fetches the same files at the same versions, SHA-256s and addresses at install: Microsoft's Agility SDK 1.620.2 D3D12Core.dll into D3D12\\ (vodka-continued.exe's D3D12SDKPath export names that folder; without it Windows makes no device), SDL3 3.4.20's SDL3.dll beside it, NVIDIA DLSS 310.9.16 with ray reconstruction into dlss\\, sdli1995's DLSS INT8 accelerator 0.4.3-bugfix2 into dlss-int8\\ (its proxy as dlssg_sm86.dll, as that launcher names it), NVIDIA Streamline 2.14.16's interposer, common, DLSS frame generation, Reflex and PC latency plugins into streamline\\, dashdogy's MFG Unlocker 1.8.1 into mfg\\, AMD FidelityFX SDK 2.4.0's signed loader, upscaler and frame generation into fsr\\ and Intel XeSS SDK 3.0.2's libxess.dll, libxess_fg.dll and libxell.dll into xess\\, each licence beside its files as get-runtimes.ps1 names them. The COPYING files of libdeflate 1.27 and Opus 1.5.2, which vodka-continued.exe compiles in and whose licences the package leaves in the source only (its README says the package holds them; 1.0.2's does not), go into licenses\\ from this repository at the tag's commit b2676aa (the same SHA-256s as VODKA's and 1.0.2's). About 736 MB the first time; an update copies each file whose SHA-256 still matches from the installed copy. Every fetch was downloaded from its publisher on 2026-12-25 and matched. 1.1.2 moves MFG Unlocker from 1.7.3 to 1.8.1 (runtimes.rs and get-runtimes.ps1: MFGUnlocker-v1.8.1.zip, 76c93576…, with MFGUnlocker.dll 9e2173a1…; its launcher replaces a 1.7.3 DLL it finds by that DLL's SHA-256, and XSEmu's update fetches the new one, as its SHA-256 changed); its LICENSE, the same text, and its NOTICE.md, which now also names an unmodified Streamline 2.14.1 interposer in a folder of its release that is not fetched and MIT frame rate limit tables from uberhalit's unlockers, come from the v1.8.1 tag's commit 18bd782. The zip and those three files were downloaded on 2026-12-28 and matched what 1.1.3 pins, nothing else changed, and the two licence files were downloaded again from b2676aa and matched. The FSR 3.1 frame generation fixes of 1.1.0 need amd_fidelityfx_framegeneration_dx12.dll 4.0.2.4555 (docs/vodka-guide.md), the version of the one fetched. Not fetched, as for VODKA: what its launcher downloads only when a player turns a feature on or opens its page: the Reflex 2 Frame Warp runtime, the DLSS neural rendering models, the VIrage benchmark (since 1.0.0 its official GitHub release) and, new at 1.0.2, Quit Game in the pause menu (Settings → Game, off by default, Windows only; launcher/src-tauri/src/mods/quit_game.rs, unchanged at 1.1.3 but for showing the add-ons' versions and VISE's packages): 0xAuro's NativeQuit 0.4.4 as a plugin of letilav0's VISE 0.9.10 mod loader, which it installs as an xinput1_4.dll proxy beside vodka-continued.exe; as a fetch that proxy would load into every run, so it stays out, and a player who wants it adds both through Mods. Also not fetched: what only the second renderer in native\\ downloads (its launcher fetches that folder when an older update left it out, and its preparation fetches Microsoft's Direct3D runtime and, for NVIDIA cards, NVIDIA's files: native/apps/shadermaker/src/fetch.rs), as XSEmu never starts it.",
         "third-party components, each with its licence and link (for the runner's terms): bundled: vodka-continued-launcher.exe and the linux\\ scripts (GPL-3.0-or-later, the author's own); the 184 replacement shader files (licence unknown: game-derived); D3D12 Memory Allocator (MIT, licence and notices in licenses\\); outcome's ultrawide mod v0.1.9, compiled in (crates/larp-ultrawide; licence unknown: its MIT licence came later and does not name 0.1.9; a credits note in licenses\\); NVIDIA Image Scaling 1.0.3's sharpening shader (MIT, in licenses\\); since 1.1.0, FSR 3.1 frame generation's interpolation and disocclusion passes, compiled at build time from 13 files of AMD's FidelityFX SDK 2.4.0 at commit 7539ae8 with the fork's own patches (patches/, crates/larp-gpu/build.rs; MIT, as the SDK's license.md lists each of those files, and the same file is fetched as fsr\\LICENSE.md; the 1.1.1 program carries the passes: five more shader containers than 1.0.2's and no 'not in this build' message; build.rs and the patches are unchanged at 1.1.3); the Outfit font, built into the F9 and F10 overlays and the launcher (OFL-1.1, launcher/src/fonts/OFL.txt, in licenses\\ as Outfit-OFL.txt; VODKA's Archivo is gone); libdeflate 1.27 (MIT) and Opus 1.5.2 (BSD-3-Clause), compiled in; the Rust crates its Cargo.lock lists (each under its own licence, not recorded per crate; 1.1.3's Cargo.lock adds no crate to VODKA v0.9.2's, only serde_json 1.0.157 in place of 1.0.154); since 1.1.2, native\\ with Hustler by CoinTosser and contributors and its tools, GPL-3.0-or-later, with the licences of the libraries built in (native\\THIRD-PARTY-LICENSES.txt; D3D12 Memory Allocator, libdeflate and Opus among them), installed and never run. Its code ported from jaxe, Darner (1.1.0), VODKA's pull requests and others is GPL-3.0-or-later, its own licence, so the terms keep one row for it. Its launcher's crash reports (1.1.0, asked once, off without a yes, through its relay/) are its launcher's alone: vodka-continued.exe has no network code (no new crate), and XSEmu runs neither the launcher nor its reports. Fetched: the Agility SDK, SDL3, DLSS, Streamline with its frame generation runtime and Reflex, the DLSS INT8 accelerator with the NVIDIA runtimes and derived kernel images it carries, MFG Unlocker 1.8.1 with its NOTICE.md parts (new: the frame rate limit tables, MIT), FidelityFX and XeSS, under the same terms as VODKA's; on Linux, Microsoft's d3dcompiler_47.dll in the prefix.",
-        "the launch is the one its own launcher starts (launcher/src-tauri/src/process/environment.rs, runner.rs and platform/windows/launch.rs at the tag, which differ from VODKA v0.9.2's in the program's new name, an error message and, since 1.1.0, Settings → Advanced → Environment variables, extra LARP_* variables a player types in, which XSEmu leaves to the runner's environment as for any player override; at 1.1.3 launch.rs changes only for the second renderer, whose stop looks for the game among the processes vodka-native.exe starts, and the arguments are unchanged): every LARP_* variable it inherited cleared (clearEnvironment: VODKA's list with every LARP_* name new in the source at 1.0.2 but the build-time LARP_PIPELINE_CODE: LARP_ALIAS_SHARE was there already, and new are LARP_TRIM_EMPTY_PAGES, LARP_KIND_LOOKUP_GUARD, LARP_SHADOW_SMOOTHING, LARP_LOG_THREAD_CPU, LARP_AUDIO_UNKNOWN, LARP_XMA_UNKNOWN, LARP_HAPTICS_UNKNOWN and two LARP_TEST_ names; at 1.1.1 also LARP_4K_UI_PLANE, LARP_DLSS_JITTER_32, LARP_DSTORAGE_ECORES, LARP_FG_CAR_FIX, LARP_FG_EDGE_FIX, LARP_HIT_RECORD_ENDS, LARP_PRETEND_CARD_MB and LARP_RESIDENCY_TITLE_HEAP, leaving out the build-time LARP_FFX_DIR and LARP_BUILD_PRETEND_CARD, the shader define LARP_NO_EDGE_FADE and the test and placeholder names LARP_A, LARP_Y and LARP_NAME; at 1.1.3 also every name new outside native\\: LARP_ANTI_LAG, LARP_CONSOLE, LARP_DRIVER_CORES, LARP_HOLD_FREED, LARP_NATIVE_RADEON, LARP_RESIZABLE_BAR, the seven LARP_SPATIAL_ names, LARP_STEREO_AUDIO and LARP_STREAM_BUDGET_MB, and the second renderer's other add-on variable, LARP_XSTORE_LOCAL_DURABLE_IDS; its other names, read only by the native\\ programs, which XSEmu never starts, are left out), then the same variables as VODKA's entry sets: LARP_CACHE_DIR and LARP_DATA_DIR (the runner's own folder), LARP_MNK_BINDINGS, the fetched folders (LARP_DLSS_PATH, LARP_FSR_PATH, LARP_XESS_PATH, LARP_STREAMLINE_DIR, LARP_DLSS_INT8_DIR) and LARP_WINDOW_MEMORY=0 (XSEmu docks the window), and run <exe> --execute --console series-x|series-s, with --stream-budget and --card-budget when chosen and -- -skipToIIS when the intro is skipped. The switches and choices are VODKA v0.9.2's, as its launcher still offers them, with what is new: the frame-rate cap's 25 (crates/larp-game/src/settings.rs; since 1.1.0 F10's default is 60, crates/larp-hle/src/settings.rs, so Default no longer means the game's own 30), Smooth lamp shadows (LARP_SHADOW_SMOOTHING, F10's 'shadow_smoothing', on by default, read once at the start; Off sets 0), and the three switches its README's Good to know table gives: LARP_ALIAS_SHARE (unset: by the card, shared under a 12 GB budget, crates/larp-gpu/src/cardmem.rs; 1 or 0 for the run), LARP_TRIM_EMPTY_PAGES (on unless 0; never under Wine, crates/larp-gpu/src/emptypages.rs) and LARP_KIND_LOOKUP_GUARD (on unless 0, apps/larp/src/run.rs). Its launcher sets none of these three; each is left unset at its default here. New at 1.1.2: Resizable BAR (Settings → Advanced in its launcher, on by default and following the firmware; off sets LARP_RESIZABLE_BAR=off, process/environment.rs, read once in crates/larp-gpu/src/host.rs). Left out as for VODKA: what F10 and the game's settings file keep, its launcher's display, theme and benchmark settings, and LARP_COMPUTE_RUN and the log switches of its troubleshooting table; at 1.1.x also F10's first-person choice In vehicles, the switches that only bring an earlier way back for comparison (LARP_FG_CAR_FIX=0 and LARP_FG_EDGE_FIX=0 for the FSR frame generation fixes, LARP_PSO_FIRST_BIND_LOCK=pso for 1.1.1's lock, LARP_DSTORAGE_ECORES=1, LARP_HIT_RECORD_ENDS=0, LARP_RESIDENCY_TITLE_HEAP=0), LARP_DLSS_JITTER_32 and LARP_4K_UI_PLANE (for Reflex 2 Frame Warp, which stays out); at 1.1.2 and 1.1.3 its launcher's Renderer choice (Native starts native\\vodka-native.exe, see the package), F10's AMD Anti-Lag 2 (LARP_ANTI_LAG, off by default), the troubleshooting table's LARP_STEREO_AUDIO, LARP_DRIVER_CORES and LARP_D3D12_BG_MODE, and LARP_HOLD_FREED (AMD's freed memory guard, off until AMD players confirm it); each is left at its default. Stop: its launcher posts one close to the game window and ends the program 5 seconds later; XSEmu asks its window to close (sysCommandClose) and waits 10 seconds.",
+        "the launch is the one its own launcher starts (launcher/src-tauri/src/process/environment.rs, runner.rs and platform/windows/launch.rs at the tag, which differ from VODKA v0.9.2's in the program's new name, an error message and, since 1.1.0, Settings → Advanced → Environment variables, extra LARP_* variables a player types in, which XSEmu leaves to the runner's environment as for any player override; at 1.1.3 launch.rs changes only for the second renderer, whose stop looks for the game among the processes vodka-native.exe starts, and the arguments are unchanged): every LARP_* variable it inherited cleared (clearEnvironment: VODKA's list with every LARP_* name new in the source at 1.0.2 but the build-time LARP_PIPELINE_CODE: LARP_ALIAS_SHARE was there already, and new are LARP_TRIM_EMPTY_PAGES, LARP_KIND_LOOKUP_GUARD, LARP_SHADOW_SMOOTHING, LARP_LOG_THREAD_CPU, LARP_AUDIO_UNKNOWN, LARP_XMA_UNKNOWN, LARP_HAPTICS_UNKNOWN and two LARP_TEST_ names; at 1.1.1 also LARP_4K_UI_PLANE, LARP_DLSS_JITTER_32, LARP_DSTORAGE_ECORES, LARP_FG_CAR_FIX, LARP_FG_EDGE_FIX, LARP_HIT_RECORD_ENDS, LARP_PRETEND_CARD_MB and LARP_RESIDENCY_TITLE_HEAP, leaving out the build-time LARP_FFX_DIR and LARP_BUILD_PRETEND_CARD, the shader define LARP_NO_EDGE_FADE and the test and placeholder names LARP_A, LARP_Y and LARP_NAME; at 1.1.3 also every name new outside native\\: LARP_ANTI_LAG, LARP_CONSOLE, LARP_DRIVER_CORES, LARP_HOLD_FREED, LARP_NATIVE_RADEON, LARP_RESIZABLE_BAR, the seven LARP_SPATIAL_ names, LARP_STEREO_AUDIO and LARP_STREAM_BUDGET_MB, and the second renderer's other add-on variable, LARP_XSTORE_LOCAL_DURABLE_IDS; its other names, read only by the native\\ programs, which XSEmu never starts, are left out), then the same variables as VODKA's entry sets: LARP_CACHE_DIR and LARP_DATA_DIR (the runner's own folder), LARP_MNK_BINDINGS, the fetched folders (LARP_DLSS_PATH, LARP_FSR_PATH, LARP_XESS_PATH, LARP_STREAMLINE_DIR, LARP_DLSS_INT8_DIR) and LARP_WINDOW_MEMORY=0 (XSEmu docks the window), and run <exe> --execute --console series-x|series-s, with --stream-budget and --card-budget when chosen and -- -skipToIIS when the intro is skipped. The switches and choices are VODKA v0.9.2's, as its launcher still offers them, with what is new: the frame-rate cap's 25 (crates/larp-game/src/settings.rs; since 1.1.0 F10's default is 60, crates/larp-hle/src/settings.rs, so Default no longer means the game's own 30), Smooth lamp shadows (LARP_SHADOW_SMOOTHING, F10's 'shadow_smoothing', on by default, read once at the start; Off sets 0), and the three switches its README's Good to know table gives: LARP_ALIAS_SHARE (unset: by the card, shared under a 12 GB budget, crates/larp-gpu/src/cardmem.rs; 1 or 0 for the run), LARP_TRIM_EMPTY_PAGES (on unless 0; never under Wine, crates/larp-gpu/src/emptypages.rs) and LARP_KIND_LOOKUP_GUARD (on unless 0, apps/larp/src/run.rs). Its launcher sets none of these three; each is left unset at its default here. New at 1.1.2: Resizable BAR (Settings → Advanced in its launcher, on by default and following the firmware; off sets LARP_RESIZABLE_BAR=off, process/environment.rs, read once in crates/larp-gpu/src/host.rs). Left out as for VODKA: what F10 and the game's settings file keep with no variable to give it by (see settings below), its launcher's display, theme and benchmark settings, and LARP_COMPUTE_RUN and the log switches of its troubleshooting table; at 1.1.x also the switches that only bring an earlier way back for comparison (LARP_FG_CAR_FIX=0 and LARP_FG_EDGE_FIX=0 for the FSR frame generation fixes, LARP_PSO_FIRST_BIND_LOCK=pso for 1.1.1's lock, LARP_DSTORAGE_ECORES=1, LARP_HIT_RECORD_ENDS=0, LARP_RESIDENCY_TITLE_HEAP=0), LARP_DLSS_JITTER_32 and LARP_4K_UI_PLANE (for Reflex 2 Frame Warp, which stays out); at 1.1.2 and 1.1.3 its launcher's Renderer choice (Native starts native\\vodka-native.exe, see the package), the troubleshooting table's LARP_STEREO_AUDIO, LARP_DRIVER_CORES and LARP_D3D12_BG_MODE, and LARP_HOLD_FREED (AMD's freed memory guard, off until AMD players confirm it); each is left at its default. Stop: its launcher posts one close to the game window and ends the program 5 seconds later; XSEmu asks its window to close (sysCommandClose) and waits 10 seconds.",
+        "settings, checked against its launcher at 1.1.3 (launcher/src/controls.ts, pages/settings/sections.ts and copy.ts, src-tauri/src/config.rs and process/environment.rs, and F10's list in crates/larp-game/src/settings.rs, which its launcher's Settings page shows and writes into F10's settings.ini): every option there that the program takes by a variable or an argument is a row, with its launcher's default. Added at 1.1.3: each F10 option with a variable that wins over settings.ini (crates/larp-hle/src/settings.rs, Setting::env), as a choice whose Default sets nothing and so leaves F10's own choice, saved by F10 or by its launcher, as it is, and whose other choices are F10's own values: Upscaler (LARP_UPSCALER), Upscaler mode (LARP_UPSCALER_SCALE), Upscaler sharpening (LARP_SHARPENING), Sharpening filter (LARP_SHARPENER), Ray Reconstruction (LARP_RR), Raw reflections (LARP_RR_RAW), Frame generation (LARP_FRAME_GENERATION), Frame generator (LARP_FRAME_GENERATOR), Smooth frame pacing (LARP_FRAME_PACING), NVIDIA Reflex (LARP_REFLEX), AMD Anti-Lag 2 (LARP_ANTI_LAG), Texture detail (LARP_TEXTURE_DETAIL), Texture sharpness (LARP_SECONDARY_MIP_BIAS), 16x anisotropic filtering (LARP_ANISO_16), Full-detail reflections (LARP_FULL_REFLECTIONS), Draw distance (LARP_DRAW_SCALE), the five screen effects (LARP_DEPTH_OF_FIELD, LARP_VIGNETTE, LARP_AIM_VIGNETTE, LARP_DARK_EDGES, LARP_HEAT_HAZE), Colour filter (LARP_COLOR_FILTER), Pedestrian and Traffic density (LARP_CROWD_DENSITY, LARP_TRAFFIC_DENSITY), First-person view with In vehicles (LARP_FIRST_PERSON), HDR10 (LARP_HDR) and HDR HUD brightness (LARP_HDR_PAPER_WHITE); Button icons (LARP_PROMPTS, which wins over bindings.ini's prompts, F10's controls editor's) and Keyboard and mouse (LARP_MNK=0, its launcher's switch, which writes enabled into bindings.ini). Its launcher's own options the entry lacked: Rendering threads (LARP_SUBRENDER_WORKERS, Auto unset, 5 to 8), Compile shaders on demand (LARP_LAZY_PIPELINES; its launcher passes 0, the program's default unset), Texture LOD bias (LARP_MIP_BIAS, a number there, offered here at -0.25 to -1.0 around its suggested -0.5 to -1.0), Texture cache (LARP_KEPT_MIPS_MB, a number in MiB there; Auto unset), DirectStorage cache (LARP_DSTORAGE_CACHE_GB, a number in GB there; 16 unset), DualSense light bar (LARP_DS_LIGHTBAR; Dynamic unset) and the Native choice of PlayStation input (LARP_DUALSENSE=native; its SDL choice is the PlayStation pads through SDL switch, LARP_DS_SDL=1, and Auto sets neither). Fixed: Resolution's Default, which is the size the game saved itself, not F10's (F10 and settings.ini have no resolution: it is given at the start alone). Each existing row was read again at 1.1.3 and does what it says. Left out: its launcher's ownership switches (LARP_OWNED, see add-ons), Window mode (LARP_DISPLAY_MODE) and Game display (LARP_DISPLAY; XSEmu docks the window), Reflex 2 Frame Warp's reach (LARP_FRAME_WARP_MAX_DEG; Frame Warp stays out) and the Neural Rendering options (an optional download), the Renderer choice and its PS5 Pro console quality (Series X with a set of F10 values its launcher writes as a preset, as are its Quality presets), Shader preparation (the Warm-up page's), Crash details after a graphics failure (its launcher's own record of earlier runs), Quit Game, the custom MFG Unlocker DLL, the shader replacements folder, Environment variables (free text, which a player sets in the runner's environment) and its launcher's own appearance, behaviour and folders. F10 options with no variable (settings.ini only: HDR peak brightness, black level and brightness, gamma, first-person field of view, motion blur, TAA, the title's render scale, sync interval, the overlays' keys, size, place and opacity, performance alerts, the rain fix override, the DualSense and stick options, button remapping and the untested engine fields) and the mouse and keyboard options and key bindings in bindings.ini, which LARP_MNK_BINDINGS names, stay F10's: F10 and its controls editor set every one of them in the game and keep it for the next start.",
         "add-ons: LARP_OWNED (crates/larp-hle/src/modules/xstore.rs, unchanged from VODKA v0.9.2 to 1.1.3) names the add-ons whose licences the store answers as valid; unset, it answers none (the game's own licence valid, every add-on licence invalid, an empty list of entitled products). vodka-continued.exe reads it only from its environment. Its launcher sets it only from two switches of its own, off by default (process/environment.rs and config.rs at 1.1.3), and refuses it in its new Environment variables setting, as a name it sets itself. The second renderer in native\\ reads LARP_OWNED, else LARP_XSTORE_LOCAL_DURABLE_IDS, with none owned when both are unset (native/crates/hustler-pc/src/start.rs); XSEmu never starts it. XSEmu clears both with every other LARP_* name and sets neither, so no add-on is claimed whatever the launcher's own environment holds.",
         "saves: data\\<title id>\\saves\\<XUID 0009000000000001>\\<SCID>\\, larp's layout, under LARP_DATA_DIR; SaveTransfer reads it from that variable, as for every larp build. Its launcher keeps VODKA's app id (tauri.conf.json: app.skuza.vodka), so a standalone install shares VODKA's folders: data\\ in %APPDATA%\\app.skuza.vodka (whose launcher-config.json names the game folder as paths.gameDir), or data\\ beside the launcher when its launcher-config.json is there (a portable install); its README has players extract it over a VODKA folder, keeping VODKA's saves and settings. RunnerDetect finds a package by vodka-continued.exe (a name no other runner uses) and its home as VODKA's.",
         "cache: translated shaders are keyed as in VODKA (crates/larp-gpu/src/shader_cache.rs), so a new version translates again only what changed; its README warns that the first start after VODKA or an early version of the fork prepares its list of shaders again, and 1.0.2's lamp shadow change once more; 1.1.0 changes one smooth-shadow shader built into the program; 1.1.3's notes say the first start stutters more because the graphics driver builds its own shaders again for each new version (the driver's cache, not the runner's; shader_cache.rs unchanged at 1.1.3). No clearOnVersionChange.",
@@ -12527,6 +12528,14 @@
           "environment": ["LARP_HIDE_PIPELINE_BANNER=1"]
         },
         {
+          "key": "lazyPipelines",
+          "label": "Compile shaders on demand",
+          "category": "performance",
+          "description": "LARP_LAZY_PIPELINES=1: the game starts without building its whole list of pipelines first (only those a cutscene cannot wait for); each new area then stutters the first time it is seen. Off by default, as in its own launcher, which passes 0.",
+          "on": false,
+          "environment": ["LARP_LAZY_PIPELINES=1"]
+        },
+        {
           "key": "vsync",
           "label": "VSync",
           "category": "display",
@@ -12559,6 +12568,14 @@
           "environment": ["LARP_DS_SDL=1"]
         },
         {
+          "key": "dsNative",
+          "label": "Native PlayStation input",
+          "category": "controls",
+          "description": "LARP_DUALSENSE=native: a DualSense or DualShock 4 is read by vodka-continued.exe's own reader alone, and other controllers pause while one is connected; it wins over PlayStation pads through SDL. Off by default (its launcher's Auto); its launcher's Native input.",
+          "on": false,
+          "environment": ["LARP_DUALSENSE=native"]
+        },
+        {
           "key": "gpuDebug",
           "label": "GPU crash data",
           "category": "other",
@@ -12572,9 +12589,9 @@
           "key": "resolution",
           "label": "Resolution",
           "category": "graphics",
-          "description": "LARP_RESOLUTION: the size the game makes its window and back buffers at, once at the start; a size the game does not list itself (the wider, 16:10, 3:2 and 4:3 ones) starts the built-in ultrawide mod's any-resolution patches at that size, and any chosen size wins over the Ultrawide switch. Default: the game's settings file (F10); its own launcher's Auto picks one of the eleven sizes it offered before v0.9.0 for the main display instead.",
+          "description": "LARP_RESOLUTION: the size the game makes its window and back buffers at, once at the start; a size the game does not list itself (the wider, 16:10, 3:2 and 4:3 ones) starts the built-in ultrawide mod's any-resolution patches at that size, and any chosen size wins over the Ultrawide switch. Default: the size the game saved in its own settings (F10 has no Resolution: it is given at the start alone); its own launcher's Auto picks one of eleven sizes for the main display instead.",
           "choices": [
-            {"label": "Default (F10's)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "5120x2160", "value": "5120x2160"},
             {"label": "5120x1440", "value": "5120x1440"},
             {"label": "3840x2400", "value": "3840x2400"},
@@ -12603,6 +12620,38 @@
           "variable": "LARP_RESOLUTION"
         },
         {
+          "key": "hdr",
+          "label": "HDR10",
+          "category": "display",
+          "description": "LARP_HDR: HDR10 output (BT.2020 PQ), with Windows' HDR on for the display, else plain SDR; chosen once at the start. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_HDR"
+        },
+        {
+          "key": "hdrPaperWhite",
+          "label": "HDR HUD brightness",
+          "category": "display",
+          "description": "LARP_HDR_PAPER_WHITE: in HDR, the brightness of the HUD, the game's menus and the F9 and F10 overlays, in nits. F10's default: 150. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "80 nits", "value": "80"},
+            {"label": "100 nits", "value": "100"},
+            {"label": "120 nits", "value": "120"},
+            {"label": "150 nits", "value": "150"},
+            {"label": "180 nits", "value": "180"},
+            {"label": "203 nits", "value": "203"},
+            {"label": "250 nits", "value": "250"},
+            {"label": "300 nits", "value": "300"},
+            {"label": "400 nits", "value": "400"},
+            {"label": "500 nits", "value": "500"}
+          ],
+          "variable": "LARP_HDR_PAPER_WHITE"
+        },
+        {
           "key": "frameRate",
           "label": "Frame rate cap",
           "category": "performance",
@@ -12617,6 +12666,43 @@
             {"label": "120", "value": "120"}
           ],
           "variable": "LARP_FRAME_RATE"
+        },
+        {
+          "key": "framePacing",
+          "label": "Smooth frame pacing",
+          "category": "performance",
+          "description": "LARP_FRAME_PACING: keeps frames evenly spaced while the game runs below its frame rate cap; may add a little input delay. F10's default: on. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_FRAME_PACING"
+        },
+        {
+          "key": "reflex",
+          "label": "NVIDIA Reflex",
+          "category": "performance",
+          "description": "LARP_REFLEX: the driver starts each frame as late as the card can take it, so input shows sooner; Boost also holds the card at its highest clock. NVIDIA cards (Streamline's Reflex, fetched). F10's default: on. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "On", "value": "on"},
+            {"label": "Boost", "value": "boost"}
+          ],
+          "variable": "LARP_REFLEX"
+        },
+        {
+          "key": "antiLag",
+          "label": "AMD Anti-Lag 2",
+          "category": "performance",
+          "description": "LARP_ANTI_LAG: AMD's Anti-Lag 2, the same as Reflex on AMD cards; off by itself while frame generation runs. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_ANTI_LAG"
         },
         {
           "key": "dlssPreset",
@@ -12647,12 +12733,287 @@
           "variable": "LARP_RR_PRESET"
         },
         {
+          "key": "upscaler",
+          "label": "Upscaler",
+          "category": "graphics",
+          "description": "LARP_UPSCALER: what upscales the picture: DLSS, FSR or XeSS, or the game's own TAAU, which leaves the game's upscaler unhooked. F10's default: DLSS where the card has it, else FSR. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "DLSS", "value": "dlss"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "XeSS", "value": "xess"},
+            {"label": "The game's TAAU", "value": "off"}
+          ],
+          "variable": "LARP_UPSCALER"
+        },
+        {
+          "key": "upscalerMode",
+          "label": "Upscaler mode",
+          "category": "graphics",
+          "description": "LARP_UPSCALER_SCALE: the render size as a part of the output: Native (DLAA) renders at full size, Ultra performance at a third. F10's default goes by the console: Quality on Series S, Performance on Series X. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Native (DLAA)", "value": "native"},
+            {"label": "Ultra quality", "value": "ultra quality"},
+            {"label": "Quality", "value": "quality"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Performance", "value": "performance"},
+            {"label": "Ultra performance", "value": "ultra performance"}
+          ],
+          "variable": "LARP_UPSCALER_SCALE"
+        },
+        {
+          "key": "sharpening",
+          "label": "Upscaler sharpening",
+          "category": "graphics",
+          "description": "LARP_SHARPENING: how hard the upscaled picture is sharpened, off to 1, in F10's steps. F10's default: 0.2. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "0.1", "value": "0.1"},
+            {"label": "0.2", "value": "0.2"},
+            {"label": "0.3", "value": "0.3"},
+            {"label": "0.4", "value": "0.4"},
+            {"label": "0.5", "value": "0.5"},
+            {"label": "0.6", "value": "0.6"},
+            {"label": "0.7", "value": "0.7"},
+            {"label": "0.8", "value": "0.8"},
+            {"label": "0.9", "value": "0.9"},
+            {"label": "1", "value": "1"}
+          ],
+          "variable": "LARP_SHARPENING"
+        },
+        {
+          "key": "sharpener",
+          "label": "Sharpening filter",
+          "category": "graphics",
+          "description": "LARP_SHARPENER: the sharpening filter: RCAS or NIS with DLSS and FSR, CAS with DLSS only. F10's default: RCAS. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "RCAS", "value": "rcas"},
+            {"label": "CAS", "value": "cas"},
+            {"label": "NIS", "value": "nis"}
+          ],
+          "variable": "LARP_SHARPENER"
+        },
+        {
+          "key": "rayReconstruction",
+          "label": "Ray Reconstruction",
+          "category": "graphics",
+          "description": "LARP_RR: DLSS Ray Reconstruction denoises ray-traced reflections and shadows in place of the game's own filters; needs DLSS upscaling and nvngx_dlssd.dll (fetched into dlss\\). F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_RR"
+        },
+        {
+          "key": "rawReflections",
+          "label": "Raw reflections",
+          "category": "graphics",
+          "description": "LARP_RR_RAW: sharper, fuller reflections that the game hands on unfiltered for Ray Reconstruction to clean; costs GPU time, needs DLSS with Ray Reconstruction on at the start, and is chosen once at the start. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_RR_RAW"
+        },
+        {
+          "key": "frameGeneration",
+          "label": "Frame generation",
+          "category": "graphics",
+          "description": "LARP_FRAME_GENERATION: pictures generated between the game's frames, 2x to 4x (FSR is 2x; XeSS 2x on NVIDIA and AMD, up to 4x on Intel Arc); needs DLSS, FSR or XeSS upscaling, and on RTX 20 and 30 cards DLSS's needs MFG Unlocker or INT8 frame generation. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "2x", "value": "2x"},
+            {"label": "3x", "value": "3x"},
+            {"label": "4x", "value": "4x"}
+          ],
+          "variable": "LARP_FRAME_GENERATION"
+        },
+        {
+          "key": "frameGenerator",
+          "label": "Frame generator",
+          "category": "graphics",
+          "description": "LARP_FRAME_GENERATOR: what generates those pictures: NVIDIA DLSS (Streamline), AMD FSR or Intel XeSS (xess\\libxess_fg.dll, fetched). F10's default: DLSS where the card has it, else FSR. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "DLSS", "value": "dlss"},
+            {"label": "FSR", "value": "fsr"},
+            {"label": "XeSS", "value": "xess"}
+          ],
+          "variable": "LARP_FRAME_GENERATOR"
+        },
+        {
           "key": "shadowSmoothing",
           "label": "Smooth lamp shadows",
           "category": "graphics",
           "description": "LARP_SHADOW_SMOOTHING: softens the grainy edges of ray-traced lamp shadows, with F10's Ray-traced local shadows on Medium or higher; costs some GPU time, and is chosen once at the start. Default: F10's, on unless turned off there, as in its own launcher (new at 1.0.2); Off sets it to 0 for the run.",
           "choices": [{"label": "Default (F10's)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_SHADOW_SMOOTHING"
+        },
+        {
+          "key": "textureDetail",
+          "label": "Texture detail",
+          "category": "graphics",
+          "description": "LARP_TEXTURE_DETAIL: streamed textures one or two levels coarser than the game asks for, each level taking about three quarters off the nearest textures' video memory, for a card whose memory fills. F10's default: full. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Full", "value": "0"},
+            {"label": "1 level down", "value": "1"},
+            {"label": "2 levels down", "value": "2"}
+          ],
+          "variable": "LARP_TEXTURE_DETAIL"
+        },
+        {
+          "key": "textureSharpness",
+          "label": "Texture sharpness",
+          "category": "graphics",
+          "description": "LARP_SECONDARY_MIP_BIAS: Sharp keeps fine texture detail when upscaling, as the game asks; Soft is one level softer, for grating or fabric that shimmers; Off looks blurry. Chosen once at the start. F10's default: sharp. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Sharp", "value": "sharp"},
+            {"label": "Soft", "value": "soft"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_SECONDARY_MIP_BIAS"
+        },
+        {
+          "key": "anisotropicFiltering",
+          "label": "16x anisotropic filtering",
+          "category": "graphics",
+          "description": "LARP_ANISO_16: keeps roads, floors and walls sharp at a low angle; Off uses the game's own, lower levels. A change makes the next start prepare some pipelines again. F10's default: on. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_ANISO_16"
+        },
+        {
+          "key": "fullReflections",
+          "label": "Full-detail reflections",
+          "category": "graphics",
+          "description": "LARP_FULL_REFLECTIONS: ray-traced reflections at full detail at every quality level, as the game's Ultra has them; costs GPU time, chosen once at the start. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "On", "value": "on"},
+            {"label": "Off", "value": "off"}
+          ],
+          "variable": "LARP_FULL_REFLECTIONS"
+        },
+        {
+          "key": "drawScale",
+          "label": "Draw distance",
+          "category": "graphics",
+          "description": "LARP_DRAW_SCALE: scales how far objects and grass keep their detail, 20% to 150%; below 100% it also culls more small objects, which saves processor time. F10's default: 100%. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "20%", "value": "20%"},
+            {"label": "30%", "value": "30%"},
+            {"label": "40%", "value": "40%"},
+            {"label": "50%", "value": "50%"},
+            {"label": "60%", "value": "60%"},
+            {"label": "70%", "value": "70%"},
+            {"label": "80%", "value": "80%"},
+            {"label": "90%", "value": "90%"},
+            {"label": "100%", "value": "100%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ],
+          "variable": "LARP_DRAW_SCALE"
+        },
+        {
+          "key": "mipBias",
+          "label": "Texture LOD bias",
+          "category": "graphics",
+          "description": "LARP_MIP_BIAS: an offset to every texture's level of detail: negative values sharpen distant textures, and too low shimmers; its own launcher suggests -0.5 to -1.0. Default: off, as its own launcher leaves it unset.",
+          "choices": [
+            {"label": "Default (off)", "value": ""},
+            {"label": "-0.25", "value": "-0.25"},
+            {"label": "-0.5", "value": "-0.5"},
+            {"label": "-0.75", "value": "-0.75"},
+            {"label": "-1.0", "value": "-1"}
+          ],
+          "variable": "LARP_MIP_BIAS"
+        },
+        {
+          "key": "depthOfField",
+          "label": "Depth of field",
+          "category": "graphics",
+          "description": "LARP_DEPTH_OF_FIELD: the blur outside the camera's focus, mostly in cutscenes; Off keeps everything in focus. Experimental, as F10 says. Chosen once at the start; a change makes the next start prepare some shaders again. F10's default: on, the game's own. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "On", "value": "on"}
+          ],
+          "variable": "LARP_DEPTH_OF_FIELD"
+        },
+        {
+          "key": "vignette",
+          "label": "Vignette",
+          "category": "graphics",
+          "description": "LARP_VIGNETTE: the darkened corners of the picture; Off leaves them as they are, and the final pass runs a little slower. Experimental. Chosen once at the start; a change makes the next start prepare some shaders again. F10's default: on, the game's own. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "On", "value": "on"}
+          ],
+          "variable": "LARP_VIGNETTE"
+        },
+        {
+          "key": "aimVignette",
+          "label": "Aim and speed vignette",
+          "category": "graphics",
+          "description": "LARP_AIM_VIGNETTE: the dark vignette while aiming or moving fast; Off removes it and keeps the exposure as it is too. Experimental, on the game build it supports only. Chosen once at the start; a change makes the next start prepare some shaders again. F10's default: on, the game's own. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "On", "value": "on"}
+          ],
+          "variable": "LARP_AIM_VIGNETTE"
+        },
+        {
+          "key": "darkEdges",
+          "label": "Dark screen edges",
+          "category": "graphics",
+          "description": "LARP_DARK_EDGES: the darkened top, bottom and sides of the picture; Off removes it, and if square blocks show, turn it back on. Experimental, partial. Chosen once at the start; a change makes the next start prepare some shaders again. F10's default: on, the game's own. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "On", "value": "on"}
+          ],
+          "variable": "LARP_DARK_EDGES"
+        },
+        {
+          "key": "heatHaze",
+          "label": "Heat haze",
+          "category": "graphics",
+          "description": "LARP_HEAT_HAZE: the shimmer above hot roads and engines; Off skips it and keeps the sky and atmosphere. Experimental. Chosen once at the start; a change makes the next start prepare some shaders again. F10's default: on, the game's own. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "On", "value": "on"}
+          ],
+          "variable": "LARP_HEAT_HAZE"
+        },
+        {
+          "key": "colorFilter",
+          "label": "Colour filter",
+          "category": "graphics",
+          "description": "LARP_COLOR_FILTER: takes the yellow cast out of the picture, live: 0% leaves it, 100% is the strongest correction. F10's default: 0%. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "0%", "value": "0"},
+            {"label": "25%", "value": "25"},
+            {"label": "50%", "value": "50"},
+            {"label": "75%", "value": "75"},
+            {"label": "100%", "value": "100"}
+          ],
+          "variable": "LARP_COLOR_FILTER"
         },
         {
           "key": "dlssInt8",
@@ -12720,6 +13081,47 @@
           "variable": "LARP_TRIM_EMPTY_PAGES"
         },
         {
+          "key": "renderingThreads",
+          "label": "Rendering threads",
+          "category": "performance",
+          "description": "LARP_SUBRENDER_WORKERS: how many processor threads record the game's drawing for the card, 5 to 8 (more than the processor offers is cut to what it has). Default: by the processor, as its own launcher's Auto leaves it unset.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "5", "value": "5"},
+            {"label": "6", "value": "6"},
+            {"label": "7", "value": "7"},
+            {"label": "8", "value": "8"}
+          ],
+          "variable": "LARP_SUBRENDER_WORKERS"
+        },
+        {
+          "key": "keptMips",
+          "label": "Texture cache",
+          "category": "performance",
+          "description": "LARP_KEPT_MIPS_MB: video memory kept for textures already streamed in, in MiB. Default: a 24th of the card's memory budget, between 128 and 512 MiB, as its own launcher's Auto leaves it unset.",
+          "choices": [
+            {"label": "Default (auto)", "value": ""},
+            {"label": "256 MiB", "value": "256"},
+            {"label": "512 MiB", "value": "512"},
+            {"label": "1024 MiB", "value": "1024"},
+            {"label": "2048 MiB", "value": "2048"}
+          ],
+          "variable": "LARP_KEPT_MIPS_MB"
+        },
+        {
+          "key": "directStorageCache",
+          "label": "DirectStorage cache",
+          "category": "performance",
+          "description": "LARP_DSTORAGE_CACHE_GB: the most disk space, in GB, the decompressed game data it keeps in the shader cache folder between runs may take, which speeds up loading. Default: 16 GB, as its own launcher leaves it unset.",
+          "choices": [
+            {"label": "Default (16 GB)", "value": ""},
+            {"label": "8 GB", "value": "8"},
+            {"label": "32 GB", "value": "32"},
+            {"label": "64 GB", "value": "64"}
+          ],
+          "variable": "LARP_DSTORAGE_CACHE_GB"
+        },
+        {
           "key": "tearing",
           "label": "Tearing",
           "category": "display",
@@ -12775,12 +13177,67 @@
           "variable": "LARP_GAME_LANGUAGE"
         },
         {
+          "key": "firstPerson",
+          "label": "First-person view",
+          "category": "gameplay",
+          "description": "LARP_FIRST_PERSON: the character's own view, everywhere or only in vehicles; F7 toggles it while playing. On the game build it supports. F10's default: off. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "On", "value": "on"},
+            {"label": "In vehicles", "value": "vehicles"}
+          ],
+          "variable": "LARP_FIRST_PERSON"
+        },
+        {
           "key": "rainFixMode",
           "label": "Rain fix",
           "category": "gameplay",
           "description": "LARP_RAIN_FIX: brings back rain that is missing in free roam, on the game build it supports; missions and cutscenes keep their own weather, and F10's Rain fix override takes over while playing. On by default since v0.9.0, in vodka-continued.exe and in its own launcher; Off sets it to 0.",
           "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_RAIN_FIX"
+        },
+        {
+          "key": "crowdDensity",
+          "label": "Pedestrian density",
+          "category": "performance",
+          "description": "LARP_CROWD_DENSITY: scales how many pedestrians spawn, live, 0% to 150%; fewer save processor time in busy areas. On the game build it supports. F10's default: 100%. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "0%", "value": "0%"},
+            {"label": "10%", "value": "10%"},
+            {"label": "25%", "value": "25%"},
+            {"label": "40%", "value": "40%"},
+            {"label": "50%", "value": "50%"},
+            {"label": "65%", "value": "65%"},
+            {"label": "75%", "value": "75%"},
+            {"label": "85%", "value": "85%"},
+            {"label": "100%", "value": "100%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ],
+          "variable": "LARP_CROWD_DENSITY"
+        },
+        {
+          "key": "trafficDensity",
+          "label": "Traffic density",
+          "category": "performance",
+          "description": "LARP_TRAFFIC_DENSITY: scales how many vehicles drive and park, live, 0% to 150%; fewer save processor time in busy areas. On the game build it supports. F10's default: 100%. Default: F10's, which its own launcher's Settings page also writes into F10's settings.ini; a choice here wins over F10's for the run, and Default leaves F10's alone.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "0%", "value": "0%"},
+            {"label": "10%", "value": "10%"},
+            {"label": "25%", "value": "25%"},
+            {"label": "40%", "value": "40%"},
+            {"label": "50%", "value": "50%"},
+            {"label": "65%", "value": "65%"},
+            {"label": "75%", "value": "75%"},
+            {"label": "85%", "value": "85%"},
+            {"label": "100%", "value": "100%"},
+            {"label": "125%", "value": "125%"},
+            {"label": "150%", "value": "150%"}
+          ],
+          "variable": "LARP_TRAFFIC_DENSITY"
         },
         {
           "key": "dsTriggers",
@@ -12810,6 +13267,44 @@
           "description": "LARP_DS_HAPTICS: the game's own haptic effects on a DualSense's actuators, over USB and, since v0.9.2, Bluetooth. By default on while a DualSense is connected.",
           "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_DS_HAPTICS"
+        },
+        {
+          "key": "dsLightbar",
+          "label": "DualSense light bar",
+          "category": "controls",
+          "description": "LARP_DS_LIGHTBAR: one colour for a DualSense's light bar, or none, in place of the colours the game gives it; a light bar colour chosen in F10 wins. Default: the game's, as its own launcher's Dynamic leaves it unset.",
+          "choices": [
+            {"label": "Default (the game's)", "value": ""},
+            {"label": "Off", "value": "off"},
+            {"label": "Blue", "value": "blue"},
+            {"label": "Red", "value": "red"},
+            {"label": "Amber", "value": "amber"},
+            {"label": "Magenta", "value": "magenta"},
+            {"label": "White", "value": "white"}
+          ],
+          "variable": "LARP_DS_LIGHTBAR"
+        },
+        {
+          "key": "prompts",
+          "label": "Button icons",
+          "category": "controls",
+          "description": "LARP_PROMPTS: which button icons the game shows: by the last device used, keyboard keys, Xbox or PlayStation. Default: F10's controls (bindings.ini's prompts, auto unless changed there or in its own launcher); a choice here wins for the run.",
+          "choices": [
+            {"label": "Default (F10's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
+            {"label": "Keyboard keys", "value": "keys"},
+            {"label": "Xbox", "value": "xbox"},
+            {"label": "PlayStation", "value": "playstation"}
+          ],
+          "variable": "LARP_PROMPTS"
+        },
+        {
+          "key": "keyboardMouse",
+          "label": "Keyboard and mouse",
+          "category": "controls",
+          "description": "LARP_MNK: Off reads no keyboard or mouse at all, for playing with a controller only, the cursor left free; its own launcher's switch writes the same into bindings.ini. Default: on, as bindings.ini has it.",
+          "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "0"}],
+          "variable": "LARP_MNK"
         }
       ],
       "setup": [

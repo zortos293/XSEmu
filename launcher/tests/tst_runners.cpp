@@ -101,6 +101,7 @@ private slots:
     void vodkaLaunchesAsItsAuthorsLauncher();
     void vodkaRdnaLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
+    void vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefaultSideOnly();
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeOffersItsLaunchersOwnRows();
@@ -675,6 +676,103 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     for (const RunnerSpec::Setting& s : v->settings)
         declared << s.variable;
     QVERIFY(!declared.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
+}
+
+// Vodka Continued's launcher offers F10's picture options on its Settings page and writes them into F10's
+// settings.ini; vodka-continued.exe takes each of them from a variable too, which wins over the file. Game settings
+// offers them with a Default that sets nothing, so F10's own choice stays, and sets a variable only when another
+// choice is made, as it does for its launcher's own options (rendering threads, texture cache and bias, the
+// DirectStorage cache, the light bar, button icons, keyboard and mouse, native PlayStation input, lazy pipelines).
+// A value of one of them in the launcher's own environment never reaches the run. Resolution's Default is the
+// game's own saved size: F10 has no resolution.
+void TestRunners::vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefaultSideOnly()
+{
+    const RunnerSpec* v = Runners::find(QStringLiteral("vodka-continued"));
+    QVERIFY(v);
+    const auto lockhart = v->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    struct Row {
+        const char* key;
+        const char* variable;
+        const char* value;
+        SettingCategory category;
+    };
+    const Row rows[] = {
+        {"upscaler", "LARP_UPSCALER", "xess", SettingCategory::Graphics},
+        {"upscalerMode", "LARP_UPSCALER_SCALE", "ultra performance", SettingCategory::Graphics},
+        {"sharpening", "LARP_SHARPENING", "0.5", SettingCategory::Graphics},
+        {"sharpener", "LARP_SHARPENER", "nis", SettingCategory::Graphics},
+        {"rayReconstruction", "LARP_RR", "on", SettingCategory::Graphics},
+        {"rawReflections", "LARP_RR_RAW", "on", SettingCategory::Graphics},
+        {"frameGeneration", "LARP_FRAME_GENERATION", "3x", SettingCategory::Graphics},
+        {"frameGenerator", "LARP_FRAME_GENERATOR", "fsr", SettingCategory::Graphics},
+        {"textureDetail", "LARP_TEXTURE_DETAIL", "1", SettingCategory::Graphics},
+        {"textureSharpness", "LARP_SECONDARY_MIP_BIAS", "soft", SettingCategory::Graphics},
+        {"anisotropicFiltering", "LARP_ANISO_16", "off", SettingCategory::Graphics},
+        {"fullReflections", "LARP_FULL_REFLECTIONS", "on", SettingCategory::Graphics},
+        {"drawScale", "LARP_DRAW_SCALE", "70%", SettingCategory::Graphics},
+        {"mipBias", "LARP_MIP_BIAS", "-0.5", SettingCategory::Graphics},
+        {"depthOfField", "LARP_DEPTH_OF_FIELD", "off", SettingCategory::Graphics},
+        {"vignette", "LARP_VIGNETTE", "off", SettingCategory::Graphics},
+        {"aimVignette", "LARP_AIM_VIGNETTE", "off", SettingCategory::Graphics},
+        {"darkEdges", "LARP_DARK_EDGES", "off", SettingCategory::Graphics},
+        {"heatHaze", "LARP_HEAT_HAZE", "off", SettingCategory::Graphics},
+        {"colorFilter", "LARP_COLOR_FILTER", "50", SettingCategory::Graphics},
+        {"framePacing", "LARP_FRAME_PACING", "off", SettingCategory::Performance},
+        {"reflex", "LARP_REFLEX", "boost", SettingCategory::Performance},
+        {"antiLag", "LARP_ANTI_LAG", "on", SettingCategory::Performance},
+        {"renderingThreads", "LARP_SUBRENDER_WORKERS", "6", SettingCategory::Performance},
+        {"keptMips", "LARP_KEPT_MIPS_MB", "1024", SettingCategory::Performance},
+        {"directStorageCache", "LARP_DSTORAGE_CACHE_GB", "32", SettingCategory::Performance},
+        {"crowdDensity", "LARP_CROWD_DENSITY", "50%", SettingCategory::Performance},
+        {"trafficDensity", "LARP_TRAFFIC_DENSITY", "25%", SettingCategory::Performance},
+        {"hdr", "LARP_HDR", "on", SettingCategory::Display},
+        {"hdrPaperWhite", "LARP_HDR_PAPER_WHITE", "203", SettingCategory::Display},
+        {"firstPerson", "LARP_FIRST_PERSON", "vehicles", SettingCategory::Gameplay},
+        {"dsLightbar", "LARP_DS_LIGHTBAR", "amber", SettingCategory::Controls},
+        {"prompts", "LARP_PROMPTS", "playstation", SettingCategory::Controls},
+        {"keyboardMouse", "LARP_MNK", "0", SettingCategory::Controls},
+    };
+    QVariantMap chosen;
+    for (const Row& row : rows) {
+        const auto it = std::find_if(v->settings.cbegin(), v->settings.cend(), [&row](const RunnerSpec::Setting& s) { return s.key == QLatin1String(row.key); });
+        QVERIFY2(it != v->settings.cend(), row.key);
+        QCOMPARE(it->variable, QString::fromLatin1(row.variable));
+        QCOMPARE(it->category, row.category);
+        QVERIFY2(it->values.first().isEmpty() && it->labels.first().startsWith(QLatin1String("Default")), row.key);
+        QVERIFY2(it->values.contains(QString::fromLatin1(row.value)), row.key);
+        QVERIFY2(it->arguments.isEmpty() && it->runnerArguments.isEmpty(), row.key);
+        chosen.insert(QString::fromLatin1(row.key), QString::fromLatin1(row.value));
+    }
+    const auto resolution = std::find_if(v->settings.cbegin(), v->settings.cend(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("resolution"); });
+    QVERIFY(resolution != v->settings.cend());
+    QCOMPARE(resolution->labels.first(), QStringLiteral("Default (the game's)"));
+
+    for (const Row& row : rows)
+        qputenv(row.variable, "from-the-launchers-environment");
+    qputenv("LARP_LAZY_PIPELINES", "1");
+    qputenv("LARP_DUALSENSE", "1");
+    const QProcessEnvironment defaults = v->processEnvironment(lockhart, {}, false);
+    const QProcessEnvironment picked = v->processEnvironment(lockhart, {{QStringLiteral("lazyPipelines"), true}, {QStringLiteral("dsNative"), true}}, false, chosen);
+    for (const Row& row : rows)
+        qunsetenv(row.variable);
+    qunsetenv("LARP_LAZY_PIPELINES");
+    qunsetenv("LARP_DUALSENSE");
+    for (const Row& row : rows) {
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        QCOMPARE(picked.value(QString::fromLatin1(row.variable)), QString::fromLatin1(row.value));
+    }
+    QVERIFY(!defaults.contains(QStringLiteral("LARP_LAZY_PIPELINES")));
+    QVERIFY(!defaults.contains(QStringLiteral("LARP_DUALSENSE")));
+    QCOMPARE(picked.value(QStringLiteral("LARP_LAZY_PIPELINES")), QStringLiteral("1"));
+    QCOMPARE(picked.value(QStringLiteral("LARP_DUALSENSE")), QStringLiteral("native"));
+    for (const char* key : {"lazyPipelines", "dsNative"}) {
+        const auto it = std::find_if(v->options.cbegin(), v->options.cend(), [key](const RunnerSpec::Option& o) { return o.key == QLatin1String(key); });
+        QVERIFY2(it != v->options.cend() && !it->on && it->arguments.isEmpty(), key);
+    }
+
+    const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
+    QCOMPARE(v->runArguments(lockhart, {{QStringLiteral("lazyPipelines"), true}, {QStringLiteral("dsNative"), true}}, chosen),
+             (QStringList{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console"), QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
 }
 
 // Tequila starts the way its own launcher starts its classic version (launcher/src-tauri/src/process.rs
