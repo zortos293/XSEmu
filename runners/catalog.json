@@ -5265,7 +5265,7 @@
         },
         {
           "key": "fgCarFixOff",
-          "label": "FSR frame generation without the car fix",
+          "label": "FSR FG without car fix",
           "category": "graphics",
           "description": "LARP_FG_CAR_FIX=0: AMD's own FSR 3.1 frame generation passes. Off by default: since 4.7 the car you drive is marked for the frame generation, so it is not smeared over the road under it and its shadow is not drawn twice at speed.",
           "on": false,
@@ -5397,7 +5397,7 @@
         },
         {
           "key": "perfOverlay",
-          "label": "Performance panel at the start",
+          "label": "Perf panel at start",
           "category": "display",
           "description": "LARP_PERF_OVERLAY: the F9 panel (frame rate, frame times, memory) shows from the start, large or as one small line; F9 switches it either way.",
           "choices": [
@@ -5458,7 +5458,7 @@
         },
         {
           "key": "listPriority",
-          "label": "Priority of the draw list threads",
+          "label": "Draw thread priority",
           "category": "performance",
           "description": "LARP_THIN_PRIORITY: the priority of larp's threads that translate the draw lists. By default above normal, which raised the 1 % and 0.1 % lows in its author's runs.",
           "choices": [
@@ -8570,7 +8570,7 @@
         },
         {
           "key": "dlssInt8",
-          "label": "DLSS INT8 (RTX 20 and 30)",
+          "label": "DLSS INT8 (RTX 20, 30)",
           "category": "graphics",
           "description": "LARP_DLSS_INT8: the DLSS INT8 accelerator (sdli1995's dlssg_for_sm86, in dlss-int8\\) runs DLSS upscaling and ray reconstruction on the tensor cores' INT8 path on GeForce RTX 20 and 30 cards, and, with INT8 frame generation on, does DLSS frame generation itself there. Auto takes INT8 for ray reconstruction and the Performance modes; Preset M or L takes it for every quality mode. Default: off.",
           "choices": [
@@ -8665,7 +8665,7 @@
           "label": "DualSense adaptive triggers",
           "category": "controls",
           "description": "LARP_DS_TRIGGERS: the game's own trigger effects on a DualSense's L2 and R2, with its rumble and light bar, over USB or Bluetooth. By default on while a DualSense is connected.",
-          "choices": [{"label": "Default (on with a DualSense)", "value": ""}, {"label": "Off", "value": "0"}],
+          "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_DS_TRIGGERS"
         },
         {
@@ -11452,7 +11452,7 @@
         },
         {
           "key": "dlssInt8",
-          "label": "DLSS INT8 (RTX 20 and 30)",
+          "label": "DLSS INT8 (RTX 20, 30)",
           "category": "graphics",
           "description": "LARP_DLSS_INT8: the DLSS INT8 accelerator (sdli1995's dlssg_for_sm86, in dlss-int8\\) runs DLSS upscaling and ray reconstruction on the tensor cores' INT8 path on GeForce RTX 20 and 30 cards, and does DLSS frame generation itself there. Auto takes INT8 for ray reconstruction and the Performance modes; Preset M or L takes it for every quality mode. Default: off.",
           "choices": [
@@ -11506,7 +11506,7 @@
           "label": "DualSense adaptive triggers",
           "category": "controls",
           "description": "LARP_DS_TRIGGERS: the game's own trigger effects on a DualSense's L2 and R2, with its rumble and light bar. By default on while a DualSense is connected.",
-          "choices": [{"label": "Default (on with a DualSense)", "value": ""}, {"label": "Off", "value": "0"}],
+          "choices": [{"label": "Default (on)", "value": ""}, {"label": "Off", "value": "0"}],
           "variable": "LARP_DS_TRIGGERS"
         },
         {
@@ -19755,7 +19755,7 @@
         },
         {
           "key": "anisotropic",
-          "label": "16x anisotropic filtering",
+          "label": "16x texture filtering",
           "category": "graphics",
           "description": "LARP_ANISO_16: sharper textures at a slant, on as lmb.toml's default has it.",
           "variable": "LARP_ANISO_16",
@@ -19889,7 +19889,7 @@
         },
         {
           "key": "volumetrics",
-          "label": "Volumetrics quality",
+          "label": "Volumetric quality",
           "category": "graphics",
           "description": "lmb.toml's [graphics] volumetrics_quality: the quality of fog and light shafts, in the title's own settings; The title's is its preset's. Default leaves lmb.toml as F10 saved it.",
           "file": "{runnerDir}/lmb.toml",
@@ -19994,7 +19994,7 @@
         },
         {
           "key": "rawReflections",
-          "label": "Raw reflections",
+          "label": "Raw reflection",
           "category": "graphics",
           "description": "lmb.toml's [graphics] rr_raw (Beer RR): raw reflections for DLSS ray reconstruction; larp.exe uses them only while DLSS with ray reconstruction runs. Default leaves lmb.toml as F10 saved it.",
           "file": "{runnerDir}/lmb.toml",
@@ -20516,7 +20516,7 @@
         },
         {
           "key": "perfHud",
-          "label": "Performance HUD",
+          "label": "Perf HUD",
           "category": "display",
           "description": "LARP_PERF_OVERLAY: the F9 panel at the start. Default is lmb.toml's Mini; F9 still cycles it in play.",
           "variable": "LARP_PERF_OVERLAY",
@@ -20676,7 +20676,7 @@
         },
         {
           "key": "achievements",
-          "label": "Achievement alerts",
+          "label": "Trophy alerts",
           "category": "gameplay",
           "description": "LARP_ACHIEVEMENTS: larp's own achievements and their notes in play, on as lmb.toml's default has them.",
           "variable": "LARP_ACHIEVEMENTS",
@@ -20909,7 +20909,7 @@
         },
         {
           "key": "mouseSensitivity",
-          "label": "Mouse sensitivity",
+          "label": "Mouse speed",
           "category": "controls",
           "description": "lmb.toml's [controls] sensitivity: how fast the mouse turns the camera, 1.0 its own. Default leaves lmb.toml as F10 saved it.",
           "file": "{runnerDir}/lmb.toml",
@@ -22668,7 +22668,7 @@
         },
         {
           "key": "playstationPads",
-          "label": "PlayStation pads",
+          "label": "PS pads",
           "category": "controls",
           "description": "VICTORY_DUALSENSE: PlayStation 4 and 5 pads read over HID, over a line in its settings file (docs/settings.md has players add one there). Auto reads them only while no Xbox pad is connected, as unset does; Beside Xbox pads reads both; Off reads none. Default leaves the file's (Auto if none).",
           "choices": [
@@ -25453,7 +25453,7 @@
         },
         {
           "key": "mouseSens",
-          "label": "Mouse sensitivity",
+          "label": "Mouse speed",
           "category": "controls",
           "description": "VICTORY_MOUSE_SENS: how far the camera turns for a mouse movement, with its keyboard and mouse controls.",
           "choices": [
