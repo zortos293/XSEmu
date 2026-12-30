@@ -23528,7 +23528,7 @@
       "options": [
         {
           "key": "dlssRrShadows",
-          "label": "DLSS Ray Reconstruction for shadows",
+          "label": "DLSS Ray Reconstruction shadows",
           "category": "graphics",
           "description": "XIAOHU_DLSS_RR_SHADOWS=1: NVIDIA's Ray Reconstruction for the ray-traced shadows only, with DLSS and ray tracing on an RTX card. Needs nvngx_dlssd.dll. Takes effect at the next start. Off: what F1 chose (off unless turned on there).",
           "on": false,
@@ -23536,7 +23536,7 @@
         },
         {
           "key": "steadyShadows",
-          "label": "Steadier shadows on moving things",
+          "label": "Steadier moving shadows",
           "category": "graphics",
           "description": "XIAOHU_GI_FRESH=1: takes the dark grain out of the shade on and behind people and cars that move; fine creases in the shade can look softer. Needs ray tracing. Off: what F1 chose (off unless turned on there).",
           "on": false,
@@ -23600,7 +23600,7 @@
         },
         {
           "key": "skipHidden",
-          "label": "Skip what you can't see (experimental)",
+          "label": "Skip what you can't see (beta)",
           "category": "performance",
           "description": "XIAOHU_SKIP_HIDDEN=1: leaves out pieces of the scene hidden behind others before the card draws them; cutscenes, menus and photo mode run as always. Changes at once. Off: what F1 chose (off unless turned on there).",
           "on": false,
@@ -23680,7 +23680,7 @@
         },
         {
           "key": "freshAutosave",
-          "label": "Fresh autosave before missions (experimental)",
+          "label": "Autosave before missions (beta)",
           "category": "gameplay",
           "description": "XIAOHU_FRESH_AUTOSAVE=1: while you play freely, asks the game for its autosave once the last save is 10 minutes old (4 after leaving a vehicle); never in a mission and never over your saves, and the autosave before is copied to save-backups first. F3 asks for one at any time. Off: what F1 chose (off unless turned on there).",
           "on": false,
@@ -23688,7 +23688,7 @@
         },
         {
           "key": "savedPlace",
-          "label": "Stand where I saved (experimental)",
+          "label": "Stand where I saved (beta)",
           "category": "gameplay",
           "description": "XIAOHU_SAVED_PLACE=1: after loading a save, on foot under the open sky, you stand where you saved rather than at the spawn point near it; the save itself is not changed. Takes effect at the next start. Off: what F1 chose (off unless turned on there).",
           "on": false,
@@ -23731,7 +23731,7 @@
         },
         {
           "key": "manyThreads",
-          "label": "Thread pools for 16 threads or more",
+          "label": "Thread pools for 16+ threads",
           "category": "performance",
           "description": "VICTORY_THIN_THREADS=12, VICTORY_UNDER_THREADS=8 and VICTORY_LAND_THREADS=6: the larger worker pools its launcher sets on a processor with 16 logical threads or more (24 or more: VICTORY_LAND_THREADS=8). Off: victory.exe's own pools.",
           "on": false,
@@ -23739,7 +23739,7 @@
         },
         {
           "key": "amdGlassLeaveOut",
-          "label": "AMD: leave out the glass depth pass",
+          "label": "AMD: no glass depth pass",
           "category": "graphics",
           "description": "VICTORY_LEAVE_OUT=cad3ecfdcdcf2a7d: leaves out the depth pass of glass, which its launcher does on AMD cards against sparkling car lamps (XIAOHU_AMD_GLASS_PREPASS=1 there keeps it). For AMD Radeon cards only. Off by default.",
           "on": false,
@@ -23763,7 +23763,7 @@
         },
         {
           "key": "upscalerMode",
-          "label": "Upscaler mode (render scale)",
+          "label": "Render scale",
           "category": "graphics",
           "description": "XIAOHU_UPSCALER_SCALE: the size the game draws at while DLSS, FSR or XeSS upscales, each side as a part of the output. F1's Upscaler mode and the Play page's Render scale (Medium 0.58, High 0.75) both write it. Native (DLAA) is for Series X only. Default: Medium (0.58), the scale its launcher starts with.",
           "choices": [
@@ -23774,7 +23774,7 @@
             {"label": "Quality (0.667)", "value": "quality"},
             {"label": "Balanced (0.58)", "value": "balanced"},
             {"label": "Performance (0.5)", "value": "performance"},
-            {"label": "Ultra performance (0.333)", "value": "ultra performance"}
+            {"label": "Ultra perf. (0.333)", "value": "ultra performance"}
           ],
           "variable": "XIAOHU_UPSCALER_SCALE"
         },
@@ -23815,7 +23815,7 @@
           "category": "graphics",
           "description": "XIAOHU_REFL_CALM: holds ray-traced reflections that sparkle or crawl steady, over the game's own denoiser. On is for a still camera, Strong keeps rough floors steady while the camera moves too. Needs ray tracing. Default: strong on NVIDIA and AMD cards.",
           "choices": [
-            {"label": "Default (F1's, strong on NVIDIA and AMD)", "value": ""},
+            {"label": "Default (F1's, strong)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"},
             {"label": "Strong", "value": "strong"}
@@ -23895,7 +23895,7 @@
           "category": "graphics",
           "description": "VICTORY_HW_RT: hardware DXR ray tracing on cards that have it. Takes effect at the next start. Default: on with NVIDIA RTX 50 cards, off on others.",
           "choices": [
-            {"label": "Default (F1's, on with RTX 50 only)", "value": ""},
+            {"label": "Default (F1's, RTX 50 on)", "value": ""},
             {"label": "Off", "value": "0"},
             {"label": "On", "value": "1"}
           ],
@@ -24055,7 +24055,7 @@
           "category": "performance",
           "description": "XIAOHU_RADEON_FAST: on AMD Radeon cards the game's math uses what these cards do fastest, and cards before the RX 9000 upscale with FSR 3.1. If a start fails with it, it turns itself off. The first start after a change prepares the shaders again. Default: on by itself with RX 6000, 7000 and 9000 cards.",
           "choices": [
-            {"label": "Default (F1's, on with RX 6000 to 9000)", "value": ""},
+            {"label": "Default (F1's, by card)", "value": ""},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ],
@@ -24108,7 +24108,7 @@
           "category": "performance",
           "description": "XIAOHU_REFLEX: the driver starts each frame as late as the card can take it, so input shows sooner; Boost also holds the card at its highest clock. NVIDIA cards. Default: what F1 saved, else the launch's.",
           "choices": [
-            {"label": "Default (F1's, else the launch's)", "value": ""},
+            {"label": "Default (F1's or launch)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"},
             {"label": "Boost", "value": "boost"}
@@ -24133,7 +24133,7 @@
           "category": "performance",
           "description": "XIAOHU_FRAME_RATE: the most frames a second the game itself draws; frame generation comes on top (60 with 2x shows 120). Uncapped is what victory.exe play --fps 1000 sets. Default: by the screen, the refresh rate divided by the pictures per frame (30 to 60), 30 under 60 Hz.",
           "choices": [
-            {"label": "Default (F1's, else by the screen)", "value": ""},
+            {"label": "Default (F1's, screen's)", "value": ""},
             {"label": "30", "value": "30"},
             {"label": "40", "value": "40"},
             {"label": "45", "value": "45"},
@@ -24156,7 +24156,7 @@
           "category": "performance",
           "description": "XIAOHU_BRAIN: with frame generation, reads the controls later, closer to the picture they show in: less delay at the same frame rate. Rests without frame generation, under V-Sync and beside Anti-Lag 2. Changes at once. Default: on with NVIDIA and AMD cards.",
           "choices": [
-            {"label": "Default (F1's, on with NVIDIA and AMD)", "value": ""},
+            {"label": "Default (F1's, by card)", "value": ""},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ],
@@ -24164,11 +24164,11 @@
         },
         {
           "key": "neuralForecast",
-          "label": "Neural forecast (beta)",
+          "label": "Neural forecast",
           "category": "performance",
           "description": "XIAOHU_BRAIN_NEURAL: for Quicker controls, a small network learns while you play when the card will finish a frame, and is used only while it forecasts better than the plain rule. Saves and sends nothing. Changes at once. Default: on with NVIDIA and AMD cards.",
           "choices": [
-            {"label": "Default (F1's, on with NVIDIA and AMD)", "value": ""},
+            {"label": "Default (F1's, by card)", "value": ""},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ],
@@ -24192,7 +24192,7 @@
           "category": "performance",
           "description": "victory.exe run --ram-16gb or --no-ram-16gb (F1's 16 GB RAM profile and Xiaohu's 16 GB mode): lower memory caps and preload and pipeline limits for a PC with 16 GB of RAM. Xiaohu's 16 GB mode also starts as Series S without frame generation: choose those in Console and Frame generation. Default: on by itself under 20 GB of RAM.",
           "choices": [
-            {"label": "Default (on under 20 GB of RAM)", "value": ""},
+            {"label": "Default (under 20 GB RAM)", "value": ""},
             {"label": "On", "value": "--ram-16gb"},
             {"label": "Off", "value": "--no-ram-16gb"}
           ],
@@ -24204,7 +24204,7 @@
           "category": "performance",
           "description": "victory.exe run --card-8gb or --no-card-8gb (Xiaohu's Low spec mode): safe streaming and staging defaults for cards with 6 to 8 GB, a 2500 MB stream budget among them; Off also turns off the 10 GB card defaults. Default: on by itself under 8.5 GB of card memory.",
           "choices": [
-            {"label": "Default (on under 8.5 GB of card memory)", "value": ""},
+            {"label": "Default (under 8.5 GB)", "value": ""},
             {"label": "On", "value": "--card-8gb"},
             {"label": "Off", "value": "--no-card-8gb"}
           ],
@@ -24212,11 +24212,11 @@
         },
         {
           "key": "card12",
-          "label": "12 GB Series X profile",
+          "label": "Series X 12 GB profile",
           "category": "performance",
           "description": "XIAOHU_CARD12_PROFILE (run's --card-12gb / --no-card-12gb): the Series X card memory profile for cards of about 12 GB. Default: on by itself as Series X when the card's budget is in that range.",
           "choices": [
-            {"label": "Default (on by budget as Series X)", "value": ""},
+            {"label": "Default (by budget)", "value": ""},
             {"label": "On", "value": "1"},
             {"label": "Off", "value": "0"}
           ],
@@ -24293,7 +24293,7 @@
           "category": "display",
           "description": "XIAOHU_HDR_MAX_NITS: the brightest light aimed for with HDR on; lower it if highlights clip, raise it if the monitor reports too little. Takes effect at the next start. Default: what the monitor reports.",
           "choices": [
-            {"label": "Default (F1's, the monitor's)", "value": ""},
+            {"label": "Default (the monitor's)", "value": ""},
             {"label": "400 nits", "value": "400"},
             {"label": "600 nits", "value": "600"},
             {"label": "800 nits", "value": "800"},
@@ -24385,14 +24385,14 @@
         },
         {
           "key": "viewMenu",
-          "label": "First person in the camera menu",
+          "label": "First person in camera",
           "category": "gameplay",
           "description": "XIAOHU_VIEW_MENU: adds first person to the game's own camera views (D-pad down) where the game allows it. Order also puts it after the last camera distance. Takes effect at the next start. Game build 1.0.2.1 only. Default: off.",
           "choices": [
             {"label": "Default (F1's, off)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"},
-            {"label": "After the last distance", "value": "order"}
+            {"label": "After the last", "value": "order"}
           ],
           "variable": "XIAOHU_VIEW_MENU"
         },
@@ -24433,7 +24433,7 @@
         },
         {
           "key": "mnkPreset",
-          "label": "Mouse and keyboard layout",
+          "label": "Key layout",
           "category": "controls",
           "description": "XIAOHU_MNK_PRESET: the key layout to start from; a layout chosen or edited in F1's Controls stays. Takes effect at the next start. Default: Suggested.",
           "choices": [
@@ -24465,7 +24465,7 @@
         },
         {
           "key": "padLeftCurve",
-          "label": "Left stick: response curve",
+          "label": "Left stick curve",
           "category": "controls",
           "description": "XIAOHU_PAD_LEFT_CURVE: Linear counts the stick as far as it is pushed; Quadratic counts small moves less, for finer aim. Changes at once. Default: linear.",
           "choices": [{"label": "Default (F1's, linear)", "value": ""}, {"label": "Quadratic", "value": "quadratic"}],
@@ -24511,7 +24511,7 @@
         },
         {
           "key": "padRightCurve",
-          "label": "Right stick: response curve",
+          "label": "Right stick curve",
           "category": "controls",
           "description": "XIAOHU_PAD_RIGHT_CURVE: Linear counts the stick as far as it is pushed; Quadratic counts small moves less, for finer aim. Changes at once. Default: linear.",
           "choices": [{"label": "Default (F1's, linear)", "value": ""}, {"label": "Quadratic", "value": "quadratic"}],
@@ -24592,7 +24592,7 @@
         },
         {
           "key": "ds5Triggers",
-          "label": "DualSense adaptive triggers",
+          "label": "DualSense triggers",
           "category": "controls",
           "description": "VICTORY_DS5_TRIGGERS: trigger resistance of a DualSense over USB or Bluetooth; the test and demo choices are for testers. Takes effect at the next start. Default: off.",
           "choices": [
@@ -25177,7 +25177,7 @@
         },
         {
           "key": "bindMenu",
-          "label": "Button: Menu / Options",
+          "label": "Button: Menu",
           "category": "controls",
           "description": "XIAOHU_PAD_BIND_MENU: what this controller button does in the game: another button, a key, the F1 menu, the panel or first person. Default: its own action.",
           "choices": [
@@ -25422,7 +25422,7 @@
         },
         {
           "key": "bindCreate",
-          "label": "Button: Create / Share (PS)",
+          "label": "Button: Create (PS)",
           "category": "controls",
           "description": "XIAOHU_PAD_BIND_CREATE: what this controller button does in the game: another button, a key, the F1 menu, the panel or first person. Not on Xbox controllers: Windows does not pass this button on to games. Default: its own action.",
           "choices": [
@@ -25471,7 +25471,7 @@
         },
         {
           "key": "bindTouchpad",
-          "label": "Button: Touchpad click (PS)",
+          "label": "Button: Touchpad (PS)",
           "category": "controls",
           "description": "XIAOHU_PAD_BIND_TOUCHPAD: what this controller button does in the game: another button, a key, the F1 menu, the panel or first person. Not on Xbox controllers: Windows does not pass this button on to games. Default: its own action.",
           "choices": [
@@ -25618,7 +25618,7 @@
         },
         {
           "key": "bindPaddleR1",
-          "label": "Button: Paddle R1 (P1)",
+          "label": "Paddle R1 (P1)",
           "category": "controls",
           "description": "XIAOHU_PAD_BIND_PADDLE_R1: what this controller button does in the game: another button, a key, the F1 menu, the panel or first person. Not on Xbox controllers: Windows does not pass this button on to games. Default: its own action.",
           "choices": [
@@ -25667,7 +25667,7 @@
         },
         {
           "key": "bindPaddleL1",
-          "label": "Button: Paddle L1 (P2)",
+          "label": "Paddle L1 (P2)",
           "category": "controls",
           "description": "XIAOHU_PAD_BIND_PADDLE_L1: what this controller button does in the game: another button, a key, the F1 menu, the panel or first person. Not on Xbox controllers: Windows does not pass this button on to games. Default: its own action.",
           "choices": [
@@ -25716,7 +25716,7 @@
         },
         {
           "key": "bindPaddleR2",
-          "label": "Button: Paddle R2 (P3)",
+          "label": "Paddle R2 (P3)",
           "category": "controls",
           "description": "XIAOHU_PAD_BIND_PADDLE_R2: what this controller button does in the game: another button, a key, the F1 menu, the panel or first person. Not on Xbox controllers: Windows does not pass this button on to games. Default: its own action.",
           "choices": [
@@ -25765,7 +25765,7 @@
         },
         {
           "key": "bindPaddleL2",
-          "label": "Button: Paddle L2 (P4)",
+          "label": "Paddle L2 (P4)",
           "category": "controls",
           "description": "XIAOHU_PAD_BIND_PADDLE_L2: what this controller button does in the game: another button, a key, the F1 menu, the panel or first person. Not on Xbox controllers: Windows does not pass this button on to games. Default: its own action.",
           "choices": [
@@ -25814,7 +25814,7 @@
         },
         {
           "key": "fovThirdOnFoot",
-          "label": "FOV: third person, on foot",
+          "label": "FOV: third, on foot",
           "category": "gameplay",
           "description": "XIAOHU_SETTING_FOV_THIRD_ON_FOOT: the width of the view behind the character on foot, in horizontal degrees at 16:9; exact for the game's normal view. Game build 1.0.2.1 only. Default: the game's own, about 79.",
           "choices": [
@@ -25833,7 +25833,7 @@
         },
         {
           "key": "fovThirdVehicle",
-          "label": "FOV: third person, vehicle",
+          "label": "FOV: third, vehicle",
           "category": "gameplay",
           "description": "XIAOHU_SETTING_FOV_THIRD_VEHICLE: the width of the view behind a vehicle you are in, in horizontal degrees at 16:9. Game build 1.0.2.1 only. Default: the game's own, about 79.",
           "choices": [
@@ -25852,7 +25852,7 @@
         },
         {
           "key": "fovFirstOnFoot",
-          "label": "FOV: first person, on foot",
+          "label": "FOV: first, on foot",
           "category": "gameplay",
           "description": "XIAOHU_SETTING_FOV_FIRST_ON_FOOT: the width of the first-person view on foot, in horizontal degrees at 16:9. Game build 1.0.2.1 only. Default: the game's own, about 79.",
           "choices": [
@@ -25871,7 +25871,7 @@
         },
         {
           "key": "fovFirstVehicle",
-          "label": "FOV: first person, vehicle",
+          "label": "FOV: first, vehicle",
           "category": "gameplay",
           "description": "XIAOHU_SETTING_FOV_FIRST_VEHICLE: the width of the first-person view in a vehicle, in horizontal degrees at 16:9. Game build 1.0.2.1 only. Default: the game's own, about 79.",
           "choices": [
@@ -25894,7 +25894,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_VIGNETTE: the darkened corners of the picture, also when aiming or moving fast; Off removes them. Game build 1.0.2.1 only. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -25906,7 +25906,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_SCREEN_GRADIENT: the tinted top, bottom and side gradients laid over the picture; Off removes them. Game build 1.0.2.1 only. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -25918,7 +25918,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_FILM_GRAIN: (experimental) the noise laid over the picture; Off removes it. Game build 1.0.2.1 only. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -25930,7 +25930,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_LENS_FLARES: (experimental) the flares bright lights and the sun leave on the lens; Off removes them. Game build 1.0.2.1 only. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -25942,7 +25942,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_TAA: the game's temporal anti-aliasing, 0 off. Under DLSS and FSR the game runs its FidelityFX path instead, so leave it at the default there. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"}
@@ -25955,7 +25955,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_MOTION_BLUR: the game's motion blur. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -25967,7 +25967,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_MOTION_BLUR_LIMIT: the longest the motion blur gets. Default: the game's settings (16).",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "4", "value": "4"},
             {"label": "8", "value": "8"},
             {"label": "12", "value": "12"},
@@ -25983,7 +25983,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_MOTION_BLUR_SCALE: the strength of the motion blur, a factor on its length. Default: the game's settings (1).",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -25999,7 +25999,7 @@
           "category": "graphics",
           "description": "XIAOHU_SETTING_GAMMA: the picture's gamma: 15 is 2.4 (gamma x 0.0533 + 1.6). Default: the game's settings (15).",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
@@ -26040,7 +26040,7 @@
           "category": "performance",
           "description": "XIAOHU_SETTING_SYNC_INTERVAL: screen refreshes a frame; it sets the frame rate only while the frame rate cap is 0. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
             {"label": "3", "value": "3"},
@@ -26054,7 +26054,7 @@
           "category": "performance",
           "description": "XIAOHU_SETTING_TEXTURE_UPGRADES_A_FRAME: how many streamed texture detail levels the game upgrades each frame; higher works through detail sooner and uses more card memory and time. Default: the game's settings (5).",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
             {"label": "5", "value": "5"},
@@ -26070,7 +26070,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_DIRECTIONAL_SHADOW_QUALITY (F1's Untested page): quality of the sun's shadows. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26084,7 +26084,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_GLOBAL_ILLUMINATION_QUALITY (F1's Untested page): quality of the global illumination. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"}
@@ -26097,7 +26097,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_LIGHTING_QUALITY (F1's Untested page): quality of the lighting. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26111,7 +26111,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_LOCAL_SHADOW_QUALITY (F1's Untested page): quality of the shadows of local lights. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26125,7 +26125,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_MIRROR_QUALITY (F1's Untested page): quality of mirror reflections. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26139,7 +26139,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_PARTICLE_QUALITY (F1's Untested page): quality of particles. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26153,7 +26153,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_REFLECTION_QUALITY (F1's Untested page): quality of reflections. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26167,7 +26167,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_SUBSURFACE_SCATTER_QUALITY (F1's Untested page): quality of subsurface scattering (skin and the like). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26181,7 +26181,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TESSELLATION (F1's Untested page): tessellation level. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26191,11 +26191,11 @@
         },
         {
           "key": "volumetricsQuality",
-          "label": "Fog and light shaft quality",
+          "label": "Fog and light shafts",
           "category": "other",
           "description": "XIAOHU_SETTING_VOLUMETRICS_QUALITY (F1's Untested page): quality of volumetric effects (fog, light shafts). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26209,7 +26209,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_QUALITY (F1's Untested page): quality of water. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26223,7 +26223,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_ASYNC_COMPUTE_ENABLED (F1's Untested page): lets the title run work on its asynchronous compute queue. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26231,11 +26231,11 @@
         },
         {
           "key": "alphaTransmission",
-          "label": "Light through thin surfaces",
+          "label": "Light through thin parts",
           "category": "other",
           "description": "XIAOHU_SETTING_ALPHA_TRANSMISSION (F1's Untested page): quality of light through thin surfaces (leaves, cloth). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26245,11 +26245,11 @@
         },
         {
           "key": "bvhQuality",
-          "label": "Ray-tracing structure quality",
+          "label": "Ray-tracing structures",
           "category": "other",
           "description": "XIAOHU_SETTING_BVH_QUALITY (F1's Untested page): quality of the ray-tracing structures. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26263,7 +26263,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_DAMAGE_MODELS_ENABLED (F1's Untested page): damage models of vehicles and objects. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26275,7 +26275,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_DECAL_QUALITY (F1's Untested page): quality of decals. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26289,7 +26289,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_DECORATION_TEXTURE_SHIFT (F1's Untested page): resolution of decoration textures, as a power-of-two shift down. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
@@ -26303,7 +26303,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_DEEPSURFACE_QUALITY (F1's Untested page): quality of deep surfaces (snow, mud, sand that deforms). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26317,7 +26317,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_DIRECTIONAL_SCREEN_SPACE_SHADOW_QUALITY (F1's Untested page): quality of the sun's screen-space shadows. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
@@ -26331,7 +26331,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_FUR_DISPLAY_QUALITY (F1's Untested page): quality of fur. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26345,7 +26345,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_HAIR_GPU_MEMORY_BUDGET (F1's Untested page): memory budget of hair on the card. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26359,7 +26359,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_HAIR_SIMULATION_QUALITY (F1's Untested page): quality of the hair simulation. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26373,7 +26373,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_OBJECT_DETAIL_DISTANCE (F1's Untested page): distance scale of object detail. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -26390,7 +26390,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_ALL (F1's Untested page): texture detail distance scale, all textures. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -26403,11 +26403,11 @@
         },
         {
           "key": "textureDistanceHighMat",
-          "label": "Texture distance, high mat.",
+          "label": "Texture dist., high mat.",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_HIGH_MAT (F1's Untested page): texture detail distance scale, high-detail materials. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.0625", "value": "0.0625"},
             {"label": "0.125", "value": "0.125"},
             {"label": "0.1875", "value": "0.1875"},
@@ -26420,11 +26420,11 @@
         },
         {
           "key": "textureDistanceMediumMat",
-          "label": "Texture distance, medium mat.",
+          "label": "Texture dist., mid mat.",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_MEDIUM_MAT (F1's Untested page): texture detail distance scale, medium-detail materials. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.125", "value": "0.125"},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.375", "value": "0.375"},
@@ -26437,11 +26437,11 @@
         },
         {
           "key": "textureDistanceLowMat",
-          "label": "Texture distance, low mat.",
+          "label": "Texture dist., low mat.",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_LOW_MAT (F1's Untested page): texture detail distance scale, low-detail materials. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -26454,11 +26454,11 @@
         },
         {
           "key": "textureDistanceBuildings",
-          "label": "Texture distance, buildings",
+          "label": "Texture dist., buildings",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_BUILDINGS (F1's Untested page): texture detail distance scale, buildings. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -26471,11 +26471,11 @@
         },
         {
           "key": "textureDistanceObjects",
-          "label": "Texture distance, objects",
+          "label": "Texture dist., objects",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_OBJECTS (F1's Untested page): texture detail distance scale, objects. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -26488,11 +26488,11 @@
         },
         {
           "key": "textureDistanceHdModels",
-          "label": "Texture distance, HD models",
+          "label": "Texture dist., HD models",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_HD_MODELS (F1's Untested page): texture detail distance scale, high-detail models. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -26505,11 +26505,11 @@
         },
         {
           "key": "textureDistanceLoneHd",
-          "label": "Texture distance, lone HD",
+          "label": "Texture dist., lone HD",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_LONE_HD (F1's Untested page): texture detail distance scale, high-detail models without a parent. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.25", "value": "0.25"},
             {"label": "0.5", "value": "0.5"},
             {"label": "0.75", "value": "0.75"},
@@ -26522,11 +26522,11 @@
         },
         {
           "key": "textureDistanceDistant",
-          "label": "Texture distance, distant",
+          "label": "Texture dist., distant",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_DISTANT (F1's Untested page): texture detail distance scale, distant models. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0.5", "value": "0.5"},
             {"label": "1", "value": "1"},
             {"label": "1.5", "value": "1.5"},
@@ -26543,7 +26543,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_FAR_1 (F1's Untested page): texture detail distance scale, far models, level 1. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
             {"label": "3", "value": "3"},
@@ -26560,7 +26560,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_FAR_2 (F1's Untested page): texture detail distance scale, far models, level 2. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "2", "value": "2"},
             {"label": "4", "value": "4"},
             {"label": "6", "value": "6"},
@@ -26577,7 +26577,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_FAR_3 (F1's Untested page): texture detail distance scale, far models, level 3. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "4", "value": "4"},
             {"label": "8", "value": "8"},
             {"label": "12", "value": "12"},
@@ -26594,7 +26594,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_DISTANCE_FAR_4 (F1's Untested page): texture detail distance scale, far models, level 4. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "8", "value": "8"},
             {"label": "16", "value": "16"},
             {"label": "24", "value": "24"},
@@ -26611,7 +26611,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_SMALL_CULL_THRESHOLD (F1's Untested page): size under which small objects are not drawn. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "0.5", "value": "0.5"},
             {"label": "1", "value": "1"},
@@ -26622,11 +26622,11 @@
         },
         {
           "key": "textureStreamingQuality",
-          "label": "Texture streaming quality",
+          "label": "Texture streaming",
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_STREAMING_QUALITY (F1's Untested page): quality of texture streaming. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26636,11 +26636,11 @@
         },
         {
           "key": "lensFlaresScreenResDivExponent",
-          "label": "Lens flare resolution shift",
+          "label": "Lens flare resolution",
           "category": "other",
           "description": "XIAOHU_SETTING_LENS_FLARES_SCREEN_RES_DIV_EXPONENT (F1's Untested page): resolution of lens flares, as a power-of-two division of the screen. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
@@ -26655,7 +26655,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_PEOPLE_TEXTURE_LIMIT (F1's Untested page): highest texture quality of people. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26665,11 +26665,11 @@
         },
         {
           "key": "peoplePropsTextureLimit",
-          "label": "People props texture limit",
+          "label": "People props textures",
           "category": "other",
           "description": "XIAOHU_SETTING_PEOPLE_PROPS_TEXTURE_LIMIT (F1's Untested page): highest texture quality of people's props. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26679,11 +26679,11 @@
         },
         {
           "key": "pomQuality",
-          "label": "Parallax occlusion quality",
+          "label": "Parallax occlusion",
           "category": "other",
           "description": "XIAOHU_SETTING_POM_QUALITY (F1's Untested page): quality of parallax occlusion mapping. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26697,7 +26697,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_RT_DIRECTIONAL_SHADOWS (F1's Untested page): ray-traced shadows of the sun. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26711,7 +26711,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_RT_LOCAL_SHADOWS (F1's Untested page): ray-traced shadows of local lights. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26721,11 +26721,11 @@
         },
         {
           "key": "rtLodLightShadows",
-          "label": "Ray-traced distant lights",
+          "label": "Ray-traced far lights",
           "category": "other",
           "description": "XIAOHU_SETTING_RT_LOD_LIGHT_SHADOWS (F1's Untested page): ray-traced shadows of distant lights. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26733,11 +26733,11 @@
         },
         {
           "key": "rtDynamicShadows",
-          "label": "Ray-traced moving shadows",
+          "label": "Ray-traced moving shadow",
           "category": "other",
           "description": "XIAOHU_SETTING_RT_DYNAMIC_SHADOWS (F1's Untested page): ray-traced shadows of moving objects. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26745,11 +26745,11 @@
         },
         {
           "key": "shadowAlphaShadowQuality",
-          "label": "See-through shadow quality",
+          "label": "See-through shadows",
           "category": "other",
           "description": "XIAOHU_SETTING_SHADOW_ALPHA_SHADOW_QUALITY (F1's Untested page): quality of shadows of see-through surfaces. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26759,11 +26759,11 @@
         },
         {
           "key": "shadowAlphaTintedShadows",
-          "label": "Tinted see-through shadows",
+          "label": "Tinted see-through shade",
           "category": "other",
           "description": "XIAOHU_SETTING_SHADOW_ALPHA_TINTED_SHADOWS (F1's Untested page): tinted shadows of see-through surfaces. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26775,7 +26775,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_SHADOW_GRASS_SHADOWS (F1's Untested page): quality of grass shadows. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26789,7 +26789,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_SHADOW_LONG_SHADOWS (F1's Untested page): long shadows. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26801,7 +26801,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_SHADOW_PARTICLE_SHADOWS (F1's Untested page): shadows of particles. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26813,7 +26813,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_SHADOW_SOFT_SHADOWS (F1's Untested page): soft shadows. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26827,7 +26827,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_SSRO_SAMPLE_COUNT (F1's Untested page): samples of the screen-space reflection and occlusion. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
             {"label": "4", "value": "4"},
@@ -26841,7 +26841,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TRANSFER_QUEUES_ENABLED (F1's Untested page): lets the title use its transfer queues. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26853,7 +26853,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TREE_QUALITY (F1's Untested page): quality of trees. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26867,7 +26867,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TREE_TESSELLATION_ENABLED (F1's Untested page): tessellation of trees. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26879,7 +26879,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_IMPOSTER_QUALITY (F1's Untested page): quality of imposters (flat stand-ins for distant objects). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26893,7 +26893,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_VEHICLE_LOD_BIAS (F1's Untested page): detail bias of vehicles. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "-1", "value": "-1"},
             {"label": "-0.5", "value": "-0.5"},
             {"label": "0", "value": "0"},
@@ -26908,7 +26908,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_VEHICLE_TEXTURE_LIMIT (F1's Untested page): highest texture quality of vehicles. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26922,7 +26922,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_VEHICLE_HD_COUNT (F1's Untested page): vehicles in high detail at once. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
@@ -26935,11 +26935,11 @@
         },
         {
           "key": "volumetricsLightingQuality",
-          "label": "Volumetric lighting quality",
+          "label": "Volumetric lighting",
           "category": "other",
           "description": "XIAOHU_SETTING_VOLUMETRICS_LIGHTING_QUALITY (F1's Untested page): quality of the lighting of volumetric effects. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26949,11 +26949,11 @@
         },
         {
           "key": "volumetricsRaymarchResolutionUnclamped",
-          "label": "Volumetric full resolution",
+          "label": "Full-size volumetric",
           "category": "other",
           "description": "XIAOHU_SETTING_VOLUMETRICS_RAYMARCH_RESOLUTION_UNCLAMPED (F1's Untested page): ray marching of volumetric effects at an unclamped resolution. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -26965,7 +26965,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_LIGHTING_QUALITY (F1's Untested page): quality of the lighting of water. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -26979,7 +26979,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_REFLECTION_RES_X (F1's Untested page): width of the water reflection. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "256", "value": "256"},
             {"label": "512", "value": "512"},
             {"label": "1024", "value": "1024"},
@@ -26993,7 +26993,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_REFLECTION_RES_Y (F1's Untested page): height of the water reflection. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "128", "value": "128"},
             {"label": "256", "value": "256"},
             {"label": "512", "value": "512"},
@@ -27003,11 +27003,11 @@
         },
         {
           "key": "waterReflectionSsr",
-          "label": "Water screen-space reflection",
+          "label": "Water screen reflection",
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_REFLECTION_SSR (F1's Untested page): screen-space reflections on water. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -27019,7 +27019,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_SIMULATION_QUALITY (F1's Untested page): quality of the water simulation. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -27033,7 +27033,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_SURFACE_WAVE_SIM_QUALITY (F1's Untested page): quality of the water surface wave simulation. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -27047,7 +27047,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WATER_TESSELLATION_QUALITY (F1's Untested page): tessellation of water. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -27061,7 +27061,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_WEAPON_TEXTURE_LIMIT (F1's Untested page): highest texture quality of weapons. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -27071,11 +27071,11 @@
         },
         {
           "key": "worldHeightShadowQuality",
-          "label": "Height-map shadow quality",
+          "label": "Height-map shadows",
           "category": "other",
           "description": "XIAOHU_SETTING_WORLD_HEIGHT_SHADOW_QUALITY (F1's Untested page): quality of the world height-map shadows. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "0", "value": "0"},
             {"label": "1", "value": "1"},
             {"label": "2", "value": "2"},
@@ -27085,11 +27085,11 @@
         },
         {
           "key": "mapMsaa",
-          "label": "Map edge smoothing (MSAA)",
+          "label": "Map MSAA",
           "category": "other",
           "description": "XIAOHU_SETTING_MAP_MSAA (F1's Untested page): multisampling of the map. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -27101,7 +27101,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_VRS_ENABLED (F1's Untested page): variable-rate shading. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Off", "value": "off"},
             {"label": "On", "value": "on"}
           ],
@@ -27113,7 +27113,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TIMECYCLE_QUALITY (F1's Untested page): quality of the time-of-day effects. A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "Low", "value": "low"},
             {"label": "Medium", "value": "medium"},
             {"label": "High", "value": "high"},
@@ -27127,7 +27127,7 @@
           "category": "other",
           "description": "XIAOHU_SETTING_TEXTURE_LEVEL_BIAS (F1's Untested page): texture level bias added by hand (below 0 sharper, above 0 blurrier). A field of the game's settings.ini that it reads; what it does here is not known. Default: the game's settings.",
           "choices": [
-            {"label": "Default (the game's settings)", "value": ""},
+            {"label": "Default (the game's)", "value": ""},
             {"label": "-2", "value": "-2"},
             {"label": "-1", "value": "-1"},
             {"label": "-0.5", "value": "-0.5"},
@@ -27139,13 +27139,13 @@
         },
         {
           "key": "shaderWorkers",
-          "label": "Shader workers while playing",
+          "label": "Shader workers",
           "category": "performance",
           "description": "VICTORY_PIPELINE_WORKERS: how many threads make pipelines while the game runs. Its launcher sets 4 on a processor with 12 logical threads or fewer, else 12. Default: victory.exe's own count.",
           "choices": [
             {"label": "Default (its own)", "value": ""},
             {"label": "4 (12 threads or fewer)", "value": "4"},
-            {"label": "12 (more than 12 threads)", "value": "12"}
+            {"label": "12 (13+ threads)", "value": "12"}
           ],
           "variable": "VICTORY_PIPELINE_WORKERS"
         }
