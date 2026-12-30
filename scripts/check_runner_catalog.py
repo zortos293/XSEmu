@@ -32,7 +32,8 @@ schema cannot say:
     well, and each of its values is one TOML value the launcher writes as it is (true or false, a number,
     or a quoted string on one line),
   * a choice's label and its longest choice label come to at most 44 characters, and a switch's label to at
-    most 31, or Game settings does not fit the launcher's smallest window with Windows' fonts,
+    most 31, and no word of a choice's label or of its Default is over 10 characters, or Game settings does
+    not fit the launcher's smallest window with Windows' fonts,
   * a switch that passes "--" (what follows is the game's) is the last to pass arguments: the launcher
     passes each switch's arguments in order and then each setting's, so any that came later would
     reach the game,
@@ -67,6 +68,11 @@ SOURCE_LABELS = {"github": "GitHub", "fluxer": "Fluxer", "discord": "Discord"}
 # the longest a Game settings row may be and still fit the smallest window (tst_ingame::gameSettingsFitsTheSmallestWindow)
 SETTING_ROW_CHARACTERS = 44
 SWITCH_LABEL_CHARACTERS = 31
+# a choice's label and its Default wrap at words, so the longest word sets the row's narrowest width; an
+# 11-letter word ("reflections") made Game settings 4 px too wide with Windows' fonts
+SETTING_WORD_CHARACTERS = 10
+WORD_BREAKS = re.compile(r"[\s/-]+")
+DEFAULT_LABEL = re.compile(r"^Default \((.+)\)$")
 # a value a settings file key takes as the launcher writes it: a boolean, a number, or a string on one line
 TOML_VALUE = re.compile(r'true|false|[+-]?\d+(\.\d+)?|"([^"\\\n\r]|\\.)*"|\'[^\'\n\r]*\'')
 
@@ -221,6 +227,12 @@ def problems(path: Path, validator) -> list[str]:
             if len(label) + len(longest) > SETTING_ROW_CHARACTERS:
                 out.append(f"{runner_id}: the choice {setting.get('key')!r} ({label!r} with {longest!r}) is {len(label) + len(longest)} "
                            f"characters, over the {SETTING_ROW_CHARACTERS} that fit Game settings")
+            named_default = DEFAULT_LABEL.match(choices[0]) if choices else None
+            for wrapped in (label, named_default.group(1) if named_default else (choices[0] if choices else "")):
+                word = max(WORD_BREAKS.split(wrapped), key=len, default="")
+                if len(word) > SETTING_WORD_CHARACTERS:
+                    out.append(f"{runner_id}: the choice {setting.get('key')!r} has the word {word!r} in {wrapped!r}, {len(word)} characters, "
+                               f"over the {SETTING_WORD_CHARACTERS} that fit Game settings")
         for setting in listed(runner.get("settings")):
             if "file" not in setting:
                 continue

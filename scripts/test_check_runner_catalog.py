@@ -156,10 +156,21 @@ class Check(unittest.TestCase):
             return edited(lambda c: runner(c, "sandbar").setdefault("options", []).append(
                 {"key": "fits", "label": label, "category": "graphics", "on": False, "environment": ["SANDBAR_FITS=1"]}))
 
-        self.assertNotIn("sandbar: the choice 'fits'", run(with_setting(labelled("x" * 30, "y" * 14)))[1])
-        self.assertRefused(with_setting(labelled("x" * 30, "y" * 15)), "sandbar", "the choice 'fits'")
+        words = lambda n: ("xxxxxxxxx " * 4)[:n]  # noqa: E731
+        self.assertNotIn("sandbar: the choice 'fits'", run(with_setting(labelled(words(30), "y" * 10 + " " + "y" * 3)))[1])
+        self.assertRefused(with_setting(labelled(words(30), "y" * 10 + " " + "y" * 4)), "sandbar", "44 that fit")
         self.assertNotIn("sandbar: the switch 'fits'", run(with_switch("x" * 31))[1])
         self.assertRefused(with_switch("x" * 32), "sandbar", "the switch 'fits'")
+
+    def test_a_word_too_wide_for_the_smallest_window_is_refused(self):
+        def labelled(label, default="Default"):
+            return edited(lambda c: runner(c, "sandbar").setdefault("settings", []).append(
+                {"key": "fits", "label": label, "category": "graphics", "variable": "SANDBAR_FITS",
+                 "choices": [{"label": default, "value": ""}, {"label": "On", "value": "1"}]}))
+
+        self.assertNotIn("sandbar: the choice 'fits'", run(labelled("Full-detail reflection", "Default (F10's)"))[1])
+        self.assertRefused(labelled("Raw reflections"), "sandbar", "the word 'reflections'")
+        self.assertRefused(labelled("Raw RT", "Default (bindings.ini's)"), "sandbar", "the word \"bindings.ini's\"")
 
     def test_mods_name_a_way_to_load_them_and_plugins_stay_in_the_runners_folders(self):
         def plugins_into(into):
