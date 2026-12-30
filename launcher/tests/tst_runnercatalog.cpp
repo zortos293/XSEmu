@@ -1930,17 +1930,18 @@ void TestRunnerCatalog::xiaohuIsItsAuthorsPackageFromGitHubWithTheFilesItsScript
     QSet<QString> places;
     for (const RunnerSpec::Fetch& f : x.fetches) {
         QVERIFY2(f.url.startsWith(QLatin1String("https://")) && !f.url.contains(QLatin1String("gtahub.st")), qPrintable(f.url));
-        QVERIFY2(!f.to.startsWith(QLatin1String("target/")), qPrintable(f.to));
+        QVERIFY2(!f.to.startsWith(QLatin1String("target/")) || f.to.startsWith(QLatin1String("target/release/dlss/")), qPrintable(f.to));
         QVERIFY2(!places.contains(f.to), qPrintable(f.to));
         places.insert(f.to);
         QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
     }
-    for (const char* dll : {"nvidia-sdk/Streamline/bin/x64/sl.interposer.dll", "nvidia-sdk/Streamline/bin/x64/sl.dlss_g.dll",
-                            "nvidia-sdk/Streamline/bin/x64/nvngx_dlss.dll", "nvidia-sdk/Streamline/bin/x64/nvngx_dlssg.dll",
+    // Streamline and DLSS beside victory.exe, in dlss\, where it finds both without a variable
+    for (const char* dll : {"target/release/dlss/sl.interposer.dll", "target/release/dlss/sl.dlss_g.dll",
+                            "target/release/dlss/nvngx_dlss.dll", "target/release/dlss/nvngx_dlssg.dll",
                             "amd-sdk/FidelityFX/bin/amd_fidelityfx_loader_dx12.dll", "amd-sdk/FidelityFX/bin/amd_fidelityfx_framegeneration_dx12.dll",
                             "xess/libxess.dll", "xess/libxess_fg.dll", "mfg-unlocker/MFGUnlocker.dll"})
         QVERIFY2(places.contains(QString::fromLatin1(dll)), dll);
-    for (const char* folder : {"nvidia-sdk/", "amd-sdk/", "xess/", "mfg-unlocker/"}) {
+    for (const char* folder : {"target/release/dlss/", "amd-sdk/", "xess/", "mfg-unlocker/"}) {
         QVERIFY2(std::any_of(places.cbegin(), places.cend(), [folder](const QString& to) {
                      return to.startsWith(QLatin1String(folder)) && to.contains(QLatin1String("icense"), Qt::CaseInsensitive);
                  }),

@@ -271,6 +271,19 @@ QString RunnerSpec::installDir() const
     return QDir(dataDir()).filePath(install == Install::BuildFromSource ? QStringLiteral("bin") : QStringLiteral("app"));
 }
 
+QString RunnerSpec::packageDir() const
+{
+    const QString app = installDir();
+    if (executable.isEmpty() || QDir::cleanPath(app) != QDir::cleanPath(QDir(dataDir()).filePath(QStringLiteral("app"))))
+        return app;
+    QFile record(QDir(dataDir()).filePath(QStringLiteral("runner.json")));
+    if (!record.open(QIODevice::ReadOnly))
+        return app;
+    const QString recorded = QDir::fromNativeSeparators(QJsonDocument::fromJson(record.readAll()).object().value(QLatin1String("executable")).toString());
+    const QString tail = QLatin1Char('/') + QDir::fromNativeSeparators(executable);
+    return recorded.endsWith(tail) ? QDir(app).filePath(recorded.chopped(tail.size())) : app;
+}
+
 QString RunnerSpec::homeDir() const
 {
     const auto adopted = Paths::adoptedRunner(id);
@@ -305,7 +318,7 @@ QList<QPair<QString, QString>> RunnerSpec::tokens(const QString& gameDir, const 
             {QStringLiteral("consoleModel"), deviceType == QLatin1String("anaconda") ? QStringLiteral("series_x") : QStringLiteral("series_s")},
             {QStringLiteral("seriesS"), deviceType == QLatin1String("anaconda") ? QString() : QStringLiteral("--series-s")},
             {QStringLiteral("runnerDir"), native(homeDir())},
-            {QStringLiteral("installDir"), native(installDir())},
+            {QStringLiteral("installDir"), native(packageDir())},
             {QStringLiteral("cacheDir"), native(resolvedCacheDir())},
             {QStringLiteral("jobs"), QString::number(qMax(1, QThread::idealThreadCount()))},
             {QStringLiteral("hostHwnd"), QStringLiteral("0x%1").arg(hostHwnd, 0, 16)}};
@@ -315,7 +328,7 @@ QString RunnerSpec::resolvedCacheDir() const
 {
     if (cacheDir.isEmpty())
         return {};
-    const QString d = QDir::cleanPath(QDir::fromNativeSeparators(expand(adoptedValue(cacheDir), {{QStringLiteral("runnerDir"), homeDir()}, {QStringLiteral("installDir"), installDir()}})));
+    const QString d = QDir::cleanPath(QDir::fromNativeSeparators(expand(adoptedValue(cacheDir), {{QStringLiteral("runnerDir"), homeDir()}, {QStringLiteral("installDir"), packageDir()}})));
     return QDir::isAbsolutePath(d) ? d : QDir(Paths::localAppDataDir()).filePath(d);
 }
 

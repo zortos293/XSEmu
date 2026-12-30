@@ -203,7 +203,7 @@ How the launcher gets it (`src/core/RunnerCatalog.cpp`):
   is downloaded and run, so every download and clone URL must be https, every pin a full lowercase
   SHA-256 or commit id, every path inside an install relative, and every path the launcher writes
   for a runner (`configFile`, `cacheDir`, a made `configPaths` folder, a `clearOnVersionChange` folder) inside `{runnerDir}/` or
-  `{installDir}/`. A game that is running keeps the runner entry it started with. The download is checked against its SHA-256 before it is unpacked, as before.
+  `{installDir}/`. `{installDir}` is the folder the entry's `executable` and fetches are relative to: the install folder, or the one folder a release zip wraps everything in, as the install record's executable names it (`RunnerSpec::packageDir`). A game that is running keeps the runner entry it started with. The download is checked against its SHA-256 before it is unpacked, as before.
 - Only https is fetched, redirects included, and a fetch has 15 seconds in all. For testing a catalog before it lands, the settings file's
   `runners/catalogUrl` (`AppSettings::runnerCatalogUrls`) names one other address, used alone; no page
   sets it, and it must be https too, or plain http to this PC.

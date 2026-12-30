@@ -424,6 +424,9 @@ struct RunnerSpec {
     // runners\<id>\app (release) or runners\<id>\bin (built); an adopted install's own folder while it
     // runs from there (Paths::adoptedRunner), unless launcherCopy is set
     QString installDir() const;
+    // What {installDir} names: installDir(), or the one folder in it a release zip wrapped everything in, as the
+    // install record's executable says: where the catalog's fetches, folders and plugins are
+    QString packageDir() const;
     // What {runnerDir} names for the runner itself (its data\, cache\ and settings files): dataDir(),
     // or an adopted install's home, so it keeps the saves, settings and caches it had before.
     QString homeDir() const;

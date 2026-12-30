@@ -862,6 +862,31 @@ void TestRunners::xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn()
     const QString all = declared.join(QLatin1Char(' '));
     for (const char* word : {"OWNED", "DLC", "ENTITLE", "UNLOCK_ADDON", "XIAOHU_ENGINE", "LAUNCHED_BY"})
         QVERIFY2(!all.contains(QLatin1String(word)), word);
+
+    // its release zip wraps everything in one folder named for its version, which the install record's executable
+    // keeps: {installDir} names that folder, where the fetches and the mods folder victory.exe reads are
+    const auto installTokenOf = [](const QList<QPair<QString, QString>>& tokens) {
+        for (const auto& [name, value] : tokens)
+            if (name == QLatin1String("installDir"))
+                return QDir::fromNativeSeparators(value);
+        return QString();
+    };
+    QCOMPARE(installTokenOf(lockhart), x->installDir());
+    const QString wrapper = QStringLiteral("Xiaohu-Victory-Nvidia-") + x->releaseTag;
+    QVERIFY(QDir().mkpath(x->dataDir()));
+    QFile record(QDir(x->dataDir()).filePath(QStringLiteral("runner.json")));
+    QVERIFY(record.open(QIODevice::WriteOnly));
+    record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), x->id}, {QStringLiteral("version"), x->releaseTag},
+                                           {QStringLiteral("executable"), wrapper + QStringLiteral("/target/release/victory.exe")}})
+                     .toJson());
+    record.close();
+    const QString package = QDir(x->installDir()).filePath(wrapper);
+    QCOMPARE(x->packageDir(), package);
+    const auto installed = x->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    QCOMPARE(installTokenOf(installed), package);
+    QCOMPARE(QDir::cleanPath(RunnerSpec::expand(x->mods.pluginsInto, installed)), QDir(package).filePath(QStringLiteral("mods")));
+    QCOMPARE(native(x->processEnvironment(installed, {}, false).value(QStringLiteral("XIAOHU_XESS_PATH"))), QDir::toNativeSeparators(QDir(package).filePath(QStringLiteral("xess"))));
+    QVERIFY(QFile::remove(record.fileName()));
 }
 
 // Tequila starts the way its own launcher starts its classic version (launcher/src-tauri/src/process.rs
