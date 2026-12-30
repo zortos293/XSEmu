@@ -1768,6 +1768,11 @@ void TestRunnerCatalog::vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorW
     QVERIFY(std::any_of(vc.terms.cbegin(), vc.terms.cend(), [](const RunnerSpec::Term& t) {
         return t.from == RunnerSpec::Term::From::Package && t.name.contains(QStringLiteral("Hustler")) && t.licence == QLatin1String("GPL-3.0-or-later");
     }));
+    // the path tracing built into vodka-continued.exe, under its own author's licence
+    QVERIFY(std::any_of(vc.terms.cbegin(), vc.terms.cend(), [](const RunnerSpec::Term& t) {
+        return t.from == RunnerSpec::Term::From::Package && t.name.contains(QStringLiteral("VIPT")) && t.licence == QLatin1String("GPL-3.0-or-later")
+               && t.url.startsWith(QLatin1String("https://github.com/noasden/VIPT/"));
+    }));
     for (const RunnerSpec::Term& t : vc.terms)
         QVERIFY2(!t.url.contains(QLatin1String("skuza")), qPrintable(t.url));
 
@@ -1785,8 +1790,11 @@ void TestRunnerCatalog::vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorW
         QVERIFY2(set.contains(QString::fromLatin1(name)), name);
     QVERIFY(!set.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
     QVERIFY(vc.clearEnvironment.contains(QStringLiteral("LARP_OWNED")));
+    // its own variables: larp's, and the path tracing's and FasterMP's start switches, which are not LARP_*
     for (const QString& name : vc.clearEnvironment)
-        QVERIFY2(name.startsWith(QLatin1String("LARP_")), qPrintable(name));
+        QVERIFY2(name.startsWith(QLatin1String("LARP_")) || name.startsWith(QLatin1String("VODKA_")) || name == QLatin1String("SIXM_LAUNCH_JOIN"), qPrintable(name));
+    for (const char* name : {"VODKA_PT_FULL", "VODKA_PT_OUT", "VODKA_PLAY_ONLINE", "SIXM_LAUNCH_JOIN"})
+        QVERIFY2(vc.clearEnvironment.contains(QString::fromLatin1(name)), name);
     QCOMPARE(vc.setup.size(), 1);
     QCOMPARE(vc.setup.first().apply.args, QStringList{QStringLiteral("nvprofile")});
     QCOMPARE(vc.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
