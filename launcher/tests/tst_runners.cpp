@@ -938,6 +938,14 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         {"trophyVolume", "LARP_ACHIEVEMENT_VOLUME", "0"},
         {"frameRate", "LARP_FRAME_RATE", "25"},
         {"mipBias", "LARP_MIP_BIAS", "-0.6"},
+        {"resolution", "LARP_RESOLUTION", "3840x1200"},
+        {"hdrPaperWhite", "LARP_HDR_PAPER_WHITE", "203"},
+        {"yellowFilter", "LARP_YELLOW_FILTER", "0%"},
+        {"firstPerson", "LARP_FIRST_PERSON", "on"},
+        {"f10Style", "LARP_F10_STYLE", "game"},
+        {"panelScale", "LARP_PANEL_SCALE", "150%"},
+        {"panelOpacity", "LARP_PANEL_OPACITY", "50%"},
+        {"hudPlacement", "LARP_HUD_PLACEMENT", "screen edges"},
         // F10's own default (bindings.ini's for the prompts) as a choice of its own, over what F10 saved
         {"hdr", "LARP_HDR", "off"},
         {"upscalerMode", "LARP_UPSCALER_SCALE", "0.667"},
@@ -958,6 +966,13 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         {"crowdDensity", "LARP_CROWD_DENSITY", "100%"},
         {"trafficDensity", "LARP_TRAFFIC_DENSITY", "100%"},
         {"prompts", "LARP_PROMPTS", "auto"},
+        {"hdrPaperWhite", "LARP_HDR_PAPER_WHITE", "150"},
+        {"yellowFilter", "LARP_YELLOW_FILTER", "100%"},
+        {"firstPerson", "LARP_FIRST_PERSON", "off"},
+        {"f10Style", "LARP_F10_STYLE", "tequila"},
+        {"panelScale", "LARP_PANEL_SCALE", "100%"},
+        {"panelOpacity", "LARP_PANEL_OPACITY", "80%"},
+        {"hudPlacement", "LARP_HUD_PLACEMENT", "centered"},
     };
     for (const auto& row : rows) {
         const QString key = QString::fromLatin1(row.key);
@@ -973,9 +988,10 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         QCOMPARE(chosen.value(variable), QString::fromLatin1(row.value));
         QCOMPARE(chosen.value(QStringLiteral("LARP_ENGINE")), QStringLiteral("classic"));
     }
-    // never the window mode XSEmu docks, nor what needs a file the entry does not fetch, nor the variable only the native version reads
+    // never the window mode or monitor XSEmu docks, nor what needs a file the entry does not fetch, nor the variables only the native version reads
     for (const RunnerSpec::Setting& s : t->settings) {
-        for (const char* left : {"LARP_DISPLAY_MODE", "LARP_NEURAL_RENDERING", "LARP_FRAME_WARP_MAX_DEG", "LARP_XEMFG", "LARP_IMPULSE_TRIGGERS"})
+        for (const char* left : {"LARP_DISPLAY_MODE", "LARP_DISPLAY", "LARP_NEURAL_RENDERING", "LARP_FRAME_WARP_MAX_DEG", "LARP_XEMFG", "LARP_OPTISCALER_XEFG",
+                                 "LARP_IMPULSE_TRIGGERS", "LARP_PAD_MENU_CHORD"})
             QVERIFY2(s.variable != QLatin1String(left), left);
     }
 }
