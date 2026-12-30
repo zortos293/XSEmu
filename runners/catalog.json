@@ -23811,7 +23811,7 @@
         },
         {
           "key": "reflectionCalm",
-          "label": "Calm reflections",
+          "label": "Calm reflection",
           "category": "graphics",
           "description": "XIAOHU_REFL_CALM: holds ray-traced reflections that sparkle or crawl steady, over the game's own denoiser. On is for a still camera, Strong keeps rough floors steady while the camera moves too. Needs ray tracing. Default: strong on NVIDIA and AMD cards.",
           "choices": [
@@ -23916,7 +23916,7 @@
         },
         {
           "key": "reflectionRays",
-          "label": "Ray-traced reflections",
+          "label": "Reflection rays",
           "category": "graphics",
           "description": "XIAOHU_REFL_RAYS_HIGH: reflections on glass, car paint, wet streets and water. Better: more rays, up to 1 ms a frame. Best: a ray for every pixel of glass and water, up to 3 ms more, cards from 10 GB. Ray Reconstruction: Best cleaned by DLSS, RTX cards from 12 GB, needs nvngx_dlssd.dll. Takes effect at the next start. Default: normal.",
           "choices": [
@@ -23986,7 +23986,7 @@
         },
         {
           "key": "aniso16",
-          "label": "16x anisotropic filtering",
+          "label": "16x texture filtering",
           "category": "graphics",
           "description": "XIAOHU_ANISO_16: makes the game's anisotropic samplers filter at 16x. Takes effect at the next start. Default: off, the game's own level.",
           "choices": [
@@ -24445,7 +24445,7 @@
         },
         {
           "key": "padLeftSens",
-          "label": "Left stick: sensitivity",
+          "label": "Left stick speed",
           "category": "controls",
           "description": "XIAOHU_PAD_LEFT_SENS: how much a push of the left stick counts; over 100 % the end comes sooner. Menus and the weapon wheel follow it. Under 100 % you may not be able to run. Changes at once. Default: 100 %.",
           "choices": [
@@ -24491,7 +24491,7 @@
         },
         {
           "key": "padRightSens",
-          "label": "Right stick: sensitivity",
+          "label": "Right stick speed",
           "category": "controls",
           "description": "XIAOHU_PAD_RIGHT_SENS: how much a push of the right stick counts; over 100 % the end comes sooner. Menus and the weapon wheel follow it. Changes at once. Default: 100 %.",
           "choices": [
@@ -24568,7 +24568,7 @@
         },
         {
           "key": "psInput",
-          "label": "PlayStation controller input",
+          "label": "PS controller input",
           "category": "controls",
           "description": "XIAOHU_DUALSENSE: how a DualSense or DualShock 4 is read. Auto reads it directly unless Windows already lists an Xbox controller; As an Xbox controller leaves it to Steam Input or DS4Windows. If every press counts twice, choose Auto. Default: auto.",
           "choices": [
@@ -24623,7 +24623,7 @@
           "category": "controls",
           "description": "XIAOHU_DS_LIGHTBAR: the light bar colour of a DualSense or DualShock 4 read directly. From the game takes the colours the game asks for. Changes at once. Default: as the controller has it.",
           "choices": [
-            {"label": "Default (F1's, the controller's)", "value": ""},
+            {"label": "Default (F1's, the pad's own)", "value": ""},
             {"label": "From the game", "value": "game"},
             {"label": "Blue", "value": "blue"},
             {"label": "Green", "value": "green"},
@@ -27143,7 +27143,7 @@
           "category": "performance",
           "description": "VICTORY_PIPELINE_WORKERS: how many threads make pipelines while the game runs. Its launcher sets 4 on a processor with 12 logical threads or fewer, else 12. Default: victory.exe's own count.",
           "choices": [
-            {"label": "Default (victory.exe's)", "value": ""},
+            {"label": "Default (its own)", "value": ""},
             {"label": "4 (12 threads or fewer)", "value": "4"},
             {"label": "12 (more than 12 threads)", "value": "12"}
           ],
