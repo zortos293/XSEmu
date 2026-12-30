@@ -3712,6 +3712,13 @@ void TestRunners::parsers_data()
                                                  "another, 3 bad; 62500 to make, 10 processes"
                                               << qint64(0) << qint64(62500);
     QTest::newRow("darner next build tick") << "darner-preload" << "making pipelines: 3000 of 62500, 95 s" << qint64(3000) << qint64(62500);
+    // Xiaohu's preload, lines as crates/xiaohu-gpu/src/pipeline/make.rs prints them at v4.1.1
+    QTest::newRow("xiaohu translating") << "xiaohu-preload" << "[preload] phase=translate 812 / 2410 (33.7%) | 410.2/s | 2s" << qint64(812) << qint64(2410);
+    QTest::newRow("xiaohu resuming") << "xiaohu-preload" << "[preload] resuming: 21000 / 62500 already cached on disk (41500 remaining)" << qint64(21000) << qint64(62500);
+    QTest::newRow("xiaohu building") << "xiaohu-preload"
+                                     << "[preload] 3000 / 62500 (4.8%) | cached: 2000 | compiled: 998 | failed: 2 | 31.6/s | 95s | eta: 1880s"
+                                     << qint64(3000) << qint64(62500);
+    QTest::newRow("xiaohu intel") << "xiaohu-preload" << "[preload] Intel workers: 400 / 9000 descriptors | 12.5/s" << qint64(400) << qint64(9000);
     QTest::newRow("generic") << "other" << "step 3/9" << qint64(3) << qint64(9);
 }
 
@@ -3732,6 +3739,12 @@ void TestRunners::parsers()
     QCOMPARE(ProgressParsers::parse(QStringLiteral("coolfox-shaders"), QStringLiteral("     12  wave64 lane intrinsic  (e.g. 00ff13a2c4b5d6e7)"))->detail,
              QStringLiteral("12 do not translate: wave64 lane intrinsic"));
     QCOMPARE(ProgressParsers::parse(QStringLiteral("darner-preload"), QStringLiteral("3000 of 62500, 95 s"))->phase, QStringLiteral("Building pipelines"));
+    QCOMPARE(ProgressParsers::parse(QStringLiteral("xiaohu-preload"), QStringLiteral("[preload] phase=translate 812 / 2410 (33.7%) | 410.2/s | 2s"))->phase,
+             QStringLiteral("Translating shaders"));
+    QCOMPARE(ProgressParsers::parse(QStringLiteral("xiaohu-preload"),
+                                    QStringLiteral("[preload] 3000 / 62500 (4.8%) | cached: 2000 | compiled: 998 | failed: 2 | 31.6/s | 95s"))->detail,
+             QStringLiteral("2 failed"));
+    QVERIFY(!ProgressParsers::parse(QStringLiteral("xiaohu-preload"), QStringLiteral("[preload] driver shader cache drive C: 40.1 GB free (needs about 1.5-2.5 GB).")).has_value());
     QCOMPARE(ProgressParsers::parse(QStringLiteral("darner-preload"), QStringLiteral("1000 of 5595 in the library, 12 s"))->phase, QStringLiteral("Storing pipelines for loading"));
     QVERIFY(!ProgressParsers::parse(QStringLiteral("darner-preload"), QStringLiteral("Preloading shaders: every shader of the title is translated")).has_value());
     QCOMPARE(ProgressParsers::parse(QStringLiteral("victory-warm"), QStringLiteral("2101 made in 133 s (2 have no host pipeline, 1 ended their process); ms each: median 9.1, p90 30.2, p99 120.0, most 900, sum 40 s"))->failed, 3);

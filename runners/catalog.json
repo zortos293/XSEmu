@@ -27177,7 +27177,7 @@
         {"keys": "F4", "action": "Starts and stops a camera suite recording (View + X on a controller)"},
         {"keys": "Ctrl+F2", "action": "Stops the world and frees the camera in the camera suite"}
       ],
-      "precache": [{"args": ["preload", "--used"], "parser": "darner-preload"}],
+      "precache": [{"args": ["preload", "--used"], "parser": "xiaohu-preload"}],
       "precacheMethod": "victory.exe preload --used",
       "precacheNote": "Builds the pipelines earlier runs recorded into the driver's cache, as its launcher's Preload Shaders does; before a first run there is nothing to build yet, and the game prepares its common shaders at its first start.",
       "cacheDir": "{runnerDir}/cache",

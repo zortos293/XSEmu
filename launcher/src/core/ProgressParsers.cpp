@@ -137,6 +137,25 @@ std::optional<Update> darnerPreload(const QString& line)
         return Update{m.captured(1).toLongLong(), m.captured(2).toLongLong(), build, {}};
     return victoryWarm(t); // its failures and its summary are the lines VIctory's warm printed
 }
+// Xiaohu "preload" (crates/xiaohu-gpu/src/pipeline/make.rs at v4.1.1): "[preload] phase=translate D / N (P%) | ..." while it
+// translates shaders, "[preload] resuming: D / N already cached on disk (...)" and "[preload] D / N (P%) | cached: C | compiled: M |
+// failed: F | ..." while it builds pipelines, "[preload] Intel workers: D / N descriptors | ..." on Intel cards.
+std::optional<Update> xiaohuPreload(const QString& line)
+{
+    static const QRegularExpression translating(QStringLiteral("^\\[preload\\] phase=translate (\\d+) / (\\d+)\\b"));
+    static const QRegularExpression building(QStringLiteral("^\\[preload\\] (?:resuming: |Intel workers: )?(\\d+) / (\\d+)\\b"));
+    static const QRegularExpression failed(QStringLiteral("\\| failed: (\\d+) \\|"));
+    const QString t = line.trimmed();
+    if (const auto m = translating.match(t); m.hasMatch())
+        return Update{m.captured(1).toLongLong(), m.captured(2).toLongLong(), QStringLiteral("Translating shaders"), {}};
+    if (const auto m = building.match(t); m.hasMatch()) {
+        const qint64 bad = failed.match(t).captured(1).toLongLong();
+        return Update{m.captured(1).toLongLong(), m.captured(2).toLongLong(), QStringLiteral("Building pipelines"),
+                      bad > 0 ? QStringLiteral("%1 failed").arg(bad) : QString(), bad};
+    }
+    return std::nullopt;
+}
+
 // Kelvaroq: "precompile-check N" (pipelines waiting), then "precompile done total failed".
 std::optional<Update> kelvaroq(const QString& line)
 {
@@ -167,6 +186,8 @@ std::optional<Update> parse(const QString& parser, const QString& line)
         return victoryDexnom(line);
     if (parser == QLatin1String("darner-preload"))
         return darnerPreload(line);
+    if (parser == QLatin1String("xiaohu-preload"))
+        return xiaohuPreload(line);
     if (parser == QLatin1String("coolfox-shaders"))
         return coolfoxShaders(line);
     if (parser == QLatin1String("git")) {

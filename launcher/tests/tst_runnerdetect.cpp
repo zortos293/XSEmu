@@ -664,9 +664,20 @@ private slots:
         QVERIFY(put(pkg + u"/game_dir.txt"_s, QDir::toNativeSeparators(theGame).toUtf8()));
         QVERIFY(save(places.localAppData + u"/victory/data"_s, slot(u"slot_1"_s, "xiaohu")));
 
+        // an earlier XSEmu copy's runner folder, with its install record and saves above app\target\release
+        const QString copy = at(u"Downloads/xiaohu"_s);
+        QVERIFY(put(copy + u"/app/target/release/victory.exe"_s, "xiaohu stand-in"));
+        QVERIFY(put(copy + u"/runner.json"_s, R"({"id": "xiaohu", "version": "v4.1.1", "executable": "target/release/victory.exe"})"));
+        QVERIFY(save(copy + u"/data"_s, slot(u"slot_2"_s, "xiaohu copy")));
+
         const auto found = RunnerDetect::scan(places, specs());
-        QCOMPARE(found.installs.size(), 1);
-        const auto* x = byId(found, u"xiaohu"_s);
+        QCOMPARE(found.installs.size(), 2);
+        const auto* c = byId(found, u"xiaohu"_s, copy);
+        QVERIFY(c);
+        QCOMPARE(c->home, copy);
+        QCOMPARE(c->program, copy + u"/app"_s);
+        QCOMPARE(c->saves, 1);
+        const auto* x = byId(found, u"xiaohu"_s, pkg);
         QVERIFY(x);
         QCOMPARE(x->folder, pkg);
         QCOMPARE(x->program, pkg);

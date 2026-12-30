@@ -26,6 +26,7 @@ struct Update {
 // "coolfox-shaders": cool_fox's "shaders", as "victory-shaders" with its failure causes and an
 // estimate of 25,985 (the title's shader count avatarmanz's README cites).
 // "darner-preload": Darner's preload: its translate, build and library steps, each with a total.
+// "xiaohu-preload": Xiaohu's preload: its translate and build steps, each with a total, and the failures so far.
 // "victory-dexnom": VIctory (DexNom)'s warm. Lines without a total give done with total -1.
 // Any other id reads "123/456" or "45%" anywhere in the line.
 std::optional<Update> parse(const QString& parser, const QString& line);

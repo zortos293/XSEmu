@@ -521,9 +521,9 @@ std::optional<RunnerDetect::Install> RunnerDetect::identify(const QString& exe, 
                  : endsWithPath(dir, QStringLiteral("target/release"))                               ? clean(QFileInfo(parent).absolutePath())
                                                                                                       : dir;
 
-    // a runner folder an XSEmu copy kept: its install record says what it is
+    // a runner folder an XSEmu copy kept, up to the one above app\target\release (Xiaohu's): its install record says what it is
     QString up = dir;
-    for (int i = 0; i < 3 && !up.isEmpty(); ++i, up = clean(QFileInfo(up).absolutePath())) {
+    for (int i = 0; i < 4 && !up.isEmpty(); ++i, up = clean(QFileInfo(up).absolutePath())) {
         if (!has(up, QStringLiteral("runner.json")))
             continue;
         QFile f(QDir(up).filePath(QStringLiteral("runner.json")));
