@@ -142,6 +142,7 @@ private slots:
     void vodkaContinuedIsItsAuthorsPackageFromTheCommunityMirrorWithItsShadersAndTheFilesItsLauncherFetches();
     void tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLauncherFetchesAndItsClassicVersionOnly();
     void xiaohuIsItsAuthorsPackageFromGitHubWithTheFilesItsScriptsFetchAndItsClassicEngineOnly();
+    void leilaIsItsEngineFromTheCommunityMirrorWithItsFetchesAndHeldPin();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
     void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
@@ -1181,7 +1182,7 @@ void TestRunnerCatalog::theLinuxBlockIsReadAndForLinuxAppliesIt()
     QCOMPARE(twice.assetName, onLinux.assetName);
     QCOMPARE(twice.disclaimer, onLinux.disclaimer);
 
-    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "tequila", "jaxe", "larp-more-better", "sandbar", "xiaohu", "darner"}) {
+    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "tequila", "jaxe", "larp-more-better", "sandbar", "xiaohu", "leila", "darner"}) {
         const RunnerSpec r = byId(id);
         QCOMPARE(r.linuxBuild.support, S::Experimental);
         const RunnerSpec l = r.forLinux();
@@ -1977,6 +1978,61 @@ void TestRunnerCatalog::xiaohuIsItsAuthorsPackageFromGitHubWithTheFilesItsScript
     QCOMPARE(x.setup.size(), 1);
     QCOMPARE(x.setup.first().apply.args.first(), QStringLiteral("nv-profile"));
     QCOMPARE(x.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
+}
+
+// Leila's release is its launcher with the engine inside it: the catalog installs XSEmu's package of that engine
+// from the community mirror, with the files its launcher downloads fetched from their publishers, and holds the
+// pin, which a person moves after making the next package with scripts/leila_repack.py.
+void TestRunnerCatalog::leilaIsItsEngineFromTheCommunityMirrorWithItsFetchesAndHeldPin()
+{
+    const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("leila"); });
+    QVERIFY(it != c.runners.end());
+    const RunnerSpec& l = *it;
+    QCOMPARE(l.name, QStringLiteral("Leila"));
+    QCOMPARE(l.repo, QStringLiteral("tshadofr/Leila"));
+    QVERIFY(l.fromGitHub());
+    QCOMPARE(l.source.url, QStringLiteral("https://github.com/tshadofr/Leila"));
+    QCOMPARE(l.source.label, QStringLiteral("GitHub"));
+    QCOMPARE(l.licence, QStringLiteral("GPL-3.0-or-later"));
+    QCOMPARE(l.assetName, QStringLiteral("Leila-%1-xsemu.zip").arg(l.releaseTag));
+    QVERIFY(l.assetUrl.contains(QLatin1String("/leila/{tag}/")));
+    QVERIFY(l.downloadUrl().endsWith(QStringLiteral("/leila/%1/%2").arg(l.releaseTag, l.assetName)));
+    QCOMPARE(l.recommendFor, RunnerSpec::Vendor::Any);
+    QVERIFY(!l.isBrokenVersion(l.releaseTag));
+    QCOMPARE(l.executable, QStringLiteral("leila.exe"));
+    QVERIFY(std::any_of(l.fileSha256.cbegin(), l.fileSha256.cend(), [&l](const auto& f) { return f.first == l.executable; }));
+
+    QSet<QString> places;
+    for (const RunnerSpec::Fetch& f : l.fetches) {
+        QVERIFY2(f.url.startsWith(QLatin1String("https://")) && !f.url.contains(QLatin1String("gtahub.st")) && !f.url.contains(QLatin1String("r2.dev")), qPrintable(f.url));
+        QVERIFY2(!places.contains(f.to), qPrintable(f.to));
+        places.insert(f.to);
+        QCOMPARE(f.member.isEmpty(), f.archiveSha256.isEmpty());
+    }
+    for (const char* file : {"dlss/sl.interposer.dll", "dlss/sl.dlss_g.dll", "dlss/nvngx_dlss.dll", "dlss/nvngx_dlssg.dll", "dlss/nvngx_dlssd.dll",
+                             "xess/libxess.dll", "xess/libxess_fg.dll", "xess/libxell.dll", "mfg-unlocker/MFGUnlocker.dll", "sdl3-license.txt"})
+        QVERIFY2(places.contains(QString::fromLatin1(file)), file);
+    for (const char* folder : {"dlss/", "xess/", "mfg-unlocker/"}) {
+        QVERIFY2(std::any_of(places.cbegin(), places.cend(), [folder](const QString& to) {
+                     return to.startsWith(QLatin1String(folder)) && to.contains(QLatin1String("icense"), Qt::CaseInsensitive);
+                 }),
+                 folder);
+    }
+    QVERIFY(!l.terms.isEmpty());
+    QCOMPARE(l.terms.first().name, QStringLiteral("Leila"));
+    QCOMPARE(l.terms.first().from, RunnerSpec::Term::From::Runner);
+    QVERIFY(std::any_of(l.terms.cbegin(), l.terms.cend(), [](const RunnerSpec::Term& term) {
+        return term.from == RunnerSpec::Term::From::Package && term.name.contains(QStringLiteral("shaders")) && term.unknown();
+    }));
+    QVERIFY(std::any_of(l.terms.cbegin(), l.terms.cend(), [](const RunnerSpec::Term& term) {
+        return term.from == RunnerSpec::Term::From::Package && term.name.contains(QStringLiteral("Native"));
+    }));
+    for (const RunnerSpec::Term& term : l.terms)
+        QVERIFY2(!term.url.contains(QLatin1String("gtahub.st")), qPrintable(term.url));
+    QCOMPARE(l.setup.size(), 1);
+    QCOMPARE(l.setup.first().apply.args.first(), QStringLiteral("nv-profile"));
+    QCOMPARE(l.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
 }
 
 // jaxe's package carries its third-party DLLs but not their licences, and leaves XeSS to its own

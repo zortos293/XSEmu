@@ -105,6 +105,7 @@ private slots:
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
     void tequilaOffersItsLaunchersRowsUnsetUntilChosen();
     void xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn();
+    void leilaLaunchesItsClassicEngineAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
@@ -389,8 +390,8 @@ void TestRunners::curatedList()
     const QStringList catalogIds{QStringLiteral("larp"), QStringLiteral("larp-gimzzy"), QStringLiteral("larp-community"), QStringLiteral("larp-community-amd"),
                                  QStringLiteral("larp-amd"), QStringLiteral("clancy"), QStringLiteral("vodka"), QStringLiteral("vodka-rdna"), QStringLiteral("vodka-continued"),
                                  QStringLiteral("tequila"), QStringLiteral("jaxe"),
-                                 QStringLiteral("larp-more-better"), QStringLiteral("sandbar"), QStringLiteral("xiaohu"), QStringLiteral("darner"),
-                                 QStringLiteral("victory-lite")};
+                                 QStringLiteral("larp-more-better"), QStringLiteral("sandbar"), QStringLiteral("xiaohu"), QStringLiteral("leila"),
+                                 QStringLiteral("darner"), QStringLiteral("victory-lite")};
     const QStringList fixtureIds{QStringLiteral("fixture-release"), QStringLiteral("fixture-wrong-hash"), QStringLiteral("fixture-source"),
                                  QStringLiteral("fixture-remotes"), QStringLiteral("fixture-archive"), QStringLiteral("fixture-archive-wrong-hash"),
                                  QStringLiteral("fixture-replaced")};
@@ -819,6 +820,59 @@ void TestRunners::vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefau
 // --execute --console <console>, with its documented --direct, since victory.exe refuses a start from any launcher
 // but its own otherwise. Its Native engine is never asked for, its launcher's token never passed, and no add-on is
 // called owned, even when the launcher's own environment holds those variables. Its saves go in the runner's data\.
+// Leila's engine, read out of its launcher, starts as that launcher starts it: run <exe> --execute --console,
+// never --native, with its folders in the runner's home and the package, and claims no add-on.
+void TestRunners::leilaLaunchesItsClassicEngineAndClaimsNoAddOn()
+{
+    const RunnerSpec* l = Runners::find(QStringLiteral("leila"));
+    QVERIFY(l);
+    QCOMPARE(l->executable, QStringLiteral("leila.exe"));
+    QCOMPARE(l->recommendFor, RunnerSpec::Vendor::Any);
+    const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
+    const auto lockhart = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const auto anaconda = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
+    const QStringList start{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console")};
+    QCOMPARE(l->runArguments(lockhart, {}, {}), (start + QStringList{QStringLiteral("series-s")}));
+    QCOMPARE(l->runArguments(anaconda, {}, {}), (start + QStringList{QStringLiteral("series-x")}));
+    QVERIFY(!l->launchArgs.contains(QStringLiteral("--native")));
+
+    const QStringList guarded{QStringLiteral("LARP_OWNED"), QStringLiteral("LARP_DLC_OWNED"), QStringLiteral("LARP_XSTORE_LOCAL_DURABLE_IDS"),
+                              QStringLiteral("DARNER_DLC_OWNED"), QStringLiteral("LEILA_NO_MODS"), QStringLiteral("LEILA_MFG_UNLOCKER"),
+                              QStringLiteral("LEILA_MFG_UNLOCKER_DLL")};
+    for (const QString& name : guarded)
+        qputenv(name.toLatin1(), "all");
+    const QProcessEnvironment env = l->processEnvironment(lockhart, {}, false);
+    for (const QString& name : guarded) {
+        qunsetenv(name.toLatin1());
+        QVERIFY2(!env.contains(name), qPrintable(name));
+        QVERIFY2(l->clearEnvironment.contains(name), qPrintable(name));
+    }
+    const auto native = [](QString value) { return QDir::toNativeSeparators(value.replace(QLatin1Char('\\'), QLatin1Char('/'))); };
+    QCOMPARE(native(env.value(QStringLiteral("LEILA_DATA_DIR"))), QDir::toNativeSeparators(QDir(l->homeDir()).filePath(QStringLiteral("data"))));
+    QCOMPARE(native(env.value(QStringLiteral("LEILA_CACHE_DIR"))), QDir::toNativeSeparators(QDir(l->homeDir()).filePath(QStringLiteral("cache"))));
+    QCOMPARE(native(env.value(QStringLiteral("LEILA_CONTROLS_INI"))), QDir::toNativeSeparators(QDir(l->homeDir()).filePath(QStringLiteral("controls.ini"))));
+    QCOMPARE(native(env.value(QStringLiteral("LEILA_FSR_PATH"))), QDir::toNativeSeparators(QDir(l->installDir()).filePath(QStringLiteral("amd"))));
+    QCOMPARE(native(env.value(QStringLiteral("LEILA_DLSS_PATH"))), QDir::toNativeSeparators(QDir(l->installDir()).filePath(QStringLiteral("dlss"))));
+    QCOMPARE(native(env.value(QStringLiteral("LEILA_XESS_PATH"))), QDir::toNativeSeparators(QDir(l->installDir()).filePath(QStringLiteral("xess"))));
+    QCOMPARE(env.value(QStringLiteral("LEILA_NATIVE_CAN")), QStringLiteral("0"));
+
+    QStringList declared;
+    for (const auto& [name, value] : l->environment)
+        declared << name + QLatin1Char('=') + value;
+    for (const RunnerSpec::Option& o : l->options) {
+        for (const auto& [name, value] : o.environment)
+            declared << name + QLatin1Char('=') + value;
+        // the MFG Unlocker is named only by its own switch, off by default: naming it turns the built-in patch off
+        if (std::any_of(o.environment.cbegin(), o.environment.cend(), [](const auto& e) { return e.first == QLatin1String("LEILA_MFG_UNLOCKER_DLL"); }))
+            QVERIFY(!o.on);
+    }
+    for (const RunnerSpec::Setting& s : l->settings)
+        declared << s.variable;
+    const QString all = declared.join(QLatin1Char(' '));
+    for (const char* word : {"OWNED", "DLC", "ENTITLE", "DURABLE", "LEILA_PT_", "LEILA_NATIVE_CAN=1"})
+        QVERIFY2(!all.contains(QLatin1String(word)), word);
+}
+
 void TestRunners::xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn()
 {
     const RunnerSpec* x = Runners::find(QStringLiteral("xiaohu"));

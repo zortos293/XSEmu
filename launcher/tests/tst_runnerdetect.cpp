@@ -688,6 +688,66 @@ private slots:
         QVERIFY(found.games.contains(theGame));
     }
 
+    // Leila's launcher writes its engine into <its install>\engines\<build>\ (leila.exe, beside an engine.txt
+    // naming leila), with data\ and caches\<build>\ in the install folder: %LOCALAPPDATA%\Leila, or the one its
+    // %APPDATA%\Leila\config.json names, which also names the game folder. Its launcher, a leila.exe too, is not
+    // an install, and XSEmu's package of the engine folder, unpacked by hand, keeps data\ beside it.
+    void findsLeila()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        RunnerDetect::Places places;
+        places.shallow = {at(u"Downloads"_s)};
+        places.appData = at(u"AppData/Roaming"_s);
+        places.localAppData = at(u"AppData/Local"_s);
+        const QByteArray mark = "leila\nleila-2.5.1-98ac5728\nk6-b27-7dbbe6dd\n";
+        const QString usual = places.localAppData + u"/Leila"_s;
+        const QString usualEngine = usual + u"/engines/leila-2.5.1-98ac5728"_s;
+        const QString moved = at(u"D/Games/Leila"_s);
+        const QString movedEngine = moved + u"/engines/leila-2.5.0-5d2d88de"_s;
+        for (const QString& engine : {usualEngine, movedEngine}) {
+            QVERIFY(put(engine + u"/leila.exe"_s, "leila stand-in"));
+            QVERIFY(put(engine + u"/engine.txt"_s, mark));
+        }
+        QVERIFY(QDir().mkpath(moved + u"/caches/k6-b27-7dbbe6dd/pipelines"_s));
+        QVERIFY(save(moved + u"/data"_s, slot(u"slot_1"_s, "leila")));
+        QVERIFY(save(usual + u"/data"_s, slot(u"slot_2"_s, "leila before the move")));
+        const QString theGame = at(u"F/Elsewhere/leila/game"_s);
+        QVERIFY(game(theGame));
+        const QJsonObject config{{u"installDir"_s, QDir::toNativeSeparators(moved)}, {u"gameDir"_s, QDir::toNativeSeparators(theGame)}};
+        QVERIFY(put(places.appData + u"/Leila/config.json"_s, QJsonDocument(config).toJson()));
+        QVERIFY(put(at(u"Downloads/leila.exe"_s), "Leila's launcher"));
+        const QString pkg = at(u"Downloads/Leila-v2.5.1-xsemu"_s);
+        QVERIFY(put(pkg + u"/leila.exe"_s, "leila stand-in"));
+        QVERIFY(put(pkg + u"/engine.txt"_s, mark));
+        QVERIFY(put(pkg + u"/XSEMU-PACKAGE.txt"_s, "XSEmu's package of Leila v2.5.1"));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        QCOMPARE(found.installs.size(), 3);
+        const auto* m = byId(found, u"leila"_s, movedEngine);
+        QVERIFY(m);
+        QCOMPARE(m->program, movedEngine);
+        QCOMPARE(m->executable, movedEngine + u"/leila.exe"_s);
+        QCOMPARE(m->home, moved);
+        QCOMPARE(m->cache, moved + u"/caches/k6-b27-7dbbe6dd"_s);
+        QCOMPARE(m->saves, 1);
+        const auto* u = byId(found, u"leila"_s, usualEngine);
+        QVERIFY(u);
+        QCOMPARE(u->home, usual);
+        QVERIFY(u->cache.isEmpty());
+        QCOMPARE(u->saves, 1);
+        const auto* p = byId(found, u"leila"_s, pkg);
+        QVERIFY(p);
+        QCOMPARE(p->home, pkg);
+        QVERIFY(found.games.contains(theGame));
+        QStringList data;
+        for (const auto& home : found.saves)
+            data << home.data;
+        QVERIFY(data.contains(moved + u"/data"_s));
+        QVERIFY(data.contains(usual + u"/data"_s));
+    }
+
     // larp-more-better's package is larp's layout (bin\larp.exe, launcher.cmd) with a BUILD.txt naming it, and
     // is found as itself, not as larp (AMD), whose packages also carry launcher.cmd. Its launchers keep the game
     // folder in game-dir.txt and the saves in data\ beside it, and one shader cache for every install in

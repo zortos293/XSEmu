@@ -146,13 +146,13 @@ QList<SaveTransfer::Target> SaveTransfer::targets(const Title& title, const AppS
         // a runner's save layout is what its own spec declares: the VIctory lineage names
         // VICTORY_DATA_DIR (DARNER_DATA_DIR since Darner's rename) for its profile, Leonida's runtime
         // LEONIDA_DATA_DIR, larp (and every build of it) LARP_DATA_DIR, and its descendants Clancy
-        // CLANCY_DATA_DIR and jaxe JAXE_DATA_DIR. All six keep the same container layout under
+        // CLANCY_DATA_DIR, jaxe JAXE_DATA_DIR and Leila LEILA_DATA_DIR. All seven keep the same container layout under
         // <data>/<title id>/saves/<XUID>/<SCID>. Only a declared entry counts —
         // the same variable in the launcher's own environment (a standalone install on the machine)
         // is not that runner's storage, so a runner that declares none has no layout to write into.
         static const QStringList profileVariables = {QStringLiteral("VICTORY_DATA_DIR"), QStringLiteral("DARNER_DATA_DIR"),
                                                      QStringLiteral("LEONIDA_DATA_DIR"), QStringLiteral("LARP_DATA_DIR"), QStringLiteral("CLANCY_DATA_DIR"),
-                                                     QStringLiteral("JAXE_DATA_DIR")};
+                                                     QStringLiteral("JAXE_DATA_DIR"), QStringLiteral("LEILA_DATA_DIR")};
         QString dataVariable;
         for (const QString& name : profileVariables) {
             if (std::any_of(spec->environment.cbegin(), spec->environment.cend(),

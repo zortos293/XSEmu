@@ -37,9 +37,10 @@ Each catalog entry declares it in `mods` (`runners/catalog.schema.json`): `gameF
 | larp (Community, AMD) | Linked folder | `.dll`, `.asi` in `{installDir}/Larp/mods` | larp (Community)'s AMD build from the same release: the same loader |
 | SandBar | Linked folder | `.dll` in `{runnerDir}/mods` | Loads every `.dll` in `<home>\mods` before the title starts, home being `VICTORY_HOME`, which the catalog sets to `{runnerDir}` (`apps/victory/src/play.rs`) |
 | Xiaohu | Linked folder | `.dll`, `.asi` in `{installDir}/mods` | Its loader (`apps/xiaohu/src/mods.rs`) loads every `.dll`/`.asi` in `target\mods`, `target\release\mods`, `mods\` in the package folder (two above `target\release`), `%LOCALAPPDATA%\victory\mods` and `%LOCALAPPDATA%\xiaohu\mods` before the title starts (`XIAOHU_NO_MODS=1` turns it off; the Load mods switch) |
+| Leila | Linked folder | `.dll`, `.asi` in `{installDir}/mods` | Its loader (`Engine/Source/App/src/Launch/mods.rs`) loads every `.dll`/`.asi` in `LEILA_MODS_BESIDE`, `mods\` beside `leila.exe` and in the folder above it, and `%LOCALAPPDATA%\leila\mods` before the title starts (`LEILA_NO_MODS=1` turns it off; the All Workshop mods off switch). Its own launcher's Workshop and its mod scripts (`LEILA_VISE`) are not set up by XSEmu |
 | Darner | Linked folder | `.dll`, `.asi` in `{installDir}/mods` | Its new base's loader (`apps/darner/src/mods.rs`): every `.dll`/`.asi` in `mods\` beside `darner.exe`, in the folder above it and in `%LOCALAPPDATA%\darner\mods` before the title starts (`DARNER_NO_MODS=1` turns it off; `.asi` files beside a `ViceHook.dll` are left to it) |
 | LITE 4 GB (VIctory-LITE) | Linked folder | None: no plugin loader | Mounts the folder it is given (`run.rs`); no mods, plugin or proxy code at the pin |
 
-The MFG Unlocker switches that SandBar, Xiaohu and Darner offer stay off in the catalog, as before.
+The MFG Unlocker switches that SandBar, Xiaohu, Leila and Darner offer stay off in the catalog, as before.
 
 Not covered: an online mod catalog or downloads, editing a mod's files, and whether a runner's shader or pipeline cache keys on the game's folder path (a run from the linked folder may build its cache again once).
