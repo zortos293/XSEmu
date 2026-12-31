@@ -417,6 +417,8 @@ QUrl RunnerUpdate::apiBase(const RunnerSpec& spec)
     return QUrl(base);
 }
 
+bool RunnerUpdate::canAsk(const RunnerSpec& spec) { return !repoPath(spec).isEmpty(); }
+
 bool RunnerUpdate::isNewerTag(const QString& candidate, const QString& installed)
 {
     const QString a = candidate.trimmed();
@@ -481,7 +483,7 @@ bool RunnerUpdate::check(const QList<const RunnerSpec*>& runners)
     QList<const RunnerSpec*> todo;
     QStringList seen;
     for (const RunnerSpec* runner : runners) {
-        if (!runner || runner->shipsWithLauncher() || seen.contains(runner->id) || repoPath(*runner).isEmpty() || !runner->replacedBy.isEmpty())
+        if (!runner || runner->shipsWithLauncher() || seen.contains(runner->id) || repoPath(*runner).isEmpty() || runner->retired())
             continue;
         if (runner->install != RunnerSpec::Install::ReleaseAsset && runner->install != RunnerSpec::Install::BuildFromSource)
             continue;

@@ -3,10 +3,10 @@
 //! hands it in s[4:5]: it loads each input's element into the input's VGPRs (channel k into `vgpr + k`) and returns.
 //! The translation does that work in the prologue, from the input layout the pipeline gives ([`attributes`]): each
 //! element is a typed load in its format from its input-assembler slot's V# in `b1` ([`crate::binding::vertex_buffer`])
-//! at byte `index * stride + offset`, the index the vertex's (`SV_VertexID`), or for per-instance data the start
-//! instance plus the instance over the step rate; channels the format lacks read 0, and 1 for alpha, as D3D's input
-//! assembler gives them, and an element past the buffer's end reads 0 in its channels. The call itself writes only its
-//! return address. Only a call in the program's first block with no VGPR written before it is taken, so the loads
+//! at byte `index * stride + offset`, the index the draw's first vertex plus the vertex's (`SV_VertexID`), or for
+//! per-instance data the start instance plus the instance over the step rate; channels the format lacks read 0, and 1
+//! for alpha, as D3D's input assembler gives them, and an element past the buffer's end reads 0 in its channels. The
+//! call itself writes only its return address. Only a call in the program's first block with no VGPR written before it is taken, so the loads
 //! reach every instruction after it as the call's would.
 
 use super::formats::{FLOAT, LAYOUTS, SINT, SNORM, UINT, UNORM, format};
@@ -203,6 +203,8 @@ impl Ctx<'_, '_> {
     /// Loads each input's attribute into its VGPRs; after the system values, in a prologue that binds `b1`.
     pub(super) fn fetch(&mut self, fetched: &[(VsInput, Attribute)]) {
         let (vertex, instance) = (self.get(VGPR), self.get(VGPR + 3));
+        let first = self.first_vertex();
+        let vertex = self.b.bin(BinOp::Add, vertex, first);
         for (input, a) in fetched {
             let index = match a.instance_rate {
                 None => vertex,

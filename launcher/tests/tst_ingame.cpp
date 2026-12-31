@@ -1,27 +1,35 @@
 // The in-game view end to end: MainWindow launches fake-xsemu through EmulatorController with
 // --host-hwnd and --control-pipe, and the test drives it with real clicks on the game bar and the
 // exit screens, plus the launcher's own F1/F3/F11/Esc keys. A third-party runner (fake-xsemu playing
-// Kelvaroq) is never embedded: it keeps its own window and the floating bar follows it.
+// a stand-in runner) is never embedded: it keeps its own window and the floating bar follows it.
 #include "DevFixtures.h"
 #include "EmulatorController.h"
 #include "LaunchConfig.h"
+#include "GameOverrides.h"
 #include "Library.h"
+#include "Paths.h"
 #include "Runner.h"
+#include "RunnerCatalog.h"
 #include "RunnerManager.h"
 #include "app/Services.h"
 #include "shell/FloatingBar.h"
 #include "shell/InGameView.h"
 #include "pages/FirstLaunchPage.h"
 #include "pages/GameDetailsPage.h"
+#include "pages/GameSettingsPage.h"
 #include "pages/RunsWithPicker.h"
 #include "shell/LaunchErrors.h"
+#include "pages/SettingsPage.h"
 #include "shell/MainWindow.h"
 #include "theme/Theme.h"
+#include "TitleConfig.h"
 #include "widgets/Badge.h"
 #include "widgets/GameHero.h"
 #include "widgets/Button.h"
 #include "widgets/SegmentedControl.h"
 #include "widgets/Text.h"
+#include "widgets/Toggle.h"
+#include "widgets/SearchBox.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -29,6 +37,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGridLayout>
+#include <QJsonArray>
+#include <QLineEdit>
+#include <QMap>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QShortcut>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPixmap>
@@ -51,9 +66,15 @@ private slots:
     void runnerKeepsItsOwnWindow();
     void crashScreen_data();
     void crashScreen();
-    void xsemuWarmupIsOff();
+    void xsemuWarmupIsOnByDefault();
+    void xsemuWarmupTurnedOffOffersNothing();
+    void theSettingsSwitchTurnsThePlayOfferOff();
+    void playChecksFirstWithoutACount();
+    void aStoppedCheckIsAskedAgain();
+    void aPlayWaitingOnAStoppedCheckDoesNothing();
     void warmupFailureOffersContinueAndPlay();
-    void consolePresetPinnedForDexNom();
+    void playOffersAWarmUpWhileTheRecordHoldsUnwarmedPipelines();
+    void consolePinnedForAOneConsoleRunner();
     void actionBarFitsTheSmallestWindow();
     void aCompactButtonKeepsItsLabelInTheTooltip();
     void qualityPresetsShowAndApply();
@@ -61,11 +82,25 @@ private slots:
     void longHeroNameKeepsItsActionsInside();
     void qualityPresetsOffWithoutCore();
     void runnerChoicesArePerGame();
+    void overrideRowsFollowTheRunner();
+    void runnerSwitchesArePerGame();
+    void coreSettingsArePerGame();
+    void gameSettingsOpensFromDetailsWithItsSummary();
+    void categoriesCountTheRowsAndSearchFindsLaunchVariables();
+    void modifiedOnlyListsChangesAndResetAllAsksFirst();
+    void aRunnerChangeSaysWhatCarriedOver();
+    void gameSettingsFitsTheSmallestWindow();
 
 private:
+    // A runner built in initTestCase from larp's entry, for what no kept runner has: no
+    // switch or choice of its own, a pre-cache, and a line that says its window is up (fake-xsemu
+    // plays it as kelvaroq, by its program's name)
+    inline static const QString kStandIn = QStringLiteral("stand-in");
     QAbstractButton* button(const char* name) const;
     void click(const char* name);
     Game fixtureGame(const QString& title) const;
+    QStringList settingCaptions() const;
+    GameSettingsPage* openSettings(const Game& game);
 
     QTemporaryDir m_fixtures;
     std::unique_ptr<QTemporaryDir> m_dir;
@@ -80,11 +115,32 @@ void TestInGame::initTestCase()
     qputenv("XSEMU_EMULATOR", XSEMU_FAKE_EMULATOR_PATH);
     qputenv("FAKE_XSEMU_TICK_MS", "5");
     qputenv("XSEMU_RUNNERS_DIR", m_fixtures.filePath(QStringLiteral("runners")).toUtf8());
-    QFile feed(m_fixtures.filePath(QStringLiteral("feed.json")));
-    QVERIFY(feed.open(QIODevice::WriteOnly));
-    feed.write(R"({"kelvaroq": {"keep": true}})");
-    feed.close();
-    qputenv("XSEMU_RUNNER_FEED", feed.fileName().toUtf8());
+    RunnerCatalog catalog = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    QVERIFY2(catalog.usable(), qPrintable(catalog.error));
+    RunnerSpec standIn;
+    for (const RunnerSpec& r : std::as_const(catalog.runners)) {
+        if (r.id == QLatin1String("larp"))
+            standIn = r;
+    }
+    QVERIFY(!standIn.id.isEmpty());
+    standIn.id = kStandIn;
+    standIn.name = QStringLiteral("Stand-in fork");
+    standIn.linuxBuild.support = RunnerSpec::LinuxSupport::Supported;
+    standIn.executable = QStringLiteral("native/kelvaroq-engine.exe");
+    standIn.windowReadyLine = QStringLiteral("presenting to a window");
+    standIn.options.clear();
+    standIn.settings.clear();
+    standIn.setup.clear(); // larp's NVIDIA driver step is larp's own; the stand-in plays at once
+    RunnerSpec::PrecacheStep precompile;
+    precompile.args = QStringList{QStringLiteral("precompile")};
+    precompile.parser = QStringLiteral("kelvaroq");
+    precompile.cancel = RunnerSpec::PrecacheCancel::CloseStdin;
+    precompile.label = QStringLiteral("Building pipelines");
+    standIn.precache = {precompile};
+    catalog.runners << standIn;
+    catalog.order << standIn.id;
+    Runners::useCatalog(catalog, RunnerCatalog::Source::BuiltIn, QDateTime::currentDateTimeUtc());
+    QVERIFY(Runners::find(kStandIn));
     QVERIFY(DevFixtures::materialize(QStringLiteral(XSEMU_FIXTURES_DIR "/games"), m_fixtures.filePath(QStringLiteral("games"))));
     m_games = Library::scan({m_fixtures.filePath(QStringLiteral("games"))}, 3, false);
     QCOMPARE(m_games.size(), 4);
@@ -180,7 +236,7 @@ void TestInGame::playPauseOverlayFullscreenBack()
 
 void TestInGame::runnerKeepsItsOwnWindow()
 {
-    const RunnerSpec* spec = Runners::find(QStringLiteral("kelvaroq"));
+    const RunnerSpec* spec = Runners::find(kStandIn);
     QVERIFY(spec);
     const QString exe = QDir(spec->installDir()).filePath(spec->executable);
     QDir().mkpath(QFileInfo(exe).absolutePath());
@@ -192,11 +248,11 @@ void TestInGame::runnerKeepsItsOwnWindow()
     rec.close();
 
     const Game game = fixtureGame(QStringLiteral("Signal Garden"));
-    m_s->settings.setGameOverride(game.titleId(), QStringLiteral("runner"), QStringLiteral("kelvaroq"));
+    m_s->settings.setGameOverride(game.titleId(), QStringLiteral("runner"), kStandIn);
     EmulatorController& emu = m_s->emulator;
     m_w->play(game);
     QVERIFY(emu.isActive());
-    QCOMPARE(emu.runner().id, QStringLiteral("kelvaroq"));
+    QCOMPARE(emu.runner().id, kStandIn);
     QVERIFY(!m_w->isInGame()); // never embedded: the library stays, the game gets its own window
     QVERIFY(!emu.canPause() && !emu.canOverlay());
     if (QGuiApplication::platformName() != QLatin1String("xcb") && QGuiApplication::platformName() != QLatin1String("windows")) {
@@ -259,13 +315,143 @@ void TestInGame::crashScreen()
     QTRY_VERIFY_WITH_TIMEOUT(!m_w->isInGame(), 10000);
 }
 
-// The XSEmu warm-up ships turned off: it can't start, Play never asks for it, and the Warm-up page and
-// Game details offer none, even for a game whose last warm-up failed (which asks once it is on).
-void TestInGame::xsemuWarmupIsOff()
+// The XSEmu warm-up is on in fresh settings, and Play asks for it once the check finds pipelines no
+// warm-up has tried.
+void TestInGame::xsemuWarmupIsOnByDefault()
+{
+    QVERIFY(m_s->settings.xsemuWarmup());
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    qputenv("FAKE_XSEMU_UNWARMED", "12");
+    m_s->warmup.check(garden);
+    QTRY_COMPARE_WITH_TIMEOUT(m_s->warmup.unwarmed(garden.titleId()).value_or(-1), qint64(12), 10000);
+    qunsetenv("FAKE_XSEMU_UNWARMED");
+    QVERIFY(LaunchErrors::shadersCold(*m_s, garden));
+}
+
+// Settings > Shaders > Offer a warm-up at Play turns the setting off and on, and off Play no longer asks
+// though the check still finds unwarmed pipelines.
+void TestInGame::theSettingsSwitchTurnsThePlayOfferOff()
 {
     const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
     QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    qputenv("FAKE_XSEMU_UNWARMED", "12");
+    m_s->warmup.check(garden);
+    QTRY_COMPARE_WITH_TIMEOUT(m_s->warmup.unwarmed(garden.titleId()).value_or(-1), qint64(12), 10000);
+    qunsetenv("FAKE_XSEMU_UNWARMED");
+    QVERIFY(LaunchErrors::shadersCold(*m_s, garden));
+
+    m_w->showPage(Page::Settings);
+    m_w->settingsPage()->showSection(SettingsPage::Section::Shaders);
+    QApplication::processEvents();
+    auto* offer = m_w->settingsPage()->findChild<QAbstractButton*>(QStringLiteral("xsemuWarmup"));
+    QVERIFY(offer);
+    QVERIFY(offer->isChecked());
+    QTRY_VERIFY_WITH_TIMEOUT(offer->isVisible(), 5000);
+    QTest::mouseClick(offer, Qt::LeftButton);
+    QVERIFY(!offer->isChecked());
     QVERIFY(!m_s->settings.xsemuWarmup());
+    QVERIFY(!LaunchErrors::shadersCold(*m_s, garden));
+    bool played = false;
+    bool warmedUp = false;
+    LaunchErrors::confirmPlay(m_w.get(), *m_s, garden, [&] { played = true; }, [&] { warmedUp = true; });
+    QVERIFY(played);
+    QVERIFY(!warmedUp);
+
+    QTest::mouseClick(offer, Qt::LeftButton);
+    QVERIFY(m_s->settings.xsemuWarmup());
+    QVERIFY2(!m_s->warmup.unwarmed(garden.titleId()), "a count from before the switch went off is dropped: runs while off went unchecked");
+    qputenv("FAKE_XSEMU_UNWARMED", "3");
+    m_s->warmup.check(garden);
+    QTRY_COMPARE_WITH_TIMEOUT(m_s->warmup.unwarmed(garden.titleId()).value_or(-1), qint64(3), 10000);
+    qunsetenv("FAKE_XSEMU_UNWARMED");
+    QVERIFY(LaunchErrors::shadersCold(*m_s, garden));
+
+    m_s->settings.setXsemuWarmup(false);
+    QVERIFY(!offer->isChecked());
+}
+
+// Play on a game with no count yet (the switch just turned on, or a check was stopped) asks XSEmu Core
+// first and decides on its answer.
+void TestInGame::playChecksFirstWithoutACount()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("alwaysWarmUp"), true);
+    QVERIFY(!m_s->warmup.unwarmed(garden.titleId()));
+    qputenv("FAKE_XSEMU_UNWARMED", "5");
+    bool played = false;
+    bool warmedUp = false;
+    LaunchErrors::confirmPlay(m_w.get(), *m_s, garden, [&] { played = true; }, [&] { warmedUp = true; });
+    QVERIFY(!played && !warmedUp);
+    QTRY_VERIFY_WITH_TIMEOUT(warmedUp, 10000);
+    QVERIFY(!played);
+    QCOMPARE(m_s->warmup.unwarmed(garden.titleId()).value_or(-1), qint64(5));
+
+    m_s->settings.setXsemuWarmup(false);
+    m_s->settings.setXsemuWarmup(true);
+    qputenv("FAKE_XSEMU_UNWARMED", "0");
+    played = warmedUp = false;
+    LaunchErrors::confirmPlay(m_w.get(), *m_s, garden, [&] { played = true; }, [&] { warmedUp = true; });
+    QTRY_VERIFY_WITH_TIMEOUT(played, 10000);
+    QVERIFY(!warmedUp);
+    qunsetenv("FAKE_XSEMU_UNWARMED");
+}
+
+// A check stopped before it answered (a game or a warm-up started) leaves the game unasked, so Game
+// details asks again the next time.
+void TestInGame::aStoppedCheckIsAskedAgain()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    qputenv("FAKE_XSEMU_UNWARMED", "5");
+    qputenv("FAKE_XSEMU_CHECK_DELAY_MS", "5000");
+    m_s->warmup.check(garden);
+    QVERIFY(m_s->warmup.checking(garden.titleId()));
+    QVERIFY(m_s->warmup.asked(garden.titleId()));
+    m_s->warmup.stopCheck();
+    qunsetenv("FAKE_XSEMU_CHECK_DELAY_MS");
+    qunsetenv("FAKE_XSEMU_UNWARMED");
+    QTRY_VERIFY_WITH_TIMEOUT(!m_s->warmup.asked(garden.titleId()), 5000);
+    QVERIFY(!m_s->warmup.unwarmed(garden.titleId()));
+}
+
+// A Play waiting on its check does nothing once that check is stopped for another game or a warm-up,
+// neither at once nor when its wait would have run out.
+void TestInGame::aPlayWaitingOnAStoppedCheckDoesNothing()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    qputenv("FAKE_XSEMU_UNWARMED", "5");
+    qputenv("FAKE_XSEMU_CHECK_DELAY_MS", "3000");
+    bool played = false;
+    bool warmedUp = false;
+    LaunchErrors::confirmPlay(m_w.get(), *m_s, garden, [&] { played = true; }, [&] { warmedUp = true; });
+    QVERIFY(m_s->warmup.checking(garden.titleId()));
+    m_s->warmup.stopCheck();
+    qunsetenv("FAKE_XSEMU_CHECK_DELAY_MS");
+    qunsetenv("FAKE_XSEMU_UNWARMED");
+    QTest::qWait(6000);
+    QVERIFY(!played);
+    QVERIFY(!warmedUp);
+    QVERIFY(!QApplication::activeModalWidget());
+
+    qputenv("FAKE_XSEMU_CHECK_DELAY_MS", "3000");
+    LaunchErrors::confirmPlay(m_w.get(), *m_s, garden, [&] { played = true; }, [&] { warmedUp = true; });
+    QVERIFY(m_s->warmup.checking(garden.titleId()));
+    m_s->settings.setXsemuWarmup(false);
+    qunsetenv("FAKE_XSEMU_CHECK_DELAY_MS");
+    QTRY_VERIFY_WITH_TIMEOUT(played, 10000);
+    QVERIFY(!warmedUp);
+}
+
+// The XSEmu warm-up turned off: it can't start, Play never asks for it, and the Warm-up page and Game
+// details offer none, even for a game whose last warm-up failed (which asks once it is on).
+void TestInGame::xsemuWarmupTurnedOffOffersNothing()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    m_s->settings.setXsemuWarmup(false);
     WarmupRun failed;
     failed.titleId = garden.titleId();
     failed.titleName = garden.title();
@@ -275,7 +461,7 @@ void TestInGame::xsemuWarmupIsOff()
 
     QString error;
     QVERIFY(!m_s->warmup.start(false, garden, &error));
-    QCOMPARE(error, QStringLiteral("The XSEmu Core warm-up is turned off in this build."));
+    QCOMPARE(error, QStringLiteral("The XSEmu Core warm-up is turned off in Settings."));
     QVERIFY(m_s->gate.isFree());
     QCOMPARE(m_s->warmup.state(), WarmupController::State::Idle);
 
@@ -311,11 +497,34 @@ void TestInGame::xsemuWarmupIsOff()
     }
     QVERIFY(warmupPage);
     const QString page = visibleText(warmupPage);
-    QVERIFY2(page.contains(QLatin1String("The XSEmu Core warm-up is turned off in this build.")), qPrintable(page));
+    QVERIFY2(page.contains(QLatin1String("The XSEmu Core warm-up is turned off in Settings.")), qPrintable(page));
     QVERIFY2(!page.contains(QLatin1String("Start warm-up")) && !page.contains(QLatin1String("Warm up ")) && !page.contains(QLatin1String("Retry")), qPrintable(page));
 
     m_s->settings.setXsemuWarmup(true);
     QVERIFY(LaunchErrors::shadersCold(*m_s, garden));
+}
+
+// XSEmu Core's warm-up --check decides Play's question once it has answered: asked while the game's
+// pipeline record holds pipelines no warm-up built on this PC, not once none are left.
+void TestInGame::playOffersAWarmUpWhileTheRecordHoldsUnwarmedPipelines()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    m_s->settings.setXsemuWarmup(true);
+    QVERIFY(!m_s->warmup.unwarmed(garden.titleId()));
+
+    qputenv("FAKE_XSEMU_UNWARMED", "12");
+    m_s->warmup.check(garden);
+    QTRY_COMPARE_WITH_TIMEOUT(m_s->warmup.unwarmed(garden.titleId()).value_or(-1), qint64(12), 10000);
+    QVERIFY(LaunchErrors::shadersCold(*m_s, garden));
+
+    qputenv("FAKE_XSEMU_UNWARMED", "0");
+    QTRY_VERIFY_WITH_TIMEOUT((m_s->warmup.check(garden), m_s->warmup.unwarmed(garden.titleId()) == qint64(0)), 10000);
+    qunsetenv("FAKE_XSEMU_UNWARMED");
+    QVERIFY(!LaunchErrors::shadersCold(*m_s, garden));
+    bool played = false;
+    LaunchErrors::confirmPlay(m_w.get(), *m_s, garden, [&] { played = true; }, [] {});
+    QVERIFY(played);
 }
 
 // A warm-up that failed leaves the page usable: what is left is named, Continue continues that pass,
@@ -443,43 +652,40 @@ void TestInGame::warmupFailureOffersContinueAndPlay()
     QTRY_VERIFY_WITH_TIMEOUT(!m_s->warmup.isActive(), 20000);
 }
 
-// The quality preset row of Per-game overrides: choosing one stores it, shows what it sets, and
-// hands LaunchConfig the two switches and the title budget; Default takes both back.
-void TestInGame::consolePresetPinnedForDexNom()
+void TestInGame::consolePinnedForAOneConsoleRunner()
 {
     const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
     QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
-    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("device_type"), QStringLiteral("lockhart"));
-    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("victory-dexnom"));
-    m_w->showGameDetails(garden);
-    QApplication::processEvents();
+    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("device_type"), QStringLiteral("anaconda"));
+    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("victory-lite"));
+    GameSettingsPage* page = openSettings(garden);
+    page->showCategory(SettingCategory::Console);
 
     SegmentedControl* console = nullptr;
-    for (SegmentedControl* seg : m_w->gameDetailsPage()->findChildren<SegmentedControl*>()) {
-        if (seg->items().contains(QStringLiteral("Series S")) && seg->items().contains(QStringLiteral("Series X")))
+    for (SegmentedControl* seg : page->findChildren<SegmentedControl*>()) {
+        if (seg->items().contains(QStringLiteral("Series S")) && seg->items().contains(QStringLiteral("Series X")) && seg->objectName() == QLatin1String("override-device_type"))
             console = seg;
     }
-    QVERIFY2(console, "Game details has a console row");
-    QCOMPARE(console->currentIndex(), 2);
-    QVERIFY(!console->isItemEnabled(1));
-    QVERIFY(console->isItemEnabled(2));
+    QVERIFY2(console, "Game settings has a console row");
+    QCOMPARE(console->currentIndex(), 1);
+    QVERIFY(console->isItemEnabled(1));
+    QVERIFY(!console->isItemEnabled(2));
     bool note = false;
-    for (QLabel* label : m_w->gameDetailsPage()->findChildren<QLabel*>()) {
-        if (label->isVisible() && label->text().contains(QStringLiteral("supports Series X only")))
+    for (QLabel* label : page->findChildren<QLabel*>()) {
+        if (label->isVisible() && label->text().contains(QStringLiteral("supports Series S only")))
             note = true;
     }
     QVERIFY2(note, "the console row says why it is pinned");
     // showing the pin never writes an override
-    QCOMPARE(m_s->settings.gameOverrides(garden.titleId()).value(QStringLiteral("device_type")).toString(), QStringLiteral("lockhart"));
+    QCOMPARE(m_s->settings.gameOverrides(garden.titleId()).value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
 
-    // another runner brings the saved Series S back
-    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("kelvaroq"));
-    QApplication::processEvents();
-    // the saved Series S now shows as the default console, and every segment is choosable again
-    QCOMPARE(console->currentIndex(), 0);
+    // another runner brings the saved Series X back
+    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("larp"));
+    // the saved Series X shows again, and every segment is choosable again
+    QTRY_COMPARE(console->currentIndex(), 2);
     QVERIFY(console->isItemEnabled(1));
     QVERIFY(console->isItemEnabled(2));
-    QCOMPARE(LaunchConfig::chosenDeviceType(m_s->settings, garden.titleId()), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::chosenDeviceType(m_s->settings, garden.titleId()), QStringLiteral("anaconda"));
 }
 
 // The action bar has one line and a fixed height: a long runner name must not push the pre-cache
@@ -532,7 +738,7 @@ void TestInGame::actionBarFitsTheSmallestWindow()
 {
     const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
     QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
-    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("victory-dexnom"));
+    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), kStandIn);
     m_w->showGameDetails(garden);
     QApplication::processEvents();
 
@@ -542,7 +748,7 @@ void TestInGame::actionBarFitsTheSmallestWindow()
             precache = b;
     }
     QVERIFY2(precache, "the runner's pre-cache button says Pre-cache, not the runner's whole name");
-    QVERIFY2(precache->toolTip().contains(QStringLiteral("VIctory (DexNom)")), qPrintable(precache->toolTip()));
+    QVERIFY2(precache->toolTip().contains(QStringLiteral("Stand-in fork")), qPrintable(precache->toolTip()));
     RunsWithSelector* picker = m_w->gameDetailsPage()->runsWith();
     QVERIFY(picker);
     QVERIFY2(picker->minimumSizeHint().width() < picker->sizeHint().width(), "the picker can give up room to its name");
@@ -576,7 +782,7 @@ void TestInGame::actionBarFitsTheSmallestWindow()
     m_w->resize(1280, 800);
 }
 
-// Every shipped page feature has a surface in the redesigned pages: the DexNom pin on the runner
+// Every shipped page feature has a surface in the redesigned pages: a console pin on the runner
 // card, the picker line and the first-run list; the runner's own per-game option card; the update
 // check and last-check line on Runners, the update badge and Versions control on each card; the
 // save location cards on Saves.
@@ -584,20 +790,21 @@ void TestInGame::shippedDesignSurfaces()
 {
     const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
     QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
-    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("victory-dexnom"));
+    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("victory-lite"));
+    m_s->settings.setRunnerExpanded(QStringLiteral("victory-lite"), true); // the card open: the pin is inside it
     m_w->showPage(Page::Runners);
     QApplication::processEvents();
 
-    QWidget* dexnom = m_w->findChild<QWidget*>(QStringLiteral("runner-victory-dexnom"));
-    QVERIFY(dexnom);
-    auto* console = dexnom->findChild<Badge*>(QStringLiteral("runnerConsole"));
-    QVERIFY2(console && console->isVisibleTo(dexnom), "the IX Series X pin is on the runner card");
-    QCOMPARE(console->text(), QStringLiteral("Series X only"));
+    QWidget* lite = m_w->findChild<QWidget*>(QStringLiteral("runner-victory-lite"));
+    QVERIFY(lite);
+    auto* console = lite->findChild<Badge*>(QStringLiteral("runnerConsole"));
+    QVERIFY2(console && console->isVisibleTo(lite), "the Series S pin is on the runner card");
+    QCOMPARE(console->text(), QStringLiteral("Series S only"));
     QVERIFY2(m_w->findChild<QAbstractButton*>(QStringLiteral("checkRunnerUpdates")), "Check for updates is on Runners");
     QVERIFY2(m_w->findChild<QLabel*>(QStringLiteral("runnerUpdateChecked")), "the last-check line is on Runners");
-    QVERIFY2(dexnom->findChild<QWidget*>(QStringLiteral("runnerUpdateVerify")), "each card can show an update badge");
-    QVERIFY2(dexnom->findChild<QWidget*>(QStringLiteral("versions-") + QStringLiteral("victory-dexnom")), "each card has a Versions control");
-    auto* options = m_w->findChild<QWidget*>(QStringLiteral("option-coolfox-ambient"));
+    QVERIFY2(lite->findChild<QWidget*>(QStringLiteral("runnerUpdateVerify")), "each card can show an update badge");
+    QVERIFY2(lite->findChild<QWidget*>(QStringLiteral("versions-") + QStringLiteral("victory-lite")), "each card has a Versions control");
+    auto* options = m_w->findChild<QWidget*>(QStringLiteral("option-victory-lite-panel"));
     QVERIFY2(options, "a fork's own switches are on its card");
 
     // the first-run runner list carries the same pin
@@ -606,25 +813,27 @@ void TestInGame::shippedDesignSurfaces()
     quick.resize(1100, 760);
     quick.show();
     auto* quickConsole = quick.findChild<Badge*>(QStringLiteral("runnerConsole"));
-    QVERIFY2(quickConsole && quickConsole->isVisibleTo(&quick), "the first-run list says Series X only");
+    QVERIFY2(quickConsole && quickConsole->isVisibleTo(&quick), "the first-run list says Series S only");
 
     // and so does the runs-with line on the game's details
     m_w->showGameDetails(garden);
     QApplication::processEvents();
     RunsWithSelector* picker = m_w->gameDetailsPage()->runsWith();
     picker->openPicker();
-    QWidget* row = m_w->findChild<QWidget*>(QStringLiteral("runsWith-victory-dexnom"));
+    QWidget* row = m_w->findChild<QWidget*>(QStringLiteral("runsWith-victory-lite"));
     QVERIFY(row && row->isVisible());
     bool pinnedLine = false;
     for (QLabel* label : row->findChildren<QLabel*>())
-        pinnedLine = pinnedLine || (label->isVisible() && label->text().contains(QStringLiteral("Series X only")));
-    QVERIFY2(pinnedLine, "the picker line says Series X only");
+        pinnedLine = pinnedLine || (label->isVisible() && label->text().contains(QStringLiteral("Series S only")));
+    QVERIFY2(pinnedLine, "the picker line says Series S only");
     QTest::keyClick(m_w.get(), Qt::Key_Escape);
 
-    // the runner's own per-game choices are a card on Game details (#85)
-    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("victory-nvidia"));
-    QTRY_VERIFY_WITH_TIMEOUT(m_w->gameDetailsPage()->findChild<QWidget*>(QStringLiteral("runnerSettingsCard"))->isVisibleTo(m_w->gameDetailsPage()), 5000);
-    QVERIFY(m_w->gameDetailsPage()->findChild<SegmentedControl*>(QStringLiteral("runnerSetting-fps")));
+    // the runner's own per-game choices are rows of Game settings, which Game details opens (#85)
+    m_s->settings.setGameOverride(garden.titleId(), QStringLiteral("runner"), QStringLiteral("darner"));
+    GameSettingsPage* page = openSettings(garden);
+    page->showCategory(SettingCategory::Performance);
+    QTRY_VERIFY_WITH_TIMEOUT(page->findChild<QComboBox*>(QStringLiteral("runnerSetting-frameRate")), 5000);
+    QVERIFY(page->findChild<QComboBox*>(QStringLiteral("runnerSetting-frameRate"))->isVisibleTo(page));
 }
 
 void TestInGame::qualityPresetsShowAndApply()
@@ -632,15 +841,11 @@ void TestInGame::qualityPresetsShowAndApply()
     qputenv("XSEMU_QUALITY_PRESETS", "1"); // the test stands in for a Core that reads the switches
     const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
     QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
-    m_w->showGameDetails(garden);
-    QApplication::processEvents();
+    GameSettingsPage* page = openSettings(garden);
 
-    SegmentedControl* preset = nullptr;
-    for (SegmentedControl* seg : m_w->gameDetailsPage()->findChildren<SegmentedControl*>()) {
-        if (seg->items().contains(QStringLiteral("Quality")))
-            preset = seg;
-    }
-    QVERIFY2(preset, "Game details has a quality preset row");
+    auto* preset = page->findChild<QComboBox*>(QStringLiteral("override-qualityPreset"));
+    QVERIFY2(preset, "Game settings has a quality preset row");
+    QVERIFY(preset->findText(QStringLiteral("Quality")) > 0);
     QCOMPARE(preset->currentIndex(), 0);
 
     const QString id = garden.titleId();
@@ -650,12 +855,14 @@ void TestInGame::qualityPresetsShowAndApply()
     const QProcessEnvironment env = LaunchConfig::runEnvironment(QProcessEnvironment(), m_s->settings, id);
     QCOMPARE(env.value(QStringLiteral("XCL_UPSCALER")), QStringLiteral("dlss"));
     QCOMPARE(env.value(QStringLiteral("XCL_DLSS_MODE")), QStringLiteral("quality"));
-    QString note;
-    for (const Label* label : m_w->gameDetailsPage()->findChildren<Label*>()) {
-        if (label->text().contains(QStringLiteral("XCL_DLSS_MODE=quality")))
-            note = label->text();
-    }
-    QVERIFY2(!note.isEmpty(), "the active preset names the switches it sets");
+    const auto labelWith = [page](const QString& text) {
+        for (const Label* label : page->findChildren<Label*>()) {
+            if (label->text().contains(text))
+                return label->text();
+        }
+        return QString();
+    };
+    QTRY_VERIFY2(!labelWith(QStringLiteral("XCL_DLSS_MODE=quality")).isEmpty(), "the active preset names the switches it sets");
 
     preset->setCurrentIndex(0); // Default (blit)
     QTRY_VERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("qualityPreset")));
@@ -664,23 +871,19 @@ void TestInGame::qualityPresetsShowAndApply()
     QCOMPARE(LaunchConfig::titleValues(m_s->settings, id).value(QStringLiteral("title_memory_mb")).toLongLong(), 0);
     QVERIFY(!LaunchConfig::runEnvironment(QProcessEnvironment(), m_s->settings, id).contains(QStringLiteral("XCL_UPSCALER")));
     QVERIFY(!LaunchConfig::runEnvironment(QProcessEnvironment(), m_s->settings, id).contains(QStringLiteral("XCL_DLSS_MODE")));
-    QString cleared;
-    for (const Label* label : m_w->gameDetailsPage()->findChildren<Label*>()) {
-        if (label->text().contains(QStringLiteral("XCL_UPSCALER and XCL_DLSS_MODE unset")))
-            cleared = label->text();
-    }
-    QVERIFY2(!cleared.isEmpty(), "Default says the switches are unset");
+    QTRY_VERIFY2(!labelWith(QStringLiteral("XCL_UPSCALER and XCL_DLSS_MODE unset")).isEmpty(), "Default says the switches are unset");
 
-    // Use defaults takes the preset, and the budget it wrote, with everything else
+    // Reset all takes the preset, and the budget it wrote, with everything else
+    QTRY_COMPARE(preset->currentIndex(), 0);
     preset->setCurrentIndex(2); // Balanced
     QTRY_COMPARE(m_s->settings.gameOverrides(id).value(QStringLiteral("qualityPreset")).toString(), QStringLiteral("balanced"));
-    QAbstractButton* reset = nullptr;
-    for (QAbstractButton* b : m_w->gameDetailsPage()->findChildren<QAbstractButton*>()) {
-        if (b->isVisibleTo(m_w->gameDetailsPage()) && b->text() == QLatin1String("Use defaults"))
-            reset = b;
-    }
-    QVERIFY2(reset, "Per-game overrides has a Use defaults button");
-    reset->click();
+    page->setModifiedOnly(true);
+    auto* resetAll = page->findChild<QAbstractButton*>(QStringLiteral("resetAll"));
+    QTRY_VERIFY2(resetAll && resetAll->isVisibleTo(page), "Modified only has Reset all");
+    resetAll->click();
+    auto* confirm = page->findChild<QAbstractButton*>(QStringLiteral("resetAllConfirmButton"));
+    QVERIFY(confirm && confirm->isVisibleTo(page));
+    confirm->click();
     QTRY_VERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("qualityPreset")));
     QTRY_COMPARE(m_s->settings.gameOverrides(id).value(QStringLiteral("title_memory_mb")).toLongLong(), 0);
     QVERIFY(!LaunchConfig::runEnvironment(QProcessEnvironment(), m_s->settings, id).contains(QStringLiteral("XCL_DLSS_MODE")));
@@ -696,55 +899,49 @@ void TestInGame::qualityPresetsOffWithoutCore()
     QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
     const QString id = garden.titleId();
     m_s->settings.setGameOverride(id, QStringLiteral("qualityPreset"), QStringLiteral("performance"));
-    m_w->showGameDetails(garden);
-    QApplication::processEvents();
+    GameSettingsPage* page = openSettings(garden);
 
-    SegmentedControl* preset = nullptr;
-    for (SegmentedControl* seg : m_w->gameDetailsPage()->findChildren<SegmentedControl*>()) {
-        if (seg->items().contains(QStringLiteral("Quality")))
-            preset = seg;
-    }
-    QVERIFY2(preset, "Game details has a quality preset row");
+    auto* preset = page->findChild<QComboBox*>(QStringLiteral("override-qualityPreset"));
+    QVERIFY2(preset && preset->findText(QStringLiteral("Quality")) > 0, "Game settings has a quality preset row");
     QVERIFY2(!preset->isEnabled(), "the row stays off until Core reads the switches");
     QVERIFY(!LaunchConfig::qualityPreset(m_s->settings, id));
     QVERIFY(!LaunchConfig::runEnvironment(QProcessEnvironment(), m_s->settings, id).contains(QStringLiteral("XCL_UPSCALER")));
     QVERIFY(!LaunchConfig::titleValues(m_s->settings, id).contains(QStringLiteral("title_memory_mb")));
 }
 
-// The runner's own choices for this game (RunnerSpec::settings) get a row each on Game details, for
+// The runner's own choices for this game (RunnerSpec::settings) get a row each on Game settings, for
 // the runner the game runs with only; the choice is stored in the game's overrides, Default clears
-// it, and a runner that takes none leaves the card away. XSEmu Core's own keys stay where they are.
+// it, and a runner that takes none leaves the row away. XSEmu Core's own keys stay where they are.
 void TestInGame::runnerChoicesArePerGame()
 {
     const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
     QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
-    m_w->showGameDetails(garden);
-    QApplication::processEvents();
+    GameSettingsPage* page = openSettings(garden);
     const QString id = garden.titleId();
-    GameDetailsPage* page = m_w->gameDetailsPage();
-    QVERIFY2(!page->findChild<SegmentedControl*>(QStringLiteral("runnerSetting-fps")), "Core takes no runner choices");
+    QVERIFY2(!page->findChild<QComboBox*>(QStringLiteral("runnerSetting-frameRate")), "Core takes no runner choices");
 
-    // VIctory-NVIDIA takes a frame cap for one game, and nothing is chosen until the player chooses
-    m_s->settings.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("victory-nvidia"));
-    QTRY_VERIFY_WITH_TIMEOUT(page->findChild<SegmentedControl*>(QStringLiteral("runnerSetting-fps")), 5000);
-    SegmentedControl* fps = page->findChild<SegmentedControl*>(QStringLiteral("runnerSetting-fps"));
-    QVERIFY2(fps->isVisibleTo(page), "the runner's card is shown with its row");
+    // Darner takes a frame cap for one game, and nothing is chosen until the player chooses
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("darner"));
+    QTRY_VERIFY_WITH_TIMEOUT(page->findChild<QComboBox*>(QStringLiteral("runnerSetting-frameRate")), 5000);
+    page->showCategory(SettingCategory::Performance);
+    auto* fps = page->findChild<QComboBox*>(QStringLiteral("runnerSetting-frameRate"));
+    QVERIFY2(fps->isVisibleTo(page), "the runner's row is shown in its category");
     QCOMPARE(fps->currentIndex(), 0);
-    QVERIFY2(fps->items().first().startsWith(QStringLiteral("Default")), qPrintable(fps->items().join(QLatin1Char('|'))));
-    const int sixty = fps->items().indexOf(QStringLiteral("60"));
+    QVERIFY2(fps->itemText(0).startsWith(QStringLiteral("Default")), qPrintable(fps->itemText(0)));
+    const int sixty = fps->findText(QStringLiteral("60"));
     QVERIFY(sixty > 0);
     fps->setCurrentIndex(sixty);
-    QTRY_COMPARE(m_s->settings.gameOverrides(id).value(QStringLiteral("fps")).toString(), QStringLiteral("16667"));
+    QTRY_COMPARE(m_s->settings.gameOverrides(id).value(QStringLiteral("frameRate")).toString(), QStringLiteral("60"));
     QTRY_COMPARE(fps->currentIndex(), sixty);
 
     // its Default takes the choice out of the game's overrides
     fps->setCurrentIndex(0);
-    QTRY_VERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("fps")));
+    QTRY_VERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("frameRate")));
 
-    // a runner whose pin offers no switch of its own leaves the card empty again
-    m_s->settings.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("kelvaroq"));
-    QTRY_VERIFY_WITH_TIMEOUT(!page->findChild<SegmentedControl*>(QStringLiteral("runnerSetting-fps")), 5000);
-    QVERIFY2(!m_s->settings.gameOverrides(id).contains(QStringLiteral("fps")), "another runner's choice is left as it was");
+    // a runner whose pin offers no switch of its own leaves the page without it again
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), kStandIn);
+    QTRY_VERIFY_WITH_TIMEOUT(!page->findChild<QComboBox*>(QStringLiteral("runnerSetting-frameRate")), 5000);
+    QVERIFY2(!m_s->settings.gameOverrides(id).contains(QStringLiteral("frameRate")), "another runner's choice is left as it was");
 }
 
 // A long display name must not impose its whole width on the Library hero: its actions sit in the
@@ -767,6 +964,486 @@ void TestInGame::longHeroNameKeepsItsActionsInside()
     QVERIFY2(play->mapTo(&host, QPoint(play->width(), 0)).x() <= host.width(), "the action stays inside the row");
     // the page can be 520 wide: the hero must not force the scroll content wider than that
     QVERIFY2(hero->minimumSizeHint().width() <= 520, qPrintable(QString::number(hero->minimumSizeHint().width())));
+}
+
+// The caption of every row of Game settings, category by category in the rail's order and top to
+// bottom in each. A row whose control shows without its caption fails the test: that is how the rows
+// once lost their labels on a runner's game.
+QStringList TestInGame::settingCaptions() const
+{
+    GameSettingsPage* page = m_w->gameSettingsPage();
+    QApplication::processEvents();
+    const SettingCategory was = page->category();
+    QStringList out;
+    for (int c = int(SettingCategory::Graphics); c <= int(SettingCategory::Other); ++c) {
+        auto* item = page->findChild<QAbstractButton*>(QStringLiteral("category-") + SettingCategories::label(SettingCategory(c)));
+        if (!item || !item->isVisibleTo(page))
+            continue;
+        page->showCategory(SettingCategory(c));
+        QList<QWidget*> rows;
+        for (QWidget* row : page->findChildren<QWidget*>(QRegularExpression(QStringLiteral("^settingRow-")))) {
+            if (row->isVisibleTo(page))
+                rows << row;
+        }
+        std::sort(rows.begin(), rows.end(), [](QWidget* a, QWidget* b) { return a->y() < b->y(); });
+        for (QWidget* row : rows) {
+            auto* name = row->findChild<QLabel*>(QStringLiteral("settingName"));
+            out << (name && name->isVisibleTo(page) && !name->text().isEmpty() ? name->text() : QStringLiteral("<no caption>"));
+        }
+    }
+    page->showCategory(was);
+    return out;
+}
+
+GameSettingsPage* TestInGame::openSettings(const Game& game)
+{
+    m_w->showGameSettings(game);
+    QApplication::processEvents();
+    return m_w->gameSettingsPage();
+}
+
+// Game settings shows what the game's runner takes, every row with its caption and under its catalog
+// category: the console and the Core's settings for the XSEmu Core; the console and the runner's own
+// switches and choices for a runner, with nothing that says it is not in the Core yet.
+void TestInGame::overrideRowsFollowTheRunner()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    GameSettingsPage* page = openSettings(garden);
+    const auto notInBuild = [page] {
+        for (QLabel* label : page->findChildren<QLabel*>()) {
+            if (label->isVisibleTo(page) && label->text().contains(QStringLiteral("Not in this XSEmu Core build")))
+                return true;
+        }
+        return false;
+    };
+
+    QStringList captions = settingCaptions();
+    QVERIFY2(!captions.contains(QStringLiteral("<no caption>")), qPrintable(captions.join(QLatin1Char('|'))));
+    QVERIFY2(captions.contains(QStringLiteral("Console")), qPrintable(captions.join(QLatin1Char('|'))));
+    QVERIFY2(captions.contains(QStringLiteral("Ray tracing")), qPrintable(captions.join(QLatin1Char('|'))));
+
+    for (const QString& runnerId : {QStringLiteral("sandbar"), kStandIn, QStringLiteral("darner")}) {
+        const RunnerSpec* runner = Runners::find(runnerId);
+        QVERIFY(runner);
+        m_s->settings.setGameOverride(id, QStringLiteral("runner"), runner->id);
+        // the console, then the switches and the choices, each in its category in the rail's order
+        QList<QPair<SettingCategory, QString>> rows{{SettingCategory::Console, QStringLiteral("Console")}};
+        for (const RunnerSpec::Option& option : runner->options)
+            rows << qMakePair(option.category, option.label);
+        for (const RunnerSpec::Setting& setting : runner->settings)
+            rows << qMakePair(setting.category, setting.label);
+        std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        QStringList want;
+        for (const auto& row : rows)
+            want << row.second;
+        QTRY_COMPARE_WITH_TIMEOUT(settingCaptions(), want, 5000);
+        QVERIFY2(!notInBuild(), qPrintable(runnerId));
+        auto* coreRow = page->findChild<QWidget*>(QStringLiteral("coreSetting-gpu.raytracing"));
+        QVERIFY2(!coreRow || !coreRow->isVisibleTo(page), qPrintable(runnerId));
+    }
+}
+
+// A runner's switch is set on the Runners page for every game and on Game settings for one game:
+// Default there is the Runners page's choice, and the game's own choice reaches its runs only.
+void TestInGame::runnerSwitchesArePerGame()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    const RunnerSpec* larp = Runners::find(QStringLiteral("larp"));
+    QVERIFY(larp);
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), larp->id);
+    GameSettingsPage* page = openSettings(garden);
+    QTRY_VERIFY_WITH_TIMEOUT(page->findChild<Toggle*>(QStringLiteral("runnerOption-skipIntro")), 5000);
+    page->showCategory(SettingCategory::Gameplay);
+    auto* skip = page->findChild<Toggle*>(QStringLiteral("runnerOption-skipIntro"));
+    auto* reset = page->findChild<QAbstractButton*>(QStringLiteral("reset-runnerOption-skipIntro"));
+    QVERIFY(reset);
+    QVERIFY2(skip->isChecked(), "Default is the Runners page's choice, on");
+    QVERIFY2(!reset->isVisibleTo(page), "nothing to reset before the game chooses");
+
+    const auto tokens = larp->tokens(garden.folder, QDir(garden.folder).filePath(garden.exe), id, QStringLiteral("lockhart"), 0);
+    const auto args = [&] { return larp->runArguments(tokens, m_s->settings.runnerOptions(larp->id, id), m_s->settings.gameOverrides(id)); };
+    QVERIFY2(args().contains(QStringLiteral("-skipToIIS")), qPrintable(args().join(QLatin1Char(' '))));
+
+    // Off for this game: kept with the game, and its runs leave the switch out
+    skip->click();
+    QTRY_COMPARE(m_s->settings.gameOverrides(id).value(AppSettings::gameOptionKey(larp->id, QStringLiteral("skipIntro"))), QVariant(false));
+    QVERIFY2(!args().contains(QStringLiteral("-skipToIIS")), qPrintable(args().join(QLatin1Char(' '))));
+    QVERIFY2(m_s->settings.runnerOptions(larp->id).isEmpty(), "the Runners page's choice is left as it was");
+    QTRY_VERIFY(reset->isVisibleTo(page));
+
+    // Reset follows the Runners page again
+    reset->click();
+    QTRY_VERIFY(!m_s->settings.gameOverrides(id).contains(AppSettings::gameOptionKey(larp->id, QStringLiteral("skipIntro"))));
+    m_s->settings.setRunnerOption(larp->id, QStringLiteral("skipIntro"), false);
+    QTRY_VERIFY(!skip->isChecked());
+    QVERIFY(!args().contains(QStringLiteral("-skipToIIS")));
+    skip->click();
+    QTRY_VERIFY(args().contains(QStringLiteral("-skipToIIS")));
+}
+
+// The XSEmu Core's settings for one game go into its core-settings.toml, which the Core reads at
+// start: ray tracing before any Core has sent its schema, then every setting the schema declares
+// but the console and the overlay at start (the launcher's rows) and the synthetic title's. Reset
+// takes the line out of the file.
+void TestInGame::coreSettingsArePerGame()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    GameSettingsPage* page = openSettings(garden);
+    const TitleConfig file(Paths::coreSettingsToml(id));
+
+    page->showCategory(SettingCategory::Graphics);
+    auto* rt = page->findChild<Toggle*>(QStringLiteral("coreSetting-gpu.raytracing"));
+    QVERIFY2(rt && rt->isVisibleTo(page), "ray tracing is offered before the Core has sent its schema");
+    QVERIFY2(!rt->isChecked(), "Default is the Core's own, off");
+    rt->click();
+    QTRY_COMPARE(file.value(QStringLiteral("gpu.raytracing")), QVariant(true));
+    auto* rtReset = page->findChild<QAbstractButton*>(QStringLiteral("reset-coreSetting-gpu.raytracing"));
+    QTRY_VERIFY(rtReset && rtReset->isVisibleTo(page));
+    rtReset->click();
+    QTRY_VERIFY(!file.contains(QStringLiteral("gpu.raytracing")));
+
+    // the schema a Core sent replaces the stand-in
+    QJsonArray schema = GameOverrides::fallbackCoreSchema();
+    for (const char* entry : {R"({"id":"present.frame_cap","group":"Present","label":"Frame cap","help":"0: no cap.","apply":"live","default":0,"type":"int","min":0,"max":360,"unit":"fps"})",
+                              R"({"id":"audio.output","group":"Audio","label":"Output","help":"","apply":"restart","default":"wasapi","type":"choice","options":["wasapi","null"]})",
+                              R"({"id":"console.profile","group":"System","label":"Console","help":"","apply":"restart","default":"series_s","type":"choice","options":["series_s","series_x"]})",
+                              R"({"id":"harness.title","group":"Harness","label":"Synthetic title","help":"","apply":"restart","default":false,"type":"bool"})",
+                              R"({"id":"overlay.open","group":"Overlay","label":"Open at start","help":"","apply":"restart","default":false,"type":"bool"})"})
+        schema.append(QJsonDocument::fromJson(entry).object());
+    m_s->settings.setCoreSettingsSchema(schema);
+    QTRY_VERIFY_WITH_TIMEOUT(page->findChild<QLineEdit*>(QStringLiteral("coreSetting-present.frame_cap")), 5000);
+    // Graphics: the preset and ray tracing; Display: the overlay at start and the frame cap; Console; Other: the audio output
+    QCOMPARE(settingCaptions(), (QStringList{QStringLiteral("Quality preset"), QStringLiteral("Ray tracing"), QStringLiteral("Overlay at start"),
+                                             QStringLiteral("Frame cap"), QStringLiteral("Console"), QStringLiteral("Output")}));
+
+    QLineEdit* cap = page->findChild<QLineEdit*>(QStringLiteral("coreSetting-present.frame_cap"));
+    QCOMPARE(cap->placeholderText(), QStringLiteral("Default (0 fps)"));
+    cap->setText(QStringLiteral("500"));
+    emit cap->editingFinished();
+    QTRY_COMPARE(file.value(QStringLiteral("present.frame_cap")).toLongLong(), 360); // clamped into its range
+    cap->setText({});
+    emit cap->editingFinished();
+    QTRY_VERIFY(!file.contains(QStringLiteral("present.frame_cap")));
+
+    auto* output = page->findChild<QComboBox*>(QStringLiteral("coreSetting-audio.output"));
+    QVERIFY(output);
+    output->setCurrentIndex(output->findText(QStringLiteral("null")));
+    QTRY_COMPARE(file.value(QStringLiteral("audio.output")).toString(), QStringLiteral("null"));
+
+    // a value F3 saved shows as the game's choice, and Reset all takes it away with the rest
+    QVERIFY(TitleConfig(Paths::coreSettingsToml(id)).set(QStringLiteral("gpu.raytracing"), true));
+    m_s->settings.setGameOverride(id, QStringLiteral("overlay"), true);
+    QTRY_VERIFY(rt->isChecked());
+    page->setModifiedOnly(true);
+    auto* resetAll = page->findChild<QAbstractButton*>(QStringLiteral("resetAll"));
+    QTRY_VERIFY(resetAll && resetAll->isVisibleTo(page));
+    resetAll->click();
+    page->findChild<QAbstractButton*>(QStringLiteral("resetAllConfirmButton"))->click();
+    QTRY_VERIFY(!file.contains(QStringLiteral("gpu.raytracing")));
+    QVERIFY(!file.contains(QStringLiteral("audio.output")));
+    QVERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("overlay")));
+    QTRY_VERIFY(!rt->isChecked());
+}
+
+// Game details sums the game's settings up in its Game settings card, and its button opens the page
+// for that game, whose back link returns to it.
+void TestInGame::gameSettingsOpensFromDetailsWithItsSummary()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    const RunnerSpec* gimzzy = Runners::find(QStringLiteral("larp-gimzzy"));
+    QVERIFY(gimzzy);
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), gimzzy->id);
+    m_w->showGameDetails(garden);
+    QApplication::processEvents();
+    GameDetailsPage* details = m_w->gameDetailsPage();
+    auto* summary = details->findChild<QLabel*>(QStringLiteral("settingsSummary"));
+    QVERIFY(summary);
+    QTRY_COMPARE(summary->text(), QStringLiteral("No changes \u00B7 Runs with %1").arg(gimzzy->name));
+    m_s->settings.setGameOverride(id, QStringLiteral("rayTracing"), QStringLiteral("reduced"));
+    m_s->settings.setGameOverride(id, AppSettings::gameOptionKey(gimzzy->id, QStringLiteral("hdr10")), true);
+    QTRY_COMPARE(summary->text(), QStringLiteral("2 changed \u00B7 Runs with %1").arg(gimzzy->name));
+
+    auto* open = details->findChild<QAbstractButton*>(QStringLiteral("openGameSettings"));
+    QVERIFY(open && open->isVisibleTo(details));
+    open->click();
+    GameSettingsPage* page = m_w->gameSettingsPage();
+    QTRY_VERIFY(page->isVisible());
+    QCOMPARE(page->game().titleId(), id);
+    auto* back = page->findChild<QAbstractButton*>(QStringLiteral("backToGame"));
+    QVERIFY(back);
+    QCOMPARE(back->text(), garden.title());
+    back->click();
+    QTRY_VERIFY(details->isVisible());
+}
+
+// The rail lists the categories that have a row, each with its count; the search matches a row's
+// name or its launch variable and narrows the rail with it. Ctrl+F goes to the search.
+void TestInGame::categoriesCountTheRowsAndSearchFindsLaunchVariables()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    const RunnerSpec* gimzzy = Runners::find(QStringLiteral("larp-gimzzy"));
+    QVERIFY(gimzzy);
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), gimzzy->id);
+    m_s->settings.setGameOverride(id, QStringLiteral("rayTracing"), QStringLiteral("reduced"));
+
+    // the counts are the catalog's rows by category, and the console
+    QMap<SettingCategory, int> want{{SettingCategory::Console, 1}};
+    for (const RunnerSpec::Option& option : gimzzy->options)
+        ++want[option.category];
+    for (const RunnerSpec::Setting& setting : gimzzy->settings)
+        ++want[setting.category];
+    const QList<GameOverrides::Row> rows = GameOverrides::rows(m_s->settings, id, gimzzy);
+    QMap<SettingCategory, int> counted;
+    int modified = 0;
+    for (const GameOverrides::Category& c : GameOverrides::categories(rows)) {
+        counted.insert(c.category, c.rows);
+        modified += c.modified;
+    }
+    QCOMPARE(counted, want);
+    QCOMPARE(modified, 1);
+    QCOMPARE(GameOverrides::categories(rows, {}, true).size(), 1); // Modified only: the one category with a change
+
+    GameSettingsPage* page = openSettings(garden);
+    const auto railShows = [page] {
+        QStringList out;
+        for (int c = int(SettingCategory::Graphics); c <= int(SettingCategory::Other); ++c) {
+            auto* item = page->findChild<QAbstractButton*>(QStringLiteral("category-") + SettingCategories::label(SettingCategory(c)));
+            if (item && item->isVisibleTo(page))
+                out << SettingCategories::label(SettingCategory(c));
+        }
+        return out;
+    };
+    QStringList categories;
+    for (auto it = want.cbegin(); it != want.cend(); ++it)
+        categories << SettingCategories::label(it.key());
+    QTRY_COMPARE(railShows(), categories);
+
+    // a launch variable finds its row, in its own category
+    page->searchBox()->setText(QStringLiteral("larp_hdr"));
+    QTRY_COMPARE(railShows(), QStringList{QStringLiteral("Graphics")});
+    QCOMPARE(page->category(), SettingCategory::Graphics);
+    // HDR10 and the HDR page's rows, each set through a LARP_HDR* variable
+    QStringList hdrRows;
+    for (const RunnerSpec::Option& option : gimzzy->options) {
+        if (std::any_of(option.environment.cbegin(), option.environment.cend(), [](const auto& v) { return v.first.startsWith(QLatin1String("LARP_HDR")); }))
+            hdrRows << option.label;
+    }
+    for (const RunnerSpec::Setting& setting : gimzzy->settings) {
+        if (setting.variable.startsWith(QLatin1String("LARP_HDR")))
+            hdrRows << setting.label;
+    }
+    QVERIFY(hdrRows.contains(QStringLiteral("HDR10")) && hdrRows.size() > 1);
+    QStringList found = settingCaptions();
+    found.sort();
+    hdrRows.sort();
+    QCOMPARE(found, hdrRows);
+    // and words of a name, in any order and case
+    page->searchBox()->setText(QStringLiteral("RATE frame"));
+    QTRY_COMPARE(railShows(), QStringList{QStringLiteral("Performance")});
+    QCOMPARE(page->category(), SettingCategory::Performance);
+    QVERIFY(settingCaptions().contains(QStringLiteral("Frame rate")));
+    // nothing matches: the card says so
+    page->searchBox()->setText(QStringLiteral("no such setting"));
+    auto* none = page->findChild<QLabel*>(QStringLiteral("noMatch"));
+    QTRY_VERIFY(none && none->isVisibleTo(page));
+    QVERIFY(none->text().contains(QStringLiteral("no such setting")));
+    page->searchBox()->setText({});
+    QTRY_COMPARE(railShows(), categories);
+    QVERIFY(none->isHidden());
+
+    // Ctrl+F (the platform's Find) puts the focus in the search; the shortcut is fired by hand, as a
+    // window under xvfb without a window manager is never active to get the key
+    QShortcut* find = nullptr;
+    for (QShortcut* shortcut : page->findChildren<QShortcut*>()) {
+        if (shortcut->key() == QKeySequence(QKeySequence::Find))
+            find = shortcut;
+    }
+    QVERIFY2(find, "the page has Find");
+    QCOMPARE(find->context(), Qt::WidgetWithChildrenShortcut);
+    emit find->activated();
+    QTRY_COMPARE(m_w->focusWidget(), page->searchBox()->lineEdit());
+}
+
+// Modified only lists every changed setting with its default and this game's value. Reset takes one
+// back; Reset all asks first, and resets only this game's settings.
+void TestInGame::modifiedOnlyListsChangesAndResetAllAsksFirst()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    const Game coast = fixtureGame(QStringLiteral("Coastline Drive"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    const RunnerSpec* gimzzy = Runners::find(QStringLiteral("larp-gimzzy"));
+    QVERIFY(gimzzy);
+    const QString hdr = AppSettings::gameOptionKey(gimzzy->id, QStringLiteral("hdr10"));
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), gimzzy->id);
+    m_s->settings.setGameOverride(id, QStringLiteral("rayTracing"), QStringLiteral("reduced"));
+    m_s->settings.setGameOverride(id, QStringLiteral("frameRate"), QStringLiteral("40"));
+    m_s->settings.setGameOverride(id, hdr, true);
+    m_s->settings.setGameOverride(coast.titleId(), QStringLiteral("frameRate"), QStringLiteral("40"));
+    m_s->settings.setRunnerOption(gimzzy->id, QStringLiteral("detailedLog"), true);
+
+    GameSettingsPage* page = openSettings(garden);
+    auto* chip = page->findChild<QAbstractButton*>(QStringLiteral("modifiedOnly"));
+    QVERIFY(chip);
+    QTRY_COMPARE(chip->accessibleName(), QStringLiteral("Modified only, 3"));
+    chip->click();
+    QVERIFY(page->modifiedOnly());
+    const auto listed = [page] {
+        QStringList out;
+        for (QWidget* control : page->findChildren<QWidget*>(QRegularExpression(QStringLiteral("^modified-")))) {
+            if (control->isVisibleTo(page))
+                out << control->objectName();
+        }
+        out.sort();
+        return out;
+    };
+    QTRY_COMPARE(listed(), (QStringList{QStringLiteral("modified-runnerOption-hdr10"), QStringLiteral("modified-runnerSetting-frameRate"),
+                                        QStringLiteral("modified-runnerSetting-rayTracing")}));
+    // the table names each row's launch variable and where its default comes from
+    QStringList texts;
+    for (QLabel* label : page->findChildren<QLabel*>()) {
+        if (label->isVisibleTo(page))
+            texts << label->text();
+    }
+    QVERIFY2(texts.contains(QStringLiteral("LARP_HDR")), qPrintable(texts.join(QLatin1Char('|'))));
+    QVERIFY(texts.contains(QStringLiteral("Runners page")));
+    QVERIFY(texts.contains(QStringLiteral("Runner default")));
+    QVERIFY(texts.contains(QStringLiteral("3 modified settings")));
+
+    // one row's Reset
+    page->findChild<QAbstractButton*>(QStringLiteral("reset-modified-runnerSetting-frameRate"))->click();
+    QTRY_VERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("frameRate")));
+    QTRY_COMPARE(listed().size(), 2);
+
+    // Reset all asks first, and Cancel keeps everything
+    auto* resetAll = page->findChild<QAbstractButton*>(QStringLiteral("resetAll"));
+    QCOMPARE(resetAll->text(), QStringLiteral("Reset all 2"));
+    resetAll->click();
+    QWidget* confirm = page->findChild<QWidget*>(QStringLiteral("resetAllConfirm"));
+    QVERIFY(confirm && confirm->isVisibleTo(page));
+    bool says = false;
+    for (QLabel* label : confirm->findChildren<QLabel*>())
+        says = says || label->text() == QStringLiteral("Other games and global runner settings will stay the same.");
+    QVERIFY2(says, "the question says what stays");
+    page->findChild<QAbstractButton*>(QStringLiteral("resetAllCancel"))->click();
+    QVERIFY(!confirm->isVisibleTo(page));
+    QCOMPARE(m_s->settings.gameOverrides(id).value(hdr), QVariant(true));
+
+    resetAll->click();
+    page->findChild<QAbstractButton*>(QStringLiteral("resetAllConfirmButton"))->click();
+    QTRY_VERIFY(!m_s->settings.gameOverrides(id).contains(hdr));
+    QVERIFY(!m_s->settings.gameOverrides(id).contains(QStringLiteral("rayTracing")));
+    QCOMPARE(m_s->settings.gameOverrides(id).value(QStringLiteral("runner")).toString(), gimzzy->id);
+    QCOMPARE(m_s->settings.gameOverrides(coast.titleId()).value(QStringLiteral("frameRate")).toString(), QStringLiteral("40"));
+    QCOMPARE(m_s->settings.runnerOptions(gimzzy->id).value(QStringLiteral("detailedLog")), true);
+    QTRY_VERIFY(listed().isEmpty());
+    QCOMPARE(chip->accessibleName(), QStringLiteral("Modified only, 0"));
+}
+
+// After Runs with moves the game to another runner, Game settings says which changed settings came
+// along (a choice both take, under the same key) and which stay saved for the other runner.
+void TestInGame::aRunnerChangeSaysWhatCarriedOver()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    const RunnerSpec* gimzzy = Runners::find(QStringLiteral("larp-gimzzy"));
+    const RunnerSpec* clancy = Runners::find(QStringLiteral("clancy"));
+    QVERIFY(gimzzy && clancy);
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), gimzzy->id);
+    m_s->settings.setGameOverride(id, QStringLiteral("frameRate"), QStringLiteral("40"));
+    m_s->settings.setGameOverride(id, AppSettings::gameOptionKey(gimzzy->id, QStringLiteral("hdr10")), true);
+    m_s->settings.setGameOverride(id, QStringLiteral("device_type"), QStringLiteral("anaconda"));
+
+    const GameOverrides::RunnerSwitch change = GameOverrides::runnerSwitch(m_s->settings, id, gimzzy, clancy);
+    QCOMPARE(change.kept.size(), 1);
+    QCOMPARE(change.kept.first().key, QStringLiteral("frameRate"));
+    QCOMPARE(change.left.size(), 1);
+    QCOMPARE(change.left.first().label, QStringLiteral("HDR10"));
+    const QString clancyFrameRate = [&] {
+        for (const RunnerSpec::Setting& s : clancy->settings) {
+            if (s.key == QLatin1String("frameRate"))
+                return s.label;
+        }
+        return QString();
+    }();
+    const QString expected = QStringLiteral("%1 kept %2 (40). HDR10 is saved for %3 and won't apply here.").arg(clancy->name, clancyFrameRate, gimzzy->name);
+    QCOMPARE(GameOverrides::switchNotice(change, gimzzy->name, clancy->name), expected);
+    QVERIFY(GameOverrides::switchNotice(GameOverrides::runnerSwitch(m_s->settings, id, gimzzy, gimzzy), gimzzy->name, gimzzy->name).isEmpty());
+
+    GameSettingsPage* page = openSettings(garden);
+    QVERIFY(page->notice().isEmpty());
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), clancy->id);
+    QTRY_COMPARE(page->notice(), expected);
+    // nothing was written: HDR10 is still saved for larp (GIMZZY), and the frame rate is the same key
+    QCOMPARE(m_s->settings.gameOverrides(id).value(AppSettings::gameOptionKey(gimzzy->id, QStringLiteral("hdr10"))), QVariant(true));
+    QCOMPARE(m_s->settings.gameOverrides(id).value(QStringLiteral("frameRate")).toString(), QStringLiteral("40"));
+    auto* dismiss = page->findChild<QAbstractButton*>(QStringLiteral("dismissNotice"));
+    QVERIFY(dismiss);
+    dismiss->click();
+    QVERIFY(page->notice().isEmpty());
+
+    // Game details says it too, when the change is made there
+    m_w->showGameDetails(garden);
+    QApplication::processEvents();
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), gimzzy->id);
+    auto* note = m_w->gameDetailsPage()->findChild<QWidget*>(QStringLiteral("runnerSwitchNotice"));
+    QVERIFY(note);
+    QTRY_VERIFY(note->isVisibleTo(m_w->gameDetailsPage()));
+}
+
+// At the smallest window the launcher allows, every control of Game settings stays inside the page,
+// in both views, for the runner with the most rows: nothing is pushed out past the scroll area's edge.
+void TestInGame::gameSettingsFitsTheSmallestWindow()
+{
+    const Game garden = fixtureGame(QStringLiteral("Signal Garden"));
+    QTRY_VERIFY_WITH_TIMEOUT(m_s->library.game(garden.titleId()).isValid(), 10000);
+    const QString id = garden.titleId();
+    const RunnerSpec* widest = nullptr;
+    for (const RunnerSpec& r : Runners::curated()) {
+        if (!widest || r.options.size() + r.settings.size() > widest->options.size() + widest->settings.size())
+            widest = &r;
+    }
+    QVERIFY(widest);
+    m_s->settings.setGameOverride(id, QStringLiteral("runner"), widest->id);
+    for (const RunnerSpec::Setting& setting : widest->settings)
+        m_s->settings.setGameOverride(id, setting.key, setting.values.last());
+    for (const RunnerSpec::Option& option : widest->options)
+        m_s->settings.setGameOverride(id, AppSettings::gameOptionKey(widest->id, option.key), !option.on);
+    m_w->resize(m_w->minimumSize());
+    GameSettingsPage* page = openSettings(garden);
+    auto* scroll = page->findChild<QScrollArea*>();
+    QVERIFY(scroll);
+    const auto outside = [page, scroll] {
+        QStringList out;
+        const int right = scroll->viewport()->mapTo(page, QPoint(scroll->viewport()->width(), 0)).x();
+        for (QWidget* w : page->findChildren<QWidget*>()) {
+            if (!w->isVisibleTo(page) || !(qobject_cast<QAbstractButton*>(w) || qobject_cast<QComboBox*>(w) || qobject_cast<SegmentedControl*>(w)))
+                continue;
+            const int edge = w->mapTo(page, QPoint(w->width(), 0)).x();
+            if (edge > right)
+                out << QStringLiteral("%1 %2 ends at %3 past %4").arg(QString::fromLatin1(w->metaObject()->className()), w->objectName()).arg(edge).arg(right);
+        }
+        return out;
+    };
+    for (int c = int(SettingCategory::Graphics); c <= int(SettingCategory::Other); ++c) {
+        page->showCategory(SettingCategory(c));
+        QApplication::processEvents();
+        QVERIFY2(outside().isEmpty(), qPrintable(outside().join(QLatin1Char('\n'))));
+    }
+    page->setModifiedOnly(true);
+    QApplication::processEvents();
+    QVERIFY2(outside().isEmpty(), qPrintable(outside().join(QLatin1Char('\n'))));
 }
 
 int main(int argc, char** argv)

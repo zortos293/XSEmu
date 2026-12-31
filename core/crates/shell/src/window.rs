@@ -49,11 +49,14 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn open(parent: Option<isize>, title: &str) -> std::io::Result<Window> {
+    /// A child of `parent`, the launcher's view, or a top-level window of its own, made maximized
+    /// when `maximized` says so (a creation style only: nothing shows, raises or focuses it).
+    pub fn open(parent: Option<isize>, title: &str, maximized: bool) -> std::io::Result<Window> {
         let (tx, events) = channel();
         let (hwnd_tx, hwnd_rx) = channel();
         let title = title.to_owned();
-        let thread = thread::spawn("shell/window", Role::Window, move || run(parent.map(|p| HWND(p as *mut _)), &title, tx, hwnd_tx))?;
+        let thread =
+            thread::spawn("shell/window", Role::Window, move || run(parent.map(|p| HWND(p as *mut _)), &title, maximized, tx, hwnd_tx))?;
         let hwnd = hwnd_rx.recv().map_err(|_| std::io::Error::other("the window thread ended before making a window"))?;
         let hwnd = hwnd.ok_or_else(|| std::io::Error::other("CreateWindowExW failed"))?;
         Ok(Window { hwnd, events, thread: Some(thread) })
@@ -98,7 +101,7 @@ impl Drop for Window {
     }
 }
 
-fn run(parent: Option<HWND>, title: &str, tx: Sender<Event>, hwnd_tx: Sender<Option<isize>>) {
+fn run(parent: Option<HWND>, title: &str, maximized: bool, tx: Sender<Event>, hwnd_tx: Sender<Option<isize>>) {
     // SAFETY: registering a class and creating a window on this thread, then pumping its messages.
     unsafe {
         let instance = GetModuleHandleW(None).unwrap_or_default();
@@ -124,7 +127,10 @@ fn run(parent: Option<HWND>, title: &str, tx: Sender<Event>, hwnd_tx: Sender<Opt
                 let (x, y, w, h) = letterbox(pw, ph, ASPECT);
                 (WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, x, y, w.max(1), h.max(1))
             }
-            None => (WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, SIZE.0, SIZE.1),
+            None => {
+                let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | if maximized { WS_MAXIMIZE } else { WINDOW_STYLE(0) };
+                (style, CW_USEDEFAULT, CW_USEDEFAULT, SIZE.0, SIZE.1)
+            }
         };
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -195,7 +201,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 return LRESULT(0);
             }
             WM_CHAR => {
-                if let Some(c) = char::from_u32(wparam.0 as u32).filter(|c| !c.is_control()) {
+                if let Some(c) = char::from_u32(wparam.0 as u32) {
                     send(Event::Char(c));
                 }
             }
@@ -228,11 +234,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             WM_TIMER if wparam.0 == FOLLOW_TIMER => follow(hwnd, s),
             WM_ERASEBKGND => return LRESULT(1),
             WM_CLOSE => {
-                send(Event::Closed);
                 let _ = DestroyWindow(hwnd);
                 return LRESULT(0);
             }
+            // Also how a child hears its host went: the host's destruction destroys it, with no
+            // WM_CLOSE first.
             WM_DESTROY => {
+                send(Event::Closed);
                 PostQuitMessage(0);
                 return LRESULT(0);
             }
@@ -264,5 +272,102 @@ fn follow(hwnd: HWND, s: &mut State) {
             let (x, y, w, h) = placed;
             let _ = SetWindowPos(hwnd, None, x, y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+
+    use super::*;
+
+    /// A host window on a thread of its own that pumps its messages, as the launcher's view does:
+    /// its handle, and the thread to end with `end`.
+    fn host() -> (isize, u32, std::thread::JoinHandle<()>) {
+        let (tx, rx) = channel();
+        let pump = std::thread::spawn(move || {
+            // SAFETY: a hidden window of a system class on this thread, then its message loop.
+            unsafe {
+                let h = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("host"),
+                    WS_OVERLAPPEDWINDOW,
+                    0,
+                    0,
+                    800,
+                    450,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("a host window");
+                let _ = tx.send((h.0 as isize, GetCurrentThreadId()));
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+            }
+        });
+        let (h, thread) = rx.recv().unwrap();
+        (h, thread, pump)
+    }
+
+    fn end(thread: u32, pump: std::thread::JoinHandle<()>) {
+        // SAFETY: ends the host's message loop.
+        let _ = unsafe { PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        pump.join().unwrap();
+    }
+
+    #[test]
+    fn with_a_host_the_window_is_its_child_and_never_top_level() {
+        let (parent, thread, pump) = host();
+        let window = Window::open(Some(parent), "XSEmu Core", true).unwrap();
+        // SAFETY: queries of the windows just made.
+        unsafe {
+            assert_eq!(GetParent(window.hwnd()).map(|p| p.0 as isize), Ok(parent));
+            assert_eq!(GetAncestor(window.hwnd(), GA_ROOT).0 as isize, parent, "its top-level window is the host's");
+            assert_ne!(GetWindowLongPtrW(window.hwnd(), GWL_STYLE) as u32 & WS_CHILD.0, 0);
+        }
+        drop(window);
+        end(thread, pump);
+    }
+
+    #[test]
+    fn the_window_closes_when_its_host_goes() {
+        let (parent, thread, pump) = host();
+        let window = Window::open(Some(parent), "XSEmu Core", true).unwrap();
+        // SAFETY: asks the host's thread to close it; a static control's default handling destroys it.
+        let _ = unsafe { PostMessageW(Some(HWND(parent as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut closed = false;
+        while !closed && Instant::now() < deadline {
+            closed = window.events().any(|e| e == Event::Closed);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(closed, "the Core stops when the launcher's view is gone");
+        drop(window);
+        end(thread, pump);
+    }
+
+    #[test]
+    fn without_a_host_the_window_is_top_level() {
+        let window = Window::open(None, "XSEmu Core", false).unwrap();
+        // SAFETY: queries of the window just made.
+        unsafe {
+            assert!(GetParent(window.hwnd()).is_err());
+            assert_eq!(GetAncestor(window.hwnd(), GA_ROOT), window.hwnd());
+            assert!(!IsZoomed(window.hwnd()).as_bool());
+        }
+    }
+
+    #[test]
+    fn a_top_level_window_can_be_made_maximized() {
+        let window = Window::open(None, "XSEmu Core", true).unwrap();
+        // SAFETY: a query of the window just made.
+        assert!(unsafe { IsZoomed(window.hwnd()) }.as_bool(), "made with WS_MAXIMIZE");
     }
 }

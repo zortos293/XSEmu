@@ -21,7 +21,23 @@ const TITLE: &str = "XSEmu troubleshooting  (F3)";
 /// The window's distance from the edges of the view.
 const MARGIN: f32 = 12.0;
 
-pub fn panels(ctx: &egui::Context, store: &Store, s: &Snapshot, info: &FrameInfo, build_ms: f32) {
+/// `overlay.start_panel`'s choices, and the panel each opens alone.
+pub const PANELS: &[&str] = &["all", "title", "cpu", "gpu", "memory", "settings"];
+pub const PANEL_NAMES: [Option<&str>; 6] = [None, Some("Title"), Some("CPU"), Some("GPU"), Some("Memory by owner"), Some("Live settings")];
+
+/// Which panels start open: with `focus`, only that one; the Title panel as `title` says, or as
+/// `title_now` says from this frame on.
+#[derive(Clone, Copy, Debug)]
+pub struct Starts {
+    pub focus: Option<&'static str>,
+    pub title: bool,
+    pub title_now: Option<bool>,
+}
+
+/// The overlay's window; whether it drew the Title panel's header.
+pub fn panels(ctx: &egui::Context, store: &Store, s: &Snapshot, info: &FrameInfo, build_ms: f32, starts: Starts) -> bool {
+    let mut drew_title = false;
+    let open = |name: &str| starts.focus.is_none_or(|f| f == name);
     let tall = (ctx.content_rect().height() - 2.0 * MARGIN).max(200.0);
     egui::Window::new(TITLE)
         .id(window_id())
@@ -35,13 +51,17 @@ pub fn panels(ctx: &egui::Context, store: &Store, s: &Snapshot, info: &FrameInfo
                 verdict(ui, s);
                 ui.separator();
                 if !info.title.is_empty() {
-                    egui::CollapsingHeader::new("Title").default_open(true).show(ui, |ui| title(ui, &info.title));
+                    egui::CollapsingHeader::new("Title")
+                        .default_open(starts.title)
+                        .open(starts.title_now)
+                        .show(ui, |ui| title(ui, &info.title));
+                    drew_title = true;
                 }
                 frame_graph(ui, s, info);
-                section(ui, "CPU", cpu_summary(s), |ui| cpu(ui, s));
-                section(ui, "GPU", gpu_summary(s), |ui| gpu(ui, s, info));
-                section(ui, "Memory by owner", memory_summary(s), |ui| memory(ui, s));
-                egui::CollapsingHeader::new("Live settings").default_open(true).show(ui, |ui| settings(ui, store));
+                section(ui, "CPU", cpu_summary(s), open("CPU"), |ui| cpu(ui, s));
+                section(ui, "GPU", gpu_summary(s), open("GPU"), |ui| gpu(ui, s, info));
+                section(ui, "Memory by owner", memory_summary(s), open("Memory by owner"), |ui| memory(ui, s));
+                egui::CollapsingHeader::new("Live settings").default_open(open("Live settings")).show(ui, |ui| settings(ui, store));
                 if !info.notes.is_empty() {
                     egui::CollapsingHeader::new("Workload").default_open(false).show(ui, |ui| {
                         for n in &info.notes {
@@ -56,6 +76,7 @@ pub fn panels(ctx: &egui::Context, store: &Store, s: &Snapshot, info: &FrameInfo
                 ));
             });
         });
+    drew_title
 }
 
 pub fn window_id() -> egui::Id {
@@ -63,9 +84,9 @@ pub fn window_id() -> egui::Id {
 }
 
 /// A panel whose header carries its one-line summary, so it still says something when collapsed.
-fn section(ui: &mut Ui, name: &str, summary: String, body: impl FnOnce(&mut Ui)) {
+fn section(ui: &mut Ui, name: &str, summary: String, open: bool, body: impl FnOnce(&mut Ui)) {
     let header = if summary.is_empty() { name.to_owned() } else { format!("{name} · {summary}") };
-    egui::CollapsingHeader::new(header).id_salt(name).default_open(true).show(ui, body);
+    egui::CollapsingHeader::new(header).id_salt(name).default_open(open).show(ui, body);
 }
 
 fn cpu_summary(s: &Snapshot) -> String {
@@ -102,11 +123,19 @@ fn memory_summary(s: &Snapshot) -> String {
 fn verdict(ui: &mut Ui, s: &Snapshot) {
     let colour = match s.verdict.kind {
         Verdict::Balanced | Verdict::PresentLimited => GREEN,
-        Verdict::NoFrames | Verdict::ShaderCompiles | Verdict::ThreadBound | Verdict::CpuBound | Verdict::GpuBound => AMBER,
+        Verdict::NoFrames
+        | Verdict::ShaderCompiles
+        | Verdict::ThreadBound
+        | Verdict::CpuBound
+        | Verdict::GpuBound
+        | Verdict::FrameWaits => AMBER,
         Verdict::VramOverBudget | Verdict::RamPressure => RED,
     };
     ui.label(RichText::new(&s.verdict.headline).strong().size(16.0).color(colour));
     ui.label(RichText::new(&s.verdict.evidence).weak());
+    if !s.verdict.background.is_empty() {
+        ui.label(RichText::new(&s.verdict.background).weak());
+    }
 }
 
 fn frame_graph(ui: &mut Ui, s: &Snapshot, info: &FrameInfo) {
@@ -290,11 +319,12 @@ fn title(ui: &mut Ui, sections: &[TitleSection]) {
 
 fn memory(ui: &mut Ui, s: &Snapshot) {
     ui.label(format!(
-        "process: commit {:.0} MB ({:.0} MB private, {:.0} MB in sections), {:.0} MB working set",
+        "process: commit {:.0} MB ({:.0} MB private, {:.0} MB in sections), {:.0} MB working set ({:.0} MB private)",
         s.process.committed() as f64 / MB,
         s.process.private_bytes as f64 / MB,
         s.process.sections as f64 / MB,
-        s.process.working_set as f64 / MB
+        s.process.working_set as f64 / MB,
+        s.process.private_working_set as f64 / MB
     ));
     ui.label(format!(
         "system: commit {:.1} of {:.1} GB · RAM {:.1} of {:.1} GB free",

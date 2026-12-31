@@ -6,6 +6,12 @@ use crate::dxil::tests::dxv;
 use crate::isa::{Valu, ValuEnc};
 
 /// A wave32 compute program with `user` user SGPRs, the group's x id after them and three thread-id VGPRs.
+/// `native` translated for the common case of its image accesses, as a bind asks for until a run reports otherwise
+/// ([`Known::images_common`]).
+fn translate_common(native: &NativeProgram) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, &[], false, None, &[], None, &Known { images_common: true, ..Known::default() })
+}
+
 fn cs(code: Vec<u32>, user: u8) -> NativeProgram {
     NativeProgram {
         stage: HwStage::Cs,
@@ -93,6 +99,137 @@ fn check(name: &str, t: &Translated) {
     }
 }
 
+thread_local! {
+    /// The module and main function of the last program translated on this thread.
+    pub(super) static LAST: std::cell::RefCell<Option<(Module, crate::dxil::FuncId)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Of the last program translated, how many of main's conditional branches test `WaveReadLaneFirst`'s result, and
+/// how many test anything else.
+fn branches_through_first_lane() -> (usize, usize) {
+    LAST.with(|last| {
+        let last = last.borrow();
+        let (m, main) = last.as_ref().expect("a program was translated");
+        let body = m.function(*main).body.as_ref().expect("main has a body");
+        let op = |v: Value| match v {
+            Value::Inst(id) => Some(body.op(id)),
+            _ => None,
+        };
+        let first_lane = |c: Value| match op(c) {
+            Some(&crate::dxil::Op::Cmp(Pred::INe, w, _)) => {
+                matches!(op(w), Some(&crate::dxil::Op::Call(f, _)) if m.function(f).name == "dx.op.waveReadLaneFirst.i32")
+            }
+            _ => false,
+        };
+        let conds: Vec<Value> = body
+            .insts
+            .iter()
+            .filter_map(|i| match i.op {
+                crate::dxil::Op::CondBr { cond, .. } => Some(cond),
+                _ => None,
+            })
+            .collect();
+        let uniform = conds.iter().filter(|&&c| first_lane(c)).count();
+        (uniform, conds.len() - uniform)
+    })
+}
+
+/// How many selects main of the last program translated has.
+fn selects() -> usize {
+    LAST.with(|last| {
+        let last = last.borrow();
+        let (m, main) = last.as_ref().expect("a program was translated");
+        let body = m.function(*main).body.as_ref().expect("main has a body");
+        body.blocks.iter().flatten().filter(|&&id| matches!(body.op(id), crate::dxil::Op::Select { .. })).count()
+    })
+}
+
+/// A vector write where EXEC is the launch mask writes without a select: from the start, not inside an
+/// `s_and_saveexec` region, and again once the region's saved mask is back.
+#[test]
+fn writes_where_exec_is_whole_leave_out_the_select() {
+    use Op::*;
+    use Operand::*;
+    let writes = |d: u8| [vop(VAddNcU32, ValuEnc::Vop2, d, &[Int(3), Vgpr(0)]), vop(VMulLoU32, ValuEnc::Vop3, d + 1, &[Vgpr(d), Vgpr(0)])];
+    let region = || [vop(VCmpGtU32, ValuEnc::Vopc, 0, &[Int(16), Vgpr(0)]), sop1(SAndSaveexecB32, Sgpr(6), VccLo)];
+    let selects_of = |items: Vec<Item>| {
+        let mut items = items;
+        items.push(Item::I(sopp(SEndpgm, 0)));
+        let t = translate_dumping(&cs(assemble(items), 0), &[Vgpr(1), Vgpr(2), Vgpr(3), Vgpr(4)]).unwrap();
+        check("exec-whole", &t);
+        selects()
+    };
+    assert_eq!(selects_of(writes(1).into_iter().collect()), 0);
+    assert_eq!(selects_of(region().into_iter().chain(writes(1)).collect()), 2);
+    for restore in [sop1(SMovB32, ExecLo, Sgpr(6)), sop2(SOrB32, ExecLo, ExecLo, Sgpr(6))] {
+        let restored: Vec<Item> = region().into_iter().chain(writes(1)).chain([restore]).chain(writes(3)).collect();
+        assert_eq!(selects_of(restored), 2);
+    }
+}
+
+/// Where the float mode flushes fp32 denormals, a subnormal constant reaches an operation as a zero of its sign: the
+/// host's compiler may fold an operation of constants without the mode.
+#[test]
+fn subnormal_constants_are_flushed_where_the_mode_flushes() {
+    use Op::*;
+    use Operand::*;
+    let items = vec![
+        Item::I(sopp(SDenormMode, 0xC)),
+        vop(VMovB32, ValuEnc::Vop1, 8, &[Literal(0x0040_0000)]),
+        vop(VMovB32, ValuEnc::Vop1, 9, &[Literal(0x4000_0000)]),
+        vop(VFmacF32, ValuEnc::Vop2, 8, &[Literal(0x0080_0000), Vgpr(9)]),
+        vop(VAddF32, ValuEnc::Vop2, 10, &[Literal(0x8040_0000), Vgpr(9)]),
+        vop(VMovB32, ValuEnc::Vop1, 11, &[Literal(0x0040_0000)]),
+        vop(VCubeidF32, ValuEnc::Vop3, 12, &[Vgpr(11), Int(0), Int(0)]),
+        vop(VFmaMixF32, ValuEnc::Vop3p, 13, &[Vgpr(11), Vgpr(9), Vgpr(9)]),
+        Item::I(sopp(SEndpgm, 0)),
+    ];
+    let t = translate_dumping(&cs(assemble(items), 0), &[Vgpr(8), Vgpr(10), Vgpr(12), Vgpr(13)]).unwrap();
+    check("flushed-subnormals", &t);
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        let (m, main) = last.as_mut().expect("a program was translated");
+        let subnormals = [m.f32(f32::from_bits(0x0040_0000)), m.f32(f32::from_bits(0x8040_0000))];
+        let body = m.function(*main).body.as_ref().expect("main has a body");
+        let reads = |&id: &crate::dxil::module::InstId| match body.op(id) {
+            crate::dxil::Op::Call(_, args) => args.iter().any(|a| subnormals.contains(a)),
+            crate::dxil::Op::Bin(_, a, b, _) | crate::dxil::Op::Cmp(_, a, b) => subnormals.contains(a) || subnormals.contains(b),
+            _ => false,
+        };
+        assert!(!body.blocks.iter().flatten().any(reads));
+    });
+}
+
+/// The operations the ISA defines on a denormal input as it is keep a subnormal constant whatever the float mode: a
+/// class compare classifies it as one, and `v_div_fmas_f32` multiplies and adds it.
+#[test]
+fn operations_on_denormal_inputs_keep_a_subnormal_constant() {
+    use Operand::*;
+    let mut a = crate::testing::Asm::new();
+    a.inst(Op::SDenormMode, Fields::Sopp { simm16: 0xC });
+    a.sop1("s_mov_b32", Sgpr(20), Literal(0x80));
+    a.v3("v_cmp_class_f32", 0, Some(VccLo), &[Literal(0x0040_0000), Sgpr(20)], 0, 0);
+    a.v3("v_cndmask_b32", 13, None, &[Int(0), Int(1), VccLo], 0, 0);
+    a.v3("v_div_fmas_f32", 14, None, &[Literal(0x0040_0000), Vgpr(0), Vgpr(0)], 0, 0);
+    let t = translate_dumping(&cs(a.finish(), 0), &[Vgpr(13), Vgpr(14)]).unwrap();
+    check("denormal-inputs", &t);
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        let (m, main) = last.as_mut().expect("a program was translated");
+        let no = m.i1(false);
+        let subnormal = m.f32(f32::from_bits(0x0040_0000));
+        let body = m.function(*main).body.as_ref().expect("main has a body");
+        let ballots_false = body.blocks.iter().flatten().any(|&id| match body.op(id) {
+            crate::dxil::Op::Call(f, args) => m.function(*f).name == "dx.op.waveActiveBallot" && args.contains(&no),
+            _ => false,
+        });
+        assert!(!ballots_false, "the class compare is true in every lane");
+        let fmas =
+            body.blocks.iter().flatten().any(|&id| matches!(body.op(id), crate::dxil::Op::Call(_, args) if args.contains(&subnormal)));
+        assert!(fmas, "v_div_fmas_f32 reads the subnormal as it is");
+    });
+}
+
 /// A loop on a user SGPR, a branch on EXEC around a divergent section, conversions and lane reads.
 #[test]
 fn loops_and_divergence_translate_to_valid_dxil() {
@@ -122,12 +259,48 @@ fn loops_and_divergence_translate_to_valid_dxil() {
     let t = translate(&cs(code, 2)).unwrap();
     assert_eq!(t.user_sgprs, 2);
     check("loops", &t);
+    assert_eq!(branches_through_first_lane().0, 2, "the loop's SCC test and the EXEC skip read their condition's first lane");
+}
+
+/// A console branch reads its condition's first lane, so the host sees it's uniform; the per-lane branch the translator
+/// adds round a dump store tests the lane's own condition.
+#[test]
+fn console_branches_read_their_conditions_first_lane() {
+    use Item::*;
+    use Op::*;
+    use Operand::*;
+    let code = assemble(vec![
+        sopc(SCmpLtU32, Sgpr(0), Int(4)),
+        Branch(SCbranchScc1, "skip"),
+        vop(VAddNcU32, ValuEnc::Vop2, 1, &[Int(1), Vgpr(0)]),
+        Label("skip"),
+        Item::I(sopp(SEndpgm, 0)),
+    ]);
+    let t = translate_dumping(&cs(code, 1), &[Vgpr(1)]).unwrap();
+    check("uniform-branches", &t);
+    let (uniform, per_lane) = branches_through_first_lane();
+    assert_eq!(uniform, 1, "the SCC branch");
+    assert!(per_lane > 0, "the dump stores where the thread is in the group");
 }
 
 #[test]
 fn what_isnt_translated_is_refused_by_name() {
     let p = cs(assemble(vec![Item::I(sopp(Op::SSendmsg, 0)), Item::I(sopp(Op::SEndpgm, 0))]), 0);
     assert_eq!(translate(&p).unwrap_err(), Refusal::Op(Op::SSendmsg));
+}
+
+#[test]
+fn dispatch_settings_the_host_cant_run_are_refused_by_name() {
+    let with = |rsrc2: u32, threads: [u32; 3]| {
+        let mut p = cs(assemble(vec![Item::I(sopp(Op::SEndpgm, 0))]), 0);
+        p.io = StageIo::Cs(ComputeIo { rsrc2, threads });
+        translate(&p)
+    };
+    assert!(with(2 << 11, [32, 32, 1]).is_ok(), "1024 threads, three thread ids");
+    assert_eq!(with(3 << 11, [64, 1, 1]).unwrap_err(), Refusal::Dispatch("thread ids of the reserved TIDIG_COMP_CNT 3"));
+    let over = Refusal::Dispatch("a thread group over the host's 1024 threads");
+    assert_eq!(with(0, [1025, 1, 1]).unwrap_err(), over);
+    assert_eq!(with(0, [u32::MAX, u32::MAX, u32::MAX]).unwrap_err(), over, "no product overflows");
 }
 
 /// VOP3 `v_fmac_f16` with `opsel` on its destination or third source is refused: which half the implicit accumulator
@@ -139,6 +312,24 @@ fn fmac_f16_with_a_selected_accumulator_half_is_refused() {
         let v = Valu { enc: Some(ValuEnc::Vop3), vdst: 2, opsel, src: [Some(Vgpr(0)), Some(Vgpr(1)), None], ..Valu::default() };
         let p = cs(assemble(vec![Item::I(inst(Op::VFmacF16, Fields::Valu(v))), Item::I(sopp(Op::SEndpgm, 0))]), 0);
         assert_eq!(translate(&p).unwrap_err(), Refusal::Form(Op::VFmacF16, "a half-selected accumulator"));
+    }
+}
+
+/// DPP on a 64-bit compare, whose sources are register pairs, is refused rather than read without its lane shuffle.
+#[test]
+fn dpp_on_a_64_bit_compare_is_refused() {
+    use Operand::*;
+    let dpp = crate::isa::Dpp::Row { ctrl: 0x111, fetch_inactive: false, bound_ctrl: true, bank_mask: 0xF, row_mask: 0xF };
+    for op in [Op::VCmpEqU64, Op::VCmpLtI64, Op::VCmpGtF64] {
+        let v = Valu {
+            enc: Some(ValuEnc::Vopc),
+            sdst: Some(VccLo),
+            dpp: Some(dpp),
+            src: [Some(Vgpr(0)), Some(Vgpr(2)), None],
+            ..Valu::default()
+        };
+        let p = cs(assemble(vec![Item::I(inst(op, Fields::Valu(v))), Item::I(sopp(Op::SEndpgm, 0))]), 0);
+        assert_eq!(translate(&p).unwrap_err(), Refusal::Form(op, "DPP on a carry, a lane mask or a 64-bit operand"));
     }
 }
 
@@ -184,7 +375,7 @@ fn hardware_registers_are_tracked_or_refused_with_their_values() {
         items.push(Item::I(sopp(SEndpgm, 0)));
         let p = cs(assemble(items), 1);
         let program = Program::build(&p.code, p.stage, p.wave).unwrap();
-        hwreg::scan(&program).map_err(Refusals::from).and_then(|mode| translate(&p).map(|t| (mode, t)))
+        hwreg::scan(&program).map_err(Refusals::from).and_then(|f| translate(&p).map(|t| (f.mode, t)))
     };
     let refused = |items, want: &str| match run(items) {
         Err(e) => assert_eq!(e.to_string(), want),
@@ -202,7 +393,27 @@ fn hardware_registers_are_tracked_or_refused_with_their_values() {
     let (mode, _) = run(vec![nop(), setreg(hw(1, 2, 2), 0), k(SGetregB32, Sgpr(4), hw(1, 2, 2))]).unwrap();
     assert_eq!(mode.denorm(), None);
 
-    refused(vec![Item::I(sopp(SRoundMode, 1))], "s_round_mode of hwreg 1 [0:4] = 0x1 rounds other than to nearest even");
+    let (mode, _) =
+        run(vec![nop(), Item::I(sopp(SRoundMode, 0xC)), nop(), setreg(hw(1, 2, 2), 1), nop(), Item::I(sopp(SRoundMode, 0))]).unwrap();
+    assert_eq!(mode.denorm(), None);
+
+    refused(vec![Item::I(sopp(SRoundMode, 1))], "s_round_mode of hwreg 1 [0:4] = 0x1 rounds fp32 other than to nearest even");
+    refused(vec![setreg(hw(1, 0, 2), 3)], "s_setreg_imm32_b32 of hwreg 1 [0:2] = 0x3 rounds fp32 other than to nearest even");
+    let branch = |after: Vec<Item>| {
+        let mut items =
+            vec![sopc(SCmpEqU32, Sgpr(0), Int(0)), Item::Branch(SCbranchScc1, "join"), Item::I(sopp(SRoundMode, 0xC)), Item::Label("join")];
+        items.extend(after);
+        items
+    };
+    let add = || vop(VAddF16, ValuEnc::Vop2, 2, &[Vgpr(0), Vgpr(1)]);
+    run(branch(vec![nop(), Item::I(sopp(SRoundMode, 0)), add()])).unwrap();
+    run(branch(vec![vop(VMinF16, ValuEnc::Vop2, 2, &[Vgpr(0), Vgpr(1)]), vop(VCvtF32F16, ValuEnc::Vop1, 3, &[Vgpr(2)])])).unwrap();
+    refused(branch(vec![add()]), "v_add_f16 with fp16 rounding that differs by the path to it");
+    refused(branch(vec![k(SGetregB32, Sgpr(4), hw(1, 2, 2))]), "s_getreg_b32 of hwreg 1 [2:4] reads float mode bits no write set");
+    refused(
+        vec![Item::I(sopp(SRoundMode, 0x4)), vop(VAddF64, ValuEnc::Vop3, 2, &[Vgpr(0), Vgpr(0)])],
+        "v_add_f64 with fp64 rounding other than to nearest even",
+    );
     refused(vec![setreg(hw(1, 4, 2), 1)], "s_setreg_imm32_b32 of hwreg 1 [4:6] = 0x1 flushes fp32 denormals on input or output alone");
     refused(vec![Item::I(sopp(SDenormMode, 3))], "s_denorm_mode of hwreg 1 [4:8] = 0x3 flushes fp16/fp64 denormals");
     refused(vec![setreg(hw(1, 8, 1), 1)], "s_setreg_imm32_b32 of hwreg 1 [8:9] = 0x1 sets MODE bits past the float mode");
@@ -487,11 +698,24 @@ fn pixel_programs_translate_to_valid_dxil() {
     check("pixel, upper-half lanes", &translate(&ps(lanes, Wave::W64, 0)).unwrap());
 }
 
+/// The line stipple coordinate, W, the front face and the ancillary word, read into a colour export, in both wave
+/// sizes; and the front face and the ancillary word (its sample index) in a program that runs per sample.
+#[test]
+fn pixel_system_values_translate_to_valid_dxil() {
+    for wave in [Wave::W32, Wave::W64] {
+        let code = assemble(vec![exp(0, 0xF, [2, 3, 4, 5], true), Item::I(sopp(Op::SEndpgm, 0))]);
+        let p = ps(code.clone(), wave, 1 << 1 | 1 << 7 | 1 << 11 | 1 << 12 | 1 << 13);
+        check(&format!("pixel system values {wave:?}"), &translate(&p).unwrap());
+        let per_sample = ps(code, wave, 1 << 0 | 1 << 12 | 1 << 13);
+        check(&format!("pixel system values per sample {wave:?}"), &translate(&per_sample).unwrap());
+    }
+}
+
 #[test]
 fn what_a_pixel_program_needs_and_isnt_in_is_refused_by_name() {
     let end = || Item::I(sopp(Op::SEndpgm, 0));
-    let front_face = ps(assemble(vec![exp(0, 1, [0; 4], true), end()]), Wave::W64, 1 << 12);
-    assert_eq!(translate(&front_face).unwrap_err(), Refusal::Form(Op::SNop, "FRONT_FACE"));
+    let pull_model = ps(assemble(vec![exp(0, 1, [0; 4], true), end()]), Wave::W64, 1 << 3);
+    assert_eq!(translate(&pull_model).unwrap_err(), Refusal::Form(Op::SNop, "PERSP_PULL_MODEL"));
     let two = ps(assemble(vec![exp(0, 1, [0; 4], true), end()]), Wave::W64, 1 << 1 | 1 << 2);
     assert_eq!(translate(&two).unwrap_err(), Refusal::Form(Op::SNop, "two perspective or two linear barycentric sets"));
     let compr = Item::I(inst(
@@ -535,6 +759,63 @@ fn interpolation_translates_to_valid_dxil() {
         inputs.pop();
     }
     assert_eq!(translate(&p).unwrap_err(), Refusal::Form(Op::VInterpP1F32, "an attribute the stage data doesn't name"));
+}
+
+/// `v_interp_p1ll_f16` and `v_interp_p2_f16` of both halves of a 16-bit attribute (`_hi` writing the high half of the
+/// result), and of a flat one, into a colour export; then the forms refused by name.
+#[test]
+fn half_interpolation_translates_to_valid_dxil() {
+    use crate::container::native::{PsInput, Usage};
+    use crate::isa::{Valu, ValuEnc};
+    let interp = |a: &mut crate::testing::Asm, op: Op, vdst: u8, field: u16, i: u8, p1: Option<u8>, opsel: u8| {
+        let attr = if field < 256 { Operand::Sgpr(field as u8) } else { Operand::Vgpr((field - 256) as u8) };
+        let mut v = Valu { enc: Some(ValuEnc::Vop3), vdst, opsel, ..Valu::default() };
+        v.src = [Some(attr), Some(Operand::Vgpr(i)), p1.map(Operand::Vgpr)];
+        a.inst(op, Fields::Valu(v));
+    };
+    let program = |extra: &dyn Fn(&mut crate::testing::Asm)| {
+        let mut a = crate::testing::Asm::new();
+        interp(&mut a, Op::VInterpP1llF16, 2, 0x40, 0, None, 0);
+        interp(&mut a, Op::VInterpP2F16, 3, 0x40, 1, Some(2), 0);
+        interp(&mut a, Op::VInterpP1llF16, 4, 0x140, 0, None, 0);
+        interp(&mut a, Op::VInterpP2F16, 3, 0x140, 1, Some(4), 8);
+        interp(&mut a, Op::VInterpP1llF16, 5, 0x01, 0, None, 0);
+        interp(&mut a, Op::VInterpP2F16, 5, 0x01, 1, Some(5), 0);
+        extra(&mut a);
+        a.inst(
+            Op::Exp,
+            Fields::Exp(crate::isa::Exp { enable: 0x3, target: 0, compr: false, done: true, valid_mask: true, src: [3, 5, 0, 0] }),
+        );
+        a.inst(Op::SEndpgm, Fields::Sopp { simm16: 0 });
+        let mut p = ps(a.finish(), Wave::W64, 1 << 1);
+        let input = |attr, row, flat, pack2| PsInput {
+            usage: Usage::Generic,
+            row,
+            mask: 0xF,
+            attr,
+            flat,
+            linear: false,
+            fp16: true,
+            pack2,
+            row2: row,
+        };
+        if let StageIo::Ps { inputs, .. } = &mut p.io {
+            *inputs = vec![input(0, 0, false, true), input(1, 1, true, false)];
+        }
+        p
+    };
+    check("half interpolation", &translate(&program(&|_| {})).unwrap());
+    let refused = |extra: &dyn Fn(&mut crate::testing::Asm)| translate(&program(extra)).unwrap_err();
+    assert_eq!(
+        refused(&|a| interp(a, Op::VInterpP1llF16, 6, 0x40, 0, None, 1)),
+        Refusal::Form(Op::VInterpP1llF16, "modifiers on a 16-bit interpolation")
+    );
+    assert_eq!(refused(&|a| interp(a, Op::VInterpP1lvF16, 6, 0x40, 0, Some(2), 0)), Refusal::Op(Op::VInterpP1lvF16));
+    let mut split = program(&|_| {});
+    if let StageIo::Ps { inputs, .. } = &mut split.io {
+        inputs[0].row2 = 2;
+    }
+    assert_eq!(translate(&split).unwrap_err(), Refusal::Form(Op::VInterpP1F32, "a 16-bit attribute whose halves are in two registers"));
 }
 
 /// A wave32 compute program whose root layout has a table at `s4` (root slot 1) and a resource heap at `s6` (root slot
@@ -583,20 +864,63 @@ fn images_through_a_table_and_a_heap_translate_to_valid_dxil() {
         d.image("image_load", 4, 0, 16, 0, 0xF, 1);
         d.image("image_load", 8, 0, 24, 0, 0x3, 1);
         let cases = [
-            ("loads", a, &[1, 2][..], false),
-            ("stores", b, &[1][..], false),
-            ("loads-of-stored", c, &[1][..], true),
-            ("loads-beside-stores", d, &[1, 2][..], true),
+            ("loads", a, &[1, 2][..], false, false),
+            ("stores", b, &[1][..], false, false),
+            ("loads-of-stored", c, &[1][..], true, true),
+            ("loads-beside-stores", d, &[1, 2][..], true, false),
         ];
-        for (name, a, slots, uav_loads) in cases {
+        for (name, a, slots, uav_loads, common_uav_loads) in cases {
             let mut p = with_images(a.finish());
             p.wave = wave;
             let t = translate(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(t.heap_slots, slots);
             assert_eq!(t.uav_loads, uav_loads, "{name}");
             check(&format!("images-{name}-{wave:?}"), &t);
+            let c = translate_common(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(c.uav_loads, common_uav_loads, "{name}, common case");
+            check(&format!("images-{name}-common-{wave:?}"), &c);
         }
     }
+}
+
+/// Descriptors no table or heap load reaches (a table's T# changed by scalar ALU, an S# in user SGPRs of no parameter)
+/// translate to valid DXIL that looks their words up in the dynamic table, and need no root slot of their own; a store
+/// through one and a load through a table beside it translate too, and a load through one beside a store through
+/// another, which may hold the same words, is refused by name.
+#[test]
+fn descriptors_from_no_table_load_are_looked_up_by_their_words() {
+    for wave in [Wave::W32, Wave::W64] {
+        let mut a = crate::testing::Asm::new();
+        if wave == Wave::W64 {
+            a.v("v_readfirstlane_b32", 100, &[Operand::Vgpr(0)]);
+        }
+        image_descriptors(&mut a);
+        a.sop2("s_xor_b32", Operand::Sgpr(9), Operand::Sgpr(9), Operand::Literal(0x100));
+        a.sop2("s_or_b32", Operand::Sgpr(27), Operand::Sgpr(27), Operand::Literal(0x8000_0000));
+        let mut b = a.clone();
+        a.image("image_load", 4, 0, 8, 0, 0xF, 1);
+        a.image("image_sample_lz", 4, 0, 8, 0, 0xF, 1);
+        let mut c = b.clone();
+        b.image("image_store", 4, 0, 24, 0, 0xF, 1);
+        b.image("image_load", 4, 0, 16, 0, 0xF, 1);
+        c.image("image_store", 4, 0, 24, 0, 0xF, 1);
+        c.image("image_load", 4, 0, 8, 0, 0xF, 1);
+        let mut p = with_images(c.finish());
+        p.wave = wave;
+        assert_eq!(
+            translate(&p).map(|_| ()).map_err(|e| e.to_string()),
+            Err("image_load with a load through a T# looked up by its words beside a store through one".into())
+        );
+        for (name, a, slots) in [("loads", a, &[][..]), ("stores", b, &[2][..])] {
+            let mut p = with_images(a.finish());
+            p.wave = wave;
+            let t = translate(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(t.heap_slots, slots, "{name}");
+            check(&format!("dynamic-{name}-{wave:?}"), &t);
+        }
+    }
+    assert_eq!(crate::binding::dynamic::hash(&[1, 2, 3, 4]), crate::binding::dynamic::hash(&[1, 2, 3, 4]));
+    assert_ne!(crate::binding::dynamic::hash(&[1, 2, 3, 4]), crate::binding::dynamic::hash(&[1, 2, 3, 5]));
 }
 
 /// Samples of each dimension with a static S# (constant in the code), one from a sampler table (root slot 0, at `s0`)
@@ -637,6 +961,208 @@ fn samples_translate_to_valid_dxil() {
     }
 }
 
+/// A static S# whose last two words the code puts in VCC, as a compiler short of SGPRs does, and one carried round a
+/// loop by copies: each folds to its words.
+#[test]
+fn static_samplers_in_vcc_and_copied_round_a_loop_translate_to_valid_dxil() {
+    use crate::container::native::{RootParam, RootType};
+    let param = |root, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data, slot };
+    for wave in [Wave::W32, Wave::W64] {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        a.sopk("s_movk_i32", Operand::Sgpr(104), 0x92);
+        a.sop2("s_bfm_b32", Operand::Sgpr(105), Operand::Int(4), Operand::Int(4));
+        a.sop1("s_mov_b64", Operand::VccLo, Operand::Literal(0x9_0000));
+        a.sop1("s_mov_b64", Operand::Sgpr(76), Operand::Sgpr(104));
+        a.sop1("s_mov_b64", Operand::Sgpr(78), Operand::Int(0));
+        let top = a.label();
+        a.place(top);
+        a.sop1("s_mov_b64", Operand::Sgpr(88), Operand::Sgpr(76));
+        a.sop1("s_mov_b64", Operand::Sgpr(90), Operand::Sgpr(78));
+        a.image("image_sample_lz", 4, 0, 8, 88, 0xF, 1);
+        a.sop1("s_mov_b64", Operand::Sgpr(76), Operand::Sgpr(88));
+        a.sop1("s_mov_b64", Operand::Sgpr(78), Operand::Sgpr(90));
+        a.branch("s_cbranch_scc0", top);
+        a.image("image_sample_lz", 8, 0, 8, 104, 0xF, 1);
+        let mut p = cs(a.finish(), 8);
+        p.wave = wave;
+        p.layout = vec![param(RootType::Table, 4, 1), param(RootType::ResourceHeap, 6, 2)];
+        let t = translate(&p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(t.samplers, [[0x92, 0xF0, 0, 0], [0x92, 0xF0, 0x9_0000, 0]], "{wave:?}");
+        check(&format!("samplers-vcc-loop-{wave:?}"), &t);
+    }
+}
+
+/// Static S#s the code builds with 64-bit scalar operations, as a compiler may: `s_bfm_b64`, the 64-bit shifts and
+/// bitwise operations and `s_not_b64`, each register one half of a 64-bit result. Each folds to its words, a definition
+/// several operands reach once (sixteen `s_or_b64`s of a pair with itself), but a value made through more definitions
+/// than the fold looks through (300 `s_add_u32`s) is refused.
+#[test]
+fn static_samplers_built_with_64_bit_operations_translate_to_valid_dxil() {
+    use crate::container::native::{RootParam, RootType};
+    let param = |root, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data, slot };
+    let pair = |r: u8| Operand::Sgpr(r);
+    for wave in [Wave::W32, Wave::W64] {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        a.sop2("s_bfm_b64", pair(40), Operand::Int(4), Operand::Int(36));
+        a.sop2("s_lshr_b64", pair(42), pair(40), Operand::Int(36));
+        a.sop1("s_not_b64", pair(44), pair(42));
+        a.sop2("s_and_b64", pair(42), pair(44), Operand::Literal(0x9_0000));
+        a.sop2("s_xor_b64", pair(46), pair(40), pair(40));
+        a.sop2("s_orn2_b64", pair(46), pair(46), pair(44));
+        a.sop2("s_andn2_b64", pair(46), pair(46), Operand::Int(3));
+        a.sop2("s_lshl_b64", pair(46), pair(46), Operand::Int(30));
+        a.sop2("s_or_b64", pair(48), pair(46), pair(40));
+        a.sop1("s_mov_b64", pair(50), pair(42));
+        a.image("image_sample_lz", 4, 0, 8, 40, 0xF, 1);
+        a.image("image_sample_lz", 8, 0, 8, 48, 0xF, 1);
+        let mut p = cs(a.finish(), 8);
+        p.wave = wave;
+        p.layout = vec![param(RootType::Table, 4, 1), param(RootType::ResourceHeap, 6, 2)];
+        let t = translate(&p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(t.samplers, [[0, 0xF0, 0x9_0000, 0], [0, 0xF3, 0x9_0000, 0]], "{wave:?}");
+        check(&format!("samplers-64-bit-{wave:?}"), &t);
+    }
+    let program = |body: &dyn Fn(&mut crate::testing::Asm)| {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        a.sop1("s_mov_b64", pair(40), Operand::Literal(0x9_0000));
+        a.sop1("s_mov_b64", pair(42), Operand::Int(0));
+        body(&mut a);
+        a.image("image_sample_lz", 4, 0, 8, 40, 0xF, 1);
+        let mut p = cs(a.finish(), 8);
+        p.layout = vec![param(RootType::Table, 4, 1), param(RootType::ResourceHeap, 6, 2)];
+        translate(&p).map(|t| t.samplers)
+    };
+    let shared = program(&|a| {
+        for _ in 0..16 {
+            a.sop2("s_or_b64", pair(40), pair(40), pair(40));
+        }
+    });
+    assert_eq!(shared.map_err(|e| e.to_string()), Ok(vec![[0x9_0000, 0, 0, 0]]));
+    let long = program(&|a| {
+        for _ in 0..300 {
+            a.sop2("s_add_u32", pair(40), pair(40), Operand::Int(0));
+        }
+    });
+    assert_eq!(
+        long.map_err(|e| e.to_string()),
+        Ok(Vec::new()),
+        "an S# made through more definitions than the fold looks through is looked up by its words, no static sampler"
+    );
+}
+
+/// Descriptors read through a table whose address the program takes from root constants (root slot 0, `s0`-`s2`): an S#
+/// through constant 2 with a high half the code sets and an SGPR offset, an S# through constants 0 and 1 (a 64-bit
+/// address), a T# through constant 2, and S#s through both. Each lists its table for the binder: one table of a parameter
+/// at the root slot's own entry, as an S# through each of two parameters (root slot 3, `s40`-`s41`) has, and several at
+/// their constants' entries. Two parameters that each hold several, at the same constant, are refused by name.
+#[test]
+fn descriptors_through_table_addresses_in_root_constants_translate_to_valid_dxil() {
+    use crate::binding::{ConstantTable, MAX_TABLES};
+    use crate::container::native::{RootParam, RootType};
+    let param = |root, user_data, sgprs, slot| RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot };
+    let high_set = |a: &mut crate::testing::Asm, sdata: u8, name: &str| {
+        a.sop1("s_mov_b32", Operand::Sgpr(20), Operand::Sgpr(2));
+        a.sop1("s_mov_b32", Operand::Sgpr(21), Operand::Int(0));
+        a.smem(name, sdata, 20, 0, Some(Operand::Sgpr(10)));
+    };
+    let wide = |a: &mut crate::testing::Asm| a.smem("s_load_dwordx4", 44, 0, 16, None);
+    let table = |slot, dword, high, entry| ConstantTable { slot, dword, high, entry };
+    let (at2, at0) = (table(0, 2, Some(0), 0), table(0, 0, None, 0));
+    let entry = |t: ConstantTable| ConstantTable { entry: MAX_TABLES as u32 + u32::from(t.dword), ..t };
+    type Body<'a> = &'a dyn Fn(&mut crate::testing::Asm);
+    type Expected<'a> = std::result::Result<Vec<ConstantTable>, &'a str>;
+    let programs: [(&str, Body, Expected); 6] = [
+        (
+            "sampler-high-set",
+            &|a| {
+                high_set(a, 48, "s_load_dwordx4");
+                a.image("image_sample_lz", 4, 0, 8, 48, 0xF, 1);
+            },
+            Ok(vec![at2]),
+        ),
+        (
+            "sampler-wide",
+            &|a| {
+                wide(a);
+                a.image("image_sample_l", 4, 0, 24, 44, 0x3, 1);
+            },
+            Ok(vec![at0]),
+        ),
+        (
+            "image",
+            &|a| {
+                high_set(a, 32, "s_load_dwordx8");
+                a.image("image_load", 4, 0, 32, 0, 0xF, 1);
+            },
+            Ok(vec![at2]),
+        ),
+        (
+            "two",
+            &|a| {
+                high_set(a, 48, "s_load_dwordx4");
+                wide(a);
+                a.image("image_sample_lz", 4, 0, 8, 48, 0xF, 1);
+                a.image("image_sample_lz", 8, 0, 8, 44, 0xF, 1);
+            },
+            Ok(vec![entry(at0), entry(at2)]),
+        ),
+        (
+            "two-parameters",
+            &|a| {
+                wide(a);
+                a.smem("s_load_dwordx4", 48, 40, 0, None);
+                a.image("image_sample_lz", 4, 0, 8, 44, 0xF, 1);
+                a.image("image_sample_lz", 8, 0, 8, 48, 0xF, 1);
+            },
+            Ok(vec![at0, table(3, 0, None, 3)]),
+        ),
+        (
+            "same-constant",
+            &|a| {
+                high_set(a, 48, "s_load_dwordx4");
+                wide(a);
+                a.smem("s_load_dwordx4", 52, 40, 0, None);
+                a.sop1("s_mov_b32", Operand::Sgpr(22), Operand::Sgpr(41));
+                a.sop1("s_mov_b32", Operand::Sgpr(23), Operand::Int(0));
+                a.smem("s_load_dwordx4", 56, 22, 0, None);
+                for (vdata, ssamp) in [(4, 48), (8, 44), (12, 52), (16, 56)] {
+                    a.image("image_sample_lz", vdata, 0, 8, ssamp, 0xF, 1);
+                }
+            },
+            Err("image_sample_lz with descriptors read through table addresses at the same constant of two root constants parameters"),
+        ),
+    ];
+    for wave in [Wave::W32, Wave::W64] {
+        for (name, body, expected) in &programs {
+            let mut a = crate::testing::Asm::new();
+            image_descriptors(&mut a);
+            body(&mut a);
+            let mut p = cs(a.finish(), 8);
+            p.wave = wave;
+            p.layout = vec![
+                param(RootType::Constants, 0, 3, 0),
+                param(RootType::Table, 4, 1, 1),
+                param(RootType::ResourceHeap, 6, 1, 2),
+                param(RootType::Constants, 40, 2, 3),
+            ];
+            match (translate(&p), expected) {
+                (Ok(t), Ok(tables)) => {
+                    assert_eq!(&t.constant_tables, tables, "{name}");
+                    for table in tables {
+                        assert!(t.heap_slots.contains(&table.entry), "{name}: {:?}", t.heap_slots);
+                    }
+                    check(&format!("constant-tables-{name}-{wave:?}"), &t);
+                }
+                (Err(e), Err(why)) => assert_eq!(e.to_string(), *why),
+                (r, _) => panic!("{name}: {:?}", r.map(|t| t.constant_tables)),
+            }
+        }
+    }
+}
+
 /// Samples beside a store whose T#s the translation tells apart from the store's only as it runs, one with an S# from a
 /// sampler table and one from a sampler heap: through the write view each filters in the shader as its S# says then.
 #[test]
@@ -664,6 +1190,46 @@ fn samples_beside_a_store_with_an_s_sharp_from_a_table_or_heap_translate_to_vali
         let t = translate(&p).unwrap_or_else(|e| panic!("{e}"));
         assert!(t.samplers.is_empty());
         check(&format!("samples-beside-a-store-{wave:?}"), &t);
+    }
+}
+
+/// A sample and a load beside a store, their T#s at fixed places of the heap and the store's in a table, make image pairs;
+/// a bind that finds them apart reads the image's own view, with no copy that filters the write view in the shader: what
+/// it builds is the size of the same reads beside a store at another place of their own slot, which the translation
+/// tells apart itself.
+#[test]
+fn reads_beside_a_store_through_another_slot_read_their_own_view_when_apart() {
+    use crate::container::native::{RootParam, RootType};
+    use crate::translate::{ImagePair, image_pairs, translate_on_host};
+    let param = |root, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data, slot };
+    for wave in [Wave::W32, Wave::W64] {
+        let program = |store_base: u8, store_offset: i32| {
+            let mut a = crate::testing::Asm::new();
+            image_descriptors(&mut a);
+            a.sop1("s_mov_b32", Operand::Sgpr(1), Operand::Int(0));
+            a.smem("s_load_dwordx8", 32, 6, 0x40, None);
+            a.smem("s_load_dwordx8", 24, store_base, store_offset, None);
+            a.smem("s_load_dwordx4", 44, 0, 16, None);
+            a.image("image_store", 4, 0, 24, 0, 0x1, 1);
+            a.image("image_sample_lz", 4, 0, 32, 44, 0xF, 1);
+            a.image("image_load", 8, 0, 32, 0, 0x1, 1);
+            let mut p = cs(a.finish(), 8);
+            p.wave = wave;
+            p.layout = vec![param(RootType::Table, 0, 0), param(RootType::Table, 4, 1), param(RootType::ResourceHeap, 6, 2)];
+            p
+        };
+        let (p, own_slot) = (program(4, 64), program(6, 0x80));
+        assert_eq!(image_pairs(&p), [ImagePair { read: (2, 0x40), store: (1, 64) }]);
+        assert!(image_pairs(&own_slot).is_empty());
+        let built = |p: &NativeProgram, apart| {
+            let known = Known { images_apart: apart, ..Known::default() };
+            translate_on_host(p, None, &[], &mut |_| Some(0), &known).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let (checked, apart, told) = (built(&p, false), built(&p, true), built(&own_slot, false));
+        let (a, t) = (apart.container.len(), told.container.len());
+        assert!(a.abs_diff(t) * 100 <= t, "{a} against {t} told apart by the translation");
+        assert!(checked.container.len() > a + a / 8, "{} against {a}", checked.container.len());
+        check(&format!("reads-beside-a-store-apart-{wave:?}"), &apart);
     }
 }
 
@@ -806,6 +1372,96 @@ fn samples_beside_stores_filter_the_write_view_in_valid_dxil() {
             check(&name, &t);
         }
     }
+}
+
+/// Reads whose T# the program chooses as it runs (from the heap at an SGPR offset) beside a store, which no bind can
+/// pair or give a number class: built for the common case, they read their own view through the float view alone and
+/// report a store's slot or another class (a store of 1 into the program's report word), with no switch over the
+/// classes or copy that filters the write view; built for every case, they have both.
+#[test]
+fn reads_chosen_as_the_program_runs_beside_a_store_are_built_for_the_common_case_until_a_run_reports_otherwise() {
+    let program = |images: bool| {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        a.sop1("s_mov_b32", Operand::Sgpr(1), Operand::Int(0));
+        a.smem("s_load_dwordx4", 44, 0, 16, None);
+        if images {
+            a.image("image_store", 4, 0, 24, 0, 0x1, 1);
+            a.image("image_sample_l", 40, 0, 16, 44, 0xF, 1);
+            a.image("image_load", 48, 0, 16, 0, 0xF, 1);
+        }
+        a.global("global_store_dwordx4", 0, 40, 20, None, 0);
+        a.global("global_store_dwordx4", 0, 48, 20, None, 16);
+        with_images(a.finish())
+    };
+    let p = program(true);
+    assert!(report_tag(&p).is_some(), "reads that report");
+    assert_eq!(report_tag(&program(false)), None, "no image access to report");
+    let common = translate_common(&p).unwrap_or_else(|e| panic!("{e}"));
+    let every = translate(&p).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!common.uav_loads && every.uav_loads);
+    let (c, e) = (common.container.len(), every.container.len());
+    assert!(c + c / 2 < e, "{c} bytes for the common case, {e} for every case");
+    check("reads-chosen-as-it-runs-beside-a-store-common", &common);
+    check("reads-chosen-as-it-runs-beside-a-store", &every);
+}
+
+/// Reads whose T# no bind gave a number class (chosen from the heap as the program runs), with no store beside them:
+/// built for the common case, each is one op through the float view, with no switch over the classes and no check
+/// that reports; built for every case, each branches over the three classes. A D16 read, which narrows by class,
+/// keeps the switch in both.
+#[test]
+fn reads_with_no_class_from_a_bind_are_one_op_through_the_float_view_in_the_common_case() {
+    let program = |images: bool| {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        a.sop1("s_mov_b32", Operand::Sgpr(1), Operand::Int(0));
+        a.smem("s_load_dwordx4", 44, 0, 16, None);
+        if images {
+            a.image("image_sample_l", 40, 0, 16, 44, 0xF, 1);
+            a.image("image_load", 48, 0, 16, 0, 0xF, 1);
+        }
+        a.global("global_store_dwordx4", 0, 40, 20, None, 0);
+        a.global("global_store_dwordx4", 0, 48, 20, None, 16);
+        with_images(a.finish())
+    };
+    let p = program(true);
+    assert!(report_tag(&p).is_some(), "reads whose common case differs");
+    let common = translate_common(&p).unwrap_or_else(|e| panic!("{e}"));
+    let every = translate(&p).unwrap_or_else(|e| panic!("{e}"));
+    let none = translate(&program(false)).unwrap_or_else(|e| panic!("{e}")).container.len();
+    let (c, e) = (common.container.len() - none, every.container.len() - none);
+    assert!(c + c / 2 < e, "{c} bytes of reads for the common case, {e} for every case");
+    check("reads-with-no-class-common", &common);
+    check("reads-with-no-class", &every);
+    let mut a = crate::testing::Asm::new();
+    image_descriptors(&mut a);
+    a.sop1("s_mov_b32", Operand::Sgpr(1), Operand::Int(0));
+    a.smem("s_load_dwordx4", 44, 0, 16, None);
+    let m = crate::isa::Mimg {
+        dmask: 0xF,
+        dim: 1,
+        unorm: false,
+        glc: false,
+        dlc: false,
+        slc: false,
+        r128: false,
+        tfe: false,
+        lwe: false,
+        a16: false,
+        d16: true,
+        vaddr: vec![0],
+        nsa: false,
+        vdata: 48,
+        srsrc: 16,
+        ssamp: 0,
+    };
+    a.inst(crate::isa::Op::ImageLoad, crate::isa::Fields::Mimg(m));
+    a.global("global_store_dwordx2", 0, 48, 20, None, 0);
+    let p = with_images(a.finish());
+    let common = translate_common(&p).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(common.container, translate(&p).unwrap_or_else(|e| panic!("{e}")).container, "a D16 read keeps every class");
+    check("reads-with-no-class-d16-common", &common);
 }
 
 /// Cube samples whose T# a store may reach through another descriptor (the store through the cube's T# as a 2D array,
@@ -971,6 +1627,31 @@ fn cube_compared_and_offset_samples_translate_to_valid_dxil() {
     check("compared-at-a-level", &t);
 }
 
+/// `image_get_lod` of 1D, 2D, 3D, cube, 1D array and 2D array images, both channels and each alone, in pixel programs
+/// and compute programs, and beside a store of the same image: worked out in the shader from quad reads, valid DXIL.
+#[test]
+fn level_of_detail_queries_translate_to_valid_dxil() {
+    for wave in [Wave::W32, Wave::W64] {
+        let mut a = crate::testing::Asm::new();
+        image_descriptors(&mut a);
+        for (k, x) in [2 | 2 << 3 | 1 << 12, 0xFFF << 12, 1 << 20 | 1 << 22, 0].into_iter().enumerate() {
+            a.sop1("s_mov_b32", Operand::Sgpr(40 + k as u8), Operand::Literal(x));
+        }
+        a.image("image_store", 4, 0, 8, 0, 0x1, 1);
+        for (k, dim) in [0u8, 1, 2, 3, 4, 5].into_iter().enumerate() {
+            a.image("image_get_lod", 8 + 2 * k as u8, 0, 16, 40, [0x3, 0x1, 0x2][k % 3], dim);
+        }
+        let code = a.finish();
+        let t = translate(&with_images(code.clone())).unwrap_or_else(|e| panic!("compute {wave:?}: {e}"));
+        check(&format!("lod-queries-compute-{wave:?}"), &t);
+        let mut p = with_images(code);
+        let q = ps(Vec::new(), wave, 1);
+        (p.stage, p.wave, p.io) = (q.stage, wave, q.io);
+        let t = translate(&p).unwrap_or_else(|e| panic!("pixel {wave:?}: {e}"));
+        check(&format!("lod-queries-pixel-{wave:?}"), &t);
+    }
+}
+
 #[test]
 fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
     let refusal = |f: &dyn Fn(&mut crate::testing::Asm)| {
@@ -1035,14 +1716,15 @@ fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
             a.place(join);
             a.image("image_store", 4, 0, 32, 0, 0xF, 1);
         }),
-        "image_store with a T# not read from a table or a resource heap"
+        "translated",
+        "a T# from a load on one path and user SGPRs on the other is looked up by its words"
     );
     assert_eq!(
         refusal(&|a| {
             a.image("image_store", 4, 0, 8, 0, 0xF, 1);
             a.image("image_load_mip", 4, 0, 16, 0, 0xF, 1);
         }),
-        "image_load_mip with a mip load from an image a store may reach through another descriptor"
+        "translated"
     );
     let beside = "from an image a store may reach through another descriptor";
     let sample_beside = |name: &str, words: [u32; 4]| {
@@ -1054,14 +1736,13 @@ fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
             a.image(name, 8, 0, 16, 48, 0xF, 1);
         })
     };
-    for name in ["image_sample_d", "image_sample_c_b", "image_sample_c_d", "image_sample_lz_o"] {
+    for name in ["image_sample_c_b", "image_sample_c_d", "image_sample_lz_o"] {
         assert_eq!(
             sample_beside(name, [0, 0xFFF << 12, 0, 0]),
-            format!(
-                "{name} with a sample with derivatives the program gives, a compared one with a bias or one with texel offsets {beside}"
-            )
+            format!("{name} with a compared sample with a bias or derivatives or a sample with texel offsets {beside}")
         );
     }
+    assert_eq!(sample_beside("image_sample_d", [0, 0xFFF << 12, 0, 0]), "translated");
     for name in ["image_sample_c_lz", "image_sample_c_l", "image_sample_c"] {
         assert_eq!(sample_beside(name, [3 << 12, 0xFFF << 12, 0, 0]), "translated", "{name}");
     }
@@ -1074,19 +1755,22 @@ fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
             a.image(name, 8, 0, 16, 48, 0xF, 3);
         })
     };
-    for name in
-        ["image_sample_lz", "image_sample_l", "image_sample", "image_sample_b", "image_sample_c_lz", "image_sample_c_l", "image_sample_c"]
-    {
+    for name in [
+        "image_sample_lz",
+        "image_sample_l",
+        "image_sample",
+        "image_sample_b",
+        "image_sample_d",
+        "image_sample_c_lz",
+        "image_sample_c_l",
+        "image_sample_c",
+    ] {
         assert_eq!(cube_beside(name), "translated", "a cube {name} beside a store");
     }
-    for name in ["image_sample_d", "image_sample_c_b"] {
-        assert_eq!(
-            cube_beside(name),
-            format!(
-                "{name} with a sample with derivatives the program gives, a compared one with a bias or one with texel offsets {beside}"
-            )
-        );
-    }
+    assert_eq!(
+        cube_beside("image_sample_c_b"),
+        format!("image_sample_c_b with a compared sample with a bias or derivatives or a sample with texel offsets {beside}")
+    );
     assert_eq!(
         refusal(&|a| {
             for (k, x) in [0, 0xFFF << 12, 0, 0].into_iter().enumerate() {
@@ -1163,23 +1847,35 @@ fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
             "{zero:?}"
         );
     }
-    let deeper = "image_gather4_l with a gather at a level other than 0";
-    assert_eq!(refusal(&|a| gather(a, "image_gather4_l", 8, 0x1, 1)), deeper);
-    assert_eq!(
-        refusal(&|a| {
-            at_level(a, Operand::Float(crate::isa::InlineFloat::One));
-            gather(a, "image_gather4_l", 8, 0x1, 1);
-        }),
-        deeper
-    );
+    assert_eq!(refusal(&|a| gather(a, "image_gather4_l", 8, 0x1, 1)), "translated", "a level the program reads");
+    for name in ["image_gather4_l", "image_gather4_c_l"] {
+        assert_eq!(
+            refusal(&|a| {
+                at_level(a, Operand::Float(crate::isa::InlineFloat::One));
+                gather(a, name, 8, 0x1, 1);
+            }),
+            "translated",
+            "{name} at level 1"
+        );
+    }
     assert_eq!(
         refusal(&|a| {
             at_level(a, Operand::Int(0));
             a.sop1("s_mov_b32", Operand::ExecLo, Operand::Int(1));
             gather(a, "image_gather4_l", 8, 0x1, 1);
         }),
-        deeper,
+        "translated",
         "a level written under another EXEC"
+    );
+    let deeper = |name: &str| format!("{name} with a gather at a level other than 0 of a cube or from an image a store may reach");
+    assert_eq!(refusal(&|a| gather(a, "image_gather4_l_o", 8, 0x1, 1)), "translated", "with texel offsets");
+    assert_eq!(
+        refusal(&|a| {
+            a.image("image_store", 4, 0, 8, 0, 0x1, 1);
+            gather(a, "image_gather4_l", 16, 0x1, 1);
+        }),
+        deeper("image_gather4_l"),
+        "beside a store"
     );
     assert_eq!(refusal(&|a| gather(a, "image_gather4", 8, 0x1, 1)), "image_gather4 with a gather at a level from derivatives or a bias");
     assert_eq!(refusal(&|a| gather(a, "image_gather4_c_lz_o", 8, 0x1, 3)), "image_gather4_c_lz_o with a cube or multisampled image");
@@ -1192,15 +1888,30 @@ fn images_that_arent_heap_indexed_or_taken_are_refused_by_name() {
         assert_eq!(refusal(&|a| gather(a, name, 8, 0x1, 2)), format!("{name} with a compared sample of a 3D image"));
     }
     assert_eq!(refusal(&|a| gather(a, "image_sample_l", 8, 0x1, 6)), "image_sample_l with a sample or gather of a multisampled image");
-    assert_eq!(refusal(&|a| gather(a, "image_sample_c_cl", 8, 0x1, 1)), "image_sample_c_cl isn't translated yet");
-    assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 32, 0, 0xF, 1)), "image_load with a T# not read from a table or a resource heap");
+    for name in ["image_sample_cl", "image_sample_b_cl", "image_sample_c_cl", "image_sample_d_cl"] {
+        assert_eq!(refusal(&|a| gather(a, name, 8, 0x1, 1)), "translated", "{name}");
+    }
+    assert_eq!(
+        refusal(&|a| {
+            a.image("image_store", 4, 0, 8, 0, 0x1, 1);
+            gather(a, "image_sample_cl", 16, 0x1, 1);
+        }),
+        "image_sample_cl with a sample with a level clamp from an image a store may reach"
+    );
+    assert_eq!(refusal(&|a| gather(a, "image_sample_c_cd", 8, 0x1, 1)), "image_sample_c_cd isn't translated yet");
+    assert_eq!(
+        refusal(&|a| a.image("image_load", 4, 0, 32, 0, 0xF, 1)),
+        "translated",
+        "a T# in user SGPRs of no parameter is looked up by its words"
+    );
     assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 8, 0, 0xF, 3)), "image_load with a cube or multisampled image");
     assert_eq!(refusal(&|a| a.image("image_store", 4, 0, 8, 0, 0x7, 1)), "translated", "a store of fewer than four channels");
     assert_eq!(refusal(&|a| a.image("image_load", 4, 0, 8, 0, 0, 1)), "image_load with no channels");
     assert_eq!(refusal(&|a| gather(a, "image_sample", 8, 0xF, 1)), "translated", "a compute program's quads are the console's");
     assert_eq!(
         refusal(&|a| a.image("image_sample_c", 4, 0, 8, 0, 0xF, 1)),
-        "image_sample_c with an S# neither constant nor read from a table or a sampler heap"
+        "translated",
+        "an S# in user SGPRs of no parameter is looked up by its words"
     );
 }
 
@@ -1221,6 +1932,22 @@ fn lds_up_to_the_hosts_32_kib_translates_and_past_it_is_refused() {
         translate(&program(lds::HOST_BYTES + 4)).unwrap_err().to_string(),
         "ds_write_b32 with more LDS than a host workgroup's 32 KiB; ds_add_rtn_u32 with more LDS than a host workgroup's 32 KiB"
     );
+}
+
+#[test]
+fn an_lds_counter_translates_and_one_on_gds_is_refused_by_name() {
+    let counter = |gds: bool| {
+        let ds = crate::isa::Ds { offset0: 4, offset1: 0, gds, addr: 0, data0: 0, data1: 0, vdst: 1 };
+        let code = assemble(vec![
+            Item::I(inst(Op::DsAppend, Fields::Ds(ds))),
+            Item::I(inst(Op::DsConsume, Fields::Ds(ds))),
+            Item::I(sopp(Op::SEndpgm, 0)),
+        ]);
+        NativeProgram { lds_bytes: 64, ..cs(code, 0) }
+    };
+    let t = translate(&counter(false)).unwrap_or_else(|e| panic!("{e}"));
+    check("lds-counter", &t);
+    assert_eq!(translate(&counter(true)).unwrap_err().to_string(), "ds_append with GDS; ds_consume with GDS");
 }
 
 /// A 64-lane or 32-lane vertex program with the stage data's `outputs` (param, row) and `inputs` vertex inputs.
@@ -1599,6 +2326,30 @@ fn position_exports_past_pos0_are_the_clip_and_cull_distances_the_register_names
     assert_eq!(outputs(1 << 22 | 1 << 18).unwrap_err(), "exp with a render target or viewport index from the vertex program");
 }
 
+/// A T# spilled to lanes of a VGPR and read back after more places than a register's definitions are listed at, each on
+/// a path of its own, spill other values to other lanes of that VGPR: only the writes of the T#'s own lanes define it.
+#[test]
+fn a_spill_lane_is_defined_only_by_the_writes_of_that_lane() {
+    let mut a = crate::testing::Asm::new();
+    image_descriptors(&mut a);
+    for k in 0..8u8 {
+        a.v("v_writelane_b32", 60, &[Operand::Sgpr(8 + k), Operand::Int(k as i8)]);
+    }
+    for r in 0..crate::ir::sources::MAX_DEFINITIONS as u8 + 4 {
+        let skip = a.label();
+        a.sopc("s_cmp_eq_u32", Operand::Sgpr(11), Operand::Literal(r as u32));
+        a.branch("s_cbranch_scc1", skip);
+        a.v("v_writelane_b32", 60, &[Operand::Sgpr(0), Operand::Int(8 + r as i8)]);
+        a.place(skip);
+    }
+    for k in 0..8u8 {
+        a.v("v_readlane_b32", 32 + k, &[Operand::Vgpr(60), Operand::Int(k as i8)]);
+    }
+    a.image("image_load", 4, 0, 32, 0, 0x1, 1);
+    let t = translate(&with_images(a.finish())).unwrap_or_else(|e| panic!("{e}"));
+    check("spill-lane-defined-by-its-lane", &t);
+}
+
 /// A program of about `insts` instructions with one image load per 25 of them, each in a block of its own behind a
 /// branch: the T# loaded once at the start, read back from VGPR lanes before each load where `spill`.
 fn readers(insts: usize, spill: bool) -> NativeProgram {
@@ -1672,4 +2423,159 @@ fn descriptor_tracing_timings() {
             println!("spill {spill} insts {insts} readers {count}: trace {traced:?}, translate {whole:?} ({})", t.is_ok());
         }
     }
+}
+
+/// A wave64 mesh program of 128 threads as the console's compiler makes them: each thread its index from the wave's
+/// index in s3 and its lane, the group from v5's first lane; thread 0 alone sending GS_ALLOC_REQ for `vertices` and
+/// `primitives`; after a barrier, each thread below the primitive count a triangle of its vertex and the next two, and
+/// each below the vertex count its position and one parameter (and, with `clip`, four clip distances in pos1).
+fn mesh_program(vertices: u16, primitives: u16, clip: bool) -> Vec<u32> {
+    use Operand::*;
+    let v = Vgpr;
+    let mut a = crate::testing::Asm::new();
+    a.v("v_mbcnt_lo_u32_b32", 0, &[Int(-1), Int(0)]);
+    a.v("v_mbcnt_hi_u32_b32", 0, &[Int(-1), v(0)]);
+    a.sop2("s_bfe_u32", Sgpr(3), Sgpr(3), Literal(24 | 4 << 16));
+    a.v3("v_lshl_add_u32", 0, None, &[Sgpr(3), Int(6), v(0)], 0, 0);
+    a.v("v_readfirstlane_b32", 2, &[v(5)]);
+    a.sop2("s_lshr_b32", Sgpr(12), Sgpr(2), Int(7));
+    a.sopk("s_movk_i32", Sgpr(38), vertices);
+    a.sopk("s_movk_i32", Sgpr(40), primitives);
+    a.sop1("s_mov_b64", Sgpr(0), ExecLo);
+    a.v("v_cmpx_eq_u32", 0, &[Int(0), v(0)]);
+    let skip = a.label();
+    a.branch("s_cbranch_execz", skip);
+    a.sop2("s_lshl_b32", Sgpr(7), Sgpr(40), Int(12));
+    a.sop2("s_or_b32", M0, Sgpr(7), Sgpr(38));
+    a.inst(Op::SSendmsg, Fields::Sopp { simm16: 9 });
+    a.place(skip);
+    a.sop1("s_mov_b64", ExecLo, Sgpr(0));
+    a.barrier();
+    a.v("v_add_nc_u32", 1, &[Int(1), v(0)]);
+    a.v("v_add_nc_u32", 2, &[Int(2), v(0)]);
+    a.v3("v_lshl_or_b32", 3, None, &[v(1), Int(10), v(0)], 0, 0);
+    a.v3("v_lshl_or_b32", 3, None, &[v(2), Int(20), v(3)], 0, 0);
+    a.v("v_cmpx_gt_u32", 0, &[Sgpr(40), v(0)]);
+    let e = |target, enable, src| Fields::Exp(crate::isa::Exp { enable, target, compr: false, done: true, valid_mask: false, src });
+    a.inst(Op::Exp, e(20, 0x1, [3, 0, 0, 0]));
+    a.sop1("s_mov_b64", ExecLo, Sgpr(0));
+    a.v("v_cmpx_gt_u32", 0, &[Sgpr(40), v(0)]);
+    a.v("v_cvt_f32_u32", 4, &[v(0)]);
+    a.v("v_cvt_f32_u32", 5, &[Sgpr(12)]);
+    a.v("v_mov_b32", 6, &[Int(0)]);
+    a.v("v_mov_b32", 7, &[Float(crate::isa::InlineFloat::One)]);
+    a.inst(Op::Exp, e(12, 0xF, [4, 5, 6, 7]));
+    if clip {
+        a.inst(Op::Exp, e(13, 0xF, [4, 5, 6, 7]));
+    }
+    a.inst(Op::Exp, e(32, 0xF, [7, 6, 5, 4]));
+    a.inst(Op::SEndpgm, Fields::Sopp { simm16: 0 });
+    a.finish()
+}
+
+fn ms(code: Vec<u32>, clip: bool, topology: u8) -> NativeProgram {
+    use crate::container::native::{MeshIo, Usage, VsOutput};
+    let param = VsOutput { usage: Usage::Generic, row: 1, param: 0, per_primitive: false, fp16: false, pack2: false };
+    NativeProgram {
+        stage: HwStage::Ms,
+        wave: Wave::W64,
+        vgprs: 256,
+        sgprs: 106,
+        lds_bytes: 0,
+        layout: Vec::new(),
+        used: Vec::new(),
+        io: StageIo::Ms(MeshIo {
+            outputs: vec![param],
+            clip_cntl: if clip { 0xF | 1 << 22 } else { 0 },
+            threads: 128,
+            max_vertices: 128,
+            max_primitives: 128,
+            topology,
+        }),
+        code,
+    }
+}
+
+/// Mesh programs whose waves' paths meet different numbers of barriers translate, each wave meeting the barriers its
+/// path skips as group barriers: a path to its end past no barrier where another meets one, before the end's; a path
+/// that skips a barrier and rejoins, where it rejoins (on the branch to the join, only where it's taken). One with a
+/// barrier in a loop, which no count bounds, is refused.
+#[test]
+fn mesh_programs_whose_waves_meet_different_barriers() {
+    let pads = |p: &NativeProgram| super::mesh::pads(&Program::build(&p.code, p.stage, p.wave).unwrap()).expect("bounded");
+
+    let mut a = crate::testing::Asm::new();
+    let end = a.label();
+    a.branch("s_cbranch_scc1", end);
+    a.barrier();
+    a.inst(Op::SEndpgm, Fields::Sopp { simm16: 0 });
+    a.place(end);
+    a.inst(Op::SEndpgm, Fields::Sopp { simm16: 0 });
+    let p = ms(a.finish(), false, 2);
+    assert_eq!(pads(&p), [[0, 0], [0, 0], [1, 0]], "the end past no barrier meets one before the end's");
+    check("mesh-early-end", &translate(&p).unwrap_or_else(|e| panic!("{e}")));
+
+    let mut a = crate::testing::Asm::new();
+    let join = a.label();
+    a.branch("s_cbranch_scc1", join);
+    a.barrier();
+    a.place(join);
+    a.barrier();
+    a.inst(Op::SEndpgm, Fields::Sopp { simm16: 0 });
+    let p = ms(a.finish(), false, 2);
+    assert_eq!(pads(&p), [[1, 0], [0, 0], [0, 0]], "the branch past the barrier meets one where it's taken");
+    check("mesh-join", &translate(&p).unwrap_or_else(|e| panic!("{e}")));
+
+    let mut a = crate::testing::Asm::new();
+    let top = a.label();
+    a.place(top);
+    a.barrier();
+    a.branch("s_cbranch_scc1", top);
+    a.inst(Op::SEndpgm, Fields::Sopp { simm16: 0 });
+    let p = ms(a.finish(), false, 2);
+    assert_eq!(translate(&p).unwrap_err(), Refusal::Form(Op::SBarrier, "a mesh program with a barrier in a loop"));
+}
+
+/// Mesh programs, triangles and lines, with and without clip distances, in both 64-lane layouts.
+#[test]
+fn mesh_programs_translate_to_valid_dxil() {
+    for (clip, topology) in [(false, 2), (true, 2), (false, 1)] {
+        let p = ms(mesh_program(100, 98, clip), clip, topology);
+        let name = format!("mesh-{clip}-{topology}");
+        let t = translate(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+        check(&name, &t);
+        let t = translate_dumping_in_pairs(&p, &[]).unwrap_or_else(|e| panic!("{name} in pairs: {e}"));
+        check(&format!("{name}-pairs"), &t);
+    }
+}
+
+#[test]
+fn programs_that_trace_rays_are_told_apart() {
+    let mut plain = crate::testing::Asm::new();
+    plain.sop1("s_mov_b32", Operand::Sgpr(3), Operand::Int(0));
+    let mut rays = plain.clone();
+    let m = crate::isa::Mimg {
+        dmask: 0xf,
+        dim: 0,
+        unorm: false,
+        glc: false,
+        dlc: false,
+        slc: false,
+        r128: true,
+        tfe: false,
+        lwe: false,
+        a16: false,
+        d16: false,
+        vaddr: vec![0],
+        nsa: false,
+        vdata: 20,
+        srsrc: 8,
+        ssamp: 0,
+    };
+    rays.inst(crate::isa::Op::ImageBvhIntersectRay, crate::isa::Fields::Mimg(m));
+    assert!(!traces_rays(&cs(plain.finish(), 8)));
+    assert!(traces_rays(&cs(rays.clone().finish(), 8)));
+    let t = translate(&cs(rays.finish(), 8)).expect("a ray that misses everything");
+    check("rays-miss", &t);
+    assert!(!traces_rays(&cs(vec![0xffff_ffff; 3], 8)), "code that doesn't decode traces nothing");
 }

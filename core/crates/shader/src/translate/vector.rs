@@ -10,7 +10,7 @@
 
 use super::scalar::{bfe, compare};
 use super::{Ctx, EXEC, Layout, RN, Refusal, Result};
-use crate::dxil::{BinOp, CastOp, Pred, Value};
+use crate::dxil::{Attr, BinOp, CastOp, Pred, Value};
 use crate::isa::{Op, Operand, Valu, ValuEnc};
 
 pub(super) fn lower(cx: &mut Ctx<'_, '_>, op: Op, v: &Valu) -> Result<()> {
@@ -21,13 +21,13 @@ pub(super) fn lower(cx: &mut Ctx<'_, '_>, op: Op, v: &Valu) -> Result<()> {
     if let Some(dpp) = &v.dpp {
         let name = op.name();
         let masked = name.contains("_co_") || name.starts_with("v_mbcnt") || once(op);
-        if !matches!(v.enc, Some(ValuEnc::Vop1 | ValuEnc::Vop2)) || masked || name.contains("f64") {
-            return Err(Refusal::Form(op, "DPP on a compare, a carry, a lane mask or a double"));
+        let wide = name.contains("f64") || name.ends_with("_i64") || name.ends_with("_u64");
+        if !matches!(v.enc, Some(ValuEnc::Vop1 | ValuEnc::Vop2 | ValuEnc::Vopc)) || masked || wide {
+            return Err(Refusal::Form(op, "DPP on a carry, a lane mask or a 64-bit operand"));
         }
         let (x, write) = super::dpp::source(cx, source(cx, v, 0)?, dpp)?;
         if let Some(w) = write {
-            let a = cx.active();
-            cx.active = Some(cx.b.bin(BinOp::And, a, w));
+            cx.narrow(w);
         }
         cx.dpp = Some(x);
         let r = plain(cx, op, v);
@@ -104,6 +104,9 @@ fn plain(cx: &mut Ctx<'_, '_>, op: Op, v: &Valu) -> Result<()> {
     if super::half::takes(op) {
         return super::half::lower(cx, op, v);
     }
+    if matches!(op, Op::VInterpP1llF16 | Op::VInterpP2F16) && cx.pixel.is_some() {
+        return cx.interp16(op, v);
+    }
     if super::f16::takes(op) {
         return super::f16::lower(cx, op, v);
     }
@@ -115,7 +118,11 @@ fn plain(cx: &mut Ctx<'_, '_>, op: Op, v: &Valu) -> Result<()> {
         return Err(Refusal::Form(op, "16-bit halves"));
     }
     let half = name.contains("f16") || name.contains("16_") || name.ends_with("16");
-    if half && !compare16 && !matches!(name, "v_cvt_pkrtz_f16_f32" | "v_sad_u16") {
+    let packs = matches!(
+        name,
+        "v_cvt_pkrtz_f16_f32" | "v_cvt_pknorm_i16_f32" | "v_cvt_pknorm_u16_f32" | "v_cvt_pk_i16_i32" | "v_cvt_pk_u16_u32" | "v_sad_u16"
+    );
+    if half && !compare16 && !packs {
         return Err(Refusal::Op(op));
     }
     if let Some(rest) = name.strip_prefix("v_cmpx_").or_else(|| name.strip_prefix("v_cmp_")) {
@@ -210,7 +217,12 @@ pub(super) fn source(cx: &Ctx<'_, '_>, v: &Valu, i: usize) -> Result<Operand> {
 
 /// Source `i` as raw bits; float modifiers are applied to the sign bit.
 fn raw(cx: &mut Ctx<'_, '_>, v: &Valu, i: usize) -> Result<Value> {
-    let mut x = read(cx, v, i)?;
+    let x = read(cx, v, i)?;
+    Ok(modified(cx, v, i, x))
+}
+
+/// `x` with source `i`'s float modifiers applied to its sign bit.
+fn modified(cx: &mut Ctx<'_, '_>, v: &Valu, i: usize, mut x: Value) -> Value {
     if (v.abs >> i) & 1 != 0 {
         let m = cx.i32(0x7fff_ffff);
         x = cx.b.bin(BinOp::And, x, m);
@@ -219,7 +231,18 @@ fn raw(cx: &mut Ctx<'_, '_>, v: &Valu, i: usize) -> Result<Value> {
         let m = cx.i32(i64::from(0x8000_0000u32));
         x = cx.b.bin(BinOp::Xor, x, m);
     }
-    Ok(x)
+    x
+}
+
+/// An fp32 operand's bits as an operation reads them: where the float mode flushes fp32 denormals, a subnormal
+/// constant is the zero of its sign, as the host's compiler may fold an operation of constants without the mode.
+pub(super) fn flushed(cx: &mut Ctx<'_, '_>, x: Value) -> Value {
+    match cx.b.module.int_value(x) {
+        Some(bits) if cx.mode.denorm() == Some(Attr::Fp32DenormFtz) && f32::from_bits(bits as u32).is_subnormal() => {
+            cx.i32(i64::from(bits as u32 & 0x8000_0000))
+        }
+        _ => x,
+    }
 }
 
 /// Source `i` as an integer: float modifiers are refused.
@@ -253,22 +276,37 @@ fn mask(cx: &mut Ctx<'_, '_>, v: &Valu, i: usize) -> Result<Value> {
     cx.mask_src(o)
 }
 
+/// Source `i` as an fp32 operand. Read unflushed: `v_div_fmas_f32`'s, whose inputs the ISA says aren't flushed, and the
+/// class compare's value and `v_div_scale_f32`'s and `v_div_fixup_f32`'s, which are worked out from their bits, as a
+/// value known only when the shader runs is too.
 pub(super) fn f(cx: &mut Ctx<'_, '_>, v: &Valu, i: usize) -> Result<Value> {
     if cx.sdwa.is_some_and(|s| [s.src0_sext, s.src1_sext].get(i) == Some(&true)) {
         return Err(Refusal::Form(cx.op, "SDWA sign extension of a float source"));
     }
-    let x = raw(cx, v, i)?;
+    let unflushed = matches!(cx.op, Op::VDivScaleF32 | Op::VDivFmasF32 | Op::VDivFixupF32)
+        || (i == 0 && matches!(cx.op, Op::VCmpClassF32 | Op::VCmpxClassF32));
+    let x = if unflushed { raw(cx, v, i)? } else { float_bits(cx, v, i)? };
     Ok(cx.bitcast(x, cx.t.f32))
+}
+
+/// Source `i`'s bits as an fp32 operand: flushed where the mode says, then its float modifiers.
+fn float_bits(cx: &mut Ctx<'_, '_>, v: &Valu, i: usize) -> Result<Value> {
+    let x = read(cx, v, i)?;
+    let x = flushed(cx, x);
+    Ok(modified(cx, v, i, x))
 }
 
 fn fk(cx: &mut Ctx<'_, '_>, v: &Valu) -> Result<Value> {
     let k = v.k.ok_or(Refusal::Form(cx.op, "a missing constant"))?;
-    Ok(cx.f32(f32::from_bits(k)))
+    let k = cx.i32(k.into());
+    let k = flushed(cx, k);
+    Ok(cx.bitcast(k, cx.t.f32))
 }
 
 /// The old value of the destination VGPR, for accumulating operations.
 fn acc(cx: &mut Ctx<'_, '_>, v: &Valu) -> Value {
     let x = acc_bits(cx, v);
+    let x = flushed(cx, x);
     cx.bitcast(x, cx.t.f32)
 }
 
@@ -295,6 +333,24 @@ pub(super) fn fout(cx: &mut Ctx<'_, '_>, v: &Valu, mut x: Value) -> Result<()> {
     let bits = cx.bitcast(x, cx.t.i32);
     cx.vdst(v.vdst, bits);
     Ok(())
+}
+
+/// `r`, the wrapped `a + b` (`add`) or `a - b`, clamped to the range of its type as VOP3's clamp bit has an integer
+/// add or subtract do: unsigned, to 0 and 2^32 - 1; `signed`, to -2^31 and 2^31 - 1.
+fn saturated(cx: &mut Ctx<'_, '_>, a: Value, b: Value, r: Value, add: bool, signed: bool) -> Value {
+    if signed {
+        let x = cx.b.bin(BinOp::Xor, a, r);
+        let y = if add { cx.b.bin(BinOp::Xor, b, r) } else { cx.b.bin(BinOp::Xor, a, b) };
+        let o = cx.b.bin(BinOp::And, x, y);
+        let zero = cx.i32(0);
+        let overflow = cx.b.cmp(Pred::ISlt, o, zero);
+        let negative = cx.b.cmp(Pred::ISlt, a, zero);
+        let (min, max) = (cx.i32(i64::from(i32::MIN)), cx.i32(i64::from(i32::MAX)));
+        let bound = cx.b.select(negative, min, max);
+        return cx.b.select(overflow, bound, r);
+    }
+    let (out, bound) = if add { (cx.b.cmp(Pred::IUlt, r, a), cx.i32(-1)) } else { (cx.b.cmp(Pred::IUlt, a, b), cx.i32(0)) };
+    cx.b.select(out, bound, r)
 }
 
 fn iout(cx: &mut Ctx<'_, '_>, v: &Valu, x: Value) -> Result<()> {
@@ -617,7 +673,7 @@ fn float(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<bool> {
 /// `v_cubeid_f32` is the face, 0-5 for +x, -x, +y, -y, +z, -z; `v_cubesc_f32` and `v_cubetc_f32` the face's s and t
 /// before division (s: -z, z, x, x, x, -x; t: -y, -y, z, -z, -y, -y); `v_cubema_f32` twice the major coordinate.
 fn cube(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<Value> {
-    let bits = [raw(cx, v, 0)?, raw(cx, v, 1)?, raw(cx, v, 2)?];
+    let bits = [float_bits(cx, v, 0)?, float_bits(cx, v, 1)?, float_bits(cx, v, 2)?];
     let (magnitude, sign, zero) = (cx.i32(0x7fff_ffff), cx.i32(i64::from(0x8000_0000u32)), cx.i32(0));
     let mut abs = [zero; 3];
     let mut neg = [zero; 3];
@@ -793,17 +849,17 @@ fn integer(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<bool> {
     let three = |cx: &mut Ctx<'_, '_>| -> Result<(Value, Value, Value)> { Ok((int(cx, v, 0)?, int(cx, v, 1)?, int(cx, v, 2)?)) };
     let r = match name {
         "v_mov_b32" => raw(cx, v, 0)?,
-        "v_add_nc_u32" | "v_add_nc_i32" => {
+        "v_add_nc_u32" | "v_add_nc_i32" | "v_sub_nc_u32" | "v_sub_nc_i32" | "v_subrev_nc_u32" => {
             let (a, b) = two(cx)?;
-            cx.b.bin(BinOp::Add, a, b)
-        }
-        "v_sub_nc_u32" | "v_sub_nc_i32" => {
-            let (a, b) = two(cx)?;
-            cx.b.bin(BinOp::Sub, a, b)
-        }
-        "v_subrev_nc_u32" => {
-            let (a, b) = two(cx)?;
-            cx.b.bin(BinOp::Sub, b, a)
+            let (a, b) = if name == "v_subrev_nc_u32" { (b, a) } else { (a, b) };
+            let add = name.starts_with("v_add");
+            let r = cx.b.bin(if add { BinOp::Add } else { BinOp::Sub }, a, b);
+            if v.omod != 0 {
+                return Err(Refusal::Form(cx.op, "an integer output modifier"));
+            }
+            let r = if v.clamp { saturated(cx, a, b, r, add, name.ends_with("_i32")) } else { r };
+            cx.vdst(v.vdst, r);
+            return Ok(true);
         }
         "v_mul_lo_u32" | "v_mul_lo_i32" => {
             let (a, b) = two(cx)?;
@@ -1589,6 +1645,9 @@ fn shift64(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<()> {
 }
 
 fn double(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<()> {
+    if matches!(name, "v_add_f64" | "v_mul_f64" | "v_fma_f64") && cx.round16()? != super::hwreg::Round::NearestEven {
+        return Err(Refusal::Form(cx.op, "fp64 rounding other than to nearest even"));
+    }
     let f64_ty = cx.f64_ty();
     match name {
         "v_add_f64" | "v_mul_f64" => {
@@ -1614,7 +1673,6 @@ fn double(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<()> {
         }
         "v_cvt_f64_i32" | "v_cvt_f64_u32" => {
             let a = int(cx, v, 0)?;
-            cx.double_ext = true;
             let r = cx.b.cast(if name == "v_cvt_f64_i32" { CastOp::SIToFP } else { CastOp::UIToFP }, a, f64_ty);
             f64_out(cx, v, r)
         }
@@ -1625,7 +1683,6 @@ fn double(cx: &mut Ctx<'_, '_>, v: &Valu, name: &str) -> Result<()> {
         }
         "v_cvt_i32_f64" | "v_cvt_u32_f64" => {
             let a = f64_src(cx, v, 0)?;
-            cx.double_ext = true;
             let r = to_int(cx, a, name == "v_cvt_u32_f64");
             iout(cx, v, r)
         }

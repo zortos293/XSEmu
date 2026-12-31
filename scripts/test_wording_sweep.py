@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -57,6 +58,45 @@ class Rules(unittest.TestCase):
     def test_cpp_string_literals(self) -> None:
         source = 'f(QStringLiteral("one"), "two \\"quoted\\"", \'c\'); // "comment"'
         self.assertEqual(wording_sweep.cpp_string_literals(source)[:2], ["one", 'two \\"quoted\\"'])
+        self.assertEqual(wording_sweep.cpp_string_literals(source), ["one", 'two \\"quoted\\"'])
+        raw = 'QRegularExpression(QStringLiteral(R"((?<![\\w.-])x(/[^\\s\'"<>]*)?)")); /* "skipped" */ u"after"_s;'
+        self.assertEqual(wording_sweep.cpp_string_literals(raw), ['(?<![\\w.-])x(/[^\\s\'"<>]*)?', "after"])
+
+    def test_prefixed_raw_strings_and_digit_separators(self) -> None:
+        source = 'int n = 1\'000; f(u8R"x(a"b)x", LR"(c)"); g("d");'
+        self.assertEqual(wording_sweep.cpp_string_literals(source), ['a"b', "c", "d"])
+
+    def test_project_names_stay_in_addresses_but_not_in_what_people_see(self) -> None:
+        name = next(r["name"] for r in catalog()["runners"] if r["id"] == "sandbar")
+        self.assertEqual(wording_sweep.display_name_hits(name), [])
+        repo = next(r["repo"] for r in catalog()["runners"] if r["id"] == "sandbar")
+        self.assertEqual(wording_sweep.display_name_hits(f"https://github.com/{repo}"), [])
+        self.assertTrue(wording_sweep.display_name_hits(repo))
+
+    def test_the_download_mirror_is_data_and_never_what_people_see(self) -> None:
+        hosted = [r["assetUrl"] for r in catalog()["runners"] if wording_sweep.DOWNLOAD_MIRROR_HOST.search(r.get("assetUrl", ""))]
+        self.assertTrue(hosted, "the catalog still downloads a runner from XSEmu's download mirror")
+        bucket = urlsplit(hosted[0]).netloc
+
+        def problems(source: dict, note: str, literal: str) -> list[str]:
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                (root / "runners").mkdir()
+                (root / "launcher" / "src").mkdir(parents=True)
+                runner = {"id": "r", "name": "R", "source": source, "note": note, "assetUrl": hosted[0]}
+                (root / "runners" / "catalog.json").write_text(json.dumps({"runners": [runner]}), encoding="utf-8")
+                (root / "launcher" / "src" / "a.cpp").write_text(f'auto s = QStringLiteral("{literal}");\n', encoding="utf-8")
+                return wording_sweep.user_visible_problems(root)
+
+        self.assertEqual(problems({"kind": "fluxer", "label": "Fluxer"}, "Shared by its author.", "From %1"), [])
+        found = problems({"kind": "website", "label": bucket, "url": f"https://{bucket}/r/"}, f"Hosted at {bucket}.", f"Downloading from {bucket}")
+        self.assertEqual(len(found), 4, found)
+        self.assertTrue(any("source.url" in p for p in found), found)
+        self.assertTrue(any(p.startswith("runners/catalog.json: note:") for p in found), found)
+        self.assertTrue(any(p.startswith("launcher/src/a.cpp:") for p in found), found)
+        for host in ("files.zortos.me", "pub-0123abcd.r2.dev", "acct.r2.cloudflarestorage.com"):
+            self.assertTrue(wording_sweep.DOWNLOAD_MIRROR_HOST.search(f"from https://{host}/larp/x.zip"), host)
+        self.assertFalse(wording_sweep.DOWNLOAD_MIRROR_HOST.search("https://github.com/owner/r2.devtools"))
 
     def test_the_table_lists_files_with_hits_or_kept_names(self) -> None:
         results = {"a.md": wording_sweep.FileHits(kept={"URL": 2}), "b.md": wording_sweep.FileHits(kept={"project name": 1})}

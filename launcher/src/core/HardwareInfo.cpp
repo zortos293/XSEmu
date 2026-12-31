@@ -13,6 +13,15 @@
 #include <d3d12.h>
 #endif
 
+#ifdef Q_OS_LINUX
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
+
+#include <dlfcn.h>
+
+#include <vector>
+#endif
+
 namespace {
 
 #ifndef Q_OS_WIN
@@ -122,6 +131,13 @@ HardwareInfo HardwareInfo::read()
 #else
     hw.totalRamBytes = meminfoKb("MemTotal") * 1024ULL;
     hw.availableRamBytes = meminfoKb("MemAvailable") * 1024ULL;
+#ifdef Q_OS_LINUX
+    if (const auto gpu = VulkanGpus::pick(VulkanGpus::list(QStringLiteral("libvulkan.so.1")))) {
+        hw.gpuName = gpu->name;
+        hw.gpuVendorId = gpu->vendorId;
+        hw.dedicatedVramBytes = gpu->deviceLocalBytes;
+    }
+#endif
     const QDir drm(QStringLiteral("/sys/class/drm"));
     for (const QString& card : drm.entryList({QStringLiteral("card?")}, QDir::Dirs | QDir::System)) {
         const QString dev = drm.filePath(card + QStringLiteral("/device"));
@@ -129,7 +145,7 @@ HardwareInfo HardwareInfo::read()
         const QString product = readTrimmed(dev + QStringLiteral("/product_name"));
         const QString vendor = readTrimmed(dev + QStringLiteral("/vendor"));
         const QString device = readTrimmed(dev + QStringLiteral("/device"));
-        if (vendor.isEmpty())
+        if (vendor.isEmpty() || hw.gpuVendorId != 0)
             continue;
         if (!product.isEmpty())
             hw.gpuName = product;
@@ -155,6 +171,94 @@ HardwareInfo HardwareInfo::read()
         hw.gpuUploadHeaps = heaps == QLatin1String("1") ? GpuUploadHeaps::Supported : GpuUploadHeaps::Unsupported;
     return hw;
 }
+
+#ifdef Q_OS_LINUX
+QList<VulkanGpus::Gpu> VulkanGpus::list(const QString& library)
+{
+    QList<Gpu> out;
+    // never closed: some drivers' loaders do not survive being unloaded
+    void* lib = dlopen(QFile::encodeName(library).constData(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib)
+        return out;
+    const auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+    if (!getProc)
+        return out;
+    const auto create = reinterpret_cast<PFN_vkCreateInstance>(getProc(VK_NULL_HANDLE, "vkCreateInstance"));
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.pApplicationName = "XSEmu Launcher";
+    app.apiVersion = VK_API_VERSION_1_0;
+    VkInstanceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    info.pApplicationInfo = &app;
+    VkInstance instance = VK_NULL_HANDLE;
+    if (!create || create(&info, nullptr, &instance) != VK_SUCCESS)
+        return out;
+    const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(getProc(instance, "vkDestroyInstance"));
+    const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(getProc(instance, "vkEnumeratePhysicalDevices"));
+    const auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(getProc(instance, "vkGetPhysicalDeviceProperties"));
+    const auto memory = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(getProc(instance, "vkGetPhysicalDeviceMemoryProperties"));
+    // the whole list or none: a device that appears between the two calls makes the second VK_INCOMPLETE
+    std::vector<VkPhysicalDevice> devices;
+    VkResult listed = VK_INCOMPLETE;
+    for (int attempt = 0; enumerate && properties && memory && listed == VK_INCOMPLETE && attempt < 3; ++attempt) {
+        uint32_t count = 0;
+        if (enumerate(instance, &count, nullptr) != VK_SUCCESS || count == 0)
+            break;
+        devices.resize(count);
+        listed = enumerate(instance, &count, devices.data());
+        devices.resize(count);
+    }
+    if (listed == VK_SUCCESS) {
+        for (VkPhysicalDevice device : devices) {
+            VkPhysicalDeviceProperties p{};
+            properties(device, &p);
+            VkPhysicalDeviceMemoryProperties m{};
+            memory(device, &m);
+            Gpu gpu;
+            gpu.name = QString::fromUtf8(p.deviceName, int(qstrnlen(p.deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE)));
+            gpu.vendorId = p.vendorID;
+            switch (p.deviceType) {
+            case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: gpu.type = Type::Integrated; break;
+            case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: gpu.type = Type::Discrete; break;
+            case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: gpu.type = Type::Virtual; break;
+            case VK_PHYSICAL_DEVICE_TYPE_CPU: gpu.type = Type::Cpu; break;
+            default: gpu.type = Type::Other; break;
+            }
+            for (uint32_t h = 0; h < qMin<uint32_t>(m.memoryHeapCount, VK_MAX_MEMORY_HEAPS); ++h) {
+                if (m.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                    gpu.deviceLocalBytes = qMax<quint64>(gpu.deviceLocalBytes, m.memoryHeaps[h].size);
+            }
+            out << gpu;
+        }
+    }
+    if (destroy)
+        destroy(instance, nullptr);
+    return out;
+}
+
+std::optional<VulkanGpus::Gpu> VulkanGpus::pick(const QList<Gpu>& gpus)
+{
+    const auto rank = [](Type t) {
+        switch (t) {
+        case Type::Discrete: return 3;
+        case Type::Integrated: return 2;
+        case Type::Virtual:
+        case Type::Other: return 1;
+        case Type::Cpu: break;
+        }
+        return 0;
+    };
+    std::optional<Gpu> best;
+    for (const Gpu& gpu : gpus) {
+        if (rank(gpu.type) == 0)
+            continue;
+        if (!best || rank(gpu.type) > rank(best->type) || (rank(gpu.type) == rank(best->type) && gpu.deviceLocalBytes > best->deviceLocalBytes))
+            best = gpu;
+    }
+    return best;
+}
+#endif
 
 HardwareMonitor::HardwareMonitor(QObject* parent)
     : QObject(parent)

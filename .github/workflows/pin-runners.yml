@@ -66,6 +66,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/pin_runners.py --write --report pin-report.json | tee pin.log
+          # a newer release the rules hold back (its fetch lists changed, say) waits for a person: say so
+          if grep -q '^skip .* is newer, but' pin.log; then
+            { echo "### Newer releases left for a person"; grep '^skip .* is newer, but' pin.log | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
           if git diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "nothing is behind" >> "$GITHUB_STEP_SUMMARY"

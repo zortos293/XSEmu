@@ -11,6 +11,8 @@
 #include <QJsonObject>
 #include <QMetaType>
 
+#include <algorithm>
+
 namespace {
 
 QString resultName(WarmupRun::Result r)
@@ -168,6 +170,34 @@ void AppSettings::setTheme(ThemeMode mode) { write(Key::Theme, toString(mode)); 
 QStringList AppSettings::gameFolders() const { return read(Key::GameFolders).toStringList(); }
 void AppSettings::setGameFolders(const QStringList& folders) { write(Key::GameFolders, folders); }
 
+QMap<QString, QString> AppSettings::foundSaves() const
+{
+    QMap<QString, QString> out;
+    const QVariantMap stored = read(Key::FoundSaves).toMap();
+    for (auto it = stored.cbegin(); it != stored.cend(); ++it) {
+        if (!it.value().toString().isEmpty())
+            out.insert(it.key(), it.value().toString());
+    }
+    return out;
+}
+
+void AppSettings::addFoundSaves(const QMap<QString, QString>& byLabel)
+{
+    QVariantMap stored = read(Key::FoundSaves).toMap();
+    bool changed = false;
+    for (auto it = byLabel.cbegin(); it != byLabel.cend(); ++it) {
+        const bool known = std::any_of(stored.cbegin(), stored.cend(), [&it](const QVariant& v) {
+            return QDir::cleanPath(v.toString()).compare(QDir::cleanPath(it.value()), Qt::CaseInsensitive) == 0;
+        });
+        if (!known) {
+            stored.insert(it.key(), it.value());
+            changed = true;
+        }
+    }
+    if (changed)
+        write(Key::FoundSaves, stored);
+}
+
 bool AppSettings::firstLaunchDone() const { return read(Key::FirstLaunchDone, false).toBool(); }
 void AppSettings::setFirstLaunchDone(bool done) { write(Key::FirstLaunchDone, done); }
 
@@ -179,6 +209,15 @@ void AppSettings::setOffline(bool offline) { write(Key::Offline, offline); }
 
 bool AppSettings::overlayDefault() const { return read(Key::OverlayDefault, false).toBool(); }
 void AppSettings::setOverlayDefault(bool on) { write(Key::OverlayDefault, on); }
+
+QString AppSettings::linuxTool() const { return read(Key::LinuxTool, QStringLiteral("auto")).toString(); }
+void AppSettings::setLinuxTool(const QString& tool) { write(Key::LinuxTool, tool); }
+QString AppSettings::linuxUmuRun() const { return read(Key::LinuxUmuRun).toString().trimmed(); }
+void AppSettings::setLinuxUmuRun(const QString& path) { write(Key::LinuxUmuRun, path.trimmed()); }
+QString AppSettings::linuxProton() const { return read(Key::LinuxProton).toString().trimmed(); }
+void AppSettings::setLinuxProton(const QString& folder) { write(Key::LinuxProton, folder.trimmed()); }
+QString AppSettings::linuxWine() const { return read(Key::LinuxWine).toString().trimmed(); }
+void AppSettings::setLinuxWine(const QString& path) { write(Key::LinuxWine, path.trimmed()); }
 
 QString AppSettings::steamGridDbKey() const { return read(Key::SteamGridDbKey).toString().trimmed(); }
 void AppSettings::setSteamGridDbKey(const QString& key) { write(Key::SteamGridDbKey, key.trimmed()); }
@@ -289,13 +328,17 @@ void AppSettings::removeCustomRunner(const QString& repo, const QString& runnerI
 
     QVariantMap games = readMap(Key::GameOverrides);
     bool touched = false;
+    const QString optionPrefix = gameOptionKey(runnerId, {});
     for (auto it = games.begin(); it != games.end();) {
         QVariantMap one = it.value().toMap();
-        if (one.value(QStringLiteral("runner")).toString() != runnerId) {
+        const qsizetype keys = one.size();
+        if (one.value(QStringLiteral("runner")).toString() == runnerId)
+            one.remove(QStringLiteral("runner"));
+        one.removeIf([&optionPrefix](const QVariantMap::iterator& entry) { return entry.key().startsWith(optionPrefix); });
+        if (one.size() == keys) {
             ++it;
             continue;
         }
-        one.remove(QStringLiteral("runner"));
         touched = true;
         if (one.isEmpty())
             it = games.erase(it);
@@ -334,6 +377,53 @@ QHash<QString, bool> AppSettings::runnerOptions(const QString& id) const
     for (auto it = all.begin(); it != all.end(); ++it)
         out.insert(it.key(), it.value().toBool());
     return out;
+}
+
+QVariantMap AppSettings::runnerSetup(const QString& id) const { return readMap(Key::RunnerSetup).value(id).toMap(); }
+
+void AppSettings::setRunnerSetup(const QString& id, const QString& key, const QVariantMap& state)
+{
+    QVariantMap all = readMap(Key::RunnerSetup);
+    QVariantMap one = all.value(id).toMap();
+    one.insert(key, state);
+    all.insert(id, one);
+    write(Key::RunnerSetup, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(all)).toJson(QJsonDocument::Compact)));
+}
+
+QString AppSettings::acceptedRunnerTerms(const QString& id) const { return readMap(Key::RunnerTerms).value(id).toString(); }
+
+void AppSettings::setAcceptedRunnerTerms(const QString& id, const QString& key)
+{
+    QVariantMap all = readMap(Key::RunnerTerms);
+    all.insert(id, key);
+    write(Key::RunnerTerms, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(all)).toJson(QJsonDocument::Compact)));
+}
+
+QHash<QString, bool> AppSettings::runnerOptions(const QString& id, const QString& titleId) const
+{
+    QHash<QString, bool> out = runnerOptions(id);
+    const QString prefix = gameOptionKey(id, {});
+    const QVariantMap game = gameOverrides(titleId);
+    for (auto it = game.begin(); it != game.end(); ++it) {
+        if (it.key().startsWith(prefix))
+            out.insert(it.key().mid(prefix.size()), it.value().toBool());
+    }
+    return out;
+}
+
+QString AppSettings::gameOptionKey(const QString& runnerId, const QString& key)
+{
+    return QStringLiteral("option/%1/%2").arg(runnerId, key);
+}
+
+QJsonArray AppSettings::coreSettingsSchema() const
+{
+    return QJsonDocument::fromJson(read(Key::CoreSettingsSchema).toString().toUtf8()).array();
+}
+
+void AppSettings::setCoreSettingsSchema(const QJsonArray& schema)
+{
+    write(Key::CoreSettingsSchema, QString::fromUtf8(QJsonDocument(schema).toJson(QJsonDocument::Compact)));
 }
 
 void AppSettings::setRunnerOption(const QString& id, const QString& key, bool on)
@@ -488,8 +578,11 @@ void AppSettings::clearGameOverride(const QString& titleId, const QString& key)
     write(Key::GameOverrides, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(all)).toJson(QJsonDocument::Compact)));
 }
 
-bool AppSettings::xsemuWarmup() const { return read(Key::XsemuWarmup, false).toBool(); }
+bool AppSettings::xsemuWarmup() const { return read(Key::XsemuWarmup, true).toBool(); }
 void AppSettings::setXsemuWarmup(bool on) { write(Key::XsemuWarmup, on); }
+
+bool AppSettings::saveSync() const { return read(Key::SaveSync, true).toBool(); }
+void AppSettings::setSaveSync(bool on) { write(Key::SaveSync, on); }
 
 QList<WarmupRun> AppSettings::recentWarmups() const
 {
@@ -574,6 +667,21 @@ void AppSettings::setAnnouncedUpdate(const QString& version) { write(Key::Announ
 
 QString AppSettings::librarySort() const { return read(Key::LibrarySort, QStringLiteral("recent")).toString(); }
 void AppSettings::setLibrarySort(const QString& sort) { write(Key::LibrarySort, sort); }
+
+QStringList AppSettings::expandedRunners() const { return read(Key::RunnersExpanded).toStringList(); }
+void AppSettings::setExpandedRunners(const QStringList& ids) { write(Key::RunnersExpanded, ids); }
+
+void AppSettings::setRunnerExpanded(const QString& id, bool expanded)
+{
+    QStringList ids = expandedRunners();
+    if (ids.contains(id) == expanded)
+        return;
+    if (expanded)
+        ids << id;
+    else
+        ids.removeAll(id);
+    setExpandedRunners(ids);
+}
 
 void AppSettings::addPlayTime(const QString& titleId, qint64 seconds, const QDateTime& endedAt)
 {

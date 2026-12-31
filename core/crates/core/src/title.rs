@@ -77,14 +77,21 @@ pub fn start(game: &Path, reserved: Reserved, sandbox: &Path, confine: fn(&Path)
     // Absolute first: the title starts in its package folder, which changes the current folder.
     let game = std::path::absolute(game).map_err(|e| format!("{}: {e}", game.display()))?;
     let package = Package::open(&game).map_err(|e| e.to_string())?;
+    let mode = |advanced| if advanced { xsemu_memory::profile::Mode::Advanced } else { xsemu_memory::profile::Mode::Standard };
+    xsemu_memory::profile::set_modes(mode(package.advanced_memory[0]), mode(package.advanced_memory[1]));
     let folder = package.folder.clone();
     let sandbox = std::path::absolute(sandbox).map_err(|e| format!("{}: {e}", sandbox.display()))?;
     files::set_sandbox(&folder, &sandbox)?;
     // The title's saves, per title id: without one, the save classes fail.
-    let id = if package.title_id.is_empty() { &package.identity } else { &package.title_id };
-    if !id.is_empty() && !id.starts_with('.') && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+    if let Some(id) = package.folder_id() {
         // One title per process: a second start keeps the first title's folder.
         let _ = xsemu_kernel::gameruntime::set_folder(sandbox.clone(), sandbox.join("saves").join(id));
+        // The pipeline record goes with the caches it lets a warm-up fill.
+        if xsemu_gpu::xs::pipeline_cache::enabled()
+            && let Err(e) = xsemu_gpu::xs::record::open(Some(xsemu_gpu::xs::record::path(&sandbox, id)))
+        {
+            eprintln!("xsemu-core: the pipeline record: {e}");
+        }
     }
     std::env::set_current_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     confine(&sandbox)?;
@@ -101,10 +108,17 @@ pub fn start(game: &Path, reserved: Reserved, sandbox: &Path, confine: fn(&Path)
     }
     let folder = package.exe.parent().unwrap_or(&package.folder);
     let dlls = TitleDlls::mapped(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    xsemu_memory::gpu_visible::enforce();
+    xsemu_gpu::xs::set_place(title::place);
     let title = title::install(Binder::live(crate::title_exports(), dlls))?;
 
     let staged = stage(reserved, &pe, &file).map_err(|e| at(&e))?;
-    title.set_exe(Exe { path: package.exe.clone(), base: staged.base(), exports: staged.exports().clone() });
+    title.set_exe(Exe {
+        path: package.exe.clone(),
+        base: staged.base(),
+        len: u64::from(pe.size_of_image),
+        exports: staged.exports().clone(),
+    });
 
     // The process starts on its main thread, as on Windows: that thread gets its title TLS first,
     // so the DLLs' `DllMain`s and every TLS callback run with the TLS they read.

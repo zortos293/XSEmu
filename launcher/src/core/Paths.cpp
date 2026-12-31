@@ -84,6 +84,7 @@ QString launcherDataDir()
 namespace {
 QString g_runnersFolder;
 QHash<QString, QString> g_runnerLocations;
+QHash<QString, AdoptedRunner> g_adopted;
 }
 
 QString defaultRunnersDir() { return join(localAppData(), QStringLiteral("XSEmu/runners")); }
@@ -119,8 +120,19 @@ QString localAppDataDir() { return localAppData(); }
 
 QString runnerDir(const QString& runnerId) { return join(runnerLocation(runnerId), runnerId); }
 
+void setAdoptedRunners(const QHash<QString, AdoptedRunner>& byId) { g_adopted = byId; }
+
+std::optional<AdoptedRunner> adoptedRunner(const QString& runnerId)
+{
+    const auto it = g_adopted.constFind(runnerId);
+    if (it == g_adopted.cend())
+        return std::nullopt;
+    return *it;
+}
+
 QString settingsFile() { return join(launcherDataDir(), QStringLiteral("settings.ini")); }
 QString coverCacheDir() { return join(launcherDataDir(), QStringLiteral("covers")); }
+QString modsDir() { return join(launcherDataDir(), QStringLiteral("mods")); }
 
 QString defaultEmulatorPath()
 {

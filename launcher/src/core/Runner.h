@@ -9,7 +9,17 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <optional>
+
 class QUrl;
+
+// Where a runner's switch or choice shows on Game settings: its category in the rail, in this order
+// ("category" in the catalog). A row without one, or with one this launcher does not know, is Other.
+enum class SettingCategory { Graphics, Performance, Display, Controls, Gameplay, Console, Other };
+namespace SettingCategories {
+SettingCategory fromName(const QString& name);
+QString label(SettingCategory category); // "Graphics"
+}
 
 // A runner is a program that can run a game for the launcher: a third-party port that
 // we start as a separate program (we never link or copy their code). The list is curated in
@@ -18,7 +28,7 @@ class QUrl;
 // is what a fresh install takes. "Update available" is either a pin this launcher moved or a newer
 // release or commit the runner's own repository has (RunnerUpdate); a check never offers a downgrade.
 //
-//   const RunnerSpec* r = Runners::find(QStringLiteral("victory-dexnom"));
+//   const RunnerSpec* r = Runners::find(QStringLiteral("victory-lite"));
 //   QStringList args = r->expand(r->launchArgs, {{"gameDir", game.folder()}});
 struct RunnerSpec {
     enum class Vendor { Any, Amd, Nvidia };
@@ -44,8 +54,23 @@ struct RunnerSpec {
     // ("https://git.gtahub.st"), whose REST API is <forge>/api/v1
     QString forge;
     QString author;          // who makes it, when repo cannot say ("the Whiplash team"); empty: repo's owner
+    // Where people get it from (the catalog's "source"): its repository on GitHub, a Fluxer or Discord
+    // server its author shares it on, or another website, with a public page there when one is known. A file XSEmu's
+    // own download mirror keeps a copy of is named by where it was shared, never by the mirror. Only a
+    // GitHub source gets what is GitHub's (its releases, "Asked GitHub").
+    struct Source {
+        enum class Kind { None, GitHub, Fluxer, Discord, Website };
+        Kind kind = Kind::None;
+        QString label; // the place as people read it after "From": "GitHub", "Fluxer", "Discord", "the community mirror"
+        QString url;   // a public page there; empty when none is known
+    };
+    Source source;
+    bool fromGitHub() const { return source.kind == Source::Kind::GitHub; }
+    QString fromLabel() const; // "From GitHub", "From Fluxer", "From Discord"; empty when it names no source
     QString badge;           // "AMD", "Vendor-neutral · tuned on RTX 5080"; empty: none
     Vendor recommendFor = Vendor::Any; // the GPU vendor the recommendation picks it for
+    QList<Vendor> recommendAlsoFor;    // more vendors it is picked for (on Linux, from linuxBuild.recommendFor)
+    bool recommendedFor(Vendor v) const { return recommendFor == v || recommendAlsoFor.contains(v); }
     QString recommendWhy;    // why, as a clause: "it was tuned on an RTX 5080"
     QString summary;         // one line for the picker
     QString licence;         // SPDX id of the runner's licence
@@ -53,14 +78,78 @@ struct RunnerSpec {
     // What its author says the PC needs for it to work as meant, shown on its card, before it installs
     // and, when the recommendation passes it over for that, as the reason; empty: none
     QString disclaimer;
+    // The licences and terms what installing and running it puts on the PC come under (the catalog's
+    // "terms"): its own first, then each third-party part its package carries, the launcher fetches for
+    // it, its build downloads or it downloads itself. The player accepts them before the launcher
+    // installs, updates or adopts it (RunnerManager::termsAccepted); empty: nothing to accept.
+    struct Term {
+        enum class From { Runner, Package, Fetch, Build, Runtime };
+        QString name;    // "NVIDIA DLSS 310.9.16"
+        QString licence; // "NVIDIA RTX SDKs License"; "unknown" when nobody knows it
+        QString url;     // its full text; empty exactly when the licence is unknown
+        From from = From::Package;
+        QString note;    // what it is or when it applies; empty: nothing to add
+        bool unknown() const { return licence == QLatin1String("unknown"); }
+    };
+    QList<Term> terms;
+    // What an acceptance is of: every part's name and licence, in any order, as a SHA-256 in hex. A new
+    // part or other terms change it; a moved link or another note does not. Empty when there are none.
+    QString termsKey() const;
     // The id of the runner that took this one's place. A copy already installed keeps running, but
     // nothing installs, repairs or updates this one any more and the recommendation passes it over.
     QString replacedBy;
+    // Why the runner can no longer be installed though nothing took its place (its home is gone), as a
+    // sentence people read. Like replacedBy, a copy already installed keeps running and keeps its saves,
+    // but nothing installs, repairs or updates it any more and the recommendation passes it over.
+    QString withdrawn;
+    // Replaced or withdrawn: nothing installs, repairs or updates it any more.
+    bool retired() const { return !replacedBy.isEmpty() || !withdrawn.isEmpty(); }
+    // Why it can no longer be installed, as a sentence; empty while it can.
+    QString retiredReason() const;
     // The only console preset the runner can use ("anaconda" or "lockhart"); empty when it accepts
     // either. A game that runs with it starts as that console whatever the settings say.
     QString consoleOnly;
     bool custom = false;
-    bool windowsOnly = false; // ships for Windows only
+    // How the runner fares on Linux, where a Windows program runs through Proton or Wine
+    // (WineLauncher, docs/launcher-linux.md): not at all (not installable there), experimental
+    // (installable, with a warning) or supported. Specs the launcher makes itself (the protocol Core,
+    // a test's stand-in) run as they are, so the default is Supported; a catalog entry without a
+    // "linux" block, and a custom runner, are None.
+    enum class LinuxSupport { None, Experimental, Supported };
+    // What a runner is on Linux, from the catalog's "linux" block. Its own pin (a Linux package of the
+    // same runner) replaces the Windows one there; the rest says how its prefix is made and run.
+    struct LinuxBuild {
+        LinuxSupport support = LinuxSupport::Supported;
+        QString note;        // why it is experimental or not available, or what to know; shown on its card
+        QString releaseTag;  // its own pin, all four or none: the release, the asset, its SHA-256
+        QString assetName;
+        QString assetSha256;
+        QString assetUrl;    //   empty: the forge's release URL
+        QString executable;  //   empty: the Windows one
+        QList<QPair<QString, QString>> fileSha256;
+        QList<Vendor> recommendFor; // the GPU vendors the recommendation picks it for there; empty: none
+        // A file put into the prefix once, from a pinned download (a cabinet's member when cabMember is
+        // set): to is under drive_c, and it replaces only a file there whose SHA-256 is in replaces, or a
+        // missing one when replaces is empty.
+        struct PrefixFile {
+            QString url;
+            QString sha256;
+            QString cabMember;
+            QString to;
+            QStringList replaces;
+        };
+        QStringList winetricks;         // verbs run once in the runner's prefix, in order
+        QList<PrefixFile> prefixFiles;  // after the verbs
+        QList<QPair<QString, QString>> environment;       // set for every Wine run (host paths, tokens allowed)
+        QList<QPair<QString, QString>> nvidiaEnvironment; // and on an NVIDIA GPU
+        QList<QPair<QString, QString>> amdEnvironment;    // and on an AMD GPU
+        QStringList skipSetup;          // setup step keys that mean nothing under Wine (a Windows driver profile)
+        bool hasOwnPin() const { return !assetName.isEmpty(); }
+    };
+    LinuxBuild linuxBuild;
+    // The launcher's own copy in runners\<id>, even while an adopted install runs from its own folder:
+    // what an install or update of an adopted runner writes into.
+    bool launcherCopy = false;
 
     Install install = Install::BuiltIn;
     // ReleaseAsset, and BuildFromSource from a source archive (no commit: a runner with no Git home,
@@ -97,10 +186,14 @@ struct RunnerSpec {
     QStringList toolchains;  //   bootstrapped first, in order: "git", "msvc" (VS C++ build tools), "rust"
     struct Fetch {
         QString url;
-        QString sha256;
-        QString to;          // relative to the checkout
+        QString sha256;        // of the file put at to (the member, when one is named)
+        QString to;            // relative to the checkout, or for a release to the unpacked package's root
+        QString member;        // a path inside the zip archive at url to take; empty: url is the file
+        QString archiveSha256; // of the archive at url, when member is named
     };
-    QList<Fetch> fetches;    //   files the build needs that the repository does not carry
+    // Files the build needs that the repository does not carry, or that a release package leaves for
+    // its own script to download (a file the package already has at to is kept)
+    QList<Fetch> fetches;
     QList<QStringList> buildSteps; // commands run in the checkout, each {program, args...}
     QList<QPair<QString, QString>> artifacts; // {built file relative to the target dir, file in bin}
     QString executable;      // the runner's program, relative to its install dir
@@ -133,12 +226,14 @@ struct RunnerSpec {
         QList<QPair<QString, QString>> environment;
         QStringList arguments;
         QStringList offArguments;
+        SettingCategory category = SettingCategory::Other; // where Game settings shows it
     };
     QList<Option> options;
     // A choice one title needs and the runner reads for that game's runs only, offered on Game
-    // details: one environment variable, or launch arguments with {value} in them. values[0] is
-    // empty and means the runner's own default, so nothing is set; a stored choice the runner does
-    // not declare is ignored. AppSettings::gameOverrides keeps it under key.
+    // details: one environment variable, launch arguments with {value} in them, or one key of the
+    // runner's own config file. values[0] is empty and means the runner's own default, so nothing is
+    // set; a stored choice the runner does not declare is ignored. AppSettings::gameOverrides keeps it
+    // under key.
     struct Setting {
         QString key;           // "output"
         QString label;         // "Output size"
@@ -147,8 +242,52 @@ struct RunnerSpec {
         QStringList values;    // {"", "1280x720", ...}
         QString variable;      // the environment variable it is set as, or
         QStringList arguments; // the arguments it is added as; {value} becomes the value
+        // arguments for the runner itself, put before any the game gets (from a switch's "--" on)
+        // whatever the order; {value} becomes the value. Launchers older than this field ignore it.
+        QStringList runnerArguments;
+        // or a key of the runner's own TOML file, set to the value (a TOML value as written: true,
+        // 0.5, "high") before every run and pre-cache; at the default the file is left as it is.
+        // Launchers older than these fields ignore them.
+        QString file;    // inside {runnerDir}/ or {installDir}/: "{runnerDir}/lmb.toml"
+        QString fileKey; // its table and key: "graphics.motion_blur"
+        SettingCategory category = SettingCategory::Other; // where Game settings shows it
     };
     QList<Setting> settings;
+    // Something the runner needs on this PC before a game plays as meant, which its own program or
+    // script does (a driver setting it writes once): RunnerSetup runs it, keeps its answer and runs
+    // it as administrator only after the player agreed (RunnerSetup.h).
+    struct SetupStep {
+        // What one run of a command answered, by its exit code.
+        enum class Outcome { Done, NotDone, NeedsAdmin, Failed, NotApplicable };
+        // When the step may run as administrator, always after the player agreed: never, once the
+        // command answered NeedsAdmin, or from the start (a script that only works as one).
+        enum class Elevate { Never, NeedsAdmin, Always };
+        struct Command {
+            QStringList args;
+            QHash<int, Outcome> exitCodes; // a code not listed is Failed
+            Outcome outcome(int exitCode) const { return exitCodes.value(exitCode, Outcome::Failed); }
+        };
+        QString key;         // "nvidiaProfile", as RunnerSetup keeps its answer
+        QString label;       // "NVIDIA driver profile"
+        QString description; // what it does and why the runner needs it
+        QString action;      // the button: "Set NVIDIA driver profile"
+        QString undoAction;  // the undo button: "Remove NVIDIA driver profile"; empty with no undo
+        Vendor gpu = Vendor::Any; // it applies to a PC with this GPU vendor only (or one not known yet)
+        QString program;     // inside the install; empty: the runner's executable. A .ps1 runs through Windows PowerShell
+        std::optional<Command> check; // a read-only check as the player; without it apply as the player is the check
+        Command apply;
+        std::optional<Command> undo;
+        Elevate elevate = Elevate::Never;
+        bool checkEveryPlay = false; // checked again before every Play once done (a cheap check)
+        QStringList state; // files inside the install it writes and its undo reads back; they follow the copy that runs
+    };
+    QList<SetupStep> setup;
+    // What a key does in the game, for the runner's page ("F10", "the settings menu").
+    struct GameKey {
+        QString keys;
+        QString action;
+    };
+    QList<GameKey> keys;
     struct PrecacheStep {
         QStringList args;
         QString parser;      // ProgressParsers id
@@ -177,6 +316,15 @@ struct RunnerSpec {
     // they can be had (Runners::gpuUploadHeapsProblem) and otherwise names the disclaimer as the reason.
     bool recommendNeedsGpuUploadHeaps = false;
     QString cacheDir;        // its shader/pipeline cache (tokens allowed); empty: unknown
+    // Versions known not to run games as meant (a package that shipped without its files): a copy at one
+    // is offered the pin as an update, and Play and Warm-up refuse it until it is updated.
+    QStringList brokenVersions;
+    // Versions older than the pin whose tags sort above it, as when a repository changes its tag scheme:
+    // a copy at one is offered the pin as an update, and unlike a broken version it still plays.
+    QStringList supersededVersions;
+    // Folders holding what one installed version made, inside {runnerDir}/ or {installDir}/: emptied
+    // before a run or pre-cache when the installed version is not the one that last ran.
+    QStringList clearOnVersionChange;
     // A config file written as TOML before every run and every pre-cache step, so the program finds
     // it wherever the runner is now: [paths] key = value for each entry (tokens allowed).
     struct ConfigPath {
@@ -197,6 +345,20 @@ struct RunnerSpec {
         QString newPrefix;   // "DARNER_"
     };
     QList<SettingsCarry> carrySettings;
+    // How it plays a game's mods (ModDeploy, docs/launcher-mods.md). No runner redirects the title's
+    // file reads, so mods that replace game files work through a linked folder: the run is given a
+    // folder of hard links to the game's files with the mods' files in their place, as the game's
+    // folder ({gameDir}, {gameExe}, {gameExeDir}). Plugin mods (DLLs a runner loads into its process
+    // before the title starts) are copied, by file name, into the folder the runner loads them from
+    // and taken out after the run, any file they replaced put back.
+    struct ModLoading {
+        bool gameFiles = false;       // "gameFiles": "linkedFolder"
+        QString pluginsInto;          // inside {runnerDir}/ or {installDir}/; empty: no plugin mods
+        QStringList pluginExtensions; // lowercase, without the dot: {"dll", "asi"}
+        QString note;                 // anything else to know, one line for Game details; empty: none
+        bool loadsMods() const { return gameFiles || !pluginsInto.isEmpty(); }
+    };
+    ModLoading mods;
     QString windowReadyLine; // output line after which its game window may be touched; empty: when visible
     Stop stop = Stop::CloseWindow;
     int stopGraceMs = 5000;
@@ -228,6 +390,17 @@ struct RunnerSpec {
     QString pinnedVersion() const;
     // True when the list pins something installable on this OS (a tag with asset and hash, or a commit).
     bool isPinned() const;
+    // Whether it can run on this OS at all: always on Windows; on Linux unless linuxBuild says None.
+    bool availableHere() const;
+    // Why not, as a sentence, when it cannot: its Linux note, else that it runs on Windows only.
+    QString notHereReason() const;
+    // The spec as Linux uses it (the catalog applies it there): linuxBuild's pin in place of the Windows
+    // one (mirrors then serve it from their forge's release, not an assetUrl of the Windows asset),
+    // the setup steps it skips taken out, the recommendation's vendors its own, and
+    // the Linux note (experimental or supported) put first in its disclaimer. Applying it twice changes nothing more.
+    RunnerSpec forLinux() const;
+    bool isBrokenVersion(const QString& version) const { return !version.isEmpty() && brokenVersions.contains(version, Qt::CaseInsensitive); }
+    bool isSupersededVersion(const QString& version) const { return !version.isEmpty() && supersededVersions.contains(version, Qt::CaseInsensitive); }
     QString repoUrl() const;     // the repository's web page: https://github.com/<repo>, or <forge>/<repo>
     QString forgeName() const;   // who answers for the repository, for people: "GitHub", a named forge's name, or the forge's host
     QString downloadUrl() const; // the asset or source archive: assetUrl, else the forge's release download URL
@@ -248,7 +421,17 @@ struct RunnerSpec {
     // log lines, errors and install records that hold one (written by tools or by older launchers).
     static QString forPeople(const QString& text);
     QString dataDir() const;     // runners\<id>: install record, app\, and the runner's own data
-    QString installDir() const;  // runners\<id>\app (release) or runners\<id>\bin (built)
+    // runners\<id>\app (release) or runners\<id>\bin (built); an adopted install's own folder while it
+    // runs from there (Paths::adoptedRunner), unless launcherCopy is set
+    QString installDir() const;
+    // What {installDir} names: installDir(), or the one folder in it a release zip wrapped everything in, as the
+    // install record's executable says: where the catalog's fetches, folders and plugins are
+    QString packageDir() const;
+    // What {runnerDir} names for the runner itself (its data\, cache\ and settings files): dataDir(),
+    // or an adopted install's home, so it keeps the saves, settings and caches it had before.
+    QString homeDir() const;
+    // A catalog value with an adopted install's own shader cache put for {runnerDir}/cache.
+    QString adoptedValue(const QString& value) const;
     QString checkoutDir() const; // runners\<id>\s: the source checkout (short: deep paths break some builds)
     QString targetDir() const;   // runners\<id>\t: CARGO_TARGET_DIR
     // Values for every token, for one game (gameExe may be empty for runner-wide commands).
@@ -262,7 +445,8 @@ struct RunnerSpec {
     // environment but keeps its own arguments.
     QList<QPair<QString, QString>> settingEnvironment(const QVariantMap& overrides) const;
     // A run's arguments: launchArgs, then each option's (arguments while on, offArguments while off;
-    // choices from AppSettings::runnerOptions), then the game's settings', tokens filled in.
+    // choices from AppSettings::runnerOptions), then the game's settings', tokens filled in. A setting's
+    // runnerArguments go in before the first "--" (what follows it is the game's), else at the end.
     QStringList runArguments(const QList<QPair<QString, QString>>& tokens, const QHash<QString, bool>& choices, const QVariantMap& overrides) const;
     // The system environment less clearEnvironment and less every variable an option or a setting sets,
     // plus the spec's and that of each option on (choices
@@ -271,11 +455,26 @@ struct RunnerSpec {
     QProcessEnvironment processEnvironment(const QList<QPair<QString, QString>>& tokens, const QHash<QString, bool>& choices,
                                            bool prepareDirectories = true, const QVariantMap& overrides = {}) const;
     static bool optionOn(const Option& option, const QHash<QString, bool>& choices) { return choices.value(option.key, option.on); }
-    // Before every run and pre-cache: carries settings over (carrySettings), then writes configFile
-    // atomically and makes the folders it names; returns why it could not (empty: done or nothing to do).
-    QString writeConfig(const QList<QPair<QString, QString>>& tokens) const;
+    // Before every run and pre-cache: carries settings over (carrySettings), sets the file key of each
+    // setting the game chose (overrides) in the runner's own file, then writes configFile; each file
+    // atomically, and configFile's folders made. Returns why it could not (empty: done or nothing to do).
+    QString writeConfig(const QList<QPair<QString, QString>>& tokens, const QVariantMap& overrides = {}) const;
+    // Before every run and pre-cache: when the version runner.json names is not the one written to
+    // <runnerDir>/caches-version, empties each clearOnVersionChange folder and then writes it there;
+    // returns why it could not (empty: done or nothing to do).
+    QString clearCachesOfOtherVersions() const;
+    // A clearOnVersionChange entry: {runnerDir} or {installDir}, then one or more names of letters,
+    // digits, _ and - with inner dots, so no spelling (short name, stream, trailing dot, ".") reaches a
+    // folder other than the one it reads as.
+    static bool isPlainFolder(const QString& folder);
     // `text` with every line whose name starts with oldPrefix (after its indentation) renamed to newPrefix.
     static QString renamedSettings(const QString& text, const QString& oldPrefix, const QString& newPrefix);
+    // TOML `text` with fileKey ("graphics.motion_blur") set to value, every other line as it was: the line that
+    // defines the key replaced (in its table, or as a dotted key at any level), else the key added after its table's
+    // last line (or beside the dotted keys that make the table), else the table added at the end. Nothing when the
+    // key, or a table over it, is held in a form this does not edit: an inline table, a value over several lines, an
+    // array of tables.
+    static std::optional<QString> withTomlValue(const QString& text, const QString& fileKey, const QString& value);
 
     // Replace {token} in each argument with values[token]; unknown tokens stay as written.
     static QStringList expand(const QStringList& args, const QList<QPair<QString, QString>>& values);
@@ -287,6 +486,8 @@ namespace Runners {
 // The protocol Core (docs/launcher-protocol.md): in the list only while XSEMU_EMULATOR names its
 // program, for development and the launcher's own tests. Players choose among runners only.
 inline constexpr const char* kProtocolCore = "xsemu";
+// The version an adopted install records when nothing identifies it as one the catalog lists.
+inline constexpr const char* kCustomVersion = "custom";
 
 // The runners of the catalog in use (RunnerCatalog.h), after the protocol Core when it is on. A newer
 // catalog replaces the list; a pointer into an older one stays valid.
@@ -347,7 +548,7 @@ Recommendation recommend(quint32 gpuVendorId, const QString& gpuName, quint64 vr
         if (r.recommendMaxVramBytes == 0 || vramBytes == 0 || vramBytes > r.recommendMaxVramBytes
             || (r.recommendMinVramBytes != 0 && vramBytes < r.recommendMinVramBytes)
             || (r.recommendNeedsMeshShaders && !gpuRunsMeshShaders(gpuVendorId, gpuName))
-            || (r.recommendFor != RunnerSpec::Vendor::Any && r.recommendFor != want)
+            || (r.recommendFor != RunnerSpec::Vendor::Any && !r.recommendedFor(want))
             || ramBytes < r.recommendMinRamBytes || !installable(r.id))
             continue;
         const double gb = double(vramBytes) / (1024.0 * 1024.0 * 1024.0);
@@ -359,7 +560,7 @@ Recommendation recommend(quint32 gpuVendorId, const QString& gpuName, quint64 vr
         // a runner passed over because this PC cannot give it GPU upload heaps: said after the pick
         QString passedOver;
         for (const RunnerSpec& r : curated()) {
-            if (r.recommendFor != want || ramBytes < r.recommendMinRamBytes || !installable(r.id)
+            if (!r.recommendedFor(want) || ramBytes < r.recommendMinRamBytes || !installable(r.id)
                 || (r.recommendNeedsMeshShaders && !gpuRunsMeshShaders(gpuVendorId, gpuName)))
                 continue;
             if (r.recommendNeedsGpuUploadHeaps) {

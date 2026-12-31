@@ -23,6 +23,7 @@ use xsemu_telemetry::thread::{Role, spawn};
 
 use super::com::{ComPtr, E_INVALIDARG, Hresult, S_FALSE, S_OK};
 use super::pacing::{EVENTS, FLIP, ORIGIN, Pacer};
+use super::planes::Shown;
 use super::resource::Resource;
 
 pub fn now() -> u64 {
@@ -121,7 +122,7 @@ impl Frames {
         let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new(), wake, freq });
         let clock = shared.clone();
         let thread = spawn("gpu.pacing", Role::Present, move || {
-            let _scope = owner_scope(Owner::TitleGraphics);
+            let _scope = owner_scope(Owner::GpuObjects);
             pace(&clock)
         })
         .map_err(|e| windows::core::Error::new(windows::core::HRESULT(super::com::E_FAIL), e.to_string()))?;
@@ -135,7 +136,7 @@ impl Frames {
     }
 
     pub fn schedule(&self, event: usize, offset_us: u32, enabled: bool, handles: Vec<usize>) {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         let mut s = self.shared.lock();
         s.pacer.schedule(event, offset_us, enabled);
         s.handles[event] = handles;
@@ -146,7 +147,7 @@ impl Frames {
     /// `WaitFrameEventX`: S_OK with what the wait took, or S_FALSE on a timeout. `objects` are
     /// handles that may end the wait too; the index of the one that did, or `None` for the event.
     pub fn wait(&self, event: usize, timeout_ms: u32, objects: &[usize], token_on_timeout: bool) -> (Hresult, u64, Option<u32>) {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         let called = now();
         let deadline = (timeout_ms != INFINITE).then(|| called + u64::from(timeout_ms) * self.shared.freq / 1000);
         let mut s = self.shared.lock();
@@ -175,14 +176,14 @@ impl Frames {
 
     /// `PresentX`'s call on the title's thread: the pacing learns the frame is on its way.
     pub fn presented(&self, token: u64, called: u64) {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         self.shared.lock().pacer.presented(token, called, now());
         self.shared.poke();
     }
 
     /// The presenting side of the submit thread, once the host queue has the fence signal.
     pub fn deliver(&self, frame: ScreenFrame) {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         self.shared.lock().screen.push_back(frame);
         self.shared.changed.notify_all();
     }
@@ -199,7 +200,7 @@ impl Frames {
 
     /// The presenter showed `token`'s frame.
     pub fn flipped(&self, token: u64) {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         let mut s = self.shared.lock();
         if s.pacer.flipped(token, now()) {
             set_all(&s.handles[FLIP]);
@@ -288,16 +289,16 @@ pub struct PlaneParams {
     source_rects: *const RECT,
     dest: *const [f32; 4],
     color_space: u32,
-    _scale_filter: u32,
+    scale_filter: u32,
     _extended_count: u32,
     _extended: *const c_void,
-    _flags: u32,
+    flags: u32,
 }
 
 const _: () = assert!(size_of::<PlaneParams>() == 72);
 
 /// The title's planes as the screen takes them, back to front, and the frame's token (the
-/// planes' newest).
+/// planes' newest). Each is also noted for the overlay once it asks ([`super::planes::presented`]).
 ///
 /// # Safety
 /// `planes` is null or holds `count` plane parameter blocks.
@@ -306,6 +307,8 @@ pub unsafe fn planes(count: u32, planes: *const PlaneParams) -> Result<(u64, Vec
         return Err(E_INVALIDARG);
     }
     let mut out = Vec::new();
+    let mut shown = Vec::new();
+    let noted = super::planes::watched();
     let mut token = 0;
     // SAFETY: the caller's contract.
     let list = if count == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(planes, count as usize) } };
@@ -320,14 +323,26 @@ pub unsafe fn planes(count: u32, planes: *const PlaneParams) -> Result<(u64, Vec
         // SAFETY: a live object the title holds a reference to.
         let Some(keep) = (unsafe { ComPtr::upgrade(r as *const _ as *mut super::com::Com<Resource>) }) else { return Err(E_INVALIDARG) };
         token = token.max(p.token);
-        out.push(Plane {
-            resource: keep.inner.host.clone(),
-            // SAFETY: the title's optional rectangle and placement.
-            source: unsafe { p.source_rects.as_ref() }.copied(),
-            dest: unsafe { p.dest.as_ref() }.copied().unwrap_or([0.0, 0.0, 1.0, 1.0]),
-            color_space: p.color_space,
-            _keep: keep,
-        });
+        super::feeds::presented(keep.inner.address);
+        // SAFETY: the title's optional rectangle and placement.
+        let (source, dest) = unsafe { (p.source_rects.as_ref().copied(), p.dest.as_ref().copied().unwrap_or([0.0, 0.0, 1.0, 1.0])) };
+        let desc = &keep.inner.desc;
+        if noted {
+            shown.push(Shown {
+                width: desc.Width,
+                height: desc.Height,
+                format: desc.Format.0 as u32,
+                color_space: p.color_space,
+                flags: p.flags,
+                scale_filter: p.scale_filter,
+                source: source.map(|r| [r.left, r.top, r.right, r.bottom]),
+                dest,
+            });
+        }
+        out.push(Plane { resource: keep.inner.host().clone(), source, dest, color_space: p.color_space, _keep: keep });
+    }
+    if noted {
+        super::planes::presented(shown);
     }
     Ok((token, out))
 }

@@ -84,7 +84,10 @@ struct Remapping {
     device: ComPtr<Device>,
     /// `PENDING` until the submit thread takes it (`RUNNING`) or its caller gives up (`CANCELLED`).
     state: Arc<AtomicU8>,
-    done: Sender<Remapped>,
+    /// Where its caller waits for the outcome; none when it returned once the remap was queued, its failures logged at
+    /// `site` instead.
+    done: Option<Sender<Remapped>>,
+    site: &'static str,
 }
 
 const PENDING: u8 = 0;
@@ -95,10 +98,6 @@ enum Remapped {
     Done,
     /// The queue's work before it didn't finish in `labels::LIMIT`; nothing was remapped.
     Busy,
-    /// A run of it lies under a live buffer placed on title memory (the run's start and the
-    /// buffer's address), whose host resources and directory entries name the old pages; nothing
-    /// was remapped.
-    UnderBuffer(u64, u64),
     Refused(RemapError),
 }
 
@@ -128,13 +127,49 @@ pub struct Queue {
     /// queue's own timeline.
     present_fence: ID3D12Fence,
     presents: AtomicU64,
+    submitted: Arc<Submitted>,
     device: ComPtr<Device>,
+}
+
+/// A queue's count of `ExecuteCommandLists` calls and the host fence its submit thread signals after each
+/// one's work, so the device can tell when what every queue had been given by some moment is done.
+pub struct Submitted {
+    fence: ID3D12Fence,
+    issued: AtomicU64,
+    /// Held from a submit's count to its signal's send, so the counts reach the submit thread in order.
+    order: Mutex<()>,
+}
+
+// SAFETY: host fences are free-threaded.
+unsafe impl Send for Submitted {}
+// SAFETY: as above.
+unsafe impl Sync for Submitted {}
+
+impl Submitted {
+    /// The fence and the count of submits given to the queue so far.
+    pub fn now(&self) -> (ID3D12Fence, u64) {
+        (self.fence.clone(), self.issued.load(Ordering::Acquire))
+    }
+
+    /// Whether the GPU has finished everything given to the queue.
+    pub fn done(&self) -> bool {
+        // SAFETY: a plain query on a live fence.
+        (unsafe { self.fence.GetCompletedValue() }) >= self.issued.load(Ordering::Acquire)
+    }
 }
 
 /// How often an idle submit thread reads its queue's finished timestamps.
 const HARVEST: std::time::Duration = std::time::Duration::from_millis(100);
 
 static QUEUES: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+/// `PresentX` calls on every queue, since the process started.
+static PRESENTS: AtomicU64 = AtomicU64::new(0);
+
+/// The title's presents so far.
+pub fn presents() -> u64 {
+    PRESENTS.load(Ordering::Relaxed)
+}
 
 impl Queue {
     /// A queue of `kind` the title asked for as type `console`, which its `GetDesc` reports.
@@ -149,6 +184,10 @@ impl Queue {
         let host: ID3D12CommandQueue = unsafe { device.inner.gpu.device.CreateCommandQueue(&host_desc)? };
         // SAFETY: a valid device.
         let present_fence: ID3D12Fence = unsafe { device.inner.gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)? };
+        // SAFETY: a valid device.
+        let fence: ID3D12Fence = unsafe { device.inner.gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)? };
+        let submitted = Arc::new(Submitted { fence, issued: AtomicU64::new(0), order: Mutex::new(()) });
+        device.inner.add_queue(&submitted);
         let (tx, rx) = channel::<Op>();
         let submit = host.clone();
         let n = QUEUES[kind as usize].fetch_add(1, Ordering::Relaxed);
@@ -157,7 +196,7 @@ impl Queue {
         let mut idle = Idle::new(&device.inner.gpu.device)?;
         let thread_name = format!("gpu.submit/{name}");
         let thread = spawn(&thread_name, Role::GpuSubmit, move || {
-            let _scope = owner_scope(Owner::TitleGraphics);
+            let _scope = owner_scope(Owner::GpuObjects);
             loop {
                 match rx.recv_timeout(HARVEST) {
                     Ok(op) => run(&submit, &mut timer, &mut idle, op),
@@ -183,6 +222,7 @@ impl Queue {
             streaming: Mutex::new(Vec::new()),
             present_fence,
             presents: AtomicU64::new(0),
+            submitted,
             device,
         })
     }
@@ -266,30 +306,88 @@ fn run(host: &ID3D12CommandQueue, timer: &mut Option<Timer>, idle: &mut Idle, op
             if r.state.load(Ordering::Acquire) == CANCELLED {
                 return;
             }
+            let Some(done) = &r.done else {
+                let _applied = Applied(&r.device);
+                if r.device.inner.dropped_remap.load(Ordering::Relaxed) != 0 {
+                    return;
+                }
+                let mut said = false;
+                let mut refused_since = None;
+                loop {
+                    match idle.drain(host) {
+                        Drain::Done => break,
+                        _ if crate::removed::check(&idle.device) => return,
+                        Drain::Refused(hr) => {
+                            let since = *refused_since.get_or_insert_with(std::time::Instant::now);
+                            if since.elapsed() < labels::LIMIT {
+                                std::thread::sleep(std::time::Duration::from_millis(1));
+                                continue;
+                            }
+                            r.device.inner.dropped_remap.store(hr, Ordering::Relaxed);
+                            failures::failed(hr, r.site, || {
+                                format!(
+                                    "the host refused the signal after the queue's work before the remap for {:?}; nothing remapped, and every later remap fails",
+                                    labels::LIMIT
+                                )
+                            });
+                            return;
+                        }
+                        Drain::Late => {
+                            if !std::mem::replace(&mut said, true) {
+                                failures::failed(E_FAIL, r.site, || {
+                                    format!(
+                                        "the queue's work before the remap didn't finish in {:?}; the remap waits for it",
+                                        labels::LIMIT
+                                    )
+                                });
+                            }
+                        }
+                    }
+                }
+                match apply(&r) {
+                    Remapped::Refused(RemapError::Unavailable) => {
+                        failures::failed(E_NOTIMPL, r.site, || format!("{}", RemapError::Unavailable))
+                    }
+                    Remapped::Refused(e) => failures::failed(E_FAIL, r.site, || format!("the memory model refused the remap: {e}")),
+                    _ => S_OK,
+                };
+                return;
+            };
             if !idle.wait(host) {
-                let _ = r.done.send(Remapped::Busy);
+                let _ = done.send(Remapped::Busy);
                 return;
             }
             if r.state.compare_exchange(PENDING, RUNNING, Ordering::AcqRel, Ordering::Acquire).is_err() {
                 return;
             }
-            let _remapping = super::resource::remapping();
-            let under = r.remaps.iter().find_map(|m| Some((m.at, super::resource::title_buffer_over(m.at, m.pages * PAGE)?)));
-            if let Some((at, buffer)) = under {
-                let _ = r.done.send(Remapped::UnderBuffer(at, buffer));
-                return;
-            }
-            let outcome = match (r.remap)(&r.remaps) {
-                Ok(()) => {
-                    for m in &r.remaps {
-                        r.device.inner.bindless.resource_changed(m.at, m.pages * PAGE);
-                    }
-                    Remapped::Done
-                }
-                Err(e) => Remapped::Refused(e),
-            };
-            let _ = r.done.send(outcome);
+            let _ = done.send(apply(&r));
         }
+    }
+}
+
+/// Counts a queued remap as applied, or dropped, when it goes.
+struct Applied<'a>(&'a ComPtr<Device>);
+
+impl Drop for Applied<'_> {
+    fn drop(&mut self) {
+        self.0.inner.unapplied_remaps.done();
+    }
+}
+
+/// Remaps `r`'s pages, and the buffers placed over them and the pages raw views named follow their mapping.
+fn apply(r: &Remapping) -> Remapped {
+    let _remapping = super::resource::remapping();
+    match (r.remap)(&r.remaps) {
+        Ok(()) => {
+            let device = &r.device.inner;
+            for m in &r.remaps {
+                super::resource::remapped_under(m.at, m.pages * PAGE);
+                device.chunks.follow_raw(&device.gpu.device, &device.bindless, m.at, m.at + m.pages * PAGE);
+                device.bindless.resource_changed(m.at, m.pages * PAGE);
+            }
+            Remapped::Done
+        }
+        Err(e) => Remapped::Refused(e),
     }
 }
 
@@ -316,28 +414,42 @@ impl Idle {
     }
 
     /// Blocks until the GPU has finished everything submitted to `host` so far, or for at most
-    /// `labels::LIMIT`; false on the latter. The fence's value decides: a drain that timed out
-    /// leaves its registration behind, which may set the event early for a later one.
+    /// `labels::LIMIT`; false on the latter, or when the host refused the drain's signal.
     fn wait(&mut self, host: &ID3D12CommandQueue) -> bool {
+        matches!(self.drain(host), Drain::Done)
+    }
+
+    /// [`Idle::wait`], saying why it ended. The fence's value decides: a drain that timed out
+    /// leaves its registration behind, which may set the event early for a later one.
+    fn drain(&mut self, host: &ID3D12CommandQueue) -> Drain {
         self.value += 1;
         let end = std::time::Instant::now() + labels::LIMIT;
         // SAFETY: a valid queue, fence and event.
         unsafe {
-            if host.Signal(&self.fence, self.value).and_then(|()| self.fence.SetEventOnCompletion(self.value, self.event)).is_err() {
-                return false;
+            if let Err(e) = host.Signal(&self.fence, self.value).and_then(|()| self.fence.SetEventOnCompletion(self.value, self.event)) {
+                return Drain::Refused(e.code().0);
             }
             loop {
                 if self.fence.GetCompletedValue() >= self.value {
-                    return true;
+                    return Drain::Done;
                 }
                 let left = end.saturating_duration_since(std::time::Instant::now());
                 if left.is_zero() {
-                    return false;
+                    return Drain::Late;
                 }
                 WaitForSingleObject(self.event, left.as_millis().max(1) as u32);
             }
         }
     }
+}
+
+/// How a drain ended.
+enum Drain {
+    Done,
+    /// Not done in `labels::LIMIT`.
+    Late,
+    /// The host refused its signal, with this result.
+    Refused(Hresult),
 }
 
 // SAFETY: a fence is free-threaded and the event is a kernel handle; the submit thread alone uses them.
@@ -443,6 +555,7 @@ impl Class for Queue {
 }
 
 unsafe extern "system" fn execute_lists(p: This, count: u32, lists: *const *mut c_void) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Submit);
     let q = this(p);
     if lists.is_null() {
         return;
@@ -450,11 +563,16 @@ unsafe extern "system" fn execute_lists(p: This, count: u32, lists: *const *mut 
     super::activity::add(super::activity::Count::Submit, 1);
     super::activity::add(super::activity::Count::SubmittedList, u64::from(count));
     q.device.inner.sync_descriptors();
-    if let Some((fence, value)) = q.device.inner.fills.run(&q.device.inner.gpu.device) {
+    if let Some((fence, value)) = q.device.inner.fills.run(&q.device.inner) {
         q.send(Op::Wait(fence, value));
     }
     // SAFETY: the title's array of `count` list pointers.
     let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+    if super::frame_diag::recording() {
+        // SAFETY: each is a live list pointer.
+        let ids = lists.iter().filter_map(|&l| unsafe { recorder(l) }).map(|r| r as *const _ as usize).collect();
+        super::frame_diag::execute(p as usize, q.kind.label(), ids);
+    }
     let mut batches = Vec::with_capacity(lists.len());
     for &l in lists {
         // SAFETY: each is a live list pointer.
@@ -482,7 +600,10 @@ unsafe extern "system" fn execute_lists(p: This, count: u32, lists: *const *mut 
             Err(e) => eprintln!("xsemu-core: d3d12_xs: ExecuteCommandLists: {e}"),
         }
     }
+    let _order = q.submitted.order.lock().unwrap_or_else(|e| e.into_inner());
+    let n = q.submitted.issued.fetch_add(1, Ordering::AcqRel) + 1;
     q.send(Op::Execute(batches));
+    q.send(Op::Signal(q.submitted.fence.clone(), n));
 }
 
 /// `ExecuteCommandLists2X(count, lists, frame token, flags)`: the token ties the work to a frame
@@ -504,6 +625,7 @@ fn payload(data: *const c_void, size: u32) -> Vec<u8> {
 /// queue ran before has finished on the host. The parameters (immediate threshold, extended
 /// descriptions, flags) tune the console's flip timing, which the Core's presenter owns.
 unsafe extern "system" fn present_x(p: This, count: u32, planes: *const PlaneParams, _params: *const c_void) -> Hresult {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Present);
     #[allow(clippy::redundant_closure_call)]
     let hr: Hresult = (move || -> Hresult {
         let called = super::frame::now();
@@ -515,9 +637,16 @@ unsafe extern "system" fn present_x(p: This, count: u32, planes: *const PlanePar
         let q = this(p);
         let frames = &q.device.inner.frames;
         let value = q.presents.fetch_add(1, Ordering::AcqRel) + 1;
+        PRESENTS.fetch_add(1, Ordering::Relaxed);
         let fence = q.present_fence.clone();
+        let diagnosed: Option<Vec<_>> = super::frame_diag::armed().then(|| planes.iter().map(|p| p.resource.clone()).collect());
         frames.presented(token, called);
-        q.send(Op::Present(ScreenFrame { token, planes, fence, value }, q.device.clone()));
+        super::compile::new_frame();
+        super::feeds::new_frame();
+        q.send(Op::Present(ScreenFrame { token, planes, fence: fence.clone(), value }, q.device.clone()));
+        if let Some(resources) = diagnosed {
+            super::frame_diag::present(&q.device.inner.gpu.device, p as usize, &resources, &fence, value);
+        }
         super::activity::add(super::activity::Count::Present, 1);
         S_OK
     })();
@@ -528,9 +657,12 @@ unsafe extern "system" fn present_x(p: This, count: u32, planes: *const PlanePar
 }
 
 /// Maps pool pages as `batches` say once the queue's work before it is done, as the console's
-/// remap waits for the work that may still use the old pages, and returns when they are mapped.
+/// remap waits for the work that may still use the old pages, and returns when they are mapped; under
+/// `gpu.queued_remaps`, returns once they are checked and queued, as a queue method does, the queue's
+/// signals and presents after it waiting for it on the submit thread.
 fn remap(q: &Queue, site: &'static str, batches: &[(u64, Vec<Range>)], pool: u64, pool_pages: u64) -> Hresult {
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Remap);
+    let _scope = owner_scope(Owner::GpuObjects);
     let fail = |hr: Hresult, why: String| failures::failed(hr, site, || why);
     let remaps = match pages::plan(batches.iter().map(|(at, r)| (*at, &r[..])), pool, pool_pages) {
         Ok(r) => r,
@@ -539,10 +671,19 @@ fn remap(q: &Queue, site: &'static str, batches: &[(u64, Vec<Range>)], pool: u64
     if remaps.is_empty() {
         return S_OK;
     }
+    let dropped = q.device.inner.dropped_remap.load(Ordering::Relaxed);
+    if dropped != 0 {
+        return fail(dropped, "an earlier queued remap was dropped: the host refused the queue's signal before it".into());
+    }
     let remap = *q.device.inner.remap.lock().unwrap_or_else(|e| e.into_inner());
-    let (done, result) = channel();
     let state = Arc::new(AtomicU8::new(PENDING));
-    q.send(Op::Remap(Remapping { remaps, remap, device: q.device.clone(), state: state.clone(), done }));
+    if q.device.inner.queued_remaps.load(Ordering::Relaxed) {
+        q.device.inner.unapplied_remaps.add();
+        q.send(Op::Remap(Remapping { remaps, remap, device: q.device.clone(), state, done: None, site }));
+        return S_OK;
+    }
+    let (done, result) = channel();
+    q.send(Op::Remap(Remapping { remaps, remap, device: q.device.clone(), state: state.clone(), done: Some(done), site }));
     let outcome = match result.recv_timeout(labels::LIMIT * 2) {
         Ok(o) => o,
         // Not taken yet: it never runs. Taken: it is running and answers soon.
@@ -554,7 +695,6 @@ fn remap(q: &Queue, site: &'static str, batches: &[(u64, Vec<Range>)], pool: u64
     match outcome {
         Remapped::Done => S_OK,
         Remapped::Busy => fail(E_FAIL, format!("the queue's work before the remap didn't finish in {:?}; nothing remapped", labels::LIMIT)),
-        Remapped::UnderBuffer(at, buffer) => fail(E_NOTIMPL, format!("a remap at {at:#x} under a live buffer placed at {buffer:#x}")),
         Remapped::Refused(RemapError::Unavailable) => fail(E_NOTIMPL, format!("{}", RemapError::Unavailable)),
         Remapped::Refused(e) => fail(E_FAIL, format!("the memory model refused the remap: {e}")),
     }
@@ -586,7 +726,7 @@ unsafe extern "system" fn copy_page_mappings(
     _flags: u32,
 ) -> Hresult {
     const SITE: &str = "ID3D12CommandQueue::CopyPageMappingsX";
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _scope = owner_scope(Owner::GpuObjects);
     // SAFETY: the title's ranges.
     let Some(r) = (unsafe { ranges(ranges_at, count) }) else {
         return failures::failed(E_INVALIDARG, SITE, || format!("{count} ranges at null"));
@@ -596,7 +736,7 @@ unsafe extern "system" fn copy_page_mappings(
 
 /// `ClearPageMappingsX(destination, pages, flags)`: unmaps the pages.
 unsafe extern "system" fn clear_page_mappings(p: This, at: u64, count: u32, _flags: u32) -> Hresult {
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _scope = owner_scope(Owner::GpuObjects);
     remap(this(p), "ID3D12CommandQueue::ClearPageMappingsX", &[(at, vec![Range { kind: 2, start: 0, count }])], 0, 0)
 }
 
@@ -610,7 +750,7 @@ unsafe extern "system" fn copy_page_mappings_batch(
     _flags: u32,
 ) -> Hresult {
     const SITE: &str = "ID3D12CommandQueue::CopyPageMappingsBatchX";
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _scope = owner_scope(Owner::GpuObjects);
     if count != 0 && batches.is_null() {
         return failures::failed(E_INVALIDARG, SITE, || format!("{count} batches at null"));
     }

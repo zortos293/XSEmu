@@ -1,5 +1,6 @@
 #include "FirstLaunchPage.h"
 
+#include "FoundInstalls.h"
 #include "RunnerUi.h"
 #include "app/Services.h"
 #include "core/Format.h"
@@ -295,6 +296,17 @@ FirstLaunchPage::FirstLaunchPage(Services& services, QWidget* parent)
         refreshRunners();
     });
     connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    m_existing = new FoundInstalls(m_s);
+    m_existingCard = new Card(Card::Kind::Surface, Metrics::RadiusLg);
+    m_existingCard->setObjectName(QStringLiteral("quickStartFoundInstalls"));
+    m_existingCard->setShadow(false);
+    auto* ev = new QVBoxLayout(m_existingCard);
+    ev->setContentsMargins(14, 12, 14, 12);
+    ev->setSpacing(8);
+    ev->addWidget(new Label(QStringLiteral("Already on this PC"), Label::Style::Caps, Theme::Role::Text3));
+    ev->addWidget(m_existing);
+    m_existingCard->hide();
+    connect(m_existing, &FoundInstalls::changed, this, [this] { m_existingCard->setVisible(m_existing->hasSomething()); });
     setStep(ConsoleStep);
 }
 
@@ -315,6 +327,8 @@ void FirstLaunchPage::setStep(int step)
     m_next->setText(QStringLiteral("Continue"));
     m_next->setEnabled(true);
     refreshFolders();
+    if (m_step >= FoldersStep && !m_existing->scanner().running() && !m_existing->scanner().done())
+        m_existing->scan();
     if (m_step == RunnerStep)
         refreshRunnerGames();
 }
@@ -332,9 +346,9 @@ QWidget* FirstLaunchPage::buildConsole()
     QVBoxLayout* c = nullptr;
     QWidget* page = stepPage(ConsoleStep, QStringLiteral("Which console should XSEmu Core be?"),
                              QStringLiteral("Games pick their memory budget and resolution from the console model. You can change this later in Settings \u2192 Console."), &c);
-    m_seriesS = new ChoiceCard(QStringLiteral("Series S"), QStringLiteral("8 GB title memory · lower resolution targets"),
+    m_seriesS = new ChoiceCard(QStringLiteral("Series S"), QStringLiteral("Lower resolution targets"),
                                QStringLiteral("Runs on most gaming PCs. XSEmu Core only keeps 1 GB of RAM free while a game runs."), QStringLiteral("Recommended"));
-    auto* seriesX = new ChoiceCard(QStringLiteral("Series X"), QStringLiteral("13.5 GB title memory · higher targets"),
+    auto* seriesX = new ChoiceCard(QStringLiteral("Series X"), QStringLiteral("Higher resolution targets"),
                                    QStringLiteral("Needs much more RAM and VRAM. Pick it only on a 64 GB PC."));
     auto* group = new QButtonGroup(page);
     group->addButton(m_seriesS);
@@ -346,7 +360,7 @@ QWidget* FirstLaunchPage::buildConsole()
     row->addWidget(seriesX);
     c->addLayout(row);
 
-    auto* note = new InfoNote({});
+    auto* note = new InfoNote;
     c->addWidget(note);
     // the hardware is read in the background when the launcher starts; the note fills in when it lands
     const auto showHardware = [this, note] {
@@ -588,9 +602,15 @@ QWidget* FirstLaunchPage::buildRunners()
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* content = new QWidget;
     content->setObjectName(QStringLiteral("scrollContents"));
-    m_runnerRows = new QVBoxLayout(content);
-    m_runnerRows->setContentsMargins(0, 0, 8, 0);
+    auto* outer = new QVBoxLayout(content);
+    outer->setContentsMargins(0, 0, 8, 0);
+    outer->setSpacing(10);
+    outer->addWidget(m_existingCard);
+    m_runnerRows = new QVBoxLayout;
+    m_runnerRows->setContentsMargins(0, 0, 0, 0);
     m_runnerRows->setSpacing(6);
+    outer->addLayout(m_runnerRows);
+    outer->addStretch(1);
     scroll->setWidget(content);
     c->addWidget(scroll, 1);
     m_runnerPicks = new QButtonGroup(page);
@@ -709,8 +729,8 @@ void FirstLaunchPage::refreshRunners()
         if (status.state == State::UpdateAvailable)
             row.status->setText(QStringLiteral("Installed · update available"));
         RunnerUi::updatePrecacheBadge(row.precache, *spec, m_s.settings.xsemuWarmup());
-        if (status.state == State::Unavailable && spec->windowsOnly)
-            row.status->setToolTip(QStringLiteral("Runs on Windows only."));
+        if (status.state == State::Unavailable && !spec->availableHere())
+            row.status->setToolTip(spec->notHereReason());
     }
     // a runner the catalogue no longer has (the user removed one) leaves no row behind
     for (auto it = m_runnerCards.begin(); it != m_runnerCards.end();) {

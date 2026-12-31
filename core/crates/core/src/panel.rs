@@ -11,7 +11,26 @@ const LIST: usize = 12;
 
 pub fn sections() -> Vec<Section> {
     let _scope = xsemu_telemetry::alloc::owner_scope(xsemu_telemetry::Owner::Overlay);
-    vec![traps(), gpu_failures(), pipelines(), storage(), audio(), write_tracking(), page_remaps(), sources()]
+    let mut all: Vec<Section> = xsemu_input::script::status().map(|s| scripted_input(&s)).into_iter().collect();
+    all.extend([traps(), gpu_failures(), screen_planes(), pipelines(), storage(), audio(), write_tracking(), page_remaps(), sources()]);
+    all
+}
+
+/// The input script, while one plays and after: first, so a grab of a scripted run shows it.
+fn scripted_input(s: &xsemu_input::script::Status) -> Section {
+    let state = if s.done { "finished" } else { "playing" };
+    let mut rows = vec![
+        Row::new("script", s.source.clone()),
+        Row::new("steps", format!("{} of {}", s.fired, s.steps)),
+        Row::new("inputs given", s.inputs.to_string()),
+    ];
+    if let Some(next) = &s.next {
+        rows.push(Row::new("next", next.clone()));
+    }
+    if let Some(last) = &s.last {
+        rows.push(Row::new("last", last.clone()));
+    }
+    section("Scripted input", format!("{state} · step {} of {}", s.fired, s.steps), rows)
 }
 
 fn section(name: &str, summary: String, rows: Vec<Row>) -> Section {
@@ -93,12 +112,25 @@ fn pipelines() -> Section {
         Row::new("creation calls", s.calls.describe()),
         Row::new("translations", s.translations.describe()),
         Row::new("driver compiles", s.compiles.describe()),
+        Row::new("by kind", xsemu_gpu::xs::pipeline_stats::compile_kinds()),
+        bound(),
         translation_cache(),
         background_compiles(),
         skipped_compiling(),
+        rays_off(),
         flagged("refused", count(refused, "pipeline"), refused > 0),
     ];
     section("Pipelines", summary, rows)
+}
+
+/// Pipelines a draw or dispatch has bound, and when pipelines are built.
+fn bound() -> Row {
+    use xsemu_gpu::xs::{compile, pipeline_stats::STATS as s};
+    let when = match compile::is_lazy() {
+        true => format!("built when first bound, {} refused then or in their compile", get(&s.late_refused)),
+        false => "built in their creation call (gpu.lazy_pipelines off)".to_string(),
+    };
+    Row::new("bound", format!("{} of {} made; {when}", get(&s.bound), get(&s.made)))
 }
 
 fn background_compiles() -> Row {
@@ -107,8 +139,15 @@ fn background_compiles() -> Row {
         return Row::new("background compiles", "off (gpu.async_pipelines)");
     }
     let late = get(&s.late_refused);
-    let text = format!("{} threads; waited for {}; {late} refused after creation", compile::threads(), s.waits.describe());
+    let text = format!("{}; waited for {}; {late} refused after creation or at their first bind", compile::describe(), s.waits.describe());
     flagged("background compiles", text, late > 0)
+}
+
+/// Pipelines that trace rays, skipped with their draws and dispatches while `gpu.raytracing` is off.
+fn rays_off() -> Row {
+    let s = &xsemu_gpu::xs::pipeline_stats::STATS;
+    let (pipelines, skipped) = (get(&s.rays_off), get(&s.rays_skipped));
+    Row::new("tracing rays", format!("{}, {skipped} draws and dispatches skipped (gpu.raytracing off)", count(pipelines, "pipeline")))
 }
 
 /// Draws and dispatches skipped while their pipeline compiles: in all, and per second over the last second or more.
@@ -179,6 +218,23 @@ fn storage() -> Section {
     rows.push(Row::new("latency", format!("{latency:.2} ms avg, {:.2} ms max", get(&c.latency_max_ns) as f64 / 1e6)));
     if xsemu_storage::stats::stage_times() {
         rows.extend(c.stages().into_iter().map(|(label, avg, max)| Row::new(label, format!("{avg:.2} ms avg, {max:.2} ms max"))));
+        let calls = get(&c.read_calls);
+        if calls > 0 {
+            rows.push(Row::new(
+                "ReadFile",
+                format!(
+                    "{calls} calls, {:.3} ms avg, {:.2} ms max, {} finished inside",
+                    get(&c.read_call_ns) as f64 / calls as f64 / 1e6,
+                    get(&c.read_call_max_ns) as f64 / 1e6,
+                    get(&c.synchronous)
+                ),
+            ));
+        }
+        let inflated = get(&c.inflated);
+        if inflated > 0 {
+            let ns = get(&c.inflate_ns);
+            rows.push(Row::new("zlib time", format!("{}, {:.1} us each", ms(ns), ns as f64 / inflated as f64 / 1e3)));
+        }
     } else {
         rows.push(Row::new("stages", "off: storage.stage_times"));
     }
@@ -215,10 +271,11 @@ fn audio() -> Section {
         flagged(
             "DSP",
             format!(
-                "{} streams, {} blocks ({} silent, not computed), {}",
+                "{} streams, {} blocks ({} silent, not computed; {} skipped as silent), {}",
                 d.streams.load(Ordering::Relaxed),
                 get(&d.blocks),
                 get(&d.silent),
+                get(&d.skipped),
                 ms(get(&d.nanos))
             ),
             get(&d.silent) > 0,
@@ -250,25 +307,58 @@ fn audio() -> Section {
         ));
     }
     rows.push(output());
+    rows.extend(spatial());
     section("Audio", format!("{}, {} decoding", count(voices_on, "XMA voice"), ms(busy)), rows)
 }
 
 fn output() -> Row {
     use xsemu_audio::output;
     let s = &output::mixer().stats;
-    let (underruns, failures) = (get(&s.underruns), get(&output::STATS.failures));
+    let (underruns, late, failures) = (get(&s.underruns), get(&output::STATS.late), get(&output::STATS.failures));
     let text = match output::status() {
         None => "not open".to_owned(),
-        Some(_) => format!(
-            "{}: {}, {:.1} s mixed, {}, {}",
-            output::mode_name(),
-            count(u64::from(s.streams.load(Ordering::Relaxed)), "stream"),
-            get(&s.frames) as f64 / f64::from(output::mix::RATE),
-            count(underruns, "underrun"),
-            count(failures, "device failure"),
-        ),
+        Some(_) => {
+            let mut text = format!(
+                "{}: {}, {:.1} s mixed, {} ({} starved, {} short), {} before first frames, {} late, {}",
+                output::mode_name(),
+                count(u64::from(s.streams.load(Ordering::Relaxed)), "stream"),
+                get(&s.frames) as f64 / f64::from(output::mix::RATE),
+                count(underruns, "underrun"),
+                get(&s.starved),
+                get(&s.short),
+                get(&s.waiting),
+                late,
+                count(failures, "device failure"),
+            );
+            if get(&s.periods) > 0 {
+                text += &format!(", mixing {}", ms(get(&s.nanos)));
+            }
+            text
+        }
     };
-    flagged("output", text, underruns + failures > 0)
+    flagged("output", text, underruns + late + failures > 0)
+}
+
+/// Spatial sound, once the title opened a stream.
+fn spatial() -> Option<Row> {
+    use xsemu_audio::spatial::STATS as s;
+    if get(&s.opened) == 0 {
+        return None;
+    }
+    let dropped = get(&s.dropped);
+    Some(flagged(
+        "spatial",
+        format!(
+            "{}, {} static + {} dynamic objects (peak {}), {}, {} dropped",
+            count(u64::from(s.streams.load(Ordering::Relaxed)), "stream"),
+            s.statics.load(Ordering::Relaxed),
+            s.dynamic.load(Ordering::Relaxed),
+            s.peak_dynamic.load(Ordering::Relaxed),
+            if get(&s.passes) == 1 { "1 pass".to_owned() } else { format!("{} passes", get(&s.passes)) },
+            count(dropped, "frame"),
+        ) + &if get(&s.timed_passes) > 0 { format!(", panning {}", ms(get(&s.pass_nanos))) } else { String::new() },
+        dropped > 0,
+    ))
 }
 
 fn write_tracking() -> Section {
@@ -295,6 +385,43 @@ fn page_remaps() -> Section {
     ];
     let summary = if batches == 1 { "1 batch".to_owned() } else { format!("{batches} batches") };
     section("Page remaps", format!("{summary}, {failed} failed"), rows)
+}
+
+/// The planes of the newest frame the title presented, back to front.
+fn screen_planes() -> Section {
+    let (presents, planes) = xsemu_gpu::xs::planes::newest();
+    planes_section(presents, &planes)
+}
+
+fn planes_section(presents: u64, planes: &[xsemu_gpu::xs::planes::Shown]) -> Section {
+    use xsemu_gpu::xs::planes::{color_space_name, encoding};
+    let rows = planes
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let source = match p.source {
+                Some([l, t, r, b]) => format!("{l},{t} to {r},{b}"),
+                None => "all of it".to_owned(),
+            };
+            let [l, t, r, b] = p.dest;
+            let value = format!(
+                "{}x{} · format {} · {} · flags {:#x} · filter {} · {source} at {l},{t} to {r},{b}",
+                p.width,
+                p.height,
+                p.format,
+                color_space_name(p.color_space),
+                p.flags,
+                p.scale_filter
+            );
+            flagged(&format!("plane {i}"), value, encoding(p.color_space).is_none())
+        })
+        .collect();
+    let summary = if presents == 0 {
+        "nothing presented yet".to_owned()
+    } else {
+        format!("{} · {} seen", count(planes.len() as u64, "plane"), count(presents, "present"))
+    };
+    section("Screen planes", summary, rows)
 }
 
 fn sources() -> Section {
@@ -331,12 +458,32 @@ mod tests {
     }
 
     #[test]
+    fn the_input_script_says_where_it_is() {
+        let s = xsemu_input::script::Status {
+            source: "menus.txt".into(),
+            fired: 2,
+            steps: 5,
+            inputs: 3,
+            next: Some("+2s pad A".into()),
+            last: Some("12.0 s: pad A down".into()),
+            done: false,
+        };
+        let section = scripted_input(&s);
+        assert_eq!((section.name.as_str(), section.summary.as_str()), ("Scripted input", "playing · step 2 of 5"));
+        assert!(section.rows.iter().any(|r| r.label == "next" && r.value == "+2s pad A"));
+        assert_eq!(scripted_input(&xsemu_input::script::Status { done: true, ..s }).summary, "finished · step 2 of 5");
+    }
+
+    #[test]
     fn each_subsystem_has_its_section_from_its_own_counters() {
         xsemu_kernel::unimplemented::record("panel-test.dll!Missing", xsemu_kernel::unimplemented::Failure::Zero);
         xsemu_gpu::xs::failures::failed(-5, "panel::Site", String::new);
         let all = sections();
         let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Traps", "GPU failures", "Pipelines", "DirectStorage", "Audio", "Write tracking", "Page remaps", "Sources"]);
+        assert_eq!(
+            names,
+            ["Traps", "GPU failures", "Screen planes", "Pipelines", "DirectStorage", "Audio", "Write tracking", "Page remaps", "Sources"]
+        );
         assert_eq!(find(&all, "Pipelines").summary, "0 made, 0 refused, 0.0 ms in creation calls");
         let traps = find(&all, "Traps");
         assert!(traps.rows.iter().any(|r| r.label == "panel-test.dll!Missing" && r.value == "x1" && r.alert), "{traps:?}");
@@ -345,6 +492,26 @@ mod tests {
         assert_eq!(find(&all, "DirectStorage").summary, "not asked for yet");
         assert!(find(&all, "Audio").rows.iter().any(|r| r.label == "output"));
         assert!(find(&all, "Sources").rows.iter().any(|r| r.label == "GameInput" && r.value == "not asked for yet"));
+    }
+
+    #[test]
+    fn each_presented_plane_has_its_row() {
+        use xsemu_gpu::xs::planes::Shown;
+        let plane = |width, color_space| Shown {
+            width,
+            height: 2160,
+            format: 28,
+            color_space,
+            flags: 0,
+            scale_filter: 0,
+            source: None,
+            dest: [0.0, 0.0, 1.0, 1.0],
+        };
+        let s = planes_section(7, &[plane(3840, 0), plane(1920, 9)]);
+        assert_eq!(s.summary, "2 planes · 7 presents seen");
+        assert_eq!(s.rows[0].value, "3840x2160 · format 28 · full G2.2 BT.709 · flags 0x0 · filter 0 · all of it at 0,0 to 1,1");
+        assert!(!s.rows[0].alert && s.rows[1].alert, "a colour space drawn as it is needs looking at");
+        assert_eq!(planes_section(0, &[]).summary, "nothing presented yet");
     }
 
     #[test]

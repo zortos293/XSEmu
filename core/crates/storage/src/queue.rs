@@ -186,7 +186,6 @@ impl QueueState {
         self.fire(g, s.fired);
         let mut jobs = Vec::new();
         let mut failed = Vec::new();
-        let submitted = stats::stamp();
         for (n, e) in s.requests {
             match e.work {
                 Ok(plan) => jobs.push(Job {
@@ -196,8 +195,15 @@ impl QueueState {
                     file: e.file,
                     request: e.request,
                     enqueued: e.enqueued,
-                    times: stats::Times::submitted(e.enqueued, submitted),
+                    times: {
+                        let mut t = stats::Times::new(e.enqueued);
+                        t.mark(stats::Stage::Held);
+                        t
+                    },
                     writing: None,
+                    view: None,
+                    prepared: false,
+                    retries: 0,
                 }),
                 Err(hr) => failed.push((n, hr, e)),
             }
@@ -219,6 +225,11 @@ impl QueueState {
 
     /// Completes request `n`, which never reached the I/O threads, as failed with `hresult`.
     fn fail_now(&self, g: &mut Inner, n: u64, hresult: i32, enqueued: Instant, request: Request, file: Option<&Arc<FileState>>) {
+        let path = file.map_or_else(|| "no file".to_owned(), |f| String::from_utf16_lossy(&f.path));
+        eprintln!(
+            "xsemu-core: DirectStorage: request {n} ({path} at {:#x}, {:#x} bytes, options {:#x}, to {:#x}, {:#x} bytes) refused before reading ({hresult:#010x})",
+            request.file_offset, request.source_size, request.options, request.destination, request.destination_size
+        );
         stats::COUNTERS.finished(self.priority_index(), false, true, enqueued.elapsed().as_nanos() as u64);
         let fired = g.ledger.complete(n, hresult);
         self.fail(g, hresult, COMMAND_REQUEST, Some((request, file.map(|f| f.path.clone()))));
@@ -408,11 +419,15 @@ unsafe extern "system" fn close(this: *const QueueObject) {
 }
 
 unsafe extern "system" fn get_error_event(this: *const QueueObject) -> *mut c_void {
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| eprintln!("xsemu-core: DirectStorage: the title asked for a queue's error event"));
     queue(this).error_event as *mut c_void
 }
 
 unsafe extern "system" fn retrieve_error_record(this: *const QueueObject, out: *mut ErrorRecord) {
     let q = queue(this);
+    static READ: std::sync::Once = std::sync::Once::new();
+    READ.call_once(|| eprintln!("xsemu-core: DirectStorage: the title read a queue's error record"));
     let mut g = q.lock();
     let record = g.record.take().map(|mut r| {
         r.failure_count = g.failures;

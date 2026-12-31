@@ -16,6 +16,8 @@ pub mod ledger;
 pub mod owner;
 pub mod ranges;
 pub mod sampler;
+pub mod sites;
+pub mod spans;
 mod sys;
 pub mod thread;
 pub mod verdict;

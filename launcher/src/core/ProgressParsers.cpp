@@ -105,12 +105,15 @@ std::optional<Update> victoryDexnom(const QString& line)
 // preload window reads: "S shaders in the cache, file F of T (...)" while it translates, then a
 // "... pipelines known, ...; N to make, J processes" header and "D of N, S s" while it builds, then
 // "into the pipeline library: N pipelines (...)" (or "host pipeline library: making N pipelines ...")
-// and "D of N in the library, S s" while it stores them for loading.
+// and "D of N in the library, S s" while it stores them for loading. On its new base (apps/darner/src/preload.rs at
+// v2026.12.14.08) the two steps print "translating shaders: D of N, S s" and "making pipelines: D of N, S s", with a
+// "... pipelines listed, ...; N to make, J processes" header before the second.
 std::optional<Update> darnerPreload(const QString& line)
 {
+    static const QRegularExpression step(QStringLiteral("^(translating shaders|making pipelines): (\\d+) of (\\d+), \\d+ s$"));
     static const QRegularExpression translating(QStringLiteral("^(\\d+) shaders in the cache, file (\\d+) of (\\d+)\\b"));
     static const QRegularExpression translated(QStringLiteral("^(\\d+) shaders in the cache, (\\d+) do not translate, (\\d+) s$"));
-    static const QRegularExpression building(QStringLiteral("^\\d+ pipelines known, .*; (\\d+) to make, \\d+ processes$"));
+    static const QRegularExpression building(QStringLiteral("^\\d+ pipelines (?:known|listed), .*; (\\d+) to make, \\d+ processes$"));
     static const QRegularExpression storing(QStringLiteral("^(?:into the pipeline library: |host pipeline library: making )(\\d+) pipelines\\b"));
     static const QRegularExpression stored(QStringLiteral("^(\\d+) of (\\d+) in the library, \\d+ s$"));
     static const QRegularExpression tick(QStringLiteral("^(\\d+) of (\\d+), \\d+ s$"));
@@ -118,6 +121,8 @@ std::optional<Update> darnerPreload(const QString& line)
     const QString translate = QStringLiteral("Translating shaders");
     const QString build = QStringLiteral("Building pipelines");
     const QString store = QStringLiteral("Storing pipelines for loading");
+    if (const auto m = step.match(t); m.hasMatch())
+        return Update{m.captured(2).toLongLong(), m.captured(3).toLongLong(), m.captured(1) == QLatin1String("translating shaders") ? translate : build, {}};
     if (const auto m = translating.match(t); m.hasMatch())
         return Update{m.captured(2).toLongLong(), m.captured(3).toLongLong(), translate, QStringLiteral("%1 shaders").arg(m.captured(1))};
     if (const auto m = translated.match(t); m.hasMatch())
@@ -132,6 +137,25 @@ std::optional<Update> darnerPreload(const QString& line)
         return Update{m.captured(1).toLongLong(), m.captured(2).toLongLong(), build, {}};
     return victoryWarm(t); // its failures and its summary are the lines VIctory's warm printed
 }
+// Xiaohu "preload" (crates/xiaohu-gpu/src/pipeline/make.rs at v4.1.1): "[preload] phase=translate D / N (P%) | ..." while it
+// translates shaders, "[preload] resuming: D / N already cached on disk (...)" and "[preload] D / N (P%) | cached: C | compiled: M |
+// failed: F | ..." while it builds pipelines, "[preload] Intel workers: D / N descriptors | ..." on Intel cards.
+std::optional<Update> xiaohuPreload(const QString& line)
+{
+    static const QRegularExpression translating(QStringLiteral("^\\[preload\\] phase=translate (\\d+) / (\\d+)\\b"));
+    static const QRegularExpression building(QStringLiteral("^\\[preload\\] (?:resuming: |Intel workers: )?(\\d+) / (\\d+)\\b"));
+    static const QRegularExpression failed(QStringLiteral("\\| failed: (\\d+) \\|"));
+    const QString t = line.trimmed();
+    if (const auto m = translating.match(t); m.hasMatch())
+        return Update{m.captured(1).toLongLong(), m.captured(2).toLongLong(), QStringLiteral("Translating shaders"), {}};
+    if (const auto m = building.match(t); m.hasMatch()) {
+        const qint64 bad = failed.match(t).captured(1).toLongLong();
+        return Update{m.captured(1).toLongLong(), m.captured(2).toLongLong(), QStringLiteral("Building pipelines"),
+                      bad > 0 ? QStringLiteral("%1 failed").arg(bad) : QString(), bad};
+    }
+    return std::nullopt;
+}
+
 // Kelvaroq: "precompile-check N" (pipelines waiting), then "precompile done total failed".
 std::optional<Update> kelvaroq(const QString& line)
 {
@@ -162,6 +186,8 @@ std::optional<Update> parse(const QString& parser, const QString& line)
         return victoryDexnom(line);
     if (parser == QLatin1String("darner-preload"))
         return darnerPreload(line);
+    if (parser == QLatin1String("xiaohu-preload"))
+        return xiaohuPreload(line);
     if (parser == QLatin1String("coolfox-shaders"))
         return coolfoxShaders(line);
     if (parser == QLatin1String("git")) {

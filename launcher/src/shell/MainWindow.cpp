@@ -9,10 +9,12 @@
 #include "core/NativeWindow.h"
 #include "pages/FirstLaunchPage.h"
 #include "pages/GameDetailsPage.h"
+#include "pages/GameSettingsPage.h"
 #include "pages/ImportSettingsDialog.h"
 #include "pages/LibraryPage.h"
 #include "pages/SettingsPage.h"
 #include "pages/RunnersPage.h"
+#include "pages/ModsPage.h"
 #include "pages/SavesPage.h"
 #include "pages/WarmupPage.h"
 #include "theme/Theme.h"
@@ -52,9 +54,11 @@ MainWindow::MainWindow(Services& services, QWidget* parent)
     , m_warmup(new WarmupPage(services))
     , m_runners(new RunnersPage(services))
     , m_saves(new SavesPage(services))
+    , m_mods(new ModsPage(services))
     , m_floating(new FloatingBar(services))
     , m_settings(new SettingsPage(services))
     , m_details(new GameDetailsPage(services))
+    , m_gameSettings(new GameSettingsPage(services))
     , m_firstLaunch(new FirstLaunchPage(services))
     , m_inGame(new InGameView(services))
 {
@@ -77,8 +81,10 @@ MainWindow::MainWindow(Services& services, QWidget* parent)
     m_pages->addWidget(m_warmup);
     m_pages->addWidget(m_runners);
     m_pages->addWidget(m_saves);
+    m_pages->addWidget(m_mods);
     m_pages->addWidget(m_settings);
     m_pages->addWidget(m_details);
+    m_pages->addWidget(m_gameSettings);
 
     m_modes->insertWidget(SetupMode, m_firstLaunch);
     m_modes->insertWidget(ShellMode, m_shell);
@@ -107,6 +113,13 @@ MainWindow::MainWindow(Services& services, QWidget* parent)
     connect(m_library, &LibraryPage::warmupRequested, this, warmUp);
     connect(m_details, &GameDetailsPage::warmupRequested, this, warmUp);
     connect(m_details, &GameDetailsPage::manageRunners, this, [this] { showPage(Page::Runners); });
+    connect(m_details, &GameDetailsPage::openSettings, this, &MainWindow::showGameSettings);
+    connect(m_gameSettings, &GameSettingsPage::back, this, [this] { showGameDetails(m_gameSettings->game()); });
+    connect(m_gameSettings, &GameSettingsPage::manageRunners, this, [this] { showPage(Page::Runners); });
+    connect(m_details, &GameDetailsPage::manageMods, this, [this](const QString& titleId) {
+        m_mods->showGame(titleId);
+        showPage(Page::Mods);
+    });
     // a third-party runner's own window: the floating bar over it brings the launcher back
     connect(this, &QObject::destroyed, m_floating, &QObject::deleteLater);
     connect(m_floating, &FloatingBar::showLauncher, this, [this] {
@@ -128,19 +141,22 @@ MainWindow::MainWindow(Services& services, QWidget* parent)
     });
     connect(&m_s.emulator, &EmulatorController::exited, this, [this](const EmulatorController::ExitInfo& info) {
         using K = EmulatorController::ExitInfo::Kind;
+        m_s.warmup.check(info.game); // the run may have recorded pipelines no warm-up has built
         if (info.kind == K::Stopped || info.kind == K::TitleExit) {
             if (m_inGameMode)
                 leaveInGame();
             return;
         }
+        EmulatorController::ExitInfo shown = info;
+        shown.hint = LaunchErrors::setupHint(m_s, m_s.emulator.runner());
         if (m_inGameMode) {
             if (isFullScreen())
                 toggleFullScreen();
-            m_inGame->showExit(info);
+            m_inGame->showExit(shown);
             return;
         }
         const Game game = info.game;
-        LaunchErrors::showExit(this, info, [this, game] { play(game); });
+        LaunchErrors::showExit(this, shown, [this, game] { play(game); });
     });
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         setWindowIcon(Icon::appIcon());
@@ -148,7 +164,12 @@ MainWindow::MainWindow(Services& services, QWidget* parent)
     });
 
     SettingsImport::install(
-        this, m_s, [this] { return m_pages->currentWidget() == m_details ? m_details->game().titleId() : QString(); },
+        this, m_s,
+        [this] {
+            if (m_pages->currentWidget() == m_gameSettings)
+                return m_gameSettings->game().titleId();
+            return m_pages->currentWidget() == m_details ? m_details->game().titleId() : QString();
+        },
         [this] { return !m_inGameMode && m_s.settings.firstLaunchDone(); });
 
 #ifndef Q_OS_WIN
@@ -173,8 +194,10 @@ void MainWindow::showPage(Page page)
     case Page::Warmup: Motion::switchTo(m_pages, m_warmup); break;
     case Page::Runners: Motion::switchTo(m_pages, m_runners); break;
     case Page::Saves: Motion::switchTo(m_pages, m_saves); break;
+    case Page::Mods: Motion::switchTo(m_pages, m_mods); break;
     case Page::Settings: Motion::switchTo(m_pages, m_settings); break;
     case Page::GameDetails: Motion::switchTo(m_pages, m_details); break;
+    case Page::GameSettings: Motion::switchTo(m_pages, m_gameSettings); break;
     }
     m_sidebar->setCurrent(page);
     if (m_inGameMode)
@@ -186,7 +209,14 @@ void MainWindow::showPage(Page page)
 void MainWindow::showGameDetails(const Game& game)
 {
     m_details->setGame(game);
+    m_gameSettings->setGame(game); // so it follows the game's runner from here on, for its Runs with note
     showPage(Page::GameDetails);
+}
+
+void MainWindow::showGameSettings(const Game& game)
+{
+    m_gameSettings->setGame(game);
+    showPage(Page::GameSettings);
 }
 
 void MainWindow::play(const Game& game)
@@ -200,8 +230,22 @@ void MainWindow::play(const Game& game)
         LaunchErrors::showLaunchProblem(this, m_s, game, check, [this, game] { play(game); });
         return;
     }
+    LaunchErrors::setupThenPlay(this, m_s, game, [this, game] {
+        LaunchErrors::syncSaves(this, m_s, game, [this, game] { start(game); });
+    });
+}
+
+void MainWindow::start(const Game& game)
+{
+    // the setup steps may have taken a while: what was true at the Play click is asked again
+    const EmulatorController::LaunchCheck check = m_s.emulator.checkLaunch(game);
+    if (!check.ok()) {
+        LaunchErrors::showLaunchProblem(this, m_s, game, check, [this, game] { play(game); });
+        return;
+    }
     QString error;
     m_inGame->clearExit();
+    m_s.warmup.stopCheck();
     if (!m_s.emulator.start(game, m_inGame->hostWinId(), &error)) {
         EmulatorController::ExitInfo info;
         info.kind = EmulatorController::ExitInfo::Kind::Error;

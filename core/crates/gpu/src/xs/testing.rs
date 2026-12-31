@@ -395,6 +395,120 @@ mod resources {
         unsafe { f(l.as_raw(), 1, &b) };
     }
 
+    /// A compute list's barriers name only states the host's compute queue reaches: the console's pixel-shader read is
+    /// the non-pixel read there, a DMA list's keep only its copy states, and both lists close.
+    #[test]
+    fn a_compute_or_dma_lists_barriers_name_only_states_its_queue_reaches() {
+        let Some(d) = title_device() else { return };
+        let b = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(256), 0x8);
+        run(&d, 2, |l| {
+            transition(l, &b, 0x8, 0xc0);
+            transition(l, &b, 0xc0, 0x8);
+        });
+        let c = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer(256), 0);
+        run(&d, DMA, |l| {
+            transition(l, &c, 0, 0x8c0);
+            transition(l, &c, 0x8c0, 0);
+        });
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// The console's 16-bit BGR targets are made as RGBA8 and its D16_UNORM_S8_UINT depth as D24_UNORM_S8_UINT, each
+    /// with the title's clear value, and the depth's views in the title's format clear it.
+    #[test]
+    fn the_consoles_sixteen_bit_targets_and_depth_are_made_in_formats_the_host_takes() {
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R24G8_TYPELESS};
+        let Some(d) = title_device() else { return };
+        type F = unsafe extern "system" fn(
+            *mut c_void,
+            *const D3D12_HEAP_PROPERTIES,
+            u32,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const D3D12_CLEAR_VALUE,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult;
+        let f: F = call(d.as_raw(), "CreateCommittedResourceX");
+        let props = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let make = |format: u32, flags: i32, state: u32, clear: D3D12_CLEAR_VALUE_0| {
+            let desc = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT(format as i32), Flags: D3D12_RESOURCE_FLAGS(flags), ..target(64) };
+            let clear = D3D12_CLEAR_VALUE { Format: desc.Format, Anonymous: clear };
+            let mut out = std::ptr::null_mut();
+            // SAFETY: CreateCommittedResource's shape, with a clear value.
+            take(unsafe { f(d.as_raw(), &props, 0, &desc, state, &clear, &IID_RESOURCE, &mut out) }, out)
+        };
+        let colour = D3D12_CLEAR_VALUE_0 { Color: [0.0, 0.0, 0.0, 1.0] };
+        for (format, flags) in [(85, 0x1), (86, 0x5), (115, 0x1)] {
+            let rt = make(format, flags, 0x4, colour);
+            // SAFETY: a plain query on a live resource.
+            let host = unsafe { super::host_resource(&rt).GetDesc() };
+            assert_eq!(host.Format, DXGI_FORMAT_R8G8B8A8_UNORM, "format {format}");
+            assert!(host.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET));
+        }
+
+        let depth_clear = D3D12_CLEAR_VALUE_0 { DepthStencil: D3D12_DEPTH_STENCIL_VALUE { Depth: 1.0, Stencil: 0 } };
+        let depth = make(118, 0x2, 0x10, depth_clear);
+        // SAFETY: a plain query on a live resource.
+        assert_eq!(unsafe { super::host_resource(&depth).GetDesc() }.Format, DXGI_FORMAT_R24G8_TYPELESS);
+        let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_DSV, NumDescriptors: 2, ..Default::default() };
+        let create: unsafe extern "system" fn(*mut c_void, *const D3D12_DESCRIPTOR_HEAP_DESC, *const Guid, *mut *mut c_void) -> Hresult =
+            call(d.as_raw(), "CreateDescriptorHeap");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreateDescriptorHeap's shape.
+        let heap = take(unsafe { create(d.as_raw(), &heap_desc, &IID_DESCRIPTOR_HEAP, &mut out) }, out);
+        let start: unsafe extern "system" fn(*mut c_void) -> u64 = call(heap.as_raw(), "GetCPUDescriptorHandleForHeapStart");
+        // SAFETY: an 8-byte struct return.
+        let first = unsafe { start(heap.as_raw()) };
+        let stride: unsafe extern "system" fn(*mut c_void, u32) -> u32 = call(d.as_raw(), "GetDescriptorHandleIncrementSize");
+        // SAFETY: GetDescriptorHandleIncrementSize's shape.
+        let second = first + u64::from(unsafe { stride(d.as_raw(), 3) });
+        let described =
+            D3D12_DEPTH_STENCIL_VIEW_DESC { Format: DXGI_FORMAT(118), ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D, ..Default::default() };
+        let view: unsafe extern "system" fn(*mut c_void, *mut c_void, *const D3D12_DEPTH_STENCIL_VIEW_DESC, u64) =
+            call(d.as_raw(), "CreateDepthStencilView");
+        // SAFETY: CreateDepthStencilView's shape, undescribed and in the title's format.
+        unsafe {
+            view(d.as_raw(), depth.as_raw(), std::ptr::null(), first);
+            view(d.as_raw(), depth.as_raw(), &described, second);
+        }
+        run(&d, DIRECT, |l| {
+            let clear: unsafe extern "system" fn(*mut c_void, u64, u32, f32, u8, u32, *const c_void) =
+                call(l.as_raw(), "ClearDepthStencilView");
+            // SAFETY: ClearDepthStencilView's shape: depth and stencil, the whole view.
+            unsafe {
+                clear(l.as_raw(), first, 3, 0.5, 1, 0, std::ptr::null());
+                clear(l.as_raw(), second, 3, 1.0, 0, 0, std::ptr::null());
+            }
+        });
+        crate::xs::entry::tests::assert_no_debug_errors();
+
+        type Footprints = unsafe extern "system" fn(
+            *mut c_void,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            u32,
+            u64,
+            *mut D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+            *mut u32,
+            *mut u64,
+            *mut u64,
+        );
+        let footprints: Footprints = call(d.as_raw(), "GetCopyableFootprints");
+        let desc = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT(118), Flags: D3D12_RESOURCE_FLAGS(0x2), ..target(64) };
+        let mut layouts = [D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); 2];
+        let (mut rows, mut row_bytes, mut total) = ([0u32; 2], [0u64; 2], 0u64);
+        // SAFETY: GetCopyableFootprints' shape, with out arrays of two entries.
+        unsafe { footprints(d.as_raw(), &desc, 0, 2, 0, layouts.as_mut_ptr(), rows.as_mut_ptr(), row_bytes.as_mut_ptr(), &mut total) };
+        assert_eq!(row_bytes, [128, 64], "2-byte depth, then 1-byte stencil");
+        assert_eq!(rows, [64, 64]);
+        let [depth_plane, stencil_plane] = layouts;
+        assert_eq!(depth_plane.Offset, 0);
+        assert_eq!(stencil_plane.Offset, (u64::from(depth_plane.Footprint.RowPitch) * 63 + 128).next_multiple_of(512));
+        assert_eq!(total, stencil_plane.Offset + u64::from(stencil_plane.Footprint.RowPitch) * 63 + 64);
+        assert_eq!((depth_plane.Footprint.Format.0, stencil_plane.Footprint.Format.0), (118, 118));
+    }
+
     /// Depth targets are typeless on the host, so shaders can read them, and a depth view the title
     /// leaves undescribed still clears; GPU-only resources take UAVs where the host allows.
     #[test]
@@ -410,7 +524,7 @@ mod resources {
         assert_eq!(host.Format, DXGI_FORMAT_R32_TYPELESS);
         assert!(!host.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
         let (viewed, _, writable) = crate::xs::resource::target_at(gpu_address(&depth), false).unwrap();
-        assert_eq!((viewed.host_format, viewed.viewed.format, writable), (39, 40, false));
+        assert_eq!((viewed.host_format, viewed.viewed.format, writable.is_some()), (39, 40, false));
 
         let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_DSV, NumDescriptors: 1, ..Default::default() };
         let create: unsafe extern "system" fn(*mut c_void, *const D3D12_DESCRIPTOR_HEAP_DESC, *const Guid, *mut *mut c_void) -> Hresult =
@@ -455,7 +569,7 @@ mod resources {
     #[test]
     fn a_pipeline_still_compiling_is_skipped_not_waited_for() {
         use crate::xs::com::{ComPtr, E_FAIL};
-        use crate::xs::compile::{COMPILING, Pending};
+        use crate::xs::compile::{COMPILING, Need, Pending};
         use crate::xs::device::Device;
         use crate::xs::pipeline::PipelineState;
         use crate::xs::pipeline_stats::STATS;
@@ -466,31 +580,132 @@ mod resources {
         let device = unsafe { ComPtr::<Device>::from_title(d.as_raw()) }.unwrap();
         let (go, gate) = std::sync::mpsc::channel::<()>();
         let gate = std::sync::Mutex::new(gate);
-        let host = Pending::make_with(true, move || {
+        let host = Pending::make_with(true, Need::Ahead, move || {
             gate.lock().unwrap().recv().unwrap();
             Err((E_FAIL, "refused".to_string()))
         });
-        let pso = PipelineState::pending_for_tests(device, host);
+        let pso = PipelineState::pending_for_tests(device, host, false);
         let skipped = STATS.skipped.load(Ordering::Relaxed);
         let started = std::time::Instant::now();
-        assert_eq!(pso.host().err().map(|e| e.0), Some(COMPILING));
+        assert_eq!(pso.bind(&crate::xs::pipeline::read_none, &std::cell::Cell::new(None)).err().map(|e| e.0), Some(COMPILING));
         assert!(started.elapsed() < Duration::from_secs(5), "not waited for");
         assert!(STATS.skipped.load(Ordering::Relaxed) > skipped, "counted");
         go.send(()).unwrap();
-        while pso.host().err().map(|e| e.0) == Some(COMPILING) {
+        while pso.bind(&crate::xs::pipeline::read_none, &std::cell::Cell::new(None)).err().map(|e| e.0) == Some(COMPILING) {
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(pso.host().err().map(|e| e.0), Some(E_FAIL), "the host's answer once compiled");
+        assert_eq!(
+            pso.bind(&crate::xs::pipeline::read_none, &std::cell::Cell::new(None)).err().map(|e| e.0),
+            Some(E_FAIL),
+            "the host's answer once compiled"
+        );
     }
 
-    /// A depth target the title also asks to write through UAVs, which the host can't make, is made as a depth target
-    /// without its UAV, named under `gpu.log_failures`; its barriers to and from `UNORDERED_ACCESS` drop that state.
+    /// An indirect call's gathers are left out while its pipeline compiles and its bind would skip it, kept where the bind
+    /// waits for the pipeline, and left out of a pipeline whose compile failed.
     #[test]
-    fn a_depth_target_shaders_also_write_is_made_without_its_uav() {
+    fn an_indirect_call_gathers_only_where_its_bind_could_run_it() {
+        use crate::xs::com::{ComPtr, E_FAIL};
+        use crate::xs::compile::{Need, Pending};
+        use crate::xs::device::Device;
+        use crate::xs::pipeline::PipelineState;
+
+        let Some(d) = title_device() else { return };
+        // SAFETY: the title's device is ours.
+        let device = unsafe { ComPtr::<Device>::from_title(d.as_raw()) }.unwrap();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let host = Pending::make_with(true, Need::Ahead, move || {
+            gate.lock().unwrap().recv().unwrap();
+            Err((E_FAIL, "refused".to_string()))
+        });
+        let pso = PipelineState::pending_for_tests(device.clone(), host, false);
+        assert!(!pso.may_issue(false), "compiling, so a bind skips the call");
+        assert!(pso.may_issue(true), "a bind that waits runs it");
+        go.send(()).unwrap();
+        let done = std::time::Instant::now();
+        while pso.bind(&crate::xs::pipeline::read_none, &std::cell::Cell::new(Some(crate::xs::compile::Level::feeds(0)))).is_ok()
+            && done.elapsed() < Duration::from_secs(5)
+        {}
+        assert!(!pso.may_issue(false), "a failed compile runs nothing");
+        let waits = PipelineState::pending_for_tests(device, Pending::make_with(true, Need::Ahead, || Err((E_FAIL, String::new()))), true);
+        assert!(waits.may_issue(false), "its dispatches wait for it");
+    }
+
+    /// A small dispatch's pipeline still compiling is waited for, not skipped, under `gpu.skip_compiling`: the bind gives
+    /// the host's answer once the compile ends.
+    #[test]
+    fn a_small_dispatchs_pipeline_still_compiling_is_waited_for() {
+        use crate::xs::com::{ComPtr, E_FAIL};
+        use crate::xs::compile::{Need, Pending};
+        use crate::xs::device::Device;
+        use crate::xs::pipeline::PipelineState;
+
+        let Some(d) = title_device() else { return };
+        // SAFETY: the title's device is ours.
+        let device = unsafe { ComPtr::<Device>::from_title(d.as_raw()) }.unwrap();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let host = Pending::make_with(true, Need::Ahead, move || {
+            gate.lock().unwrap().recv().unwrap();
+            Err((E_FAIL, "refused".to_string()))
+        });
+        let pso = PipelineState::pending_for_tests(device, host, true);
+        let release = xsemu_telemetry::thread::spawn("test.release", xsemu_telemetry::thread::Role::Title, move || {
+            std::thread::sleep(Duration::from_millis(20));
+            go.send(()).unwrap();
+        })
+        .unwrap();
+        assert_eq!(
+            pso.bind(&crate::xs::pipeline::read_none, &std::cell::Cell::new(None)).err().map(|e| e.0),
+            Some(E_FAIL),
+            "the host's answer, waited for"
+        );
+        release.join().unwrap();
+    }
+
+    /// A draw into a presented plane waits for its pipeline still compiling, as a small dispatch does: the bind is asked
+    /// to have it.
+    #[test]
+    fn a_draw_into_a_presented_plane_waits_for_its_pipeline() {
+        use crate::xs::com::{ComPtr, E_FAIL};
+        use crate::xs::compile::{Need, Pending};
+        use crate::xs::device::Device;
+        use crate::xs::pipeline::PipelineState;
+
+        let Some(d) = title_device() else { return };
+        // SAFETY: the title's device is ours.
+        let device = unsafe { ComPtr::<Device>::from_title(d.as_raw()) }.unwrap();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let host = Pending::make_with(true, Need::Ahead, move || {
+            gate.lock().unwrap().recv().unwrap();
+            Err((E_FAIL, "refused".to_string()))
+        });
+        let pso = PipelineState::pending_for_tests(device, host, false);
+        let release = xsemu_telemetry::thread::spawn("test.release", xsemu_telemetry::thread::Role::Title, move || {
+            std::thread::sleep(Duration::from_millis(20));
+            go.send(()).unwrap();
+        })
+        .unwrap();
+        assert_eq!(
+            pso.bind(&crate::xs::pipeline::read_none, &std::cell::Cell::new(Some(crate::xs::compile::Level::feeds(0)))).err().map(|e| e.0),
+            Some(E_FAIL),
+            "the host's answer, waited for"
+        );
+        release.join().unwrap();
+    }
+
+    /// A depth target the title also writes through UAVs stays a depth target on the host, and shaders' writes go to a
+    /// shadow made by the first view over it: its move into unordered access copies the depth to the shadow, a UAV clear
+    /// writes the shadow, and the move out copies it back, in order with a transition after it in the same call, so the depth then reads what the clear wrote. A depth format
+    /// no shadow can take (depth and stencil in one texture) is made without its UAV, named under `gpu.log_failures`.
+    #[test]
+    fn a_depth_target_shaders_also_write_takes_their_writes_through_a_shadow() {
         use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
         const SITE: &str = "ID3D12Device::CreateCommittedResource/CreatePlacedResource (a depth target shaders also write: made without its UAV, whose reads and writes are lost)";
-        let Some(d) = title_device() else { return };
-        let before = crate::xs::failures::count(SITE, crate::xs::com::E_NOTIMPL);
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        let before = crate::xs::failures::count_here(SITE, crate::xs::com::E_NOTIMPL);
         let desc = D3D12_RESOURCE_DESC {
             Format: DXGI_FORMAT(53),
             DepthOrArraySize: 6,
@@ -502,16 +717,78 @@ mod resources {
         let host = unsafe { super::host_resource(&depth).GetDesc() };
         assert!(host.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL));
         assert!(!host.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
-        assert!(crate::xs::failures::count(SITE, crate::xs::com::E_NOTIMPL) > before);
+        assert_eq!(crate::xs::failures::count_here(SITE, crate::xs::com::E_NOTIMPL), before, "a shadow takes its writes");
+        // SAFETY: the title's resource is ours.
+        let res = &unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(depth.as_raw()) }.unwrap().inner;
+        assert!(res.depth_shadowed() && res.shadow().is_none(), "no shadow before a view or a move names it");
+
+        let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
+            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            NumDescriptors: 1,
+            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            NodeMask: 0,
+        };
+        let make_heap: unsafe extern "system" fn(*mut c_void, *const D3D12_DESCRIPTOR_HEAP_DESC, *const Guid, *mut *mut c_void) -> Hresult =
+            call(d.as_raw(), "CreateDescriptorHeap");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreateDescriptorHeap's shape.
+        let heap = take(unsafe { make_heap(d.as_raw(), &heap_desc, &IID_DESCRIPTOR_HEAP, &mut out) }, out);
+        let start: unsafe extern "system" fn(*mut c_void) -> u64 = call(heap.as_raw(), "GetGPUDescriptorHandleForHeapStart");
+        // SAFETY: the method's shape.
+        let slot = unsafe { start(heap.as_raw()) };
+        let uav: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const crate::xs::views::UavDesc, u64) =
+            call(d.as_raw(), "CreateUnorderedAccessView");
+        // R16_UNORM over all six slices of mip 0.
+        let view = crate::xs::views::UavDesc { format: 56, dimension: 5, view: [0, 0, 6, 0, 0, 0, 0, 0] };
+        // SAFETY: the method's shape, into the heap's descriptor.
+        unsafe { uav(d.as_raw(), depth.as_raw(), std::ptr::null_mut(), &view, slot) };
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(256 * 64), 0x400);
         run(&d, DIRECT, |l| {
+            let raw = l.as_raw();
+            let clear: unsafe extern "system" fn(
+                *mut c_void,
+                u64,
+                u64,
+                *mut c_void,
+                *const [f32; 4],
+                u32,
+                *const windows::Win32::Foundation::RECT,
+            ) = call(raw, "ClearUnorderedAccessViewFloat");
             transition(l, &depth, 0x10, 0x8);
-            transition(l, &depth, 0x8, 0x8);
-            let f: unsafe extern "system" fn(*mut c_void, u32, *const Barrier) -> u64 = call(l.as_raw(), "ResourceBarrier");
-            let uav = Barrier { kind: 2, flags: 0, a: depth.as_raw(), b: 0, c: 0 };
-            // SAFETY: ResourceBarrier's shape, one UAV barrier.
-            unsafe { f(l.as_raw(), 1, &uav) };
-            transition(l, &depth, 0x8, 0x10);
+            // SAFETY: the method's shape, on the heap's descriptor.
+            unsafe { clear(raw, slot, slot, depth.as_raw(), &[0.5, 0.0, 0.0, 0.0], 0, std::ptr::null()) };
+            // Out of unordered access and on to a copy in one call: the copy back lands before the second transition.
+            let both: unsafe extern "system" fn(*mut c_void, u32, *const Barrier) -> u64 = call(raw, "ResourceBarrier");
+            let moves =
+                [Barrier::transition(depth.as_raw(), 0xffff_ffff, 0x8, 0), Barrier::transition(depth.as_raw(), 0xffff_ffff, 0, 0x800)];
+            // SAFETY: ResourceBarrier's shape.
+            unsafe { both(raw, 2, moves.as_ptr()) };
+            #[repr(C)]
+            struct Location {
+                resource: *mut c_void,
+                kind: u32,
+                pad: u32,
+                footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+            }
+            let src = Location { resource: depth.as_raw(), kind: 0, pad: 0, footprint: Default::default() };
+            let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                Offset: 0,
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT(53), Width: 64, Height: 64, Depth: 1, RowPitch: 256 },
+            };
+            let dst = Location { resource: back.as_raw(), kind: 1, pad: 0, footprint };
+            let copy: unsafe extern "system" fn(*mut c_void, *const Location, u32, u32, u32, *const Location, *const c_void) =
+                call(raw, "CopyTextureRegion");
+            // SAFETY: CopyTextureRegion's shape.
+            unsafe { copy(raw, &dst, 0, 0, 0, &src, std::ptr::null()) };
         });
+        assert!(res.shadow().is_some(), "made by its view");
+        // SAFETY: a mapped readback buffer of 64 rows of 256 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u16>(), 128 * 64) };
+        assert!((0..64).all(|row| got[row * 128..row * 128 + 64].iter().all(|&v| v == 0x8000)), "{:#x?}", &got[..4]);
+
+        let packed = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT(44), DepthOrArraySize: 1, ..desc };
+        let _stencil = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &packed, 0x10);
+        assert!(crate::xs::failures::count_here(SITE, crate::xs::com::E_NOTIMPL) > before, "depth and stencil in one texture");
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 
@@ -581,7 +858,7 @@ mod resources {
             unsafe { copy(l.as_raw(), &dst, 0, 0, 0, &src, std::ptr::null()) };
         });
         assert!(
-            crate::xs::failures::count("ID3D12GraphicsCommandList::CopyTextureRegion", crate::xs::com::E_NOTIMPL) > 0,
+            crate::xs::failures::count_here("ID3D12GraphicsCommandList::CopyTextureRegion", crate::xs::com::E_NOTIMPL) > 0,
             "its bytes aren't the title's"
         );
 
@@ -819,6 +1096,666 @@ mod resources {
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 
+    /// The GPU untile fills a placed texture as the CPU untile would: every subresource of textures of 1-, 2-, 4- and
+    /// 16-byte elements and block-compressed ones, from bytes that differ everywhere in an allocation the host holds
+    /// open as a heap, on a device of its own that untiles on the GPU.
+    #[test]
+    fn the_gpu_untile_fills_every_subresource_as_the_cpu_untile_does() {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+
+        use crate::formats::xg_layout::Desc;
+        use crate::xs::untile::{self, Rows};
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        // SAFETY: a device of ours.
+        let dev = &unsafe { crate::xs::com::downcast::<crate::xs::device::Device>(d.as_raw()) }.unwrap().inner;
+        dev.fills.force_gpu.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::xs::untile_gpu::set_verify(1);
+        let verified = crate::xs::fill::VERIFIED.load(std::sync::atomic::Ordering::Relaxed);
+        #[repr(C)]
+        struct Location {
+            resource: *mut c_void,
+            kind: u32,
+            pad: u32,
+            footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        }
+        for (format, width, height, slices, mips) in [
+            (28u32, 96u32, 40u32, 2u16, 3u16),
+            (61, 200, 72, 1, 4),
+            (49, 130, 70, 1, 3),
+            (2, 64, 64, 1, 2),
+            (71, 256, 128, 2, 5),
+            (98, 128, 128, 1, 4),
+        ] {
+            let console = Desc {
+                dimension: 3,
+                alignment: 0,
+                width: width.into(),
+                height,
+                slices,
+                mips,
+                format,
+                samples: 1,
+                quality: 0,
+                layout: 0,
+                flags: 0,
+            };
+            let surface = crate::xs::states::texture_surface(console).unwrap();
+            let size = (surface.size() as usize).next_multiple_of(0x10000);
+            let mut region = xsemu_memory::Region::reserve(None, size, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+            region.commit(0, size, xsemu_memory::Protect::ReadWrite).unwrap();
+            // SAFETY: the region's committed pages, written before the texture is placed on them.
+            let tiled = unsafe { std::slice::from_raw_parts_mut(region.base() as *mut u8, size) };
+            for (i, b) in tiled.iter_mut().enumerate() {
+                *b = (i ^ (i >> 8) ^ (i >> 16)).wrapping_mul(31) as u8;
+            }
+            // Opened as a heap before the texture is placed, as an allocation holding a placed buffer is: write
+            // tracking arms a texture's pages read-only, and the host opens no heap over armed pages.
+            let Ok(_heap) = dev.chunks.open(&dev.gpu.device, &dev.bindless, region.base(), 8) else {
+                skip("this host's D3D12 cannot open title memory as a heap");
+                return;
+            };
+            let desc = D3D12_RESOURCE_DESC {
+                Width: width.into(),
+                Height: height,
+                DepthOrArraySize: slices,
+                MipLevels: mips,
+                Format: DXGI_FORMAT(format as i32),
+                Flags: D3D12_RESOURCE_FLAG_NONE,
+                ..target(1)
+            };
+            let f: unsafe extern "system" fn(
+                *mut c_void,
+                u64,
+                *const D3D12_RESOURCE_DESC,
+                u32,
+                *const c_void,
+                *const Guid,
+                *mut *mut c_void,
+            ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+            let mut out = std::ptr::null_mut();
+            // SAFETY: CreatePlacedResourceX's shape, on memory we own, in PIXEL_SHADER_RESOURCE.
+            let texture = take(unsafe { f(d.as_raw(), region.base(), &desc, 0x80, std::ptr::null(), &IID_RESOURCE, &mut out) }, out);
+            let host = host_resource(&texture);
+            let count = u32::from(mips) * u32::from(slices);
+            let mut footprints = vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); count as usize];
+            let mut rows = vec![0u32; count as usize];
+            let mut row_bytes = vec![0u64; count as usize];
+            let mut total = 0u64;
+            // SAFETY: arrays of `count` entries each.
+            unsafe {
+                dev.gpu.device.GetCopyableFootprints(
+                    &host.GetDesc(),
+                    0,
+                    count,
+                    0,
+                    Some(footprints.as_mut_ptr()),
+                    Some(rows.as_mut_ptr()),
+                    Some(row_bytes.as_mut_ptr()),
+                    Some(&mut total),
+                )
+            };
+            let back = resources::committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(total), 0x400);
+            let before = dev.fills.gpu_untiled.load(std::sync::atomic::Ordering::Relaxed);
+            run(&d, DIRECT, |l| {
+                transition(l, &texture, 0x80, 0x800);
+                let copy: unsafe extern "system" fn(*mut c_void, *const Location, u32, u32, u32, *const Location, *const c_void) =
+                    call(l.as_raw(), "CopyTextureRegion");
+                for (i, footprint) in footprints.iter().enumerate() {
+                    let src = Location {
+                        resource: texture.as_raw(),
+                        kind: 0,
+                        pad: 0,
+                        footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: i as u64, ..Default::default() },
+                    };
+                    let dst = Location { resource: back.as_raw(), kind: 1, pad: 0, footprint: *footprint };
+                    // SAFETY: CopyTextureRegion's shape.
+                    unsafe { copy(l.as_raw(), &dst, 0, 0, 0, &src, std::ptr::null()) };
+                }
+                transition(l, &texture, 0x800, 0x80);
+            });
+            let untiled = dev.fills.gpu_untiled.load(std::sync::atomic::Ordering::Relaxed) - before;
+            assert_eq!(
+                untiled,
+                u64::from(count),
+                "format {format}: every subresource untiled on the GPU; left on the CPU: {:?}",
+                crate::xs::fill::CPU_WHY.lock().unwrap()
+            );
+            // SAFETY: a mapped readback buffer the GPU is done with.
+            let got = unsafe { std::slice::from_raw_parts(map(&back), total as usize) };
+            let mut want = vec![0u8; total as usize];
+            for (i, f) in footprints.iter().enumerate() {
+                let (mip, slice) = (i as u32 % u32::from(mips), i as u32 / u32::from(mips));
+                let r = Rows {
+                    mip,
+                    slice,
+                    offset: f.Offset as usize,
+                    pitch: f.Footprint.RowPitch as usize,
+                    rows: rows[i],
+                    row_bytes: row_bytes[i] as usize,
+                    depth: 1,
+                };
+                assert!(untile::untile(&surface, tiled, &r, &mut want), "format {format}, {r:?}");
+                for y in 0..r.rows as usize {
+                    let at = r.offset + y * r.pitch;
+                    assert_eq!(got[at..at + r.row_bytes], want[at..at + r.row_bytes], "format {format}, mip {mip}, slice {slice}, row {y}");
+                }
+            }
+            drop(texture);
+        }
+        run(&d, DIRECT, |_| {});
+        assert!(crate::xs::fill::VERIFIED.load(std::sync::atomic::Ordering::Relaxed) > verified, "gpu.untile_verify read untiles back");
+
+        // Two textures filled by one submit: gpu.untile_verify checks each of them.
+        let verified = crate::xs::fill::VERIFIED.load(std::sync::atomic::Ordering::Relaxed);
+        let size = 0x10000;
+        let desc = D3D12_RESOURCE_DESC {
+            Width: 64,
+            Height: 64,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT(28),
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+            ..target(1)
+        };
+        let place: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let placed: Vec<_> = (0..2)
+            .map(|_| {
+                let mut region = xsemu_memory::Region::reserve(None, size, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+                region.commit(0, size, xsemu_memory::Protect::ReadWrite).unwrap();
+                let heap = dev.chunks.open(&dev.gpu.device, &dev.bindless, region.base(), 8).unwrap();
+                let mut out = std::ptr::null_mut();
+                // SAFETY: CreatePlacedResourceX's shape, on memory we own, in PIXEL_SHADER_RESOURCE.
+                let texture =
+                    take(unsafe { place(d.as_raw(), region.base(), &desc, 0x80, std::ptr::null(), &IID_RESOURCE, &mut out) }, out);
+                (region, heap, texture)
+            })
+            .collect();
+        let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+        let mut total = 0u64;
+        // SAFETY: one footprint for one subresource.
+        unsafe {
+            dev.gpu.device.GetCopyableFootprints(
+                &host_resource(&placed[0].2).GetDesc(),
+                0,
+                1,
+                0,
+                Some(&mut footprint),
+                None,
+                None,
+                Some(&mut total),
+            )
+        };
+        let stride = total.next_multiple_of(512);
+        let back = resources::committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(stride * 2), 0x400);
+        run(&d, DIRECT, |l| {
+            let copy: unsafe extern "system" fn(*mut c_void, *const Location, u32, u32, u32, *const Location, *const c_void) =
+                call(l.as_raw(), "CopyTextureRegion");
+            for (i, (.., texture)) in placed.iter().enumerate() {
+                transition(l, texture, 0x80, 0x800);
+                let src =
+                    Location { resource: texture.as_raw(), kind: 0, pad: 0, footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default() };
+                let into = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: stride * i as u64, ..footprint };
+                let dst = Location { resource: back.as_raw(), kind: 1, pad: 0, footprint: into };
+                // SAFETY: CopyTextureRegion's shape.
+                unsafe { copy(l.as_raw(), &dst, 0, 0, 0, &src, std::ptr::null()) };
+                transition(l, texture, 0x800, 0x80);
+            }
+        });
+        run(&d, DIRECT, |_| {});
+        drop(placed);
+        crate::xs::untile_gpu::set_verify(0);
+        assert_eq!(crate::xs::fill::VERIFIED.load(std::sync::atomic::Ordering::Relaxed) - verified, 2, "both textures of one fill checked");
+        assert_eq!(crate::xs::fill::MISMATCHED.load(std::sync::atomic::Ordering::Relaxed), 0, "and each matched the CPU untile");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A fill layout packs any subset of a texture's subresources where `GetCopyableFootprints`, asked one at a time
+    /// from where the last one ended, puts them; and textures of the same description share one layout.
+    #[test]
+    fn a_fill_layout_packs_subresources_as_the_host_places_them_and_is_shared() {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        // SAFETY: a device of ours.
+        let dev = &unsafe { crate::xs::com::downcast::<crate::xs::device::Device>(d.as_raw()) }.unwrap().inner;
+        let place: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let mut regions = Vec::new();
+        let mut placed = |dimension, layout: i32, format: u32, width: u64, height: u32, depth: u16, mips: u16| {
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: dimension,
+                Width: width,
+                Height: height,
+                DepthOrArraySize: depth,
+                MipLevels: mips,
+                Format: DXGI_FORMAT(format as i32),
+                Flags: D3D12_RESOURCE_FLAG_NONE,
+                Layout: D3D12_TEXTURE_LAYOUT(layout),
+                ..target(1)
+            };
+            let size = 0x40_0000;
+            let mut region = xsemu_memory::Region::reserve(None, size, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+            region.commit(0, size, xsemu_memory::Protect::ReadWrite).unwrap();
+            let mut out = std::ptr::null_mut();
+            // SAFETY: CreatePlacedResourceX's shape, on memory we own, in PIXEL_SHADER_RESOURCE.
+            let texture = take(unsafe { place(d.as_raw(), region.base(), &desc, 0x80, std::ptr::null(), &IID_RESOURCE, &mut out) }, out);
+            regions.push(region);
+            texture
+        };
+        let resource = |t: &Unknown| {
+            // SAFETY: a live resource of ours.
+            unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(t.as_raw()) }.unwrap()
+        };
+        let textures = [
+            placed(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 28, 200, 120, 3, 5),
+            placed(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 71, 256, 128, 2, 6),
+            placed(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 61, 130, 70, 1, 3),
+            placed(D3D12_RESOURCE_DIMENSION_TEXTURE3D, 261, 28, 64, 16, 8, 4),
+        ];
+        for texture in &textures {
+            let r = resource(texture);
+            let layout = crate::xs::fill::Layout::new(&dev.gpu.device, &r.inner).expect("a layout");
+            let host = host_resource(texture);
+            // SAFETY: a valid resource.
+            let desc = unsafe { host.GetDesc() };
+            let count = layout.subresources() as u32;
+            let subsets: Vec<Vec<u32>> = [u32::MAX, 0x5555_5555, 0xaaaa_aaaa, 0x3333_3333, 0x0f0f_0f0f, 0x9249_2492, 0x1]
+                .into_iter()
+                .map(|bits| (0..count).filter(|i| bits >> (i % 32) & 1 != 0).collect())
+                .chain([vec![count - 1]])
+                .collect();
+            for wanted in subsets {
+                let (packed, end) = layout.pack(&wanted);
+                let mut at = 0u64;
+                for (&i, (j, f, rows)) in wanted.iter().zip(&packed) {
+                    let mut want = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+                    let (mut n, mut row_bytes, mut bytes) = (0u32, 0u64, 0u64);
+                    // SAFETY: one entry each.
+                    unsafe {
+                        dev.gpu.device.GetCopyableFootprints(
+                            &desc,
+                            i,
+                            1,
+                            at,
+                            Some(&mut want),
+                            Some(&mut n),
+                            Some(&mut row_bytes),
+                            Some(&mut bytes),
+                        )
+                    };
+                    at = (want.Offset + bytes).next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT));
+                    assert_eq!(*j, i);
+                    assert_eq!(
+                        (f.Offset, f.Footprint.Width, f.Footprint.Height, f.Footprint.Depth, f.Footprint.RowPitch, f.Footprint.Format),
+                        (
+                            want.Offset,
+                            want.Footprint.Width,
+                            want.Footprint.Height,
+                            want.Footprint.Depth,
+                            want.Footprint.RowPitch,
+                            want.Footprint.Format
+                        ),
+                        "subresource {i} of {wanted:?}"
+                    );
+                    assert_eq!(
+                        (rows.offset as u64, rows.pitch as u32, rows.rows, rows.row_bytes as u64, rows.depth),
+                        (want.Offset, want.Footprint.RowPitch, n, row_bytes, want.Footprint.Depth),
+                        "subresource {i}"
+                    );
+                    let mips = u32::from(desc.MipLevels);
+                    assert_eq!((rows.mip, rows.slice), (i % mips, i / mips));
+                }
+                assert_eq!(end, at, "{wanted:?}");
+            }
+        }
+        let twin = placed(D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 28, 200, 120, 3, 5);
+        let (a, b, other) = (resource(&textures[0]), resource(&twin), resource(&textures[1]));
+        let la = dev.fills.layout(&dev.gpu.device, &a.inner).unwrap();
+        let lb = dev.fills.layout(&dev.gpu.device, &b.inner).unwrap();
+        let lo = dev.fills.layout(&dev.gpu.device, &other.inner).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&la, &lb), "one layout for one description");
+        assert!(!std::sync::Arc::ptr_eq(&la, &lo), "another for another");
+        drop((la, lb, lo, textures, twin));
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A texture placed on title memory with only some of its pages mapped takes host memory for the subresources
+    /// mapped and no more: each subresource gets its tiles once a page of it is mapped, and gives them back once none
+    /// is, and what a mapped subresource holds is the title's bytes.
+    #[test]
+    fn a_placed_texture_takes_tiles_only_for_the_subresources_mapped() {
+        use windows::Win32::System::Memory::{MEM_DECOMMIT, VirtualFree};
+
+        use crate::formats::xg_layout::{Desc, Surface};
+        let Some(d) = title_device() else { return };
+        const SIDE: u32 = 1024;
+        let desc = D3D12_RESOURCE_DESC { Width: SIDE.into(), Height: SIDE, MipLevels: 3, Flags: D3D12_RESOURCE_FLAG_NONE, ..target(1) };
+        let surface: Surface = crate::xs::states::texture_surface(Desc {
+            dimension: 3,
+            alignment: 0,
+            width: SIDE.into(),
+            height: SIDE,
+            slices: 1,
+            mips: 3,
+            format: 28,
+            samples: 1,
+            quality: 0,
+            layout: 0,
+            flags: 0,
+        })
+        .unwrap();
+        let size = (surface.size() as usize).next_multiple_of(0x10000);
+        let pages = |mip: u32| {
+            let r = surface.plane().mip_range_in_slice(0, mip).unwrap();
+            (r.start & !0xffff) as usize..(r.end as usize).next_multiple_of(0x10000)
+        };
+        let (top, rest) = (pages(0), pages(1).start.min(pages(2).start)..pages(1).end.max(pages(2).end));
+        assert!(top.end <= rest.start || rest.end <= top.start, "mip 0 shares no page with the others");
+        let mut region = xsemu_memory::Region::reserve(None, size, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(rest.start, rest.len(), xsemu_memory::Protect::ReadWrite).unwrap();
+        let base = region.base();
+        let tag = |mip: u32, x: u32, y: u32| [x as u8, y as u8, mip as u8, 0xa5];
+        let extent = |mip: u32| SIDE >> mip;
+        let write = |mip: u32| {
+            for y in 0..extent(mip) {
+                for x in 0..extent(mip) {
+                    let at = surface.element_offset(0, mip, x.into(), y, 0, 0).unwrap().offset;
+                    // SAFETY: a committed page of the region.
+                    unsafe { std::ptr::copy_nonoverlapping(tag(mip, x, y).as_ptr(), (base + at) as *mut u8, 4) };
+                }
+            }
+        };
+        write(1);
+        write(2);
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreatePlacedResourceX's shape, on memory we own, in PIXEL_SHADER_RESOURCE.
+        let texture = take(unsafe { f(d.as_raw(), region.base(), &desc, 0x80, std::ptr::null(), &IID_RESOURCE, &mut out) }, out);
+        // SAFETY: one of our resources.
+        let placed = unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(texture.as_raw()) }.unwrap();
+        let Some(reserved) = placed.inner.reserved() else {
+            skip("this host's tiled resources can't leave a texture's tiles unmapped");
+            return;
+        };
+        let back = resources::committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(6 << 20), 0x400);
+        let at = |mip: u32| [0u64, 4 << 20, 5 << 20][mip as usize];
+        #[repr(C)]
+        struct Location {
+            resource: *mut c_void,
+            kind: u32,
+            pad: u32,
+            footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        }
+        let read = || {
+            run(&d, DIRECT, |l| {
+                transition(l, &texture, 0x80, 0x800);
+                let copy: unsafe extern "system" fn(*mut c_void, *const Location, u32, u32, u32, *const Location, *const c_void) =
+                    call(l.as_raw(), "CopyTextureRegion");
+                for mip in 0..3 {
+                    let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: at(mip),
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                            Width: extent(mip),
+                            Height: extent(mip),
+                            Depth: 1,
+                            RowPitch: extent(mip) * 4,
+                        },
+                    };
+                    let src = Location {
+                        resource: texture.as_raw(),
+                        kind: 0,
+                        pad: 0,
+                        footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: mip.into(), ..Default::default() },
+                    };
+                    let dst = Location { resource: back.as_raw(), kind: 1, pad: 0, footprint };
+                    // SAFETY: CopyTextureRegion's shape.
+                    unsafe { copy(l.as_raw(), &dst, 0, 0, 0, &src, std::ptr::null()) };
+                }
+                transition(l, &texture, 0x800, 0x80);
+            });
+            // SAFETY: a mapped readback buffer the GPU is done with.
+            unsafe { std::slice::from_raw_parts(map(&back), 6 << 20) }.to_vec()
+        };
+        let holds = |got: &[u8], mip: u32| {
+            (0..extent(mip)).all(|y| {
+                (0..extent(mip)).all(|x| {
+                    let i = (at(mip) + u64::from((y * extent(mip) + x) * 4)) as usize;
+                    got[i..i + 4] == tag(mip, x, y)
+                })
+            })
+        };
+        const TILE: u64 = 0x1_0000;
+        let got = read();
+        assert!(!reserved.mapped(0) && reserved.mapped(1) && reserved.mapped(2), "tiles for the mips mapped");
+        assert_eq!(reserved.bytes(), (16 + 4) * TILE, "a 512² mip is 16 tiles, a 256² one 4");
+        assert!(holds(&got, 1) && holds(&got, 2), "the mapped mips hold the title's bytes");
+        assert!(got[..(4 << 20)].iter().all(|&b| b == 0), "mip 0, with no tiles, reads as zeros");
+
+        region.commit(top.start, top.len(), xsemu_memory::Protect::ReadWrite).unwrap();
+        write(0);
+        xsemu_memory::watch::replaced(region.base() + top.start as u64, top.len() as u64);
+        let got = read();
+        assert!(reserved.mapped(0), "mip 0 takes its tiles once its pages are mapped");
+        assert_eq!(reserved.bytes(), (64 + 16 + 4) * TILE);
+        assert!(holds(&got, 0), "and holds the title's bytes");
+
+        // SAFETY: the region's own pages, which nothing else uses.
+        unsafe { VirtualFree((region.base() + top.start as u64) as *mut c_void, top.len(), MEM_DECOMMIT).unwrap() };
+        xsemu_memory::watch::replaced(region.base() + top.start as u64, top.len() as u64);
+        read();
+        assert!(!reserved.mapped(0), "and gives them back once none of its pages is");
+        assert_eq!(reserved.bytes(), (16 + 4) * TILE);
+        drop(texture);
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A texture the title placed over an older one it keeps, in another layout, owns their pages: once they are written, the older one
+    /// gives its tiles back instead of taking the newer one's bytes, and takes them again, with what the pages hold
+    /// then, once it's used again or the texture used after it goes.
+    #[test]
+    fn a_texture_placed_over_an_older_one_takes_its_tiles_once_their_pages_are_written() {
+        const SIDE: u32 = 512;
+        const TILE: u64 = 0x1_0000;
+        let Some(d) = title_device() else { return };
+        let desc = D3D12_RESOURCE_DESC { Width: SIDE.into(), Height: SIDE, MipLevels: 1, Flags: D3D12_RESOURCE_FLAG_NONE, ..target(1) };
+        let size = 4 * (SIDE * SIDE) as usize;
+        let mut region = xsemu_memory::Region::reserve(None, size, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(0, size, xsemu_memory::Protect::ReadWrite).unwrap();
+        let base = region.base();
+        let write = |b: u8| {
+            // SAFETY: the region's committed pages.
+            unsafe { std::ptr::write_bytes(base as *mut u8, b, size) };
+            xsemu_memory::watch::replaced(base, size as u64);
+        };
+        write(0x11);
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let place = |desc: &D3D12_RESOURCE_DESC| {
+            let mut out = std::ptr::null_mut();
+            // SAFETY: CreatePlacedResourceX's shape, on memory we own, in PIXEL_SHADER_RESOURCE.
+            take(unsafe { f(d.as_raw(), base, desc, 0x80, std::ptr::null(), &IID_RESOURCE, &mut out) }, out)
+        };
+        let submit = || run(&d, DIRECT, |_| {});
+        let older = place(&desc);
+        // SAFETY: one of our resources.
+        let old = unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(older.as_raw()) }.unwrap();
+        let Some(old_tiles) = old.inner.reserved() else {
+            skip("this host's tiled resources can't leave a texture's tiles unmapped");
+            return;
+        };
+        submit();
+        assert_eq!(old_tiles.bytes(), 16 * TILE, "a 512² texture of 4 bytes a texel is 16 tiles");
+
+        let newer = place(&D3D12_RESOURCE_DESC { Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UINT, ..desc });
+        // SAFETY: one of our resources.
+        let new = unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(newer.as_raw()) }.unwrap();
+        submit();
+        assert!(old_tiles.mapped(0), "placing a texture over it writes none of its pages");
+        assert!(new.inner.reserved().unwrap().mapped(0));
+
+        write(0x22);
+        submit();
+        assert!(!old_tiles.mapped(0), "the pages written are the newer texture's");
+        let new_tiles = new.inner.reserved().unwrap();
+        assert!(new_tiles.mapped(0));
+
+        old.inner.device.inner.fills.touch(&old.inner);
+        submit();
+        assert_eq!(old_tiles.bytes(), 16 * TILE, "used again, the older texture takes its tiles again");
+        write(0x33);
+        submit();
+        assert!(old_tiles.mapped(0));
+        assert!(!new_tiles.mapped(0), "and the pages written since are its own");
+
+        drop(older);
+        submit();
+        assert_eq!(new_tiles.bytes(), 16 * TILE, "with the texture used after it gone, its pages are the newer one's again");
+        drop(newer);
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// Small textures placed on title memory share one host heap instead of taking 64 KiB each, and
+    /// the heap goes with the last of them.
+    #[test]
+    fn small_placed_textures_share_a_host_heap() {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        // SAFETY: the title's device is ours.
+        let device = unsafe { crate::xs::com::downcast::<crate::xs::device::Device>(d.as_raw()) }.unwrap();
+        let desc = D3D12_RESOURCE_DESC { Height: 4, Format: DXGI_FORMAT_R16G16B16A16_FLOAT, Flags: D3D12_RESOURCE_FLAG_NONE, ..target(16) };
+        let mut region = xsemu_memory::Region::reserve(None, 0x10000, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(0, 0x10000, xsemu_memory::Protect::ReadWrite).unwrap();
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let textures: Vec<Unknown> = (0..64u64)
+            .map(|i| {
+                let mut out = std::ptr::null_mut();
+                // SAFETY: CreatePlacedResourceX's shape, on memory we own, in PIXEL_SHADER_RESOURCE.
+                take(unsafe { f(d.as_raw(), region.base() + i * 0x400, &desc, 0x80, std::ptr::null(), &IID_RESOURCE, &mut out) }, out)
+            })
+            .collect();
+        assert_eq!(device.inner.small.heaps(), 1, "64 textures of 512 bytes in one heap");
+        // SAFETY: one of our resources.
+        let held = unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(textures[0].as_raw()) }.unwrap().inner.host().clone();
+        drop(textures);
+        assert_eq!(device.inner.small.heaps(), 1, "a host texture still held elsewhere (a fill in flight) keeps its room");
+        drop(held);
+        assert_eq!(device.inner.small.heaps(), 0, "the heap goes with its last texture");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A texture whose pages the title unmaps between its fill's plan and its untile is filled with
+    /// zeros where they were, instead of the read faulting (run 331).
+    #[test]
+    fn a_texture_unmapped_while_its_fill_runs_is_filled_without_faulting() {
+        let Some(d) = title_device() else { return };
+        let desc = D3D12_RESOURCE_DESC { Width: 64, Height: 64, Flags: D3D12_RESOURCE_FLAG_NONE, ..target(1) };
+        let size = 0x10000;
+        let mut region = xsemu_memory::Region::reserve(None, size, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(0, size, xsemu_memory::Protect::ReadWrite).unwrap();
+        // SAFETY: the region's committed pages.
+        unsafe { std::ptr::write_bytes(region.base() as *mut u8, 0x5a, size) };
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreatePlacedResourceX's shape, on memory we own, in PIXEL_SHADER_RESOURCE.
+        let texture = take(unsafe { f(d.as_raw(), region.base(), &desc, 0x80, std::ptr::null(), &IID_RESOURCE, &mut out) }, out);
+        let (base, len) = (region.base(), size as u64);
+        *crate::xs::fill::BETWEEN_PLAN_AND_UNTILE.lock().unwrap() = Some((
+            base,
+            Box::new(move || {
+                let mut old = windows::Win32::System::Memory::PAGE_PROTECTION_FLAGS::default();
+                // SAFETY: the test's own region, made unreadable as an unmap would.
+                unsafe {
+                    windows::Win32::System::Memory::VirtualProtect(
+                        base as *const c_void,
+                        len as usize,
+                        windows::Win32::System::Memory::PAGE_NOACCESS,
+                        &mut old,
+                    )
+                }
+                .unwrap();
+            }),
+        ));
+        let back = resources::committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(64 * 256), 0x400);
+        #[repr(C)]
+        struct Location {
+            resource: *mut c_void,
+            kind: u32,
+            pad: u32,
+            footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        }
+        run(&d, DIRECT, |l| {
+            transition(l, &texture, 0x80, 0x800);
+            let copy: unsafe extern "system" fn(*mut c_void, *const Location, u32, u32, u32, *const Location, *const c_void) =
+                call(l.as_raw(), "CopyTextureRegion");
+            let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                Offset: 0,
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    Width: 64,
+                    Height: 64,
+                    Depth: 1,
+                    RowPitch: 256,
+                },
+            };
+            let src = Location { resource: texture.as_raw(), kind: 0, pad: 0, footprint: Default::default() };
+            let dst = Location { resource: back.as_raw(), kind: 1, pad: 0, footprint };
+            // SAFETY: CopyTextureRegion's shape.
+            unsafe { copy(l.as_raw(), &dst, 0, 0, 0, &src, std::ptr::null()) };
+            transition(l, &texture, 0x800, 0x80);
+        });
+        assert!(crate::xs::fill::BETWEEN_PLAN_AND_UNTILE.lock().unwrap().is_none(), "the fill ran between plan and untile");
+        // SAFETY: a mapped readback buffer the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back), 64 * 256) };
+        assert!(got.iter().all(|&b| b == 0), "the unreadable pages are filled as zeros");
+        region.protect(0, size, xsemu_memory::Protect::ReadWrite).unwrap();
+    }
+
     /// A volume placed on title memory (the console's 4 KiB standard swizzle, layout 261) is filled mip by mip, each
     /// depth slice from where the console's layout put its elements.
     #[test]
@@ -1052,6 +1989,23 @@ mod resources {
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 
+    /// A submit on another device takes the process's write watch, and the title's device still fills its texture
+    /// again from the pages written before.
+    #[test]
+    fn another_devices_submit_leaves_the_written_pages_to_each_device() {
+        let Some(d) = title_device() else { return };
+        let Some(other) = crate::xs::entry::tests::private_device() else { return };
+        let p = Placed::new(d.clone(), 64, 1);
+        p.write(0, 1);
+        let texture = p.place();
+        p.check(&texture, 0, 1);
+        p.write(0, 2);
+        run(&other, DIRECT, |_| {});
+        p.check(&texture, 0, 2);
+        drop(texture);
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
     /// `Map` of a filled texture's first subresource gives its title address, and the title's writes through it fill
     /// the host texture at the next submit. Its other subresources, a committed texture's, and a placed texture the Core
     /// can't untile (a depth format without the depth flag) can't be mapped.
@@ -1167,6 +2121,457 @@ mod resources {
         assert!(got.iter().all(|&b| b == 0x5a));
     }
 
+    /// A buffer placed on title memory has no host buffer of its own until a command needs one: a copy into it goes to
+    /// the chunk's buffer at its offset, and a transition that changes its host state places its own buffer, after which
+    /// copies use that one. Both land in the title's memory.
+    #[test]
+    fn a_buffer_placed_on_title_memory_gets_a_host_buffer_of_its_own_only_when_a_transition_needs_one() {
+        let Some(d) = title_device() else { return };
+        let mut region = xsemu_memory::Region::reserve(None, 0x10000, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(0, 0x10000, xsemu_memory::Protect::ReadWrite).unwrap();
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreatePlacedResourceX's shape, on memory we own.
+        let hr = unsafe { f(d.as_raw(), region.base() + 0x1100, &buffer(0x1000), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
+        if hr == 0x8000_4001_u32 as i32 {
+            skip("this host's D3D12 cannot open title memory as a heap");
+            return;
+        }
+        let placed = take(hr, out);
+        // SAFETY: one of ours.
+        let res = &unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(placed.as_raw()) }.unwrap().inner;
+        let up = resources::committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(0x1000), 0xac3);
+        // SAFETY: the region's committed pages.
+        let got = || unsafe { std::slice::from_raw_parts((region.base() + 0x1100) as *const u8, 0x1000) }.to_vec();
+        // SAFETY: a mapped upload buffer.
+        unsafe { std::ptr::write_bytes(map(&up), 0x5a, 0x1000) };
+        run(&d, DMA, |l| copy_buffer(l, &placed, &up, 0x1000));
+        assert!(got().iter().all(|&b| b == 0x5a), "the copy through the chunk's buffer lands");
+        assert!(res.shared().is_some(), "a copy needs no host buffer of its own");
+        // SAFETY: a mapped upload buffer.
+        unsafe { std::ptr::write_bytes(map(&up), 0xa5, 0x1000) };
+        run(&d, DMA, |l| {
+            transition(l, &placed, 0x400, 0x800);
+            transition(l, &placed, 0x800, 0x400);
+            copy_buffer(l, &placed, &up, 0x1000);
+        });
+        assert!(res.shared().is_none(), "a transition places its own");
+        assert!(got().iter().all(|&b| b == 0xa5), "the copy through its own buffer lands");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// Opening an allocation as a heap pins its pages: the host won't change their protection any
+    /// more, so write tracking can't arm them, but an allocation reserved with write watching
+    /// still records the CPU's writes to them. Pinning records every page as written once.
+    #[test]
+    fn title_memory_opened_as_a_heap_keeps_its_protection_and_records_writes() {
+        use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READONLY, VirtualProtect};
+        let Some(d) = title_device() else { return };
+        let mut region = xsemu_memory::Region::reserve_watched(None, 0x10000, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(0, 0x10000, xsemu_memory::Protect::ReadWrite).unwrap();
+        region.take_written(&mut Vec::new()).unwrap();
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreatePlacedResourceX's shape, on memory we own.
+        let hr = unsafe { f(d.as_raw(), region.base() + 0x1000, &buffer(0x1000), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
+        if hr == 0x8000_4001_u32 as i32 {
+            skip("this host's D3D12 cannot open title memory as a heap");
+            return;
+        }
+        let _placed = take(hr, out);
+        let mut written = Vec::new();
+        region.take_written(&mut written).unwrap();
+        assert_eq!(written.len(), 16, "pinning counts as writing every page");
+        let mut was = PAGE_PROTECTION_FLAGS::default();
+        // SAFETY: one committed page of the region.
+        let protected = unsafe { VirtualProtect((region.base() + 0x3000) as *const c_void, 0x1000, PAGE_READONLY, &mut was) };
+        assert!(protected.is_err(), "the host still changes a pinned page's protection");
+        // SAFETY: a committed, writable page of the region.
+        unsafe { ((region.base() + 0x5008) as *mut u8).write_volatile(1) };
+        written.clear();
+        region.take_written(&mut written).unwrap();
+        assert_eq!(written, [region.base() + 0x5000], "the write is recorded");
+    }
+
+    /// A buffer placed on title memory the title hasn't mapped all of is made anyway, and its bytes are the pages mapped
+    /// under it when a command reaches them: copies into the mapped part land, a copy over a page with nothing mapped
+    /// is dropped, and once a page is mapped again elsewhere in the section, the copy lands in the section's new bytes.
+    #[test]
+    fn a_buffer_placed_on_title_memory_not_all_mapped_follows_its_mapping() {
+        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Memory::*;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        use xsemu_memory::sections::{self, Section};
+
+        let Some(d) = title_device() else { return };
+        const PIECE: usize = 0x10_0000;
+        const TOTAL: usize = 4 * PIECE;
+        // SAFETY: a pagefile section and a placeholder split in four, all ours.
+        let (section, base) = unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE | SEC_COMMIT, 0, TOTAL as u32, None).unwrap();
+            let base = VirtualAlloc2(None, None, TOTAL, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS.0, None);
+            assert!(!base.is_null());
+            for i in 0..3 {
+                VirtualFree(base.add(i * PIECE), PIECE, VIRTUAL_FREE_TYPE(MEM_RELEASE.0 | MEM_PRESERVE_PLACEHOLDER.0)).unwrap();
+            }
+            (section, base as u64)
+        };
+        let s = Section { id: base, handle: section.0 as isize, size: TOTAL as u64 };
+        let piece = |i: usize| base + (i * PIECE) as u64;
+        let view = |i: usize, offset: usize| {
+            // SAFETY: the section's bytes from `offset` over placeholder piece `i`, ours.
+            let v = unsafe {
+                MapViewOfFile3(
+                    section,
+                    None,
+                    Some(piece(i) as *const c_void),
+                    offset as u64,
+                    PIECE,
+                    MEM_REPLACE_PLACEHOLDER,
+                    PAGE_READWRITE.0,
+                    None,
+                )
+            };
+            assert_eq!(v.Value as u64, piece(i));
+            assert!(sections::insert(piece(i), PIECE as u64, s, offset as u64));
+        };
+        let unview = |i: usize| {
+            sections::remove(piece(i), PIECE as u64);
+            let at = MEMORY_MAPPED_VIEW_ADDRESS { Value: piece(i) as *mut c_void };
+            // SAFETY: our view, put back as a placeholder.
+            unsafe { UnmapViewOfFile2(GetCurrentProcess(), at, MEM_PRESERVE_PLACEHOLDER).unwrap() };
+        };
+        view(0, 0);
+        view(1, PIECE);
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreatePlacedResourceX's shape, over the first piece, all mapped.
+        let hr = unsafe { f(d.as_raw(), base, &buffer(PIECE as u64), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
+        if hr == 0x8000_4001_u32 as i32 {
+            skip("this host's D3D12 cannot open a section as a heap");
+        } else {
+            drop(take(hr, out));
+            let mut out = std::ptr::null_mut();
+            // SAFETY: as above, over four pieces, two of them mapped.
+            let hr = unsafe { f(d.as_raw(), base, &buffer(TOTAL as u64), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
+            let placed = take(hr, out);
+            assert_eq!(gpu_address(&placed), base);
+            let up = resources::committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(TOTAL as u64), 0xac3);
+            let fill = |byte: u8| {
+                // SAFETY: a mapped upload buffer.
+                unsafe { std::ptr::write_bytes(map(&up), byte, TOTAL) };
+            };
+            let copy = |at: usize, bytes: usize| {
+                run(&d, DMA, |l| {
+                    let f: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) =
+                        call(l.as_raw(), "CopyBufferRegion");
+                    // SAFETY: CopyBufferRegion's shape.
+                    unsafe { f(l.as_raw(), placed.as_raw(), at as u64, up.as_raw(), 0, bytes as u64) };
+                });
+            };
+            // SAFETY: reads of mapped views.
+            let bytes_at = |address: u64| unsafe { std::slice::from_raw_parts(address as *const u8, PIECE) }.to_vec();
+            fill(0x5a);
+            copy(0, 2 * PIECE);
+            assert!(bytes_at(piece(0)).iter().chain(&bytes_at(piece(1))).all(|&b| b == 0x5a), "the mapped part, across both views");
+            fill(0x11);
+            copy(PIECE, 2 * PIECE);
+            assert!(bytes_at(piece(1)).iter().all(|&b| b == 0x5a), "a copy reaching a page with nothing mapped is dropped");
+
+            view(2, 2 * PIECE);
+            copy(PIECE, 2 * PIECE);
+            assert!(bytes_at(piece(1)).iter().chain(&bytes_at(piece(2))).all(|&b| b == 0x11), "the page mapped since");
+            let directory = super::bindless_of(&d);
+            // The page's place in the window it's reached through: the open window holding its bytes.
+            let dev = &crate::xs::entry::device().unwrap().inner;
+            let into = |at: u64| dev.chunks.open(&dev.gpu.device, &dev.bindless, at, PIECE as u64).unwrap().1;
+            assert_eq!(u64::from(directory.lookup(piece(1)).offset), into(piece(1)), "shaders reach the page's section bytes");
+
+            unview(1);
+            view(1, 3 * PIECE);
+            view(3, 3 * PIECE);
+            fill(0x77);
+            copy(PIECE, PIECE);
+            assert!(bytes_at(piece(3)).iter().all(|&b| b == 0x77), "the copy lands in the section bytes mapped there now");
+            assert!(bytes_at(piece(2)).iter().all(|&b| b == 0x11), "and nowhere else");
+            assert_eq!(u64::from(directory.lookup(piece(1)).offset), into(piece(1)), "and shaders reach the bytes mapped there now");
+            drop(placed);
+            crate::xs::entry::tests::assert_no_debug_errors();
+        }
+        for i in 0..4 {
+            if sections::views(piece(i), PIECE as u64).is_some() {
+                unview(i);
+            }
+        }
+        // SAFETY: our section and placeholder pieces, which nothing uses any more.
+        unsafe {
+            CloseHandle(section).unwrap();
+            for i in 0..4 {
+                let _ = VirtualFree(piece(i) as *mut c_void, 0, MEM_RELEASE);
+            }
+        }
+    }
+
+    /// A buffer placed on title memory all mapped, whose pages the title then remaps, one to other bytes and one to
+    /// nothing: it follows its mapping, and the directory points translated shaders at the bytes mapped there now and
+    /// at nothing where nothing is, also once bytes it left are mapped back.
+    #[test]
+    fn a_buffer_remapped_under_points_the_directory_at_its_pages_now() {
+        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Memory::*;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        use xsemu_memory::sections::{self, Section};
+
+        let Some(d) = title_device() else { return };
+        const PIECE: usize = 0x10_0000;
+        const TOTAL: usize = 3 * PIECE;
+        // SAFETY: a pagefile section and a placeholder split in three, all ours.
+        let (section, base) = unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE | SEC_COMMIT, 0, TOTAL as u32, None).unwrap();
+            let base = VirtualAlloc2(None, None, TOTAL, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS.0, None);
+            assert!(!base.is_null());
+            for i in 0..2 {
+                VirtualFree(base.add(i * PIECE), PIECE, VIRTUAL_FREE_TYPE(MEM_RELEASE.0 | MEM_PRESERVE_PLACEHOLDER.0)).unwrap();
+            }
+            (section, base as u64)
+        };
+        let s = Section { id: base, handle: section.0 as isize, size: TOTAL as u64 };
+        let piece = |i: usize| base + (i * PIECE) as u64;
+        let view = |i: usize, offset: usize| {
+            // SAFETY: the section's bytes from `offset` over placeholder piece `i`, ours.
+            let v = unsafe {
+                MapViewOfFile3(
+                    section,
+                    None,
+                    Some(piece(i) as *const c_void),
+                    offset as u64,
+                    PIECE,
+                    MEM_REPLACE_PLACEHOLDER,
+                    PAGE_READWRITE.0,
+                    None,
+                )
+            };
+            assert_eq!(v.Value as u64, piece(i));
+            assert!(sections::insert(piece(i), PIECE as u64, s, offset as u64));
+        };
+        let unview = |i: usize| {
+            sections::remove(piece(i), PIECE as u64);
+            let at = MEMORY_MAPPED_VIEW_ADDRESS { Value: piece(i) as *mut c_void };
+            // SAFETY: our view, put back as a placeholder.
+            unsafe { UnmapViewOfFile2(GetCurrentProcess(), at, MEM_PRESERVE_PLACEHOLDER).unwrap() };
+        };
+        view(0, 0);
+        view(1, PIECE);
+        let f: unsafe extern "system" fn(
+            *mut c_void,
+            u64,
+            *const D3D12_RESOURCE_DESC,
+            u32,
+            *const c_void,
+            *const Guid,
+            *mut *mut c_void,
+        ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreatePlacedResourceX's shape, over two pieces, both mapped.
+        let hr = unsafe { f(d.as_raw(), base, &buffer(2 * PIECE as u64), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
+        if hr == 0x8000_4001_u32 as i32 {
+            skip("this host's D3D12 cannot open a section as a heap");
+        } else {
+            let placed = take(hr, out);
+            // SAFETY: a live resource of ours.
+            let buffer = unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(placed.as_raw()) }.unwrap();
+            assert!(buffer.inner.whole(), "one host buffer while its pages stay");
+            let directory = super::bindless_of(&d);
+            let dev = &crate::xs::entry::device().unwrap().inner;
+            let into = |at: u64| dev.chunks.open(&dev.gpu.device, &dev.bindless, at, PIECE as u64).unwrap().1;
+
+            unview(0);
+            view(0, 2 * PIECE);
+            unview(1);
+            crate::xs::resource::remapped_under(base, 2 * PIECE as u64);
+            assert!(!buffer.inner.whole(), "it follows its mapping");
+            assert_eq!(u64::from(directory.lookup(piece(0)).offset), into(piece(0)), "shaders reach the bytes mapped there now");
+            assert_eq!(directory.lookup(piece(1)), crate::xs::bindless::Entry::UNMAPPED, "and nothing where nothing is");
+
+            unview(0);
+            view(0, 0);
+            crate::xs::resource::remapped_under(base, PIECE as u64);
+            assert_eq!(u64::from(directory.lookup(piece(0)).offset), into(piece(0)), "and the bytes mapped back where they were");
+            let runs = buffer.inner.hosts().len();
+            for offset in [2 * PIECE, 0] {
+                unview(0);
+                view(0, offset);
+                crate::xs::resource::remapped_under(base, PIECE as u64);
+                assert_eq!(u64::from(directory.lookup(piece(0)).offset), into(piece(0)), "each time");
+            }
+            assert_eq!(buffer.inner.hosts().len(), runs, "one run per mapping it has had, not one per remap");
+            drop(placed);
+            crate::xs::entry::tests::assert_no_debug_errors();
+        }
+        for i in 0..3 {
+            if sections::views(piece(i), PIECE as u64).is_some() {
+                unview(i);
+            }
+        }
+        // SAFETY: our section and placeholder pieces, which nothing uses any more.
+        unsafe {
+            CloseHandle(section).unwrap();
+            for i in 0..3 {
+                let _ = VirtualFree(piece(i) as *mut c_void, 0, MEM_RELEASE);
+            }
+        }
+    }
+
+    /// A placed raw buffer view of title memory makes no resource: it keeps the pages under it in the directory, each
+    /// once however many views name it, past any resource placed there and gone, and they follow their mapping: a
+    /// queue's remap to other bytes or to nothing, and xmem mapping bytes where nothing was when the view was made.
+    #[test]
+    fn a_raw_buffer_view_holds_its_pages_with_no_resource_and_they_follow_their_mapping() {
+        use crate::xs::bindless::Entry;
+        use crate::xs::device::PlacedRaw;
+        use crate::xs::views::UavDesc;
+        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Memory::*;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        use xsemu_memory::sections::{self, Section};
+
+        let Some(d) = title_device() else { return };
+        const PIECE: usize = 0x10_0000;
+        const TOTAL: usize = 3 * PIECE;
+        // SAFETY: a pagefile section and a placeholder split in three, all ours.
+        let (section, base) = unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE | SEC_COMMIT, 0, TOTAL as u32, None).unwrap();
+            let base = VirtualAlloc2(None, None, TOTAL, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS.0, None);
+            assert!(!base.is_null());
+            for i in 0..2 {
+                VirtualFree(base.add(i * PIECE), PIECE, VIRTUAL_FREE_TYPE(MEM_RELEASE.0 | MEM_PRESERVE_PLACEHOLDER.0)).unwrap();
+            }
+            (section, base as u64)
+        };
+        let s = Section { id: base, handle: section.0 as isize, size: TOTAL as u64 };
+        let piece = |i: usize| base + (i * PIECE) as u64;
+        let view = |i: usize, offset: usize| {
+            // SAFETY: the section's bytes from `offset` over placeholder piece `i`, ours.
+            let v = unsafe {
+                MapViewOfFile3(
+                    section,
+                    None,
+                    Some(piece(i) as *const c_void),
+                    offset as u64,
+                    PIECE,
+                    MEM_REPLACE_PLACEHOLDER,
+                    PAGE_READWRITE.0,
+                    None,
+                )
+            };
+            assert_eq!(v.Value as u64, piece(i));
+            assert!(sections::insert(piece(i), PIECE as u64, s, offset as u64));
+        };
+        let unview = |i: usize| {
+            sections::remove(piece(i), PIECE as u64);
+            let at = MEMORY_MAPPED_VIEW_ADDRESS { Value: piece(i) as *mut c_void };
+            // SAFETY: our view, put back as a placeholder.
+            unsafe { UnmapViewOfFile2(GetCurrentProcess(), at, MEM_PRESERVE_PLACEHOLDER).unwrap() };
+        };
+        view(0, 0);
+        view(1, PIECE);
+        let (_heap, slot) = descriptor_heap(&d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1);
+        let place_raw: unsafe extern "system" fn(*mut c_void, *const D3D12_RESOURCE_DESC, *const PlacedRaw<UavDesc>, u64) =
+            call(d.as_raw(), "CreatePlacedRawUnorderedAccessViewX");
+        let raw_view = |address: u64, width: u64| {
+            let v = PlacedRaw { view: UavDesc { format: 39, dimension: 1, view: [0, 0, 64, 0, 0, 0, 1, 0] }, address };
+            // SAFETY: the method's shape, into the heap's descriptor.
+            unsafe { place_raw(d.as_raw(), &buffer_uav(width), &v, slot) };
+        };
+        // SAFETY: the title device is ours.
+        let dev = &unsafe { crate::xs::com::downcast::<crate::xs::device::Device>(d.as_raw()) }.unwrap().inner;
+        let directory = super::bindless_of(&d);
+        let into = |at: u64| dev.chunks.open(&dev.gpu.device, &dev.bindless, at, PIECE as u64).unwrap().1;
+        let follow = |at: u64, len: u64| {
+            let _remapping = crate::xs::resource::remapping();
+            dev.chunks.follow_raw(&dev.gpu.device, &dev.bindless, at, at + len);
+        };
+        let refused = crate::xs::failures::count_here(crate::xs::resource::RAW_PAGE_SITE, crate::xs::com::E_NOTIMPL);
+        raw_view(base + 0x100, 2 * PIECE as u64 - 0x200);
+        if crate::xs::failures::count_here(crate::xs::resource::RAW_PAGE_SITE, crate::xs::com::E_NOTIMPL) > refused {
+            skip("this host's D3D12 cannot open a section as a heap");
+        } else {
+            assert!(crate::xs::resource::buffer_at(base + 0x100).is_none(), "no resource behind the view");
+            for i in 0..2 {
+                assert_eq!(u64::from(directory.lookup(piece(i)).offset), into(piece(i)), "piece {i}'s pages are in the directory");
+            }
+            raw_view(base + PIECE as u64, 0x100);
+
+            let f: unsafe extern "system" fn(
+                *mut c_void,
+                u64,
+                *const D3D12_RESOURCE_DESC,
+                u32,
+                *const c_void,
+                *const Guid,
+                *mut *mut c_void,
+            ) -> Hresult = call(d.as_raw(), "CreatePlacedResourceX");
+            let mut out = std::ptr::null_mut();
+            // SAFETY: CreatePlacedResourceX's shape, over the second piece.
+            let placed =
+                take(unsafe { f(d.as_raw(), piece(1), &buffer(PIECE as u64), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) }, out);
+            drop(placed);
+            assert_eq!(u64::from(directory.lookup(piece(1)).offset), into(piece(1)), "a resource placed there and gone leaves them");
+
+            unview(0);
+            view(0, 2 * PIECE);
+            follow(piece(0), PIECE as u64);
+            assert_eq!(u64::from(directory.lookup(piece(0)).offset), into(piece(0)), "a remap points them at the bytes mapped there now");
+            unview(1);
+            follow(piece(1), PIECE as u64);
+            assert_eq!(directory.lookup(piece(1)), Entry::UNMAPPED, "and at nothing where nothing is: each view held a page once");
+
+            raw_view(piece(2), PIECE as u64);
+            assert_eq!(directory.lookup(piece(2)), Entry::UNMAPPED, "a page with nothing mapped is out");
+            view(2, PIECE);
+            dev.chunks.follow_raw_changes(&dev.gpu.device, &dev.bindless);
+            assert_eq!(u64::from(directory.lookup(piece(2)).offset), into(piece(2)), "until bytes are mapped there");
+            crate::xs::entry::tests::assert_no_debug_errors();
+        }
+        for i in 0..3 {
+            if sections::views(piece(i), PIECE as u64).is_some() {
+                unview(i);
+            }
+        }
+        follow(base, TOTAL as u64);
+        // SAFETY: our section and placeholder pieces, which nothing uses any more.
+        unsafe {
+            CloseHandle(section).unwrap();
+            for i in 0..3 {
+                let _ = VirtualFree(piece(i) as *mut c_void, 0, MEM_RELEASE);
+            }
+        }
+    }
+
     #[test]
     fn a_buffer_placed_across_views_of_one_section_is_that_memory() {
         use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -1211,7 +2616,7 @@ mod resources {
         // SAFETY: CreatePlacedResourceX's shape, on memory we own, across three views.
         let hr = unsafe { f(d.as_raw(), at, &buffer(width as u64), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
         if hr == 0x8000_4001_u32 as i32 {
-            skip("this host's D3D12 cannot open a section as a heap");
+            skip("this host's D3D12 cannot open a section's view as a heap");
         } else {
             let placed = take(hr, out);
             assert_eq!(gpu_address(&placed), at);
@@ -1296,7 +2701,7 @@ mod resources {
         // SAFETY: CreatePlacedResourceX's shape, on memory we own.
         let hr = unsafe { f(d.as_raw(), at, &buffer(width as u64), 0x400, std::ptr::null(), &IID_RESOURCE, &mut out) };
         if hr == 0x8000_4001_u32 as i32 {
-            skip("this host's D3D12 cannot open a section as a heap");
+            skip("this host's D3D12 cannot open a section's view as a heap");
         } else {
             let placed = take(hr, out);
             assert_eq!(gpu_address(&placed), at);
@@ -1350,10 +2755,46 @@ mod resources {
             assert!(bytes(edge - 0x800, 0x800 - 0x104).iter().all(|&b| b == 1 ^ 0x5a), "the copy before the fill");
             assert!(bytes(edge + 0x10c, 0x800 - 0x10c).iter().all(|&b| b == 1 ^ 0x5a), "the copy after it");
 
-            // A view, a texture copy's footprint or a query resolve that crosses from the first run
-            // into the second fails by name and is counted.
+            // Indirect arguments across the runs' boundary are copied into one buffer first, in order, from the state
+            // the list's own transition left them in while another list records a different one, and an argument range
+            // inside one run is read where it lies.
+            let indirect = (PIECE as u64 + PIECE as u64 / 2) - 12;
+            let readback = resources::committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(256), 0x400);
+            let readback_host = super::host_resource(&readback);
+            let other_allocator = super::allocator(&d, DIRECT);
+            let other = super::list(&d, DIRECT, &other_allocator);
+            run(&d, DIRECT, |l| {
+                transition(l, &placed, 0x400, 0x200);
+                transition(&other, &placed, 0x200, 0x8);
+                // SAFETY: a live list of ours.
+                let rec = unsafe { crate::xs::list::recorder(l.as_raw()) }.unwrap();
+                let across = crate::xs::draw::Source::of(rec, placed.as_raw(), indirect, 24).unwrap();
+                assert!(matches!(across, crate::xs::draw::Source::Gathered { .. }), "two runs' bytes are gathered");
+                let inside = crate::xs::draw::Source::of(rec, placed.as_raw(), indirect - 0x100, 24).unwrap();
+                assert!(matches!(inside, crate::xs::draw::Source::Direct(..)), "one run's bytes are read in place");
+                rec.record_holding([], |hl| {
+                    let (b, b_at) = across.record(hl);
+                    // SAFETY: a recording host list and live buffers.
+                    unsafe {
+                        hl.ResourceBarrier(&[crate::d3d::transition(
+                            &b,
+                            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                            D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        )]);
+                        hl.CopyBufferRegion(&readback_host, 0, &b, b_at, 24);
+                    }
+                });
+                transition(l, &placed, 0x200, 0x400);
+            });
+            assert_eq!(super::close(&other), S_OK);
+            // SAFETY: a mapped readback buffer the GPU is done with.
+            let gathered = unsafe { std::slice::from_raw_parts(map(&readback), 24) };
+            assert_eq!(gathered, bytes(edge - 12, 24), "the gathered arguments are the title's bytes");
+
+            // A texture copy's footprint or a query resolve that crosses from the first run into the second fails by
+            // name and is counted. A buffer view that does is read by address, page by page, and fails nothing.
             use crate::xs::com::E_NOTIMPL;
-            use crate::xs::failures::count;
+            use crate::xs::failures::count_here as count;
             const VIEW: &str =
                 "ID3D12Device::CreateShaderResourceView/CreateUnorderedAccessView (a buffer view across runs of title memory)";
             const COPY: &str = "ID3D12GraphicsCommandList::CopyTextureRegion (a footprint across runs of title memory)";
@@ -1408,7 +2849,8 @@ mod resources {
                 }
             });
             let after = [VIEW, COPY, RESOLVE].map(|s| count(s, E_NOTIMPL));
-            assert!(before.iter().zip(after).all(|(b, a)| a > *b), "each crossing failed by name: {before:?} -> {after:?}");
+            assert_eq!(after[0], before[0], "a buffer view across runs isn't mirrored");
+            assert!(before[1..].iter().zip(&after[1..]).all(|(b, a)| a > b), "each crossing failed by name: {before:?} -> {after:?}");
             drop(placed);
             assert_eq!(b.lookup(at).srv, crate::xs::bindless::NONE);
         }
@@ -1707,6 +3149,134 @@ mod resources {
         assert_eq!(unsafe { wait(d.as_raw(), 2, 0, std::ptr::null(), 0, &mut none) }, S_OK, "the flip event fired");
     }
 
+    /// The composite reads each plane from its colour space into the target's sRGB and BT.709, in
+    /// the plain form of its format: an HDR10 plane's 100 nits come out as sRGB's 0.5 linear, an
+    /// sRGB-format plane's bytes come out as they are, not linearized, and a translucent scRGB
+    /// plane is converted from its straight colour and premultiplied again.
+    #[test]
+    fn a_plane_is_drawn_from_its_colour_space_into_the_targets() {
+        use windows::Win32::Graphics::Dxgi::Common::{
+            DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+        };
+        let Some(d) = title_device() else { return };
+        let device = crate::xs::entry::device().unwrap().inner.gpu.device.clone();
+        let pq_100_nits = 0.5081;
+        for (format, clear, alpha, color_space, expected) in [
+            (DXGI_FORMAT_R10G10B10A2_UNORM, pq_100_nits, 1.0, 12, [188u8, 255]),
+            (DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 0.5, 1.0, 0, [188, 255]),
+            (DXGI_FORMAT_R16G16B16A16_FLOAT, 0.25, 0.5, 1, [94, 128]),
+        ] {
+            let rt = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &D3D12_RESOURCE_DESC { Format: format, ..target(16) }, 0x4);
+            let (_heap, rtv) = rtv_heap(&d);
+            let view: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) = call(d.as_raw(), "CreateRenderTargetView");
+            // SAFETY: CreateRenderTargetView's shape.
+            unsafe { view(d.as_raw(), rt.as_raw(), std::ptr::null(), rtv) };
+            let (q, a, f) = (queue(&d, DIRECT), allocator(&d, DIRECT), fence(&d));
+            let l = list(&d, DIRECT, &a);
+            let clear_view: unsafe extern "system" fn(*mut c_void, u64, *const [f32; 4], u32, *const c_void) =
+                call(l.as_raw(), "ClearRenderTargetView");
+            // SAFETY: ClearRenderTargetView's shape.
+            unsafe { clear_view(l.as_raw(), rtv, &[clear, clear, clear, alpha], 0, std::ptr::null()) };
+            transition(&l, &rt, 0x4, STATE_PRESENT);
+            assert_eq!(close(&l), S_OK);
+            execute(&q, &[&l]);
+            signal(&q, &f, 1);
+            wait_cpu(&f, 1);
+            let resources = [rt.as_raw()];
+            let plane = PlaneParams {
+                token: 1,
+                count: 1,
+                resources: resources.as_ptr(),
+                source: std::ptr::null(),
+                dest: std::ptr::null(),
+                color_space,
+                filter: 0,
+                extended_count: 0,
+                extended: std::ptr::null(),
+                flags: 0,
+            };
+            // SAFETY: one plane parameter block in the console's layout.
+            let (_, planes) = unsafe { crate::xs::frame::planes(1, (&raw const plane).cast()) }.unwrap();
+            // SAFETY: a fence already at the frame's value.
+            let fence: ID3D12Fence = unsafe { device.CreateFence(1, D3D12_FENCE_FLAG_NONE) }.unwrap();
+            let frame = crate::xs::ScreenFrame { token: 1, planes, fence, value: 1 };
+            let pixels = composite(&device, &frame, 8, 8);
+            let px = &pixels[4 * 256 + 4 * 4..][..4];
+            assert!(
+                px[..3].iter().all(|&c| c.abs_diff(expected[0]) <= 2) && px[3].abs_diff(expected[1]) <= 1,
+                "format {format:?}, colour space {color_space}: {px:?}"
+            );
+        }
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// `frame` drawn by the composite into a `w` x `h` target, read back with rows 256 bytes apart.
+    fn composite(device: &ID3D12Device, frame: &crate::xs::ScreenFrame, w: u32, h: u32) -> Vec<u8> {
+        let (out, rtvs) = host_target(device, w, h);
+        let mut back: Option<ID3D12Resource> = None;
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: 256 * u64::from(h),
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let readback = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+        // SAFETY: our own queue, list, buffer and fence, used on this thread only, the buffer read once the GPU is done.
+        unsafe {
+            device
+                .CreateCommittedResource(&readback, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut back)
+                .unwrap();
+            let back = back.unwrap();
+            let present_queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).unwrap();
+            let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            let host_list: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None).unwrap();
+            let mut blit = crate::blit::Blit::new(device, DXGI_FORMAT_R8G8B8A8_UNORM).unwrap();
+            blit.record(&host_list, frame, rtvs.GetCPUDescriptorHandleForHeapStart(), w, h);
+            host_list.ResourceBarrier(&[crate::d3d::transition(
+                &out,
+                D3D12_RESOURCE_STATE_RENDER_TARGET,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+            )]);
+            let src = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(&out),
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            let dst = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(&back),
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: 0,
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                            Width: w,
+                            Height: h,
+                            Depth: 1,
+                            RowPitch: 256,
+                        },
+                    },
+                },
+            };
+            host_list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+            host_list.Close().unwrap();
+            frame.wait_on(&present_queue).unwrap();
+            present_queue.ExecuteCommandLists(&[Some(host_list.cast().unwrap())]);
+            let done: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            present_queue.Signal(&done, 1).unwrap();
+            done.SetEventOnCompletion(1, windows::Win32::Foundation::HANDLE::default()).unwrap();
+            let mut at = std::ptr::null_mut();
+            back.Map(0, None, Some(&mut at)).unwrap();
+            let pixels = std::slice::from_raw_parts(at.cast::<u8>(), 256 * h as usize).to_vec();
+            back.Unmap(0, None);
+            pixels
+        }
+    }
+
     /// Each queue's GPU time reaches the telemetry books, without the queue waiting for it.
     #[test]
     fn queue_time_reaches_telemetry() {
@@ -1749,7 +3319,7 @@ fn bindless_of(d: &Unknown) -> std::sync::Arc<super::heaps::Bindless> {
 
 fn host_resource(r: &Unknown) -> windows::Win32::Graphics::Direct3D12::ID3D12Resource {
     // SAFETY: a live resource of ours.
-    unsafe { super::com::downcast::<super::resource::Resource>(r.as_raw()) }.unwrap().inner.host.clone()
+    unsafe { super::com::downcast::<super::resource::Resource>(r.as_raw()) }.unwrap().inner.host().clone()
 }
 
 mod bindless {
@@ -1894,24 +3464,19 @@ mod bindless {
         assert!(b.map_buffer(&host, last, 0x1_0000, false).is_some(), "blocks come back");
     }
 
-    /// Descriptors the title makes in a shader-visible heap reach a shader through their host
-    /// mirror: a constant buffer through its raw read view, a typed buffer through its typed read
-    /// view, a buffer's UAV through the write twin `uav_offset` above its slot.
+    /// Buffer descriptors the title makes in a shader-visible heap take no host views: shaders read a V#'s memory by
+    /// address, through the directory. A constant buffer, a typed buffer and a buffer's UAV each leave their resource
+    /// remap entry naming the null pair and take no pair from the pool; a texture beside them takes one.
     #[test]
-    fn mirrored_descriptors_read_and_write_what_the_title_described() {
+    fn buffer_descriptors_take_no_host_views() {
+        use crate::xs::heaps::NULL_PAIR;
         use windows::Win32::Graphics::Direct3D12::*;
-        use windows::core::Interface;
 
         let Some(d) = title_device() else { return };
         let b = bindless(&d);
         let src = resources::committed(&d, D3D12_HEAP_TYPE_UPLOAD, &resources::buffer(0x1_0000), 0xac3);
-        // SAFETY: the upload buffer's 64 KiB, mapped.
-        let words = unsafe { std::slice::from_raw_parts_mut(resources::map(&src).cast::<u32>(), 0x4000) };
-        for (i, w) in words.iter_mut().enumerate() {
-            *w = i as u32;
-        }
         let out = resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &resources::buffer_uav(0x1_0000), 0x8);
-        let back = resources::committed(&d, D3D12_HEAP_TYPE_READBACK, &resources::buffer(0x1_0000), 0x400);
+        let tex = resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &resources::target(64), 0);
         let (_h, start) = heap(&d, 0, 4, 1);
         let at = resources::gpu_address(&src);
         let cbv: unsafe extern "system" fn(*mut c_void, *const crate::xs::views::CbvDesc, u64) =
@@ -1921,123 +3486,19 @@ mod bindless {
         let uav: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const c_void, u64) =
             call(d.as_raw(), "CreateUnorderedAccessView");
         let typed = crate::xs::views::SrvDesc { format: 42, dimension: 1, mapping: 0x1688, _pad: 0, view: [8, 0, 4, 0, 0, 0] };
+        let before = b.pairs_in_use();
         // SAFETY: the methods' shapes, on slots of the heap.
         unsafe {
             cbv(d.as_raw(), &crate::xs::views::CbvDesc { location: at + 0x100, size: 256, _pad: 0 }, start);
             srv(d.as_raw(), src.as_raw(), &typed, start + 32);
             uav(d.as_raw(), out.as_raw(), std::ptr::null_mut(), std::ptr::null(), start + 64);
+            srv(d.as_raw(), tex.as_raw(), std::ptr::null(), start + 96);
         }
         submit(&d);
         let host = |at: u64| b.host_index(b.resolve(at));
-        let (raw_i, typed_i, out_i) = (host(start), host(start + 32), host(start + 64) + b.uav_offset);
-
-        const CS: &str = "ByteAddressBuffer raw : register(t0); Buffer<uint> typed : register(t1); RWByteAddressBuffer o : register(u0);\n\
-                          [numthreads(1, 1, 1)] void cs() { o.Store3(0, uint3(raw.Load(0), typed[0], raw.Load(4))); }";
-        let Some(code) = compile_cs(CS) else {
-            assert!(under_wine(), "Windows' own compiler takes cs_5_0");
-            println!("SKIPPED: this host's HLSL compiler doesn't take the test's compute shader");
-            return;
-        };
-        let device = super::super::entry::tests::host_device().unwrap();
-        let range = |kind, register| D3D12_DESCRIPTOR_RANGE {
-            RangeType: kind,
-            NumDescriptors: 1,
-            BaseShaderRegister: register,
-            RegisterSpace: 0,
-            OffsetInDescriptorsFromTableStart: 0,
-        };
-        let ranges = [
-            range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0),
-            range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1),
-            range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 0),
-        ];
-        let params: Vec<_> = ranges
-            .iter()
-            .map(|r| D3D12_ROOT_PARAMETER {
-                ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-                Anonymous: D3D12_ROOT_PARAMETER_0 {
-                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 1, pDescriptorRanges: r },
-                },
-                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
-            })
-            .collect();
-        let desc = D3D12_ROOT_SIGNATURE_DESC { NumParameters: 3, pParameters: params.as_ptr(), ..Default::default() };
-        // SAFETY: valid descriptions, objects used on this thread, a list waited for before reading.
-        unsafe {
-            let mut blob = None;
-            D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None).unwrap();
-            let blob = blob.unwrap();
-            let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).unwrap();
-            let pso_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                pRootSignature: std::mem::transmute_copy(&root),
-                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
-                ..Default::default()
-            };
-            let pso: ID3D12PipelineState = device.CreateComputePipelineState(&pso_desc).unwrap();
-            let q: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).unwrap();
-            let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
-            let l: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, &pso).unwrap();
-            l.SetDescriptorHeaps(&[Some(b.heap.clone())]);
-            l.SetComputeRootSignature(&root);
-            for (k, i) in [raw_i, typed_i, out_i].into_iter().enumerate() {
-                l.SetComputeRootDescriptorTable(k as u32, b.gpu_handle(i));
-            }
-            l.Dispatch(1, 1, 1);
-            let out_host = host_resource(&out);
-            l.ResourceBarrier(&[crate::d3d::transition(
-                &out_host,
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                D3D12_RESOURCE_STATE_COPY_SOURCE,
-            )]);
-            l.CopyBufferRegion(&host_resource(&back), 0, &out_host, 0, 16);
-            l.Close().unwrap();
-            q.ExecuteCommandLists(&[Some(l.cast().unwrap())]);
-            let done: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
-            q.Signal(&done, 1).unwrap();
-            done.SetEventOnCompletion(1, windows::Win32::Foundation::HANDLE::default()).unwrap();
-        }
-        // SAFETY: the readback buffer, which the GPU is done with.
-        let got = unsafe { std::slice::from_raw_parts(resources::map(&back).cast::<u32>(), 3) };
-        assert_eq!(got, [0x40, 8, 0x41], "the constant buffer at +0x100, the typed buffer from element 8");
-    }
-
-    /// Whether this is Wine, whose HLSL compiler is the only one allowed to refuse the test's shader.
-    fn under_wine() -> bool {
-        use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-        // SAFETY: plain lookups in a loaded module.
-        unsafe {
-            GetModuleHandleA(windows::core::s!("ntdll.dll"))
-                .is_ok_and(|n| GetProcAddress(n, windows::core::s!("wine_get_version")).is_some())
-        }
-    }
-
-    /// `source`'s `cs` as cs_5_0, or none where the system's compiler refuses it (Wine's doesn't
-    /// know every HLSL type). The compile's failure isn't made a `windows::core::Error` with a
-    /// message, which Wine can't originate.
-    fn compile_cs(source: &str) -> Option<Vec<u8>> {
-        use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
-        use windows::Win32::Graphics::Direct3D::ID3DBlob;
-        let mut code: Option<ID3DBlob> = None;
-        // SAFETY: the source outlives the call; the out pointer is ours.
-        let r = unsafe {
-            D3DCompile(
-                source.as_ptr().cast(),
-                source.len(),
-                None,
-                None,
-                None,
-                windows::core::s!("cs"),
-                windows::core::s!("cs_5_0"),
-                0,
-                0,
-                &mut code,
-                None,
-            )
-        };
-        let code = code.filter(|_| r.is_ok())?;
-        // SAFETY: the blob owns this many bytes.
-        Some(unsafe { std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize()) }.to_vec())
+        assert_eq!([host(start), host(start + 32), host(start + 64)], [NULL_PAIR; 3], "buffers name the null pair");
+        assert_ne!(host(start + 96), NULL_PAIR, "the texture has its views");
+        assert_eq!(b.pairs_in_use(), before + 1, "one pair, the texture's");
     }
 
     #[test]
@@ -2066,6 +3527,33 @@ mod bindless {
         assert_eq!(entry(0), entry(2), "one host sampler for the same S#");
         assert_ne!(entry(0), entry(1));
         assert!(entry(0) < crate::xs::heaps::SAMPLERS && entry(1) < crate::xs::heaps::SAMPLERS);
+    }
+
+    /// A heap is synced only once it is made: a submit on another thread while it is being made doesn't mirror its
+    /// slots from the pages that opening it for the GPU marked written, before the title wrote any.
+    #[test]
+    fn a_heap_made_while_another_thread_submits_has_no_slot_mirrored_before_the_title_writes_one() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let Some(d) = title_device() else { return };
+        let b = bindless(&d);
+        let done = Arc::new(AtomicBool::new(false));
+        let (worker, stop) = (d.clone(), done.clone());
+        let submits = xsemu_telemetry::thread::spawn("test.submit", xsemu_telemetry::thread::Role::Title, move || {
+            while !stop.load(Ordering::Relaxed) {
+                submit(&worker);
+            }
+        })
+        .unwrap();
+        let entries: Vec<u32> = (0..16)
+            .map(|_| {
+                let (_h, start) = heap(&d, 1, 4096, 1);
+                b.remap_entry(b.resolve_sampler(start + 4000 * 16))
+            })
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        submits.join().unwrap();
+        assert_eq!(entries, [NONE; 16], "no slot mirrored");
     }
 
     /// A title writes descriptors with its own stores; the mirror follows at its next submit, slot
@@ -2153,7 +3641,7 @@ mod bindless {
         assert_eq!(device.inner.code.place(&device.inner.gpu.device, b, &code[..10]).unwrap().address(), at, "its span is free again");
     }
 
-    /// A console heap bigger than the host heap is made, and only the slots that hold a view take
+    /// A console heap bigger than the host heap is made, and only the slots that hold a texture view take
     /// a host pair, named by their resource remap entry; a slot that goes null gives its pair back.
     #[test]
     fn a_console_heap_larger_than_the_host_heap_takes_pairs_only_for_its_views() {
@@ -2165,20 +3653,19 @@ mod bindless {
         let (_h, start) = heap(&d, 0, slots, 1);
         let last = start + u64::from(slots - 1) * 32;
         assert_ne!(b.resolve(last), UNRESOLVED);
-        let up = super::resources::committed(
-            &d,
-            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_UPLOAD,
-            &super::resources::buffer(0x1_0000),
-            0xac3,
-        );
         let srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const crate::xs::views::SrvDesc, u64) =
             call(d.as_raw(), "CreateShaderResourceView");
-        let typed = crate::xs::views::SrvDesc { format: 42, dimension: 1, mapping: 0x1688, _pad: 0, view: [8, 0, 4, 0, 0, 0] };
+        let tex = super::resources::committed(
+            &d,
+            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_DEFAULT,
+            &super::resources::target(64),
+            0,
+        );
         let before = b.pairs_in_use();
         // SAFETY: the method's shape, on the first and last slots of the heap.
         unsafe {
-            srv(d.as_raw(), up.as_raw(), &typed, start);
-            srv(d.as_raw(), up.as_raw(), &typed, last);
+            srv(d.as_raw(), tex.as_raw(), std::ptr::null(), start);
+            srv(d.as_raw(), tex.as_raw(), std::ptr::null(), last);
         }
         submit(&d);
         assert_eq!(b.pairs_in_use(), before + 2, "two views, two pairs");
@@ -2198,24 +3685,23 @@ mod bindless {
     #[test]
     fn a_slot_the_pool_was_full_for_takes_the_next_pair_given_back() {
         use crate::xs::com::E_OUTOFMEMORY;
-        use crate::xs::failures::count;
+        use crate::xs::failures::count_here as count;
         use crate::xs::heaps::NULL_PAIR;
         const FULL: &str = "ID3D12Device::CreateShaderResourceView/CreateUnorderedAccessView (the host descriptor pool is full)";
         let Some(d) = crate::xs::entry::tests::private_device() else { return };
         let b = bindless(&d);
         let (_h, start) = heap(&d, 0, 4, 1);
-        let up = super::resources::committed(
-            &d,
-            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_UPLOAD,
-            &super::resources::buffer(0x1_0000),
-            0xac3,
-        );
         let srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const crate::xs::views::SrvDesc, u64) =
             call(d.as_raw(), "CreateShaderResourceView");
-        let typed = crate::xs::views::SrvDesc { format: 42, dimension: 1, mapping: 0x1688, _pad: 0, view: [8, 0, 4, 0, 0, 0] };
+        let tex = super::resources::committed(
+            &d,
+            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_DEFAULT,
+            &super::resources::target(64),
+            0,
+        );
         let held = b.hold_pool(1);
         // SAFETY: the method's shape, on slot 2 of the heap.
-        unsafe { srv(d.as_raw(), up.as_raw(), &typed, start + 64) };
+        unsafe { srv(d.as_raw(), tex.as_raw(), std::ptr::null(), start + 64) };
         submit(&d);
         assert_ne!(b.host_index(b.resolve(start + 64)), NULL_PAIR, "the last pair");
         let failed = count(FULL, E_OUTOFMEMORY);
@@ -2232,6 +3718,121 @@ mod bindless {
         b.give_back(held);
     }
 
+    /// A slot rewritten from one V# to another is left alone by the sync, and still takes views when a T# comes back.
+    #[test]
+    fn a_slot_between_buffers_keeps_no_views_and_takes_them_for_a_texture_again() {
+        use crate::formats::descriptors::constant_buffer;
+        use crate::xs::heaps::NULL_PAIR;
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        let b = bindless(&d);
+        let (_h, start) = heap(&d, 0, 4, 1);
+        let srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const crate::xs::views::SrvDesc, u64) =
+            call(d.as_raw(), "CreateShaderResourceView");
+        let tex = super::resources::committed(
+            &d,
+            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_DEFAULT,
+            &super::resources::target(64),
+            0,
+        );
+        let slot = start + 32;
+        // SAFETY: the method's shape, on slot 1 of the heap.
+        unsafe { srv(d.as_raw(), tex.as_raw(), std::ptr::null(), slot) };
+        submit(&d);
+        assert_ne!(b.host_index(b.resolve(slot)), NULL_PAIR, "a texture's views");
+        let mut texture = [0u8; 32];
+        // SAFETY: slot 1's bytes.
+        unsafe { std::ptr::copy_nonoverlapping(slot as *const u8, texture.as_mut_ptr(), 32) };
+        let put = |words: [u64; 2]| {
+            let mut bytes = [0u8; 32];
+            bytes[..8].copy_from_slice(&words[0].to_le_bytes());
+            bytes[8..16].copy_from_slice(&words[1].to_le_bytes());
+            // SAFETY: slot 1, written as a title writes it.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot as *mut u8, 32) };
+        };
+        put(constant_buffer(0x2_0000_0000, 256));
+        submit(&d);
+        assert_eq!(b.host_index(b.resolve(slot)), NULL_PAIR, "a buffer gives the texture's views back");
+        put(constant_buffer(0x2_0000_1000, 512));
+        submit(&d);
+        assert_eq!(b.host_index(b.resolve(slot)), NULL_PAIR, "another buffer takes none");
+        // SAFETY: slot 1 again, the texture's bytes back.
+        unsafe { std::ptr::copy_nonoverlapping(texture.as_ptr(), slot as *mut u8, 32) };
+        submit(&d);
+        assert_ne!(b.host_index(b.resolve(slot)), NULL_PAIR, "the texture takes views again");
+    }
+
+    /// A slot the pool turned away takes the descriptors given back by raw views let go of, at the next sync, though
+    /// neither its bytes nor its resource changed.
+    #[test]
+    fn a_slot_the_pool_turned_away_takes_what_raw_views_give_back() {
+        use crate::xs::heaps::NULL_PAIR;
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        let b = bindless(&d);
+        let (_h, start) = heap(&d, 0, 4, 1);
+        let gpu = super::resources::committed(
+            &d,
+            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_DEFAULT,
+            &super::resources::buffer_uav(0x1_0000),
+            0,
+        );
+        // SAFETY: a resource of the title's device.
+        let host = unsafe { crate::xs::com::downcast::<crate::xs::resource::Resource>(gpu.as_raw()) }.unwrap().inner.host().clone();
+        let views = b.views_over(&host, 0x1_0000).expect("raw views");
+        let srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const crate::xs::views::SrvDesc, u64) =
+            call(d.as_raw(), "CreateShaderResourceView");
+        let tex = super::resources::committed(
+            &d,
+            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_DEFAULT,
+            &super::resources::target(64),
+            0,
+        );
+        let held = b.hold_pool(0);
+        // SAFETY: the method's shape, on slot 1 of the heap.
+        unsafe { srv(d.as_raw(), tex.as_raw(), std::ptr::null(), start + 32) };
+        submit(&d);
+        assert_eq!(b.host_index(b.resolve(start + 32)), NULL_PAIR, "the pool is full");
+        submit(&d);
+        assert_eq!(b.host_index(b.resolve(start + 32)), NULL_PAIR, "and nothing was given back");
+        b.free_views(views);
+        submit(&d);
+        assert_ne!(b.host_index(b.resolve(start + 32)), NULL_PAIR, "the raw views were");
+        b.give_back(held);
+    }
+
+    /// A resource table a title wrote in its own memory and bound is in the GPU address directory, so programs can read
+    /// its descriptors from memory, until the allocator of the lists that bound it is reset; a sampler table isn't.
+    #[test]
+    fn a_loose_resource_table_is_in_the_directory_until_its_allocator_is_reset() {
+        use crate::xs::bindless::Entry;
+        use crate::xs::failures::count_here as count;
+        use crate::xs::rootsig::TableSpan;
+        const SITE: &str = "a loose descriptor table's pages in the GPU address directory";
+        let Some(d) = title_device() else { return };
+        let b = bindless(&d);
+        let memory = || {
+            let mut region = xsemu_memory::Region::reserve(None, 0x10000, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+            region.commit(0, 0x10000, xsemu_memory::Protect::ReadWrite).unwrap();
+            region
+        };
+        let (tables, sampler_tables) = (memory(), memory());
+        let (table, samplers) = (tables.base() + 0x100, sampler_tables.base() + 0x100);
+        assert_eq!(b.lookup(table), Entry::UNMAPPED, "nothing holds the table's page yet");
+        let a = allocator(&d, 0);
+        // SAFETY: the title's allocator is ours.
+        let alloc = unsafe { downcast::<crate::xs::allocator::Allocator>(a.as_raw()) }.unwrap();
+        let refused = count(SITE, 0x8000_4001_u32 as i32);
+        assert!(alloc.inner.loose_table(table, TableSpan { descriptors: Some(4), sampler: false }).is_some());
+        if count(SITE, 0x8000_4001_u32 as i32) > refused {
+            skip("this host's D3D12 cannot open title memory as a heap");
+            return;
+        }
+        assert_ne!(b.lookup(table), Entry::UNMAPPED, "the bound table's page");
+        assert!(alloc.inner.loose_table(samplers, TableSpan { descriptors: Some(4), sampler: true }).is_some());
+        assert_eq!(b.lookup(samplers), Entry::UNMAPPED, "a sampler table's page");
+        assert_eq!(simple(&a, "Reset"), S_OK);
+        assert_eq!(b.lookup(table), Entry::UNMAPPED, "let go at the reset");
+    }
+
     /// A mirrored slot remembers the title address its descriptor names, so the resource made or
     /// released there sends it back to the mirror.
     #[test]
@@ -2239,19 +3840,18 @@ mod bindless {
         let Some(d) = title_device() else { return };
         let b = bindless(&d);
         let (_h, start) = heap(&d, 0, 8, 1);
-        let up = super::resources::committed(
-            &d,
-            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_UPLOAD,
-            &super::resources::buffer(0x1_0000),
-            0xac3,
-        );
         let srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const crate::xs::views::SrvDesc, u64) =
             call(d.as_raw(), "CreateShaderResourceView");
-        let typed = crate::xs::views::SrvDesc { format: 42, dimension: 1, mapping: 0x1688, _pad: 0, view: [8, 0, 4, 0, 0, 0] };
+        let tex = super::resources::committed(
+            &d,
+            windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE_DEFAULT,
+            &super::resources::target(64),
+            0,
+        );
         // SAFETY: the method's shape, on a slot of the heap.
-        unsafe { srv(d.as_raw(), up.as_raw(), &typed, start + 32) };
+        unsafe { srv(d.as_raw(), tex.as_raw(), std::ptr::null(), start + 32) };
         submit(&d);
-        assert_eq!(b.target_of(start + 32), Some(super::resources::gpu_address(&up) + 32));
+        assert_eq!(b.target_of(start + 32), Some(super::resources::gpu_address(&tex)));
         assert_eq!(b.target_of(start), None, "a slot never written");
     }
 
@@ -2323,7 +3923,7 @@ mod bindless {
         ];
         // SAFETY: a live list of ours.
         let rec = unsafe { crate::xs::list::recorder(raw) }.unwrap();
-        let (user, bound) = rec.bind(true, &layout, HwStage::Cs).unwrap();
+        let (user, bound) = rec.bind(true, &layout, HwStage::Cs, &[], &[], &[]).unwrap();
         assert_eq!(user[..8], [(resources + 64) as u32, (samplers + 48) as u32, 0, 11, 12, 0x2345_6780, 1, resources as u32]);
         assert_eq!(
             [u64::from(user[0]), u64::from(user[1]), u64::from(user[7])],
@@ -2333,11 +3933,11 @@ mod bindless {
         assert_eq!(bound.tables[..3], [b.resolve(resources + 64), b.resolve_sampler(samplers + 48), UNRESOLVED]);
         assert_ne!(bound.tables[0], UNRESOLVED);
         assert_ne!(bound.tables[1], UNRESOLVED);
-        assert_eq!(bound.uav_offset, b.uav_offset);
+        assert_eq!(bound.null_write_view, b.bindings().null_write_view);
 
         // SAFETY: as above.
         unsafe { set_signature(raw, one.as_raw()) };
-        assert!(rec.bind(true, &layout, HwStage::Cs).unwrap().1.tables[0] != UNRESOLVED, "the same signature keeps them");
+        assert!(rec.bind(true, &layout, HwStage::Cs, &[], &[], &[]).unwrap().1.tables[0] != UNRESOLVED, "the same signature keeps them");
         // SAFETY: as above.
         unsafe { set_signature(raw, two.as_raw()) };
         let mut cleared = true;
@@ -2466,8 +4066,12 @@ mod device_family {
         assert_eq!((each[0].SizeInBytes, each[0].Alignment), console(64, 1, 28));
         assert_eq!((each[1].SizeInBytes, each[1].Alignment), console(256, 9, 71));
         assert_eq!(each[1].Offset, each[0].SizeInBytes.next_multiple_of(each[1].Alignment));
-        assert!(each[2].SizeInBytes >= 64 * 64 * 4, "a depth target the console's layouts don't cover yet is the host's: {each:?}");
-        assert!(crate::xs::failures::count("ID3D12Device::GetResourceAllocationInfo", E_NOTIMPL) > 0);
+        let planes = crate::xs::states::depth_stencil_size(crate::xs::resource::console_desc(&depth));
+        assert_eq!(
+            Some((each[2].SizeInBytes, each[2].Alignment)),
+            planes,
+            "a depth target outside the console's layouts is its planes' size"
+        );
         assert_eq!(info.SizeInBytes, (each[2].Offset + each[2].SizeInBytes).next_multiple_of(info.Alignment));
     }
 
@@ -2671,6 +4275,29 @@ mod device_family {
         assert_eq!(unsafe { f(d.as_raw(), (&raw const desc).cast(), &IID_QUERY_HEAP, &mut out) }, E_NOTIMPL);
     }
 
+    /// Driver hints and performance counters record nothing, and the list's work around them runs.
+    #[test]
+    fn driver_hints_and_counters_record_nothing() {
+        let Some(d) = title_device() else { return };
+        let (src, dst) =
+            (committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xac3), committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(256), 0x400));
+        // SAFETY: a mapped upload buffer.
+        unsafe { std::ptr::write_bytes(map(&src), 0x5a, 256) };
+        run(&d, DIRECT, |l| {
+            let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) =
+                call(l.as_raw(), "CopyBufferRegion");
+            for name in ["DriverHintX", "StartCountersX", "SampleCountersX", "StopCountersX"] {
+                let f: unsafe extern "system" fn(*mut c_void, u64, u64, u64) -> u64 = call(l.as_raw(), name);
+                // SAFETY: the method ignores what follows the object.
+                assert_eq!(unsafe { f(l.as_raw(), 1, 0, 0) }, 0, "{name}");
+            }
+            // SAFETY: CopyBufferRegion's shape, on our buffers.
+            unsafe { copy(l.as_raw(), dst.as_raw(), 0, src.as_raw(), 0, 256) };
+        });
+        // SAFETY: a mapped readback buffer.
+        assert!(unsafe { std::slice::from_raw_parts(map(&dst), 256) }.iter().all(|&b| b == 0x5a));
+    }
+
     /// Predication on a zero value skips the copy after it; on a non-zero value the copy runs, and a
     /// null buffer turns it off.
     #[test]
@@ -2831,6 +4458,57 @@ mod device_family {
         assert_eq!(unsafe { ((region.base() + 0x100) as *const u64).read_volatile() }, 0xabcd_0000_1234);
     }
 
+    /// An allocation made again at the base of one released while something still holds the chunk opened over it
+    /// opens as a chunk of its own, never the released allocation's heap.
+    #[test]
+    fn an_allocation_made_again_at_a_released_base_opens_as_a_chunk_of_its_own() {
+        use xsemu_memory::{Protect, Region};
+        use xsemu_telemetry::Owner;
+        let Some(_d) = title_device() else { return };
+        let dev = &crate::xs::entry::device().unwrap().inner;
+        let mut first = Region::reserve(None, 0x20000, Owner::TitleGraphics).unwrap();
+        first.commit(0, 0x20000, Protect::ReadWrite).unwrap();
+        let base = first.base();
+        let Ok((held, _)) = dev.chunks.open(&dev.gpu.device, &dev.bindless, base, 8) else {
+            skip("this host's D3D12 cannot open title memory as a heap");
+            return;
+        };
+        drop(first);
+        let Ok(mut again) = Region::reserve(Some(base), 0x10000, Owner::TitleGraphics) else { return };
+        again.commit(0, 0x10000, Protect::ReadWrite).unwrap();
+        let opened = dev.chunks.open(&dev.gpu.device, &dev.bindless, base, 8);
+        let fresh = opened.as_ref().ok().map(|(c, _)| !std::sync::Arc::ptr_eq(c, &held));
+        let size = opened.as_ref().ok().map(|(c, _)| c.size);
+        let mapped_before = dev.bindless.lookup(base) != crate::xs::bindless::Entry::UNMAPPED;
+        drop(held);
+        let mapped_after = dev.bindless.lookup(base) != crate::xs::bindless::Entry::UNMAPPED;
+        drop(opened);
+        drop(again);
+        assert_eq!(fresh, Some(true), "a chunk of its own, not the released allocation's");
+        assert_eq!(size, Some(0x10000));
+        assert!(mapped_before, "the new chunk's pages are in the directory");
+        assert!(mapped_after, "and stay there once the released allocation's chunk goes");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// Title memory the host can't open as a heap, an allocation partly reserved or with a page of another protection,
+    /// is refused before the host is asked, so the host reports no error.
+    #[test]
+    fn an_allocation_not_committed_and_writable_throughout_is_refused_before_the_host_is_asked() {
+        use xsemu_memory::{Protect, Region};
+        use xsemu_telemetry::Owner;
+        let Some(_d) = title_device() else { return };
+        let dev = &crate::xs::entry::device().unwrap().inner;
+        let mut partly = Region::reserve(None, 0x20000, Owner::TitleGraphics).unwrap();
+        partly.commit(0, 0x1_1000, Protect::ReadWrite).unwrap();
+        assert!(dev.chunks.open(&dev.gpu.device, &dev.bindless, partly.base(), 8).is_err(), "partly reserved");
+        let mut mixed = Region::reserve(None, 0x20000, Owner::TitleGraphics).unwrap();
+        mixed.commit(0, 0x20000, Protect::ReadWrite).unwrap();
+        mixed.protect(0x1_0000, 0x1000, Protect::Read).unwrap();
+        assert!(dev.chunks.open(&dev.gpu.device, &dev.bindless, mixed.base(), 8).is_err(), "a read-only page");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
     /// Title memory an open chunk's allocation holds is found in that chunk, without asking the host
     /// where the allocation starts; past its end, after the title releases address space until the
     /// host is asked again, and once it's closed, there's none.
@@ -2857,6 +4535,64 @@ mod device_family {
         assert_eq!(dev.chunks.allocation_holding(region.base() + 0x1_8000), Some(region.base()));
         drop((chunk, again, third));
         assert_eq!(dev.chunks.allocation_holding(region.base()), None, "a closed chunk");
+    }
+
+    /// A section is opened a window at a time: the grid lines around what's asked, a window that
+    /// already covers a range answers for it, and a range across a grid line gets a window over
+    /// both sides. Two windows holding the same title page leave it to whichever drops last.
+    #[test]
+    fn a_section_opens_as_windows_of_what_resources_need() {
+        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Memory::*;
+        use xsemu_memory::sections::{self, Section};
+
+        let window = crate::xs::resource::window_grid();
+
+        let Some(_d) = title_device() else { return };
+        let total = 3 * window;
+        // SAFETY: a pagefile section and a view of all of it, ours.
+        let (section, base) = unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE | SEC_COMMIT, 0, total as u32, None).unwrap();
+            let view = MapViewOfFile3(section, None, None, 0, total as usize, VIRTUAL_ALLOCATION_TYPE(0), PAGE_READWRITE.0, None);
+            assert!(!view.Value.is_null());
+            (section, view.Value as u64)
+        };
+        let s = Section { id: base, handle: section.0 as isize, size: total };
+        assert!(sections::insert(base, total, s, 0));
+        let dev = &crate::xs::entry::device().unwrap().inner;
+        let open = |at: u64, len: u64| dev.chunks.open(&dev.gpu.device, &dev.bindless, base + at, len);
+        let Ok((first, into)) = open(window + 0x100, 8) else {
+            skip("this host's D3D12 cannot open a section as a heap");
+            return;
+        };
+        assert_eq!((first.size, into), (window, 0x100), "one window, from its grid line");
+        let (across, into) = open(2 * window - 0x1000, 0x2000).unwrap();
+        assert_eq!((across.size, into), (2 * window, window - 0x1000), "both windows the range crosses");
+        assert!(!std::sync::Arc::ptr_eq(&first, &across));
+        let (again, into) = open(2 * window + 0x100, 8).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&across, &again), "an open window that covers it");
+        assert_eq!(into, window + 0x100);
+        let (last, into) = open(0x200, 8).unwrap();
+        assert_eq!((last.size, into), (window, 0x200));
+        assert!(open(total - 8, 16).is_err(), "past the section's end");
+
+        let page = base + window;
+        let held_first = first.hold(page, 0x100, 0).unwrap();
+        let held_across = across.hold(page, 0x100, 0).unwrap();
+        assert!(held_first.is_some() && held_across.is_some());
+        drop(held_first);
+        let unmapped = crate::xs::bindless::Entry::UNMAPPED;
+        assert_ne!(dev.bindless.lookup(page), unmapped, "still held through the other window");
+        drop(held_across);
+        assert_eq!(dev.bindless.lookup(page), unmapped, "out of the directory once neither holds it");
+
+        drop((first, across, again, last));
+        sections::remove(base, total);
+        // SAFETY: our view and section, no longer used.
+        unsafe {
+            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: base as *mut c_void }).unwrap();
+            CloseHandle(section).unwrap();
+        }
     }
 
     /// The work after a wait runs only once the word passes: 32 bits masked on a direct list, 64 on
@@ -3332,7 +5068,7 @@ mod dxgi {
         IID_DEVICE, IID_DXGI_ADAPTER, IID_DXGI_DEVICE, IID_DXGI_DEVICE2, IID_DXGI_FACTORY1, IID_DXGI_OUTPUT, IID_IUNKNOWN,
     };
     use crate::xs::com::{DXGI_ERROR_MORE_DATA, DXGI_ERROR_NOT_FOUND, E_NOINTERFACE};
-    use crate::xs::dxgi::{ADAPTER_NAME, ConsoleMode, HEIGHT, REFRESH_HZ, TITLE_MEMORY, WIDTH};
+    use crate::xs::dxgi::{ConsoleMode, HEIGHT, REFRESH_HZ, WIDTH, adapter_name};
 
     type Query = unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> Hresult;
     type Out = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> Hresult;
@@ -3368,8 +5104,8 @@ mod dxgi {
         // SAFETY: GetDesc1's shape.
         assert_eq!(unsafe { desc(adapter.as_raw(), &mut a) }, S_OK);
         let name = String::from_utf16_lossy(&a.Description);
-        assert_eq!(name.trim_end_matches('\0'), ADAPTER_NAME);
-        assert_eq!((a.VendorId, a.DedicatedVideoMemory, a.SharedSystemMemory as u64), (0x1002, 0, TITLE_MEMORY));
+        assert_eq!(name.trim_end_matches('\0'), adapter_name());
+        assert_eq!((a.VendorId, a.DedicatedVideoMemory, a.SharedSystemMemory as u64), (0x1002, 0, 7_998 << 20));
 
         let enum_outputs: Indexed = call(adapter.as_raw(), "EnumOutputs");
         // SAFETY: EnumOutputs's shape.
@@ -3742,11 +5478,18 @@ mod compute {
         // SAFETY: the method's shape: a base pipeline, one change record (kind 2, a blend description).
         let derived = take(unsafe { derive(d.as_raw(), pipeline.as_raw(), 1, record.as_ptr(), &IID_PIPELINE_STATE, &mut out) }, out);
         assert!(!derived.as_raw().is_null(), "the base's programs with additive blending");
-        record[0] = 3;
+        let mut two = record.clone();
+        two.extend_from_slice(&[3, 0xF]);
+        two.resize(2 * record.len(), 0);
+        let mut out = std::ptr::dangling_mut::<c_void>();
+        // SAFETY: as above, with two change records in a row.
+        let masked = take(unsafe { derive(d.as_raw(), pipeline.as_raw(), 2, two.as_ptr(), &IID_PIPELINE_STATE, &mut out) }, out);
+        assert!(!masked.as_raw().is_null(), "additive blending and a sample mask, two records");
+        record[0] = 8;
         let mut out = std::ptr::dangling_mut::<c_void>();
         // SAFETY: as above.
         assert_eq!(unsafe { derive(d.as_raw(), pipeline.as_raw(), 1, record.as_ptr(), &IID_PIPELINE_STATE, &mut out) }, E_NOTIMPL);
-        assert!(out.is_null(), "a change of a kind the Core doesn't read");
+        assert!(out.is_null(), "a change of a kind the Core doesn't know");
         let rt = super::resources::committed(&d, D3D12_HEAP_TYPE_DEFAULT, &super::resources::target(16), 0x4);
         let (_rtvs, rtv) = super::resources::rtv_heap(&d);
         let make_rtv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) = call(d.as_raw(), "CreateRenderTargetView");
@@ -3870,6 +5613,16 @@ mod compute {
     /// group counts read from a title buffer by the GPU.
     #[test]
     fn an_indirect_dispatch_reads_its_group_counts_from_title_memory() {
+        indirect_dispatch_reads_its_group_counts(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32);
+    }
+
+    /// The console's own dispatch argument type runs as a dispatch.
+    #[test]
+    fn the_consoles_dispatch_argument_type_dispatches() {
+        indirect_dispatch_reads_its_group_counts(crate::xs::pageables::CONSOLE_DISPATCH);
+    }
+
+    fn indirect_dispatch_reads_its_group_counts(argument_type: u32) {
         let Some(d) = title_device() else { return };
         if let Some(lacks) = host_lacks() {
             super::skip(&format!("the host can't run translated programs ({lacks})"));
@@ -3887,7 +5640,7 @@ mod compute {
         let arguments = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3);
         // SAFETY: a mapped upload buffer of 256 bytes: one group, at offset 16.
         unsafe { std::ptr::copy_nonoverlapping([1u32, 1, 1].as_ptr(), map(&arguments).add(16).cast(), 3) };
-        let dispatches = super::graphics::command_signature(&d, &[[2, 0, 0, 0]], 12);
+        let dispatches = super::graphics::command_signature(&d, &[[argument_type, 0, 0, 0]], 12);
         super::resources::run(&d, DIRECT, |l| {
             let raw = l.as_raw();
             let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
@@ -3911,6 +5664,242 @@ mod compute {
         // SAFETY: a mapped readback buffer of 256 bytes the GPU is done with.
         let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 64) };
         assert_eq!(got, &(300..364).collect::<Vec<u32>>()[..]);
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// The indirect guard runs a record of all ones and one of more groups than a record may run empty, logging both
+    /// when the title resets the allocator, and the record between them as the title asked.
+    #[test]
+    fn the_indirect_guard_runs_runaway_records_empty_and_logs_them() {
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        let root = signature(&d);
+        let cs = container(&store_ids());
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(256), 0x8);
+        let at = gpu_address(&memory);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(256), 0x400);
+        let arguments = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3);
+        let records: [u32; 12] = [u32::MAX, u32::MAX, u32::MAX, 0, 1, 1, 1, 0, 65535, 65535, 1, 0];
+        // SAFETY: a mapped upload buffer of 256 bytes: three records 16 bytes apart at offset 16.
+        unsafe { std::ptr::copy_nonoverlapping(records.as_ptr(), map(&arguments).add(16).cast(), 12) };
+        let dispatches = super::graphics::command_signature(&d, &[[D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 0, 0, 0]], 16);
+        let before = crate::xs::clamp::counts();
+        let (q, a, f) = (super::queue(&d, DIRECT), super::allocator(&d, DIRECT), super::fence(&d));
+        let l = super::list(&d, DIRECT, &a);
+        let raw = l.as_raw();
+        let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+        let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) = call(raw, "SetComputeRoot32BitConstants");
+        let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+        let indirect: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, *mut c_void, u64, *mut c_void, u64) =
+            call(raw, "ExecuteIndirect");
+        let barrier: unsafe extern "system" fn(*mut c_void, u32, *const crate::xs::commands::Barrier) = call(raw, "ResourceBarrier");
+        let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+        // SAFETY: the methods' shapes, with the test's objects.
+        unsafe {
+            set_signature(raw, root.as_raw());
+            set_pipeline(raw, pipeline.as_raw());
+            set_constants(raw, 0, 3, [at as u32, (at >> 32) as u32, 300].as_ptr(), 0);
+            indirect(raw, dispatches.as_raw(), 3, arguments.as_raw(), 16, std::ptr::null_mut(), 0);
+            barrier(raw, 1, &crate::xs::commands::Barrier::transition(memory.as_raw(), 0xffff_ffff, 0x8, 0x800));
+            copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 256);
+        }
+        assert_eq!(close(&l), S_OK);
+        super::execute(&q, &[&l]);
+        super::signal(&q, &f, 1);
+        super::wait_cpu(&f, 1);
+        let reset: unsafe extern "system" fn(*mut c_void) -> i32 = call(a.as_raw(), "Reset");
+        // SAFETY: the method's shape; the GPU is done with the allocator's list.
+        assert_eq!(unsafe { reset(a.as_raw()) }, S_OK);
+        // SAFETY: a mapped readback buffer of 256 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 64) };
+        assert_eq!(got, &(300..364).collect::<Vec<u32>>()[..]);
+        let made = crate::xs::entry::device().unwrap().inner.clamp.get().map(|p| p.as_ref().map(|_| ()).map_err(Clone::clone));
+        assert_eq!(made, Some(Ok(())), "the guard's pass");
+        let after = crate::xs::clamp::counts();
+        assert!(after[0] > before[0] && after[2] > before[2], "logged {before:?} before, {after:?} after");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A list's first guarded indirect dispatch skipped by the title's predicate still opens the list's budget, so the
+    /// next one, with predication off, runs as the title asked.
+    #[test]
+    fn a_predicated_first_indirect_dispatch_leaves_the_lists_budget_open() {
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        let root = signature(&d);
+        let cs = container(&store_ids());
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(512), 0x8);
+        let at = gpu_address(&memory);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(512), 0x400);
+        let arguments = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3);
+        let predicate = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(16), 0xAC3);
+        // SAFETY: mapped upload buffers: one group at offset 16, and a zero predicate value.
+        unsafe {
+            std::ptr::copy_nonoverlapping([1u32, 1, 1].as_ptr(), map(&arguments).add(16).cast(), 3);
+            std::ptr::write_bytes(map(&predicate), 0, 16);
+        }
+        let dispatches = super::graphics::command_signature(&d, &[[D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 0, 0, 0]], 12);
+        run(&d, DIRECT, |l| {
+            let raw = l.as_raw();
+            let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+            let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) =
+                call(raw, "SetComputeRoot32BitConstants");
+            let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+            let indirect: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, *mut c_void, u64, *mut c_void, u64) =
+                call(raw, "ExecuteIndirect");
+            let set_predication: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, i32) = call(raw, "SetPredication");
+            let barrier: unsafe extern "system" fn(*mut c_void, u32, *const crate::xs::commands::Barrier) = call(raw, "ResourceBarrier");
+            let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+            let equal_zero = D3D12_PREDICATION_OP_EQUAL_ZERO.0;
+            // SAFETY: the methods' shapes, with the test's objects.
+            unsafe {
+                set_signature(raw, root.as_raw());
+                set_pipeline(raw, pipeline.as_raw());
+                set_predication(raw, predicate.as_raw(), 0, equal_zero);
+                set_constants(raw, 0, 3, [at as u32, (at >> 32) as u32, 100].as_ptr(), 0);
+                indirect(raw, dispatches.as_raw(), 1, arguments.as_raw(), 16, std::ptr::null_mut(), 0);
+                set_predication(raw, std::ptr::null_mut(), 0, equal_zero);
+                set_constants(raw, 0, 3, [(at + 256) as u32, ((at + 256) >> 32) as u32, 300].as_ptr(), 0);
+                indirect(raw, dispatches.as_raw(), 1, arguments.as_raw(), 16, std::ptr::null_mut(), 0);
+                barrier(raw, 1, &crate::xs::commands::Barrier::transition(memory.as_raw(), 0xffff_ffff, 0x8, 0x800));
+                copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 512);
+            }
+        });
+        // SAFETY: a mapped readback buffer of 512 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 128) };
+        assert_eq!(&got[..64], &[0; 64][..], "the predicated dispatch is skipped");
+        assert_eq!(&got[64..], &(300..364).collect::<Vec<u32>>()[..], "the next one runs as asked");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A guarded indirect dispatch the title's predicate skips still has its records copied into their room, so its
+    /// pass reads them and not what an earlier list left there: a later dispatch in the list keeps its budget.
+    #[test]
+    fn a_predicated_indirect_dispatch_is_charged_its_own_records() {
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        let root = signature(&d);
+        let cs = container(&store_ids());
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(512), 0x8);
+        let at = gpu_address(&memory);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(512), 0x400);
+        let (large, empty, one) = (
+            committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3),
+            committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3),
+            committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3),
+        );
+        let predicate = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(16), 0xAC3);
+        // SAFETY: mapped upload buffers: three records of 2^20 groups, three empty ones, one group, a zero predicate.
+        unsafe {
+            std::ptr::copy_nonoverlapping([1024u32, 1024, 1, 1024, 1024, 1, 1024, 1024, 1].as_ptr(), map(&large).cast(), 9);
+            std::ptr::write_bytes(map(&empty), 0, 256);
+            std::ptr::copy_nonoverlapping([1u32, 1, 1].as_ptr(), map(&one).cast(), 3);
+            std::ptr::write_bytes(map(&predicate), 0, 16);
+        }
+        let dispatches = super::graphics::command_signature(&d, &[[D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 0, 0, 0]], 12);
+        let (q, a, f) = (super::queue(&d, DIRECT), super::allocator(&d, DIRECT), super::fence(&d));
+        let record = |l: &Unknown, steps: &[(Option<&Unknown>, &Unknown, u32, u64, u32)], read: bool| {
+            let raw = l.as_raw();
+            let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+            let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) =
+                call(raw, "SetComputeRoot32BitConstants");
+            let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+            let indirect: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, *mut c_void, u64, *mut c_void, u64) =
+                call(raw, "ExecuteIndirect");
+            let set_predication: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, i32) = call(raw, "SetPredication");
+            let barrier: unsafe extern "system" fn(*mut c_void, u32, *const crate::xs::commands::Barrier) = call(raw, "ResourceBarrier");
+            let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+            let equal_zero = D3D12_PREDICATION_OP_EQUAL_ZERO.0;
+            // SAFETY: the methods' shapes, with the test's objects.
+            unsafe {
+                set_signature(raw, root.as_raw());
+                set_pipeline(raw, pipeline.as_raw());
+                for &(predicated, arguments, max, to, base) in steps {
+                    set_predication(raw, predicated.map_or(std::ptr::null_mut(), |p| p.as_raw()), 0, equal_zero);
+                    set_constants(raw, 0, 3, [(at + to) as u32, ((at + to) >> 32) as u32, base].as_ptr(), 0);
+                    indirect(raw, dispatches.as_raw(), max, arguments.as_raw(), 0, std::ptr::null_mut(), 0);
+                }
+                set_predication(raw, std::ptr::null_mut(), 0, equal_zero);
+                if read {
+                    barrier(raw, 1, &crate::xs::commands::Barrier::transition(memory.as_raw(), 0xffff_ffff, 0x8, 0x800));
+                    copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 512);
+                }
+            }
+        };
+        let reset: unsafe extern "system" fn(*mut c_void) -> i32 = call(a.as_raw(), "Reset");
+        let first = super::list(&d, DIRECT, &a);
+        record(&first, &[(Some(&predicate), &large, 3, 0, 100)], false);
+        assert_eq!(close(&first), S_OK);
+        super::execute(&q, &[&first]);
+        super::signal(&q, &f, 1);
+        super::wait_cpu(&f, 1);
+        // SAFETY: the method's shape; the GPU is done with the allocator's list.
+        assert_eq!(unsafe { reset(a.as_raw()) }, S_OK);
+        let second = super::list(&d, DIRECT, &a);
+        record(&second, &[(Some(&predicate), &empty, 3, 0, 100), (None, &one, 1, 256, 300)], true);
+        assert_eq!(close(&second), S_OK);
+        super::execute(&q, &[&second]);
+        super::signal(&q, &f, 2);
+        super::wait_cpu(&f, 2);
+        // SAFETY: a mapped readback buffer of 512 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 128) };
+        assert_eq!(&got[..64], &[0; 64][..], "the predicated dispatches are skipped");
+        assert_eq!(&got[64..], &(300..364).collect::<Vec<u32>>()[..], "the last one runs as asked");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// An indirect mesh dispatch's group counts are copied into a gather buffer and flattened there into the one row of
+    /// groups `DispatchMesh` issues, and into nothing past the row the host takes; the bytes between commands stay.
+    #[test]
+    fn an_indirect_mesh_dispatchs_group_counts_become_one_row() {
+        let Some(d) = title_device() else { return };
+        let arguments = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3);
+        let counts: [[u32; 4]; 5] = [[3, 4, 5, 9], [65535, 1, 1, 9], [65536, 1, 1, 9], [300, 300, 1, 9], [0, 7, 7, 9]];
+        // SAFETY: a mapped upload buffer of 256 bytes: five commands 16 bytes apart at offset 32.
+        unsafe { std::ptr::copy_nonoverlapping(counts.as_ptr().cast::<u32>(), map(&arguments).add(32).cast(), 20) };
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(256), 0x400);
+        let back_host = host_resource(&back);
+        run(&d, DIRECT, |l| {
+            // SAFETY: a live list of ours.
+            let rec = unsafe { crate::xs::list::recorder(l.as_raw()) }.unwrap();
+            let source = crate::xs::draw::Source::mesh(rec, arguments.as_raw(), 32, 5, 16).unwrap();
+            rec.record_holding([], |hl| {
+                let (b, at) = source.record(hl);
+                // SAFETY: a recording host list and live buffers.
+                unsafe {
+                    hl.ResourceBarrier(&[crate::d3d::transition(
+                        &b,
+                        D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    )]);
+                    hl.CopyBufferRegion(&back_host, 0, &b, at, 76);
+                }
+            });
+        });
+        // SAFETY: a mapped readback buffer of 256 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 19) };
+        assert_eq!(got, [60, 1, 1, 9, 65535, 1, 1, 9, 0, 1, 1, 9, 0, 1, 1, 9, 0, 1, 1]);
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 
@@ -3979,6 +5968,165 @@ mod compute {
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 
+    /// A compute program whose root layout starts past the stage's 16 user SGPRs, as the console's driver lays out a large
+    /// root signature: its root constants are spilled to a table in the list's allocator, whose address arrives in SGPRs
+    /// 0 and 1, and the program loads them from there.
+    #[test]
+    fn a_translated_pipeline_reads_its_spilled_root_constants() {
+        use xsemu_shader::isa::Fields;
+        use xsemu_shader::testing::op;
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        crate::xs::binder::set_spill(true);
+        let mut a = Asm::new();
+        a.smem("s_load_dwordx2", 4, 0, 0, None);
+        a.smem("s_load_dword", 6, 0, 8, None);
+        a.inst(op("s_waitcnt"), Fields::Sopp { simm16: 0 });
+        a.v("v_lshlrev_b32", 1, &[Int(2), Vgpr(0)]);
+        a.v("v_add_nc_u32", 2, &[Sgpr(6), Vgpr(0)]);
+        a.global("global_store_dword", 0, 2, 1, Some(Sgpr(4)), 0);
+        let mut program = store_ids();
+        program.layout[0].user_data = 16;
+        program.io = StageIo::Cs(ComputeIo { rsrc2: 2 << 1, threads: [64, 1, 1] });
+        program.code = a.finish();
+        let cs = container(&program);
+        let root = signature(&d);
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(512), 0x8);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(512), 0x400);
+        let at = gpu_address(&memory);
+        let (q, alloc, f) = (queue(&d, DIRECT), allocator(&d, DIRECT), fence(&d));
+        let l = list(&d, DIRECT, &alloc);
+        let raw = l.as_raw();
+        let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+        let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) = call(raw, "SetComputeRoot32BitConstants");
+        let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+        let dispatch: unsafe extern "system" fn(*mut c_void, u32, u32, u32) = call(raw, "Dispatch");
+        let barrier: unsafe extern "system" fn(*mut c_void, u32, *const crate::xs::commands::Barrier) = call(raw, "ResourceBarrier");
+        let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+        // SAFETY: the methods' shapes, with the test's objects.
+        unsafe {
+            set_pipeline(raw, pipeline.as_raw());
+            set_signature(raw, root.as_raw());
+            set_constants(raw, 0, 3, [at as u32, (at >> 32) as u32, 100].as_ptr(), 0);
+            dispatch(raw, 1, 1, 1);
+            set_constants(raw, 0, 3, [(at + 256) as u32, ((at + 256) >> 32) as u32, 7000].as_ptr(), 0);
+            dispatch(raw, 1, 1, 1);
+            barrier(raw, 1, &crate::xs::commands::Barrier::transition(memory.as_raw(), 0xffff_ffff, 0x8, 0x800));
+            copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 512);
+        }
+        assert_eq!(close(&l), S_OK);
+        execute(&q, &[&l]);
+        signal(&q, &f, 1);
+        wait_cpu(&f, 1);
+        // SAFETY: a mapped readback buffer of 512 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 128) };
+        let want: Vec<u32> = [100u32, 7000].into_iter().flat_map(|base| (0..64).map(move |i| base + i)).collect();
+        assert_eq!(got, &want[..], "each dispatch reads the constants it was recorded with");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A compute program laid out as titles' large root signatures lay it out: 4 user SGPRs, 19 root constants from
+    /// dword 16 and root UAVs at the odd dwords 35 and 37, all spilled. It loads dwords 35 to 38 with one
+    /// `s_load_dwordx4` across a 16-byte boundary of the table, builds a raw V# on the second UAV's address and stores
+    /// at a constant offset plus 256 bytes a group, its group's id in SGPR 4 after the user SGPRs, over three groups.
+    #[test]
+    fn a_spilled_layout_reaches_odd_root_descriptors_and_the_group_id() {
+        use xsemu_shader::isa::Fields;
+        use xsemu_shader::isa::Operand::{Literal, Null};
+        use xsemu_shader::testing::op;
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        crate::xs::binder::set_spill(true);
+        let mut a = Asm::new();
+        a.sop2("s_and_b32", Sgpr(3), Sgpr(1), Literal(0xff));
+        a.sop1("s_mov_b32", Sgpr(2), Sgpr(0));
+        a.smem("s_load_dwordx4", 8, 2, 0x4c, None);
+        a.smem("s_load_dwordx4", 12, 2, 0, None);
+        a.inst(op("s_waitcnt"), Fields::Sopp { simm16: 0 });
+        a.sop2("s_or_b32", Sgpr(17), Sgpr(11), Literal(0x10000));
+        a.sop1("s_mov_b32", Sgpr(16), Sgpr(10));
+        a.sop1("s_mov_b32", Sgpr(18), Int(-1));
+        a.sop1("s_mov_b32", Sgpr(19), Literal(0x1101_4fac));
+        a.sop2("s_lshl_b32", Sgpr(0), Sgpr(4), Int(8));
+        a.sop2("s_add_i32", Sgpr(12), Sgpr(12), Sgpr(0));
+        a.sop2("s_mul_i32", Sgpr(1), Sgpr(4), Literal(1000));
+        a.v("v_lshlrev_b32", 1, &[Int(2), Vgpr(0)]);
+        a.v("v_add_nc_u32", 1, &[Sgpr(12), Vgpr(1)]);
+        a.v("v_add_nc_u32", 2, &[Sgpr(13), Vgpr(0)]);
+        a.v("v_add_nc_u32", 2, &[Sgpr(1), Vgpr(2)]);
+        a.v("v_add_nc_u32", 2, &[Sgpr(8), Vgpr(2)]);
+        a.buffer("buffer_store_dword", 2, 1, 16, Null, 0, false, true);
+        let mut program = store_ids();
+        program.layout = vec![
+            RootParam { root: RootType::Constants, table_offset_dwords: 0, sgprs: 19, base_register: 0, user_data: 16, slot: 0 },
+            RootParam { root: RootType::Descriptor, table_offset_dwords: 0, sgprs: 2, base_register: 0, user_data: 35, slot: 1 },
+            RootParam { root: RootType::Descriptor, table_offset_dwords: 0, sgprs: 2, base_register: 1, user_data: 37, slot: 2 },
+        ];
+        program.sgprs = 24;
+        program.io = StageIo::Cs(ComputeIo { rsrc2: (4 << 1) | (1 << 7), threads: [64, 1, 1] });
+        program.code = a.finish();
+        let cs = container(&program);
+        let root = signature(&d);
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(1024), 0x8);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(1024), 0x400);
+        let at = gpu_address(&memory);
+        let (q, alloc, f) = (queue(&d, DIRECT), allocator(&d, DIRECT), fence(&d));
+        let l = list(&d, DIRECT, &alloc);
+        let raw = l.as_raw();
+        let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+        let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) = call(raw, "SetComputeRoot32BitConstants");
+        let set_uav: unsafe extern "system" fn(*mut c_void, u32, u64) = call(raw, "SetComputeRootUnorderedAccessView");
+        let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+        let dispatch: unsafe extern "system" fn(*mut c_void, u32, u32, u32) = call(raw, "Dispatch");
+        let barrier: unsafe extern "system" fn(*mut c_void, u32, *const crate::xs::commands::Barrier) = call(raw, "ResourceBarrier");
+        let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+        let mut constants = [0u32; 19];
+        constants[0] = 64;
+        constants[1] = 0x0B00_0000;
+        // SAFETY: the methods' shapes, with the test's objects.
+        unsafe {
+            set_pipeline(raw, pipeline.as_raw());
+            set_signature(raw, root.as_raw());
+            set_constants(raw, 0, 19, constants.as_ptr(), 0);
+            set_uav(raw, 1, (at >> 32) + 0x50);
+            set_uav(raw, 2, at);
+            dispatch(raw, 3, 1, 1);
+            barrier(raw, 1, &crate::xs::commands::Barrier::transition(memory.as_raw(), 0xffff_ffff, 0x8, 0x800));
+            copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 1024);
+        }
+        assert_eq!(close(&l), S_OK);
+        execute(&q, &[&l]);
+        signal(&q, &f, 1);
+        wait_cpu(&f, 1);
+        // SAFETY: a mapped readback buffer of 1024 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 256) };
+        let first = ((at >> 32) + 0x50) as u32;
+        let mut want = vec![0u32; 256];
+        for g in 0..3u32 {
+            for i in 0..64u32 {
+                want[(16 + g * 64 + i) as usize] = 0x0B00_0000 + i + g * 1000 + first;
+            }
+        }
+        assert_eq!(got, &want[..], "each group stores at its own place, from both root descriptors' dwords");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
     /// A GPU-only buffer filled by a copy, moved to a shader-resource state as a title moves it, and read by a translated
     /// program, which reads it through its write view: the host holds it in `UNORDERED_ACCESS` for every shader use, so the
     /// barriers the title records keep it in a state that view allows.
@@ -3990,6 +6138,7 @@ mod compute {
         let upload = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xac3);
         let kinds = |list: &[Barrier]| {
             barriers(list.len() as u32, list.as_ptr())
+                .first()
                 .iter()
                 .map(|b| match b.Type {
                     D3D12_RESOURCE_BARRIER_TYPE_TRANSITION => {
@@ -4073,6 +6222,332 @@ mod compute {
         let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 64) };
         let want: Vec<u32> = (0..64).map(|i| 1001 + i).collect();
         assert_eq!(got, &want[..]);
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A UAV clear of a view in a shader-visible heap writes its values to the memory the view names, uint and float
+    /// alike; a clear of a descriptor that names nothing is skipped by name. On a device of its own, so no other test's
+    /// sync mirrors its slots or takes its stale ones while it runs.
+    #[test]
+    fn a_uav_clear_writes_its_values_through_the_view() {
+        use crate::xs::failures::count_here as count;
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(512), 0x8);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(512), 0x400);
+        let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
+            Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            NumDescriptors: 4,
+            Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            NodeMask: 0,
+        };
+        let make_heap: unsafe extern "system" fn(*mut c_void, *const D3D12_DESCRIPTOR_HEAP_DESC, *const Guid, *mut *mut c_void) -> Hresult =
+            call(d.as_raw(), "CreateDescriptorHeap");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreateDescriptorHeap's shape.
+        let heap = take(unsafe { make_heap(d.as_raw(), &heap_desc, &crate::xs::abi::IID_DESCRIPTOR_HEAP, &mut out) }, out);
+        let start: unsafe extern "system" fn(*mut c_void) -> u64 = call(heap.as_raw(), "GetGPUDescriptorHandleForHeapStart");
+        // SAFETY: the method's shape.
+        let first = unsafe { start(heap.as_raw()) };
+        let uav: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const crate::xs::views::UavDesc, u64) =
+            call(d.as_raw(), "CreateUnorderedAccessView");
+        // A raw view of the first half (R32_TYPELESS) and a typed one of the second (R32_FLOAT): buffer views of 64
+        // elements.
+        let half = |format: u32, at: u32, raw: u32| crate::xs::views::UavDesc { format, dimension: 1, view: [at, 0, 64, 0, 0, 0, raw, 0] };
+        // SAFETY: the method's shape, into the heap's first two descriptors.
+        unsafe {
+            uav(d.as_raw(), memory.as_raw(), std::ptr::null_mut(), &half(39, 0, 1), first);
+            uav(d.as_raw(), memory.as_raw(), std::ptr::null_mut(), &half(41, 64, 0), first + 32);
+        }
+        let before = count("ClearUnorderedAccessViewUint", crate::xs::com::E_NOTIMPL);
+        run(&d, DIRECT, |l| {
+            let raw = l.as_raw();
+            let clear_uint: unsafe extern "system" fn(
+                *mut c_void,
+                u64,
+                u64,
+                *mut c_void,
+                *const [u32; 4],
+                u32,
+                *const windows::Win32::Foundation::RECT,
+            ) = call(raw, "ClearUnorderedAccessViewUint");
+            let clear_float: unsafe extern "system" fn(
+                *mut c_void,
+                u64,
+                u64,
+                *mut c_void,
+                *const [f32; 4],
+                u32,
+                *const windows::Win32::Foundation::RECT,
+            ) = call(raw, "ClearUnorderedAccessViewFloat");
+            let barrier: unsafe extern "system" fn(*mut c_void, u32, *const crate::xs::commands::Barrier) = call(raw, "ResourceBarrier");
+            let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+            // SAFETY: the methods' shapes; each view's CPU handle is its slot, as a console heap's is.
+            unsafe {
+                clear_uint(raw, first, first, memory.as_raw(), &[0x1122_3344, 0, 0, 0], 0, std::ptr::null());
+                clear_float(raw, first + 32, first + 32, memory.as_raw(), &[2.5, 0.0, 0.0, 0.0], 0, std::ptr::null());
+                clear_uint(raw, first + 64, first + 64, memory.as_raw(), &[7, 7, 7, 7], 0, std::ptr::null());
+            }
+            // SAFETY: the title device is ours.
+            let bindless = &unsafe { crate::xs::com::downcast::<crate::xs::device::Device>(d.as_raw()) }.unwrap().inner.bindless;
+            let stale = bindless.take_stale();
+            assert!(!stale.contains(&first) && !stale.contains(&(first + 32)), "clears leave the slots' views alone: {stale:x?}");
+            // SAFETY: as above.
+            unsafe {
+                barrier(raw, 1, &crate::xs::commands::Barrier::transition(memory.as_raw(), 0xffff_ffff, 0x8, 0x800));
+                copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 512);
+            }
+        });
+        // SAFETY: a mapped readback buffer of 512 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 128) };
+        assert!(got[..64].iter().all(|&v| v == 0x1122_3344), "{:#x?}", &got[..4]);
+        assert!(got[64..].iter().all(|&v| v == 2.5f32.to_bits()), "{:#x?}", &got[64..68]);
+        assert_eq!(count("ClearUnorderedAccessViewUint", crate::xs::com::E_NOTIMPL), before + 1, "the empty slot's clear is named");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A UAV clear runs on descriptors of its own, held by the list's allocator: the slot it clears takes no pair (a V#
+    /// never does), and a sync before the submit, with a texture mirrored into a new slot meanwhile, can't take the
+    /// clear's descriptors, so the clear still writes its value.
+    #[test]
+    fn a_clear_runs_on_descriptors_of_its_own() {
+        use crate::xs::heaps::NULL_PAIR;
+        let Some(d) = crate::xs::entry::tests::private_device() else { return };
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(256), 0x8);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(256), 0x400);
+        let tex = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &target(64), 0);
+        let (_heap, first) = descriptor_heap(&d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2);
+        let uav: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const crate::xs::views::UavDesc, u64) =
+            call(d.as_raw(), "CreateUnorderedAccessView");
+        let srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const crate::xs::views::SrvDesc, u64) =
+            call(d.as_raw(), "CreateShaderResourceView");
+        let view = crate::xs::views::UavDesc { format: 39, dimension: 1, view: [0, 0, 64, 0, 0, 0, 1, 0] };
+        // SAFETY: the method's shape, into the heap's first descriptor.
+        unsafe { uav(d.as_raw(), memory.as_raw(), std::ptr::null_mut(), &view, first) };
+        // SAFETY: the title device is ours.
+        let device = unsafe { crate::xs::com::downcast::<crate::xs::device::Device>(d.as_raw()) }.unwrap();
+        let bindless = &device.inner.bindless;
+        let slot = bindless.resolve(first);
+        run(&d, DIRECT, |l| {
+            let raw = l.as_raw();
+            let clear: unsafe extern "system" fn(
+                *mut c_void,
+                u64,
+                u64,
+                *mut c_void,
+                *const [u32; 4],
+                u32,
+                *const windows::Win32::Foundation::RECT,
+            ) = call(raw, "ClearUnorderedAccessViewUint");
+            // SAFETY: the method's shape; the view's CPU handle is its slot, as a console heap's is.
+            unsafe { clear(raw, first, first, memory.as_raw(), &[0x5566_7788, 0, 0, 0], 0, std::ptr::null()) };
+            // SAFETY: the method's shape, into the heap's second descriptor.
+            unsafe { srv(d.as_raw(), tex.as_raw(), std::ptr::null(), first + 32) };
+            device.inner.sync_descriptors();
+            assert_eq!(bindless.host_index(slot), NULL_PAIR, "the cleared V#'s slot takes no pair");
+            assert_ne!(bindless.host_index(bindless.resolve(first + 32)), NULL_PAIR, "the texture mirrored meanwhile does");
+            transition(l, &memory, 0x8, 0x800);
+            let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+            // SAFETY: the method's shape.
+            unsafe { copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 256) };
+        });
+        // SAFETY: a mapped readback buffer of 256 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 64) };
+        assert!(got.iter().all(|&v| v == 0x5566_7788), "{:#x?}", &got[..4]);
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// Places a raw UAV of \`bytes\` from \`memory\` on a device of its own, so its raw pages are the only ones, and clears it
+    /// to 0x5566_7788 through the view: no resource is behind it. False, skipped, where the host can't open title memory
+    /// as a heap.
+    fn clear_raw_view(memory: u64, bytes: u64) -> bool {
+        use crate::xs::device::{Device, PlacedRaw};
+        use crate::xs::failures::count_here as count;
+        use crate::xs::views::UavDesc;
+        let Some(d) = crate::xs::entry::tests::private_device() else { return false };
+        let (_heap, first) = descriptor_heap(&d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1);
+        let place_raw: unsafe extern "system" fn(*mut c_void, *const D3D12_RESOURCE_DESC, *const PlacedRaw<UavDesc>, u64) =
+            call(d.as_raw(), "CreatePlacedRawUnorderedAccessViewX");
+        let elements = (bytes / 4) as u32;
+        let view = PlacedRaw { view: UavDesc { format: 39, dimension: 1, view: [0, 0, elements, 0, 0, 0, 1, 0] }, address: memory };
+        let refused = count(crate::xs::resource::RAW_PAGE_SITE, crate::xs::com::E_NOTIMPL);
+        // SAFETY: the method's shape, into the heap's descriptor.
+        unsafe { place_raw(d.as_raw(), &buffer_uav(bytes), &view, first) };
+        if count(crate::xs::resource::RAW_PAGE_SITE, crate::xs::com::E_NOTIMPL) > refused {
+            skip("this host's D3D12 cannot open title memory as a heap");
+            return false;
+        }
+        // SAFETY: the title device is ours.
+        let device = unsafe { crate::xs::com::downcast::<Device>(d.as_raw()) }.unwrap();
+        assert!(crate::xs::resource::buffer_at(memory).is_none(), "no resource behind the view");
+        let pages = bytes.div_ceil(0x1_0000) as usize;
+        assert_eq!(device.inner.chunks.raw_census(), (pages, pages), "its raw pages, held by no resource");
+        let cleared = crate::xs::failures::count_here("ClearUnorderedAccessViewUint", crate::xs::com::E_NOTIMPL);
+        run(&d, DIRECT, |l| {
+            let raw = l.as_raw();
+            let clear: unsafe extern "system" fn(
+                *mut c_void,
+                u64,
+                u64,
+                *mut c_void,
+                *const [u32; 4],
+                u32,
+                *const windows::Win32::Foundation::RECT,
+            ) = call(raw, "ClearUnorderedAccessViewUint");
+            // SAFETY: the method's shape; the view's CPU handle is its slot, as a console heap's is.
+            unsafe { clear(raw, first, first, std::ptr::null_mut(), &[0x5566_7788, 0, 0, 0], 0, std::ptr::null()) };
+        });
+        assert_eq!(crate::xs::failures::count_here("ClearUnorderedAccessViewUint", crate::xs::com::E_NOTIMPL), cleared, "the clear ran");
+        crate::xs::entry::tests::assert_no_debug_errors();
+        true
+    }
+
+    /// A UAV clear of a placed raw buffer view of title memory allocated as one allocation writes its values there
+    /// through the buffer over the allocation's chunk, and no further.
+    #[test]
+    fn a_uav_clear_of_a_raw_buffer_view_writes_the_title_memory_it_names() {
+        let mut region = xsemu_memory::Region::reserve(None, 0x10000, xsemu_telemetry::Owner::TitleGraphics).unwrap();
+        region.commit(0, 0x10000, xsemu_memory::Protect::ReadWrite).unwrap();
+        // SAFETY: our committed region of 64 KiB.
+        let words = unsafe { std::slice::from_raw_parts_mut(region.base() as *mut u32, 0x4000) };
+        words.fill(0xabab_abab);
+        if clear_raw_view(region.base(), 256) {
+            assert!(words[..64].iter().all(|&v| v == 0x5566_7788), "{:#x?}", &words[..4]);
+            assert_eq!(words[64], 0xabab_abab, "and no further");
+        }
+    }
+
+    /// A UAV clear of a raw buffer view across 64 KiB windows of a section (the pages a raw view holds open a window
+    /// each at the default grid) writes all of it, through a window opened over the whole range, and no further.
+    #[test]
+    fn a_uav_clear_of_a_raw_buffer_view_across_section_windows_writes_all_of_it() {
+        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Memory::*;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        use xsemu_memory::sections::{self, Section};
+        const TOTAL: usize = 0x4_0000;
+        const VIEWED: u64 = 0x2_0000;
+        // SAFETY: a pagefile section mapped over a placeholder of its size, both ours.
+        let (section, base) = unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE | SEC_COMMIT, 0, TOTAL as u32, None).unwrap();
+            let base = VirtualAlloc2(None, None, TOTAL, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS.0, None);
+            assert!(!base.is_null());
+            let v = MapViewOfFile3(section, None, Some(base), 0, TOTAL, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE.0, None);
+            assert_eq!(v.Value, base);
+            (section, base as u64)
+        };
+        assert!(sections::insert(base, TOTAL as u64, Section { id: base, handle: section.0 as isize, size: TOTAL as u64 }, 0));
+        // SAFETY: the section's view, all ours.
+        let words = unsafe { std::slice::from_raw_parts_mut(base as *mut u32, TOTAL / 4) };
+        words.fill(0xabab_abab);
+        if clear_raw_view(base, VIEWED) {
+            let n = (VIEWED / 4) as usize;
+            assert!(
+                words[..n].iter().all(|&v| v == 0x5566_7788),
+                "the first word left is {:?}",
+                words[..n].iter().position(|&v| v != 0x5566_7788)
+            );
+            assert_eq!(words[n], 0xabab_abab, "and no further");
+        }
+        sections::remove(base, TOTAL as u64);
+        // SAFETY: our view and section, which nothing uses any more.
+        unsafe {
+            UnmapViewOfFile2(GetCurrentProcess(), MEMORY_MAPPED_VIEW_ADDRESS { Value: base as *mut c_void }, MEM_PRESERVE_PLACEHOLDER)
+                .unwrap();
+            CloseHandle(section).unwrap();
+            let _ = VirtualFree(base as *mut c_void, 0, MEM_RELEASE);
+        }
+    }
+
+    /// `AllocateFromCommandAllocatorX` hands out memory at its alignment that the title writes with the CPU and a
+    /// translated program reads at the same address; a reset hands the same memory out again, a request larger than a
+    /// chunk gets its own, and an alignment that isn't a power of two gets none.
+    #[test]
+    fn memory_from_the_allocator_is_written_by_the_cpu_and_read_by_the_gpu_at_one_address() {
+        use crate::xs::allocator::BLOCKS_CHUNK;
+        let Some(d) = title_device() else { return };
+        let (q, alloc, f) = (queue(&d, DIRECT), allocator(&d, DIRECT), fence(&d));
+        let l = list(&d, DIRECT, &alloc);
+        let raw = l.as_raw();
+        type Allocate = unsafe extern "system" fn(*mut c_void, u32, u32) -> *mut c_void;
+        let allocate: Allocate = call(raw, "AllocateFromCommandAllocatorX");
+        // SAFETY: the method's shape.
+        let get = |size: u32, align: u32| unsafe { allocate(raw, size, align) } as u64;
+        let first = get(40, 16);
+        let second = get(256, 256);
+        assert!(first != 0 && first.is_multiple_of(16));
+        assert!(second.is_multiple_of(256) && second >= first + 40, "{first:#x} then {second:#x}");
+        assert_eq!(get(4, 3), 0, "an alignment that isn't a power of two");
+        let large = get(BLOCKS_CHUNK as u32 * 2, 16);
+        assert_ne!(large, 0);
+        // SAFETY: the allocation's last byte, the title's to write.
+        unsafe { *((large + BLOCKS_CHUNK * 2 - 1) as *mut u8) = 1 };
+        assert!(crate::xs::resource::buffer_at(second).is_some(), "the memory is a buffer the registry knows");
+
+        // SAFETY: 256 bytes the allocator handed out.
+        let words = unsafe { std::slice::from_raw_parts_mut(second as *mut u32, 64) };
+        for (i, w) in words.iter_mut().enumerate() {
+            *w = 2000 + i as u32;
+        }
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        let mut a = Asm::new();
+        a.v("v_lshlrev_b32", 1, &[Int(2), Vgpr(0)]);
+        a.global("global_load_dword", 2, 0, 1, Some(Sgpr(0)), 0);
+        a.inst(xsemu_shader::testing::op("s_waitcnt"), xsemu_shader::isa::Fields::Sopp { simm16: 0 });
+        a.v("v_add_nc_u32", 2, &[Int(1), Vgpr(2)]);
+        a.global("global_store_dword", 0, 2, 1, Some(Sgpr(2)), 0);
+        let program = NativeProgram {
+            layout: vec![RootParam {
+                root: RootType::Constants,
+                table_offset_dwords: 0,
+                sgprs: 4,
+                base_register: 0,
+                user_data: 0,
+                slot: 0,
+            }],
+            io: StageIo::Cs(ComputeIo { rsrc2: 4 << 1, threads: [64, 1, 1] }),
+            code: a.finish(),
+            ..store_ids()
+        };
+        let cs = container(&program);
+        let root = signature(&d);
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+        let output = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(256), 0x8);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(256), 0x400);
+        let to = gpu_address(&output);
+        let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+        let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) = call(raw, "SetComputeRoot32BitConstants");
+        let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+        let dispatch: unsafe extern "system" fn(*mut c_void, u32, u32, u32) = call(raw, "Dispatch");
+        // SAFETY: the methods' shapes, with the test's objects.
+        unsafe {
+            set_pipeline(raw, pipeline.as_raw());
+            set_signature(raw, root.as_raw());
+            set_constants(raw, 0, 4, [second as u32, (second >> 32) as u32, to as u32, (to >> 32) as u32].as_ptr(), 0);
+            dispatch(raw, 1, 1, 1);
+        }
+        transition(&l, &output, 0x8, 0x800);
+        let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+        // SAFETY: as above.
+        unsafe { copy(raw, back.as_raw(), 0, output.as_raw(), 0, 256) };
+        assert_eq!(close(&l), S_OK);
+        execute(&q, &[&l]);
+        signal(&q, &f, 1);
+        wait_cpu(&f, 1);
+        // SAFETY: a mapped readback buffer of 256 bytes the GPU is done with.
+        let got = unsafe { std::slice::from_raw_parts(map(&back).cast::<u32>(), 64) };
+        let want: Vec<u32> = (0..64).map(|i| 2001 + i).collect();
+        assert_eq!(got, &want[..]);
+
+        assert_eq!(simple(&alloc, "Reset"), S_OK);
+        assert_eq!(reset(&l, &alloc), S_OK);
+        assert_eq!(get(40, 16), first, "a reset hands the same memory out again");
+        assert_eq!(close(&l), S_OK);
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 
@@ -4187,7 +6662,7 @@ mod compute {
     /// title wrote in the heap `SetDescriptorHeaps` set; with no heap set, the dispatch fails by name and is dropped.
     #[test]
     fn a_translated_pipeline_reads_images_through_the_resource_heap() {
-        use crate::xs::failures::count;
+        use crate::xs::failures::count_here as count;
         let Some(d) = title_device() else { return };
         if let Some(lacks) = host_lacks() {
             super::skip(&format!("the host can't run translated programs ({lacks})"));
@@ -4268,6 +6743,338 @@ mod compute {
         for (t, texel) in got.chunks(4).enumerate() {
             assert!(texel.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-6), "thread {t}: {texel:?}, not {want:?}");
         }
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A program that changes the T# it read from the heap with scalar ALU reaches the image through the dynamic table:
+    /// the first dispatch finds the words in no entry, reads 0 and asks for them; the host mirrors them at the next
+    /// submission, and the dispatch after it reads the texture.
+    #[test]
+    fn a_descriptor_the_program_changes_is_looked_up_by_its_words() {
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        use xsemu_shader::isa::Fields;
+        use xsemu_shader::testing::op;
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(3), Int(0));
+        a.smem("s_load_dwordx8", 8, 2, 32, None);
+        a.inst(op("s_waitcnt"), Fields::Sopp { simm16: 0 });
+        a.sop2("s_or_b32", Sgpr(15), Sgpr(15), Int(0));
+        a.v("v_and_b32", 1, &[Int(7), Vgpr(0)]);
+        a.v("v_lshrrev_b32", 2, &[Int(3), Vgpr(0)]);
+        a.image("image_load", 4, 1, 8, 0, 0xF, 1);
+        a.inst(op("s_waitcnt"), Fields::Sopp { simm16: 0 });
+        a.v("v_lshlrev_b32", 3, &[Int(4), Vgpr(0)]);
+        a.global("global_store_dwordx4", 0, 4, 3, Some(Sgpr(0)), 0);
+        let program = NativeProgram { code: a.finish(), ..load_from_the_heap() };
+        let cs = container(&program);
+        let root = signature(&d);
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(1024), 0x8);
+        let at = gpu_address(&memory);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(1024), 0x400);
+        let color = [0.25f32, 0.5, 0.75, 1.0];
+        let texture = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &target(8), 0x4);
+        let (_rtv_heap, rtv) = rtv_heap(&d);
+        let make_rtv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) = call(d.as_raw(), "CreateRenderTargetView");
+        let (heap, first) = descriptor_heap(&d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2);
+        let make_srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) =
+            call(d.as_raw(), "CreateShaderResourceView");
+        // SAFETY: the methods' shapes; the texture's views land in its RTV heap and in slot 1 of the heap.
+        unsafe {
+            make_rtv(d.as_raw(), texture.as_raw(), std::ptr::null(), rtv);
+            make_srv(d.as_raw(), texture.as_raw(), std::ptr::null(), first + 32);
+        }
+        let dispatch = || {
+            run(&d, DIRECT, |l| {
+                let raw = l.as_raw();
+                let clear: unsafe extern "system" fn(*mut c_void, u64, *const [f32; 4], u32, *const c_void) =
+                    call(raw, "ClearRenderTargetView");
+                let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+                let set_heaps: unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void) = call(raw, "SetDescriptorHeaps");
+                let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) =
+                    call(raw, "SetComputeRoot32BitConstants");
+                let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+                let dispatch: unsafe extern "system" fn(*mut c_void, u32, u32, u32) = call(raw, "Dispatch");
+                let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+                // SAFETY: ClearRenderTargetView's shape, through the texture's view.
+                unsafe { clear(raw, rtv, &color, 0, std::ptr::null()) };
+                transition(l, &texture, 0x4, 0x40);
+                // SAFETY: the methods' shapes, with the test's objects.
+                unsafe {
+                    set_signature(raw, root.as_raw());
+                    set_heaps(raw, 1, [heap.as_raw()].as_ptr());
+                    set_constants(raw, 0, 2, [at as u32, (at >> 32) as u32].as_ptr(), 0);
+                    set_pipeline(raw, pipeline.as_raw());
+                    dispatch(raw, 1, 1, 1);
+                }
+                transition(l, &texture, 0x40, 0x4);
+                transition(l, &memory, 0x8, 0x800);
+                // SAFETY: CopyBufferRegion's shape.
+                unsafe { copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 1024) };
+                transition(l, &memory, 0x800, 0x8);
+            });
+            // SAFETY: a mapped readback buffer of 1024 bytes the GPU is done with.
+            unsafe { std::slice::from_raw_parts(map(&back).cast::<f32>(), 256) }.to_vec()
+        };
+
+        let asked = dispatch();
+        assert!(asked.iter().all(|&x| x == 0.0), "words in no entry read the null descriptor: {:?}", &asked[..4]);
+        let got = dispatch();
+        let want = color.map(|c| (c * 255.0).round() / 255.0);
+        for (t, texel) in got.chunks(4).enumerate() {
+            assert!(texel.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-6), "thread {t}: {texel:?}, not {want:?}");
+        }
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A read whose T# the program chooses as it runs (from the heap at an SGPR offset) at the slot of a store the run
+    /// doesn't reach, in a build that isn't for a bind's shape (as every pipeline built at creation is): built for every
+    /// case, not `Known::images_common`, it reads the texture through the write view there and reports nothing, though
+    /// the program has a tag to report by.
+    #[test]
+    fn a_read_at_a_stores_slot_chosen_as_the_program_runs_reads_the_write_view_in_a_build_for_every_case() {
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        use xsemu_shader::isa::Fields;
+        use xsemu_shader::testing::op;
+        let mut a = Asm::new();
+        let skip = a.label();
+        a.sop1("s_mov_b32", Sgpr(3), Int(0));
+        a.v("v_mov_b32", 5, &[Int(32)]);
+        a.v("v_readfirstlane_b32", 20, &[Vgpr(5)]);
+        a.smem("s_load_dwordx8", 8, 2, 32, None);
+        a.smem("s_load_dwordx8", 24, 2, 0, Some(Sgpr(20)));
+        a.inst(op("s_waitcnt"), Fields::Sopp { simm16: 0 });
+        a.v("v_and_b32", 1, &[Int(7), Vgpr(0)]);
+        a.v("v_lshrrev_b32", 2, &[Int(3), Vgpr(0)]);
+        a.image("image_load", 4, 1, 24, 0, 0xF, 1);
+        a.inst(op("s_waitcnt"), Fields::Sopp { simm16: 0 });
+        a.v("v_lshlrev_b32", 3, &[Int(4), Vgpr(0)]);
+        a.global("global_store_dwordx4", 0, 4, 3, Some(Sgpr(0)), 0);
+        a.sopc("s_cmp_lg_u32", Sgpr(20), Int(0));
+        a.branch("s_cbranch_scc1", skip);
+        a.image("image_store", 4, 1, 8, 0, 0xF, 1);
+        a.place(skip);
+        let program = NativeProgram { code: a.finish(), ..load_from_the_heap() };
+        let tag = xsemu_shader::translate::report_tag(&program).expect("a read that reports");
+        let cs = container(&program);
+        let root = signature(&d);
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(1024), 0x8);
+        let at = gpu_address(&memory);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(1024), 0x400);
+        let color = [0.25f32, 0.5, 0.75, 1.0];
+        let writable = D3D12_RESOURCE_DESC {
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..target(8)
+        };
+        let texture = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &writable, 0x4);
+        let (_rtv_heap, rtv) = rtv_heap(&d);
+        let make_rtv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) = call(d.as_raw(), "CreateRenderTargetView");
+        let (heap, first) = descriptor_heap(&d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2);
+        let make_srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) =
+            call(d.as_raw(), "CreateShaderResourceView");
+        // SAFETY: the methods' shapes; the texture's views land in its RTV heap and in slot 1 of the heap.
+        unsafe {
+            make_rtv(d.as_raw(), texture.as_raw(), std::ptr::null(), rtv);
+            make_srv(d.as_raw(), texture.as_raw(), std::ptr::null(), first + 32);
+        }
+        let dispatch = || {
+            run(&d, DIRECT, |l| {
+                let raw = l.as_raw();
+                let clear: unsafe extern "system" fn(*mut c_void, u64, *const [f32; 4], u32, *const c_void) =
+                    call(raw, "ClearRenderTargetView");
+                let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+                let set_heaps: unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void) = call(raw, "SetDescriptorHeaps");
+                let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) =
+                    call(raw, "SetComputeRoot32BitConstants");
+                let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+                let dispatch: unsafe extern "system" fn(*mut c_void, u32, u32, u32) = call(raw, "Dispatch");
+                let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+                // SAFETY: ClearRenderTargetView's shape, through the texture's view.
+                unsafe { clear(raw, rtv, &color, 0, std::ptr::null()) };
+                transition(l, &texture, 0x4, 0x40);
+                // SAFETY: the methods' shapes, with the test's objects.
+                unsafe {
+                    set_signature(raw, root.as_raw());
+                    set_heaps(raw, 1, [heap.as_raw()].as_ptr());
+                    set_constants(raw, 0, 2, [at as u32, (at >> 32) as u32].as_ptr(), 0);
+                    set_pipeline(raw, pipeline.as_raw());
+                    dispatch(raw, 1, 1, 1);
+                }
+                transition(l, &texture, 0x40, 0x4);
+                transition(l, &memory, 0x8, 0x800);
+                // SAFETY: CopyBufferRegion's shape.
+                unsafe { copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 1024) };
+                transition(l, &memory, 0x800, 0x8);
+            });
+            // SAFETY: a mapped readback buffer of 1024 bytes the GPU is done with.
+            unsafe { std::slice::from_raw_parts(map(&back).cast::<f32>(), 256) }.to_vec()
+        };
+
+        let want = color.map(|c| (c * 255.0).round() / 255.0);
+        for _ in 0..2 {
+            let got = dispatch();
+            for (t, texel) in got.chunks(4).enumerate() {
+                assert!(texel.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-6), "thread {t}: {texel:?}, not {want:?}");
+            }
+        }
+        assert!(!super::bindless_of(&d).reported(tag), "a build for every case reports nothing");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
+
+    /// A program that reaches its images through a descriptor table the title wrote in its own memory, in no
+    /// shader-visible heap, reads the texture whose view the table holds: the table is mirrored for the lists that bind
+    /// it, its length from the root signature's range. A root signature that doesn't describe the table leaves the
+    /// dispatch failing by name.
+    #[test]
+    fn a_translated_pipeline_reads_images_through_a_table_in_title_memory() {
+        use crate::xs::failures::count_here as count;
+        use crate::xs::rootsig::{Body, Param, Range, RootSig, V1_1};
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        let param = |root, sgprs, user_data, slot| RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot };
+        let program =
+            NativeProgram { layout: vec![param(RootType::Constants, 2, 0, 0), param(RootType::Table, 1, 2, 1)], ..load_from_the_heap() };
+        let cs = container(&program);
+        let described = RootSig {
+            version: V1_1,
+            flags: 0,
+            params: vec![
+                Param { visibility: 0, body: Body::Constants { register: 0, space: 0, count: 2 } },
+                Param { visibility: 0, body: Body::Table(vec![Range { kind: 0, count: 2, base: 0, space: 0, flags: 0, offset: 0 }]) },
+            ],
+            samplers: Vec::new(),
+        }
+        .to_container();
+        let make_root: unsafe extern "system" fn(*mut c_void, u32, *const u8, usize, *const Guid, *mut *mut c_void) -> Hresult =
+            call(d.as_raw(), "CreateRootSignature");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: CreateRootSignature's shape.
+        let root = take(unsafe { make_root(d.as_raw(), 0, described.as_ptr(), described.len(), &IID_ROOT_SIGNATURE, &mut out) }, out);
+        let create: Create = call(d.as_raw(), "CreateComputePipelineState");
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the method's shape.
+        let pipeline = take(unsafe { create(d.as_raw(), &desc(&root, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+        let undescribed = signature(&d);
+        let mut out = std::ptr::null_mut();
+        // SAFETY: as above.
+        let blind = take(unsafe { create(d.as_raw(), &desc(&undescribed, &cs), &IID_PIPELINE_STATE, &mut out) }, out);
+
+        let memory = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &buffer_uav(1024), 0x8);
+        let at = gpu_address(&memory);
+        let back = committed(&d, D3D12_HEAP_TYPE_READBACK, &buffer(1024), 0x400);
+        let colors = [[1.0f32, 0.0, 0.0, 1.0], [0.25, 0.5, 0.75, 1.0]];
+        let textures = colors.map(|_| committed(&d, D3D12_HEAP_TYPE_DEFAULT, &target(8), 0x4));
+        let rtvs = [rtv_heap(&d), rtv_heap(&d)];
+        let make_rtv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) = call(d.as_raw(), "CreateRenderTargetView");
+        let (_heap, first) = descriptor_heap(&d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2);
+        let make_srv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) =
+            call(d.as_raw(), "CreateShaderResourceView");
+        for (k, (t, (_, rtv))) in textures.iter().zip(&rtvs).enumerate() {
+            // SAFETY: the methods' shapes; the views of image `k` land in its RTV heap and in slot `k` of the heap.
+            unsafe {
+                make_rtv(d.as_raw(), t.as_raw(), std::ptr::null(), *rtv);
+                make_srv(d.as_raw(), t.as_raw(), std::ptr::null(), first + 32 * k as u64);
+            }
+        }
+        let mut own = xsemu_memory::Region::reserve_below(u32::MAX.into(), 0x10000, xsemu_telemetry::Owner::TitleGraphics, false).unwrap();
+        own.commit(0, 0x10000, xsemu_memory::Protect::ReadWrite).unwrap();
+        let table = own.base() + 0x340;
+        // SAFETY: the heap's two descriptors, copied into committed memory of our own, as titles copy them.
+        unsafe { std::ptr::copy_nonoverlapping(first as *const u8, table as *mut u8, 64) };
+
+        let record = |l: &Unknown, pipeline: &Unknown, root: &Unknown| {
+            let raw = l.as_raw();
+            let clear: unsafe extern "system" fn(*mut c_void, u64, *const [f32; 4], u32, *const c_void) =
+                call(raw, "ClearRenderTargetView");
+            let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetComputeRootSignature");
+            let set_table: unsafe extern "system" fn(*mut c_void, u32, u64) = call(raw, "SetComputeRootDescriptorTable");
+            let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) =
+                call(raw, "SetComputeRoot32BitConstants");
+            let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+            let dispatch: unsafe extern "system" fn(*mut c_void, u32, u32, u32) = call(raw, "Dispatch");
+            let copy: unsafe extern "system" fn(*mut c_void, *mut c_void, u64, *mut c_void, u64, u64) = call(raw, "CopyBufferRegion");
+            for ((t, (_, rtv)), color) in textures.iter().zip(&rtvs).zip(&colors) {
+                // SAFETY: ClearRenderTargetView's shape, through the texture's view.
+                unsafe { clear(raw, *rtv, color, 0, std::ptr::null()) };
+                transition(l, t, 0x4, 0x40);
+            }
+            // SAFETY: the methods' shapes, with the test's objects; the second dispatch binds the table again.
+            unsafe {
+                set_signature(raw, root.as_raw());
+                set_constants(raw, 0, 2, [at as u32, (at >> 32) as u32].as_ptr(), 0);
+                set_table(raw, 1, table);
+                set_pipeline(raw, pipeline.as_raw());
+                dispatch(raw, 1, 1, 1);
+                dispatch(raw, 1, 1, 1);
+            }
+            for t in &textures {
+                transition(l, t, 0x40, 0x4);
+            }
+            transition(l, &memory, 0x8, 0x800);
+            // SAFETY: CopyBufferRegion's shape.
+            unsafe { copy(raw, back.as_raw(), 0, memory.as_raw(), 0, 1024) };
+            transition(l, &memory, 0x800, 0x8);
+        };
+        // SAFETY: a mapped readback buffer of 1024 bytes the GPU is done with.
+        let read = || unsafe { std::slice::from_raw_parts(map(&back).cast::<f32>(), 256) }.to_vec();
+        let texel = |k: usize| colors[k].map(|c| (c * 255.0).round() / 255.0);
+        let check = |got: &[f32], k: usize, what: &str| {
+            let want = texel(k);
+            for (t, x) in got.chunks(4).enumerate() {
+                assert!(x.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-6), "{what}, thread {t}: {x:?}, not {want:?}");
+            }
+        };
+
+        const SITE: &str = "command list::Dispatch";
+        let refused = count(SITE, E_INVALIDARG);
+        run(&d, DIRECT, |l| record(l, &blind, &undescribed));
+        assert!(count(SITE, E_INVALIDARG) > refused, "a table the root signature doesn't describe fails by name");
+        assert!(read().iter().all(|&x| x == 0.0), "and runs nothing");
+
+        let (q, a, f) = (queue(&d, DIRECT), allocator(&d, DIRECT), fence(&d));
+        let mut fenced = 0;
+        let mut round = |what: &str, k: usize| {
+            let l = list(&d, DIRECT, &a);
+            record(&l, &pipeline, &root);
+            assert_eq!(close(&l), S_OK);
+            execute(&q, &[&l]);
+            fenced += 1;
+            signal(&q, &f, fenced);
+            wait_cpu(&f, fenced);
+            check(&read(), k, what);
+        };
+        let set_slot = |k: u64| {
+            // SAFETY: descriptor `k` of the heap into the table's second slot, both in committed memory.
+            unsafe { std::ptr::copy_nonoverlapping((first + 32 * k) as *const u8, (table + 32) as *mut u8, 32) };
+        };
+        round("the table as written", 1);
+        set_slot(0);
+        round("the table rewritten, on the same allocator", 0);
+        let reset: unsafe extern "system" fn(*mut c_void) -> Hresult = call(a.as_raw(), "Reset");
+        // SAFETY: Reset's shape; the GPU is done with the allocator's lists.
+        assert_eq!(unsafe { reset(a.as_raw()) }, S_OK);
+        set_slot(1);
+        round("after the allocator's reset", 1);
         crate::xs::entry::tests::assert_no_debug_errors();
     }
 }
@@ -4547,7 +7354,7 @@ mod graphics {
             }
             .is_ok()
                 && options.DepthBoundsTestSupported.as_bool();
-            let logged = crate::xs::failures::count("ID3D12GraphicsCommandList::OMSetDepthBoundsX", super::super::com::E_NOTIMPL);
+            let logged = crate::xs::failures::count_here("ID3D12GraphicsCommandList::OMSetDepthBoundsX", super::super::com::E_NOTIMPL);
             assert!(!tested || logged == 0, "a host with the test gets the range, not a failure");
             transition(l, &rt, 0x4, 0x800);
             #[repr(C)]
@@ -4713,7 +7520,7 @@ mod graphics {
         use super::resources::{DIRECT, buffer, committed, map, rtv_heap, run, target, transition};
         use crate::xs::com::{ComPtr, E_NOTIMPL};
         use crate::xs::device::Device;
-        use crate::xs::failures::count;
+        use crate::xs::failures::count_here as count;
         use crate::xs::pipeline::PipelineState;
         use xsemu_shader::container::native::{RootParam, RootType};
 
@@ -4812,6 +7619,88 @@ mod graphics {
         assert_eq!(pixel(3, 8), [0, 0, 255, 255], "the dropped one drew nothing");
         crate::xs::entry::tests::assert_no_debug_errors();
     }
+
+    /// The indirect guard checks draw records too: records of all-ones instances (one of them of no vertices) and one past the most vertices run empty
+    /// and are logged, the title's own arguments stay as it wrote them, and a sane record beside them still draws.
+    #[test]
+    fn the_indirect_guard_runs_runaway_draw_records_empty_and_logs_them() {
+        use super::compute::signature;
+        use super::resources::{DIRECT, buffer, committed, map, rtv_heap, target};
+        use crate::xs::clamp::VERTICES;
+        use crate::xs::com::ComPtr;
+        use crate::xs::device::Device;
+        use crate::xs::pipeline::PipelineState;
+        use xsemu_shader::container::native::{RootParam, RootType};
+
+        let Some(d) = title_device() else { return };
+        if let Some(lacks) = super::compute::host_lacks() {
+            super::skip(&format!("the host can't run translated programs ({lacks})"));
+            return;
+        }
+        // SAFETY: the title's device is ours.
+        let device = unsafe { ComPtr::<Device>::from_title(d.as_raw()) }.unwrap();
+        let (vs, ps) = (crate::shader::compile(VS, "main", "vs_5_1").unwrap(), crate::shader::compile(PS, "main", "ps_5_1").unwrap());
+        let host = host_graphics(&device.inner, &stream(&title_stream()).unwrap(), &[(Stage::Vertex, &vs), (Stage::Pixel, &ps)]).unwrap();
+        let constants =
+            |slot| vec![RootParam { root: RootType::Constants, table_offset_dwords: 0, sgprs: 4, base_register: 0, user_data: 0, slot }];
+        let pso: Unknown =
+            ComPtr::new(PipelineState::graphics_for_tests(device, host, vec![(Stage::Vertex, constants(0)), (Stage::Pixel, constants(1))]))
+                .into();
+        let rt = committed(&d, D3D12_HEAP_TYPE_DEFAULT, &target(16), 0x4);
+        let (_rtvs, rtv) = rtv_heap(&d);
+        let make_rtv: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, u64) = call(d.as_raw(), "CreateRenderTargetView");
+        // SAFETY: the method's shape.
+        unsafe { make_rtv(d.as_raw(), rt.as_raw(), std::ptr::null(), rtv) };
+        let arguments = committed(&d, D3D12_HEAP_TYPE_UPLOAD, &buffer(256), 0xAC3);
+        let records: [u32; 16] = [3, u32::MAX, 0, 0, VERTICES / 128 + 1, 128, 0, 0, 0, u32::MAX, 0, 0, 3, 1, 0, 0];
+        // SAFETY: a mapped upload buffer of 256 bytes: four draw records 16 bytes apart.
+        unsafe { std::ptr::copy_nonoverlapping(records.as_ptr(), map(&arguments).cast(), 16) };
+        let root = signature(&d);
+        let draws = command_signature(&d, &[[0, 0, 0, 0]], 16);
+        let before = crate::xs::clamp::counts();
+        let f = |v: [f32; 4]| v.map(f32::to_bits);
+        let (q, a, fence) = (super::queue(&d, DIRECT), super::allocator(&d, DIRECT), super::fence(&d));
+        let l = super::list(&d, DIRECT, &a);
+        {
+            let raw = l.as_raw();
+            let targets: unsafe extern "system" fn(*mut c_void, u32, *const u64, i32, *const u64) = call(raw, "OMSetRenderTargets");
+            let viewports: unsafe extern "system" fn(*mut c_void, u32, *const D3D12_VIEWPORT) = call(raw, "RSSetViewports");
+            let scissors: unsafe extern "system" fn(*mut c_void, u32, *const windows::Win32::Foundation::RECT) =
+                call(raw, "RSSetScissorRects");
+            let topology: unsafe extern "system" fn(*mut c_void, u32) = call(raw, "IASetPrimitiveTopology");
+            let set_signature: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetGraphicsRootSignature");
+            let set_constants: unsafe extern "system" fn(*mut c_void, u32, u32, *const u32, u32) =
+                call(raw, "SetGraphicsRoot32BitConstants");
+            let set_pipeline: unsafe extern "system" fn(*mut c_void, *mut c_void) = call(raw, "SetPipelineState");
+            let indirect: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, *mut c_void, u64, *mut c_void, u64) =
+                call(raw, "ExecuteIndirect");
+            // SAFETY: the methods' shapes, with the test's objects.
+            unsafe {
+                targets(raw, 1, &rtv, 0, std::ptr::null());
+                viewports(raw, 1, &D3D12_VIEWPORT { Width: 16.0, Height: 16.0, MaxDepth: 1.0, ..Default::default() });
+                scissors(raw, 1, &windows::Win32::Foundation::RECT { right: 16, bottom: 16, ..Default::default() });
+                topology(raw, 4);
+                set_signature(raw, root.as_raw());
+                set_pipeline(raw, pso.as_raw());
+                set_constants(raw, 0, 4, f([1.0, 0.0, 0.0, 0.0]).as_ptr(), 0);
+                set_constants(raw, 1, 4, f([1.0, 0.0, 0.0, 1.0]).as_ptr(), 0);
+                indirect(raw, draws.as_raw(), 4, arguments.as_raw(), 0, std::ptr::null_mut(), 0);
+            }
+        }
+        assert_eq!(close(&l), S_OK);
+        super::execute(&q, &[&l]);
+        super::signal(&q, &fence, 1);
+        super::wait_cpu(&fence, 1);
+        let reset: unsafe extern "system" fn(*mut c_void) -> i32 = call(a.as_raw(), "Reset");
+        // SAFETY: the method's shape; the GPU is done with the allocator's list.
+        assert_eq!(unsafe { reset(a.as_raw()) }, S_OK);
+        let after = crate::xs::clamp::counts();
+        assert!(after[0] > before[0] && after[4] > before[4], "logged {before:?} before, {after:?} after");
+        // SAFETY: a mapped upload buffer the GPU is done with.
+        let kept = unsafe { std::slice::from_raw_parts(map(&arguments).cast::<u32>(), 16) };
+        assert_eq!(kept, &records[..], "the guard changes its own copy, never the title's arguments");
+        crate::xs::entry::tests::assert_no_debug_errors();
+    }
 }
 
 /// `COVERAGE.md`'s table is the tables the Core hands out: per interface, the slots a method of
@@ -4874,8 +7763,13 @@ mod page_pools {
             assert_eq!(handle, POOL);
             assert_eq!(register2(d.as_raw(), POOL + 16 * PAGE, 4, 1, &mut handle), S_OK);
             assert_eq!(handle, POOL + 16 * PAGE);
+            device(&d).fills.keep_pool(POOL, 4);
+            device(&d).fills.keep_pool(POOL + 16 * PAGE, 4);
             assert_eq!(unregister(d.as_raw(), POOL), S_OK);
+            assert_eq!(device(&d).fills.pools_kept(), [POOL + 16 * PAGE], "the GPU untile's windows over a pool go with it");
             assert_eq!(unregister(d.as_raw(), POOL), E_INVALIDARG);
+            assert_eq!(register(d.as_raw(), POOL + 16 * PAGE, 8, &mut handle), S_OK);
+            assert!(device(&d).fills.pools_kept().is_empty(), "and with a pool registered again over it");
             assert_eq!(unregister(d.as_raw(), POOL + 16 * PAGE), S_OK);
         }
     }
@@ -4942,10 +7836,52 @@ mod page_pools {
         *device(&d).remap.lock().unwrap() = xsemu_memory::pages::remap;
     }
 
-    /// A remap under a live buffer placed on title memory is refused whole: the buffer's host
-    /// resources and directory entries name the pages mapped there when it was made.
+    /// Under `gpu.queued_remaps` a remap returns once queued, so the title can open a wait before it from the CPU after
+    /// the call, and it is applied before the queue's next signal.
     #[test]
-    fn a_remap_under_a_live_placed_buffer_is_refused() {
+    fn a_queued_remap_returns_at_once_and_is_applied_before_the_next_signal() {
+        let Some(d) = super::super::entry::tests::private_device() else { return };
+        let (q, done, gate) = (queue(&d, 0), fence(&d), fence(&d));
+        type Copy = unsafe extern "system" fn(*mut c_void, u64, u32, *const Range, u64, u32, u32) -> Hresult;
+        let copy: Copy = call(q.as_raw(), "CopyPageMappingsX");
+        // SAFETY: a live fence of ours.
+        let host = unsafe { downcast::<Fence>(done.as_raw()) }.unwrap().inner.host.clone();
+        device(&d).queued_remaps.store(true, std::sync::atomic::Ordering::Relaxed);
+        *device(&d).remap.lock().unwrap() = record_queued;
+        let w: unsafe extern "system" fn(*mut c_void, *mut c_void, u64) -> Hresult = call(q.as_raw(), "Wait");
+        let open: unsafe extern "system" fn(*mut c_void, u64) -> Hresult = call(gate.as_raw(), "Signal");
+        let ranges = [Range { kind: 0, start: 1, count: 2 }];
+        let started = std::time::Instant::now();
+        // SAFETY (all below): the methods' shapes; the fences are live.
+        unsafe {
+            assert_eq!(w(q.as_raw(), gate.as_raw(), 1), S_OK);
+            assert_eq!(copy(q.as_raw(), AT, 1, ranges.as_ptr(), POOL, 4, 0), S_OK);
+            assert!(started.elapsed() < Duration::from_secs(2), "the remap waited for the queue");
+            assert!(QUEUED_SEEN.lock().unwrap().is_empty(), "applied before the queue's wait before it was met");
+            assert_eq!(open(gate.as_raw(), 1), S_OK);
+        }
+        signal(&q, &done, 7);
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        // SAFETY: a valid fence.
+        while unsafe { host.GetCompletedValue() } < 7 {
+            assert!(std::time::Instant::now() < end, "the queue's signal after the remap never came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*QUEUED_SEEN.lock().unwrap(), [Remap { at: AT, pages: 2, from: Source::Run(POOL + PAGE) }]);
+        *device(&d).remap.lock().unwrap() = xsemu_memory::pages::remap;
+    }
+
+    static QUEUED_SEEN: Mutex<Vec<Remap>> = Mutex::new(Vec::new());
+
+    fn record_queued(batch: &[Remap]) -> Result<(), RemapError> {
+        QUEUED_SEEN.lock().unwrap().extend_from_slice(batch);
+        Ok(())
+    }
+
+    /// A remap under a live buffer placed on title memory runs, as on the console, and the buffer
+    /// follows its mapping from then on: its host buffer named the pages mapped there when it was made.
+    #[test]
+    fn a_remap_under_a_live_placed_buffer_runs_and_the_buffer_follows_its_mapping() {
         use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC;
 
         use crate::xs::abi::IID_RESOURCE;
@@ -4973,14 +7909,16 @@ mod page_pools {
         *device(&d).remap.lock().unwrap() = |_: &[Remap]| Ok(());
         let q = queue(&d, 0);
         let clear: unsafe extern "system" fn(*mut c_void, u64, u32, u32) -> Hresult = call(q.as_raw(), "ClearPageMappingsX");
+        // SAFETY: a live resource of ours.
+        let buffer = unsafe { downcast::<crate::xs::resource::Resource>(placed.as_raw()) }.unwrap();
+        assert!(buffer.inner.whole(), "one host buffer while its pages stay");
         // SAFETY: the method's shape.
-        unsafe {
-            assert_eq!(clear(q.as_raw(), region.base(), 2, 0), E_NOTIMPL, "the buffer's page among the remapped");
-            assert_eq!(clear(q.as_raw(), region.base() + 2 * PAGE, 2, 0), S_OK, "past the buffer");
-        }
-        drop(placed);
+        unsafe { assert_eq!(clear(q.as_raw(), region.base() + 2 * PAGE, 2, 0), S_OK, "past the buffer") };
+        assert!(buffer.inner.whole(), "a remap past it leaves it alone");
         // SAFETY: as above.
-        assert_eq!(unsafe { clear(q.as_raw(), region.base(), 2, 0) }, S_OK, "the buffer gone, the remap runs");
+        unsafe { assert_eq!(clear(q.as_raw(), region.base(), 2, 0), S_OK, "the buffer's page among the remapped") };
+        assert!(!buffer.inner.whole(), "it follows its mapping from then on");
+        drop(placed);
     }
 }
 

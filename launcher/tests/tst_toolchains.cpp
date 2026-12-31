@@ -215,10 +215,10 @@ void TestToolchains::buildFailuresAreExplained()
 
 void TestToolchains::runnerRequirementsComeFromItsBuild()
 {
-    // Mandy: a cargo build with the pinned toolchains the specs declare
-    const RunnerSpec* mandy = Runners::find(QStringLiteral("mandy"));
-    QVERIFY(mandy);
-    const QStringList tools = mandy->requiredTools();
+    // LITE 4 GB: a cargo build with the pinned toolchains the specs declare
+    const RunnerSpec* lite = Runners::find(QStringLiteral("victory-lite"));
+    QVERIFY(lite);
+    const QStringList tools = lite->requiredTools();
     QVERIFY(tools.contains(QStringLiteral("rust")));
     QVERIFY(tools.contains(QStringLiteral("msvc")));
     QVERIFY(tools.contains(QStringLiteral("git")));

@@ -3,6 +3,7 @@
 //! form write it, the deserializers and pipeline creation read it back; the descriptions are the
 //! PC's layouts, which the console shares. Plain Rust.
 
+use xsemu_shader::container::native::{HwStage, RootParam, RootType};
 use xsemu_shader::container::{Dxbc, FourCC};
 
 pub const V1_0: u32 = 1;
@@ -16,6 +17,8 @@ pub const SRV: u32 = 3;
 pub const UAV: u32 = 4;
 
 const RANGE_SAMPLER: u32 = 3;
+const CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED: u32 = 0x400;
+const SAMPLER_HEAP_DIRECTLY_INDEXED: u32 = 0x800;
 const DESCRIPTORS_VOLATILE: u32 = 0x1;
 const DATA_VOLATILE: u32 = 0x2;
 
@@ -187,6 +190,54 @@ impl RootSig {
         xsemu_shader::dxil::container::assemble(&[(b"RTS0", self.to_rts0())])
     }
 
+    /// What a program's root layout takes from this root signature ([`Fit::apply`]).
+    pub fn fit(&self) -> Fit {
+        Fit {
+            constants: self
+                .params
+                .iter()
+                .map(|p| match p.body {
+                    Body::Constants { count, .. } => Some(count),
+                    _ => None,
+                })
+                .collect(),
+            dwords: self
+                .params
+                .iter()
+                .map(|p| match p.body {
+                    Body::Constants { count, .. } => count,
+                    Body::Table(_) => 1,
+                    Body::Descriptor { .. } => 2,
+                })
+                .collect(),
+            resource_heap: self.flags & CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED != 0,
+            sampler_heap: self.flags & SAMPLER_HEAP_DIRECTLY_INDEXED != 0,
+        }
+    }
+
+    /// What each root parameter's descriptor table spans, `None` for a parameter that isn't a table.
+    pub fn tables(&self) -> Vec<Option<TableSpan>> {
+        self.params
+            .iter()
+            .map(|p| match &p.body {
+                Body::Table(ranges) => Some(TableSpan::of(ranges)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether each root parameter is a descriptor table whose descriptors stay as they are from when it is set on a list
+    /// until the list has run: version 1.1 or later with no range `DESCRIPTORS_VOLATILE` (1.0's ranges all are).
+    pub fn static_tables(&self) -> Vec<bool> {
+        self.params
+            .iter()
+            .map(|p| match &p.body {
+                Body::Table(ranges) => self.version >= V1_1 && ranges.iter().all(|r| r.flags & DESCRIPTORS_VOLATILE == 0),
+                _ => false,
+            })
+            .collect()
+    }
+
     /// The same root signature described at `version`, as D3D12's deserializer converts it: going
     /// up, 1.0's ranges are volatile (descriptors, and data except for samplers) and its root
     /// descriptors' data volatile; going down, the flags a version lacks are dropped.
@@ -220,6 +271,96 @@ impl RootSig {
             s.samplers.iter_mut().for_each(|x| x.flags = 0);
         }
         s
+    }
+}
+
+/// What a program's root layout takes from the root signature it runs with: each parameter's constant count, and
+/// which heaps the program may index directly.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fit {
+    constants: Vec<Option<u32>>,
+    /// The user data each parameter takes: its constants, a table's 32-bit address, a root descriptor's 64-bit one.
+    dwords: Vec<u32>,
+    resource_heap: bool,
+    sampler_heap: bool,
+}
+
+impl Fit {
+    /// `layout`, a program's root layout as its metadata gives it, fitted to the root signature. The metadata places
+    /// each parameter but not its size: root constants are taken to run to the next parameter or the last user SGPR,
+    /// so they hold the constants the signature declares and no more. A signature that indexes a heap directly
+    /// (`CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`, `SAMPLER_HEAP_DIRECTLY_INDEXED`) has the console's driver pass that
+    /// heap's 32-bit address in the user SGPR after all of the signature's parameters, the resource heap's first,
+    /// where the metadata doesn't place it itself: the parameters take user data in slot order, each its
+    /// [`Fit::dwords`], from where the layout's own parameters say they start ([`Fit::signature_end`]), so a program
+    /// that reads only some of them still finds the heaps past the rest. With no parameter to place the signature by,
+    /// or one the slot order doesn't hold for, the heaps go after the layout's parameters. Each takes a root slot
+    /// past the signature's parameters and the layout's. A heap whose SGPR would be past the stage's user SGPRs isn't
+    /// one the program reads.
+    pub fn apply(&self, layout: &[RootParam], stage: HwStage) -> Vec<RootParam> {
+        let mut out: Vec<RootParam> = layout
+            .iter()
+            .map(|&p| match (p.root, self.constants.get(usize::from(p.slot))) {
+                (RootType::Constants, Some(&Some(count))) => RootParam { sgprs: p.sgprs.min(count.max(1)), ..p },
+                _ => p,
+            })
+            .collect();
+        let after_layout = out.iter().map(|p| u32::from(p.user_data) + p.sgprs).max().unwrap_or(0);
+        let mut next = self.signature_end(&out).map_or(after_layout, |end| end.max(after_layout));
+        let mut slot = out.iter().map(|p| usize::from(p.slot) + 1).fold(self.constants.len(), usize::max);
+        for (wanted, root) in [(self.resource_heap, RootType::ResourceHeap), (self.sampler_heap, RootType::SamplerHeap)] {
+            if !wanted || out.iter().any(|p| p.root == root) {
+                continue;
+            }
+            let (Ok(user_data), Ok(at)) = (u8::try_from(next), u8::try_from(slot)) else { break };
+            if u32::from(stage.user_sgpr(user_data)) >= super::binder::user_registers(stage) {
+                break;
+            }
+            out.push(RootParam { root, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data, slot: at });
+            next += 1;
+            slot += 1;
+        }
+        out
+    }
+
+    /// The user data past the signature's parameters, placed by the layout's root parameters: where each says the
+    /// first parameter starts, by the dwords of those before it, when they all agree.
+    fn signature_end(&self, layout: &[RootParam]) -> Option<u32> {
+        let mut starts =
+            layout.iter().filter(|p| matches!(p.root, RootType::Constants | RootType::Descriptor | RootType::Table)).map(|p| {
+                let before: u32 = self.dwords.get(..usize::from(p.slot))?.iter().sum();
+                u32::from(p.user_data).checked_sub(before)
+            });
+        let start = starts.next()??;
+        starts.all(|s| s == Some(start)).then(|| start + self.dwords.iter().sum::<u32>())
+    }
+}
+
+/// A descriptor table's extent: the descriptors its ranges reach from its start, `None` when a range is unbounded,
+/// and whether it holds samplers (a table holds one kind or the other).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableSpan {
+    pub descriptors: Option<u32>,
+    pub sampler: bool,
+}
+
+const UNBOUNDED: u32 = u32::MAX;
+const APPEND: u32 = u32::MAX;
+
+impl TableSpan {
+    fn of(ranges: &[Range]) -> TableSpan {
+        let mut next = Some(0u32);
+        let mut end = Some(0u32);
+        for r in ranges {
+            let start = if r.offset == APPEND { next } else { Some(r.offset) };
+            let stop = match (start, r.count) {
+                (_, UNBOUNDED) | (None, _) => None,
+                (Some(s), n) => Some(s.saturating_add(n)),
+            };
+            next = stop;
+            end = end.zip(stop).map(|(e, s)| e.max(s));
+        }
+        TableSpan { descriptors: end, sampler: ranges.first().is_some_and(|r| r.kind == RANGE_SAMPLER) }
     }
 }
 
@@ -408,6 +549,82 @@ unsafe impl Sync for Described {}
 mod tests {
     use super::*;
 
+    fn param(root: RootType, user_data: u8, sgprs: u32, slot: u8) -> RootParam {
+        RootParam { root, table_offset_dwords: 0, sgprs, base_register: 0, user_data, slot }
+    }
+
+    fn table_and_constants(flags: u32, count: u32) -> RootSig {
+        let range = Range { kind: 0, count: 1, base: 2, space: 1, flags: 1, offset: APPEND };
+        RootSig {
+            version: V1_1,
+            flags,
+            params: vec![
+                Param { visibility: 0, body: Body::Table(vec![range]) },
+                Param { visibility: 0, body: Body::Constants { register: 500, space: 0, count } },
+            ],
+            samplers: Vec::new(),
+        }
+    }
+
+    /// A pixel program as a title's text draws have it: a table at user data 8 and root constants at 9, which its
+    /// metadata runs to its last user SGPR, 11, where the driver passes the sampler heap its signature indexes.
+    #[test]
+    fn a_layout_takes_its_constant_counts_and_directly_indexed_heaps_from_the_root_signature() {
+        let metadata = [param(RootType::Table, 8, 1, 0), param(RootType::Constants, 9, 3, 1)];
+        let sampler_heap = table_and_constants(0x801, 2).fit().apply(&metadata, HwStage::Ps);
+        assert_eq!(
+            sampler_heap,
+            [param(RootType::Table, 8, 1, 0), param(RootType::Constants, 9, 2, 1), param(RootType::SamplerHeap, 11, 1, 2)]
+        );
+        let both = table_and_constants(0xC01, 2).fit().apply(&metadata, HwStage::Ps);
+        assert_eq!(both[2..], [param(RootType::ResourceHeap, 11, 1, 2), param(RootType::SamplerHeap, 12, 1, 3)]);
+        let neither = table_and_constants(0x1, 2).fit().apply(&metadata, HwStage::Ps);
+        assert_eq!(neither, [param(RootType::Table, 8, 1, 0), param(RootType::Constants, 9, 2, 1)]);
+        // Constants the metadata already ends early at the next parameter stay as they are.
+        assert_eq!(table_and_constants(0x1, 8).fit().apply(&metadata, HwStage::Ps), metadata);
+    }
+
+    #[test]
+    fn a_heap_the_metadata_places_or_past_the_user_sgprs_isnt_added() {
+        let placed = [param(RootType::Constants, 0, 2, 1), param(RootType::SamplerHeap, 4, 1, 0)];
+        assert_eq!(table_and_constants(0x800, 2).fit().apply(&placed, HwStage::Cs), placed);
+        let full = [param(RootType::Constants, 0, 16, 1)];
+        assert_eq!(table_and_constants(0x800, 16).fit().apply(&full, HwStage::Cs), full);
+        assert_eq!(
+            RootSig { flags: 0x800, ..table_and_constants(0, 1) }.fit().apply(&[], HwStage::Ps),
+            [param(RootType::SamplerHeap, 0, 1, 2)]
+        );
+        // A resource heap the metadata places on the slot past the parameters: the sampler heap goes on the next.
+        let resources = [param(RootType::Constants, 0, 2, 1), param(RootType::ResourceHeap, 2, 1, 2)];
+        assert_eq!(table_and_constants(0xC00, 2).fit().apply(&resources, HwStage::Ps)[2], param(RootType::SamplerHeap, 3, 1, 3));
+    }
+
+    /// The shapes the captured pipelines show: a program reads its directly indexed heaps from the user SGPRs past all
+    /// of its signature's parameters, which take user data in slot order, however few of them it reads itself.
+    #[test]
+    fn directly_indexed_heaps_follow_every_parameter_of_the_signature() {
+        let range = Range { kind: 0, count: 1, base: 0, space: 0, flags: 0, offset: APPEND };
+        let table = || Param { visibility: 0, body: Body::Table(vec![range]) };
+        let descriptor = Param { visibility: 0, body: Body::Descriptor { kind: 2, register: 0, space: 0, flags: 0 } };
+        let params = vec![table(), table(), table(), descriptor, table(), table()];
+        let rs = RootSig { version: V1_1, flags: 0xC00, params, samplers: Vec::new() };
+        let heaps = [param(RootType::ResourceHeap, 15, 1, 6), param(RootType::SamplerHeap, 16, 1, 7)];
+        let one = [param(RootType::Table, 9, 1, 1)];
+        assert_eq!(rs.fit().apply(&one, HwStage::Ps)[1..], heaps, "one table of six parameters");
+        let four = [
+            param(RootType::Table, 8, 1, 0),
+            param(RootType::Table, 9, 1, 1),
+            param(RootType::Table, 10, 1, 2),
+            param(RootType::Descriptor, 11, 2, 3),
+        ];
+        assert_eq!(rs.fit().apply(&four, HwStage::Ms)[4..], heaps, "the first four");
+        let compute = RootSig { params: vec![table(), table()], ..rs.clone() };
+        assert_eq!(compute.fit().apply(&[param(RootType::Table, 5, 1, 1)], HwStage::Cs)[1], param(RootType::ResourceHeap, 6, 1, 2));
+        // A layout the slot order doesn't hold for places the heaps after its own parameters.
+        let odd = [param(RootType::Table, 8, 1, 0), param(RootType::Table, 11, 1, 1)];
+        assert_eq!(rs.fit().apply(&odd, HwStage::Ps)[2], param(RootType::ResourceHeap, 12, 1, 6));
+    }
+
     fn sample(version: u32) -> RootSig {
         let wide = version >= V1_1;
         RootSig {
@@ -442,6 +659,48 @@ mod tests {
             // SAFETY: the description and the arrays `d` owns.
             assert_eq!(unsafe { RootSig::from_desc(v, &d.versioned.desc) }, Ok(s), "version {v} described");
         }
+    }
+
+    /// A table spans its ranges' furthest descriptor, an appended range starting where the one before ends; an
+    /// unbounded range leaves it unbounded; a sampler table says so; other parameters span nothing.
+    #[test]
+    fn a_table_spans_the_descriptors_its_ranges_reach() {
+        let range = |kind, count, offset| Range { kind, count, base: 0, space: 0, flags: 0, offset };
+        let table = |ranges: Vec<Range>| Param { visibility: 0, body: Body::Table(ranges) };
+        let s = RootSig {
+            version: V1_1,
+            flags: 0,
+            params: vec![
+                table(vec![range(0, 4, 0), range(1, 2, APPEND), range(2, 1, 10)]),
+                table(vec![range(0, 8, 2), range(1, 3, 0)]),
+                table(vec![range(0, 1, 0), range(0, UNBOUNDED, APPEND)]),
+                table(vec![range(RANGE_SAMPLER, 16, 0)]),
+                Param { visibility: 0, body: Body::Constants { register: 0, space: 0, count: 4 } },
+                table(Vec::new()),
+            ],
+            samplers: Vec::new(),
+        };
+        let span = |descriptors, sampler| Some(TableSpan { descriptors, sampler });
+        assert_eq!(
+            s.tables(),
+            [span(Some(11), false), span(Some(10), false), span(None, false), span(Some(16), true), None, span(Some(0), false)]
+        );
+    }
+
+    /// A table's descriptors are static from 1.1 on unless a range says they're volatile; 1.0's are volatile.
+    #[test]
+    fn tables_are_static_from_1_1_unless_a_range_is_volatile() {
+        let range = |flags| Range { kind: 0, count: 1, base: 0, space: 0, flags, offset: APPEND };
+        let table = |ranges: Vec<Range>| Param { visibility: 0, body: Body::Table(ranges) };
+        let params = vec![
+            table(vec![range(0), range(DATA_VOLATILE)]),
+            table(vec![range(0), range(DESCRIPTORS_VOLATILE)]),
+            Param { visibility: 0, body: Body::Constants { register: 0, space: 0, count: 4 } },
+        ];
+        let s = RootSig { version: V1_1, flags: 0, params, samplers: Vec::new() };
+        assert_eq!(s.static_tables(), [true, false, false]);
+        assert_eq!(s.at_version(V1_0).static_tables(), [false, false, false]);
+        assert_eq!(s.at_version(V1_0).at_version(V1_1).static_tables(), [false, false, false]);
     }
 
     /// The bytes D3D12's serializer writes for one root CBV at b0 (1.0): the header, the

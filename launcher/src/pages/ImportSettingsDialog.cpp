@@ -1,6 +1,7 @@
 #include "ImportSettingsDialog.h"
 
 #include "ProfileCard.h"
+#include "RunnerUi.h"
 #include "settings/SettingsKit.h"
 
 #include "app/Services.h"
@@ -20,6 +21,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QMimeData>
+#include <QPointer>
 #include <QShortcut>
 #include <QVBoxLayout>
 
@@ -190,9 +192,12 @@ void showPreview(QWidget* window, Services& s, const SettingsProfile::Parsed& pa
                         auto* install = new Button(QStringLiteral("Install %1").arg(spec->name), Button::Variant::Secondary, Button::Size::Tiny, QStringLiteral("download"));
                         install->setObjectName(QStringLiteral("installRunner"));
                         QObject::connect(install, &Button::clicked, install, [&s, id, install] {
-                            QString error;
-                            if (!s.runners.install(id, &error))
-                                install->setToolTip(error);
+                            const QPointer<Button> button = install;
+                            RunnerUi::withTerms(install->window(), s, id, QStringLiteral("install"), [&s, id, button] {
+                                QString error;
+                                if (!s.runners.install(id, &error) && button)
+                                    button->setToolTip(error);
+                            });
                         });
                         action = install;
                         caption = st.state == RunnerManager::State::Failed && !st.error.isEmpty() ? st.error : QStringLiteral("Not installed yet. Games cannot run with it until it is.");

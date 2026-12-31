@@ -1,6 +1,9 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
+
+#include <optional>
 
 // Every file location the launcher reads or writes, mirroring the emulator (crates/xcl/src/launcher.rs,
 // config.rs Boot::logs_dir/cache_dir, gpu/recomp/dxc.rs cache_dir). Functions of the environment and,
@@ -33,6 +36,7 @@ QString driverBlobDir();       // <dxil>\driver\<vendor-device-umd>\*.pso
 QString launcherDataDir();
 QString settingsFile(); // <launcher data>\settings.ini
 QString coverCacheDir(); // <launcher data>\covers
+QString modsDir();       // <launcher data>\mods: the mod library, each game's load order and what a run applied (ModLibrary, ModDeploy)
 
 // Third-party runners: %XSEMU_RUNNERS_DIR%, else the Runners folder the user chose, else
 // %LOCALAPPDATA%\\XSEmu\\runners (Linux: ~/.local/share/XSEmu/runners). The Rust toolchain cache
@@ -50,6 +54,17 @@ void setRunnerLocations(const QHash<QString, QString>& folderById);
 QString runnerLocation(const QString& runnerId); // the folder that holds runnerDir(runnerId)
 QString localAppDataDir(); // %LOCALAPPDATA% (Linux: ~/.local/share), where runners keep their caches
 QString runnerDir(const QString& runnerId); // <runnerLocation(id)>\\<id>
+// A runner the player set up before the launcher, adopted where it is (RunnerManager::adopt): its
+// adopted.json in runnerDir(id). The launcher keeps its records in runnerDir(id) and never deletes
+// these folders.
+struct AdoptedRunner {
+    QString program; // the folder that plays {installDir}; empty once the launcher installed its own copy
+    QString folder;  // the package folder the player has (what Runners shows and measures)
+    QString home;    // the folder that plays {runnerDir}: where it keeps data\ (saves, settings) and cache\ for itself
+    QString cache;   // its shader cache when that is not <home>\cache; empty otherwise
+};
+void setAdoptedRunners(const QHash<QString, AdoptedRunner>& byId);
+std::optional<AdoptedRunner> adoptedRunner(const QString& runnerId);
 
 // The folder the launcher runs from: its own folder, which holds the Qt runtime and the bundled
 // XSEmu Core in core\.

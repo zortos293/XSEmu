@@ -11,7 +11,7 @@ class Services;
 class SettingsPage : public QWidget {
     Q_OBJECT
 public:
-    enum class Section { Console, Network, Shaders, RunProfile, Overlay, GameFolders, Input, Graphics, Logs, Updates, About };
+    enum class Section { Console, Network, Shaders, RunProfile, Overlay, GameFolders, Input, Graphics, Logs, Updates, About, Saves, Linux }; // Linux: Linux builds only
     explicit SettingsPage(Services& services, QWidget* parent = nullptr);
     void showSection(Section section);
     QWidget* sectionPage(Section section) const;

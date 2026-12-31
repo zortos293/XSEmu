@@ -288,14 +288,24 @@ QString Theme::styleSheet() const
     s += QStringLiteral("QToolTip { background: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 5px 8px; }\n")
              .arg(css(p.raised), css(p.text), css(p.borderStrong));
     s += QStringLiteral("QScrollArea, QScrollArea > QWidget > QWidget#scrollContents { background: transparent; border: none; }\n");
-    s += QStringLiteral("QScrollBar:vertical { background: transparent; width: 10px; margin: 4px 2px 4px 2px; }\n"
-                        "QScrollBar::handle:vertical { background: %1; border-radius: 3px; min-height: 40px; margin: 0 1px; }\n"
-                        "QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed { background: %2; margin: 0; }\n"
-                        "QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px 4px 2px 4px; }\n"
-                        "QScrollBar::handle:horizontal { background: %1; border-radius: 3px; min-width: 40px; margin: 1px 0; }\n"
-                        "QScrollBar::handle:horizontal:hover { background: %2; margin: 0; }\n"
+    // Bars wide enough to take with a finger and always drawn, so no hover is needed: a faint track,
+    // and a handle drawn inset. The handle's margin only narrows how it is drawn; it takes a press
+    // across the bar's whole width. A border, even an empty one, is what makes the corners round.
+    const int bar = Metrics::ScrollBar;
+    s += QStringLiteral("QScrollBar:vertical { background: %1; width: %3px; margin: 4px 0; border: 0px solid transparent; border-radius: %4px; }\n"
+                        "QScrollBar:horizontal { background: %1; height: %3px; margin: 0 4px; border: 0px solid transparent; border-radius: %4px; }\n"
+                        "QScrollBar::handle { background: %2; margin: 3px; border: 0px solid transparent; border-radius: %5px; }\n"
+                        "QScrollBar::handle:hover, QScrollBar::handle:pressed { background: %6; margin: 2px; border-radius: %7px; }\n"
+                        "QScrollBar::handle:vertical { min-height: %8px; }\n"
+                        "QScrollBar::handle:horizontal { min-width: %8px; }\n"
                         "QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; border: none; width: 0; height: 0; }\n")
-             .arg(css(p.borderStrong), css(p.text3));
+             .arg(css(withAlpha(p.text3, 0.12)), css(withAlpha(p.text3, 0.55)))
+             .arg(bar)
+             .arg(bar / 2)
+             .arg(bar / 2 - 3)
+             .arg(css(p.text2))
+             .arg(bar / 2 - 2)
+             .arg(Metrics::ScrollBarHandleMin);
     s += QStringLiteral("QLineEdit { background: %1; color: %2; border: none; border-radius: 8px; padding: 0 10px; min-height: 32px; selection-background-color: %3; }\n"
                         "QLineEdit[framed=\"true\"] { border: 1px solid %4; }\n"
                         "QLineEdit[framed=\"true\"]:hover { border: 1px solid %6; }\n"

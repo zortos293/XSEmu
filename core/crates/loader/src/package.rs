@@ -47,9 +47,19 @@ pub struct Package {
     pub executables: Vec<String>,
     /// The one to start: the first listed that exists.
     pub exe: PathBuf,
+    /// Whether the config asks the Series S and the Series X for Advanced title memory (`XboxLockhartTitleMemory`,
+    /// `XboxAnacondaTitleMemory`), not the default Standard.
+    pub advanced_memory: [bool; 2],
 }
 
 impl Package {
+    /// The name of the title's own folders in the sandbox (its saves, its pipeline record): its title id, else its
+    /// identity's name; none when that isn't a plain file name.
+    pub fn folder_id(&self) -> Option<&str> {
+        let id = if self.title_id.is_empty() { &self.identity } else { &self.title_id };
+        (!id.is_empty() && !id.starts_with('.') && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))).then_some(id)
+    }
+
     pub fn open(folder: &Path) -> Result<Package, PackageError> {
         let config = find_config(folder)?;
         let raw = std::fs::read(&config).map_err(|e| PackageError::Unreadable(config.clone(), e.to_string()))?;
@@ -75,6 +85,8 @@ impl Package {
             title_id: text(&xml, "TitleId").map(|t| t.trim().to_ascii_uppercase()).unwrap_or_default(),
             executables,
             exe,
+            advanced_memory: ["XboxLockhartTitleMemory", "XboxAnacondaTitleMemory"]
+                .map(|tag| text(&xml, tag).is_some_and(|m| m.trim().eq_ignore_ascii_case("Advanced"))),
         })
     }
 }
@@ -213,6 +225,10 @@ mod tests {
     <Executable Name="Bin\Title.exe" TargetDeviceFamily="Scarlett" Id="Game"/>
   </ExecutableList>
   <ShellVisuals DefaultDisplayName="Title &amp; Sequel &#x2122;" PublisherDisplayName="Studio"/>
+  <VirtualMachine>
+    <!-- <XboxLockhartTitleMemory>Advanced</XboxLockhartTitleMemory> -->
+    <XboxAnacondaTitleMemory> advanced </XboxAnacondaTitleMemory>
+  </VirtualMachine>
 </Game>"#;
 
     struct Folder(PathBuf);
@@ -243,6 +259,13 @@ mod tests {
         assert_eq!(p.title_id, "1A2B3C4D");
         assert_eq!(p.executables, [r"Bin\Missing.exe", r"Bin\Title.exe"]);
         assert_eq!(p.exe, f.0.join("Bin/Title.exe"));
+        assert_eq!(p.advanced_memory, [false, true], "Standard unless asked for, per console");
+        assert_eq!(p.folder_id(), Some("1A2B3C4D"));
+        let named = |title_id: &str, identity: &str| Package { title_id: title_id.into(), identity: identity.into(), ..p.clone() };
+        assert_eq!(named("", "Studio.Title").folder_id(), Some("Studio.Title"), "the identity without a title id");
+        for bad in ["", ".hidden", "a/b", r"a\b", "a b"] {
+            assert_eq!(named("", bad).folder_id(), None, "{bad}");
+        }
     }
 
     #[test]

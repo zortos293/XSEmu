@@ -1,10 +1,11 @@
-// A runner whose build output has VIctory (DexNom)'s real layout, installed the way the user did it:
+// A source-built runner (LITE 4 GB) whose build output has its real layout, installed the way the user did it:
 // a first build that fails, then one that succeeds. Every surface that shows a runner's install
 // state is read right after the install finishes and again after a restart (new Services).
 #include "DevFixtures.h"
 #include "Library.h"
 #include "Paths.h"
 #include "Runner.h"
+#include "RunnerCatalog.h"
 #include "RunnerManager.h"
 #include "app/Services.h"
 #include "pages/GameDetailsPage.h"
@@ -20,6 +21,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -42,7 +44,7 @@
 
 namespace {
 
-const QString kId = QStringLiteral("victory-dexnom");
+const QString kId = QStringLiteral("victory-lite");
 
 bool run(const QString& program, const QStringList& args, const QString& dir)
 {
@@ -82,15 +84,15 @@ class TestRunnerState : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase();
-    void dexnomReadsInstalledEverywhere();
+    void sourceBuildReadsInstalledEverywhere();
     void changeLocationWaitsForItsRuns();
     void leftOverFilesOfferReinstallAndUninstall();
-    void coolfoxAmbientSwitchIsOnByDefault();
-    void the7900xtxPinIsFetchedFromSourcesThatExist();
+    void sourceBuildPinIsFetchedFromSourcesThatExist();
     void precacheCapabilitiesMatchInCardsAndWarmupPicker();
     void shareDefaultsKeepsItsActionsWhenTheBodyScrolls();
     void launchErrorKeepsItsTitleAndActions();
     void runnerPickerKeepsItsRowsAndActionsInBounds();
+    void warmupNamesTheInstalledCopyNotThePin();
 
 private:
     struct Surfaces {
@@ -130,7 +132,7 @@ void TestRunnerState::initTestCase()
     QVERIFY(p.waitForFinished());
     m_commit = QString::fromLatin1(p.readAllStandardOutput()).trimmed();
 
-    // cargo as DexNom's build runs it (tests/fake-cargo.cpp): the first run fails like a broken build does
+    // cargo as LITE 4 GB's build runs it (tests/fake-cargo.cpp): the first run fails like a broken build does
 #ifdef Q_OS_WIN
     const QString cargo = m_dir.filePath(QStringLiteral("cargo.exe"));
 #else
@@ -225,10 +227,9 @@ void TestRunnerState::precacheCapabilitiesMatchInCardsAndWarmupPicker()
     QVERIFY(popup && popup->isVisible());
     QVERIFY(!popup->findChild<QWidget*>(QStringLiteral("runsWith-xsemu")));
     QVERIFY(!popup->findChild<QWidget*>(QStringLiteral("runsWith-xsemu-core")));
-    for (const auto& [id, method] : {std::pair{"kelvaroq", "Shader preload"},
-                                    std::pair{"victory-nvidia", "victory.exe warm"}, std::pair{"victory-dexnom", "victory.exe warm"},
-                                    std::pair{"victory-7900xtx", "Shaders + warm --used"}, std::pair{"coolfox", "Shaders + warm --used"},
-                                    std::pair{"percyscarlett", ""}, std::pair{"xvalkyrie", ""}, std::pair{"openscarlett", ""}}) {
+    for (const auto& [id, method] : {std::pair{"sandbar", "victory.exe preload"}, std::pair{"darner", "darner.exe preload"},
+                                    std::pair{"victory-lite", "victory.exe shaders"},
+                                    std::pair{"larp", ""}, std::pair{"larp-amd", ""}, std::pair{"larp-gimzzy", ""}}) {
         const auto runnerId = QString::fromLatin1(id);
         auto* card = w.findChild<QWidget*>(QStringLiteral("runner-") + runnerId);
         auto* row = popup->findChild<QWidget*>(QStringLiteral("runsWith-") + runnerId);
@@ -338,8 +339,8 @@ void TestRunnerState::runnerPickerKeepsItsRowsAndActionsInBounds()
     QVERIFY(picked.isValid());
     RunnerManager::Status missing;
     missing.state = RunnerManager::State::NotInstalled;
-    s.runners.simulateForScreenshot(QStringLiteral("victory-7900xtx"), missing);
-    s.runners.simulateForScreenshot(QStringLiteral("coolfox"), missing);
+    s.runners.simulateForScreenshot(QStringLiteral("sandbar"), missing);
+    s.runners.simulateForScreenshot(QStringLiteral("darner"), missing);
     MainWindow w(s);
     w.resize(1280, 720);
     w.show();
@@ -354,7 +355,7 @@ void TestRunnerState::runnerPickerKeepsItsRowsAndActionsInBounds()
     auto* list = popup->findChild<QScrollArea*>();
     const auto rows = popup->findChildren<QWidget*>(QRegularExpression(QStringLiteral("^runsWith-")));
     const auto* core = rows.isEmpty() ? nullptr : rows.first(); // the top row
-    auto* install = popup->findChild<QAbstractButton*>(QStringLiteral("runsWithInstall-coolfox"));
+    auto* install = popup->findChild<QAbstractButton*>(QStringLiteral("runsWithInstall-darner"));
     const auto* manage = popup->findChild<QAbstractButton*>(QStringLiteral("manageRunners"));
     QVERIFY(card && list && core && install && manage);
     for (const QSize size : {QSize(1280, 720), QSize(1305, 848), QSize(1044, 678)}) {
@@ -382,7 +383,7 @@ void TestRunnerState::runnerPickerKeepsItsRowsAndActionsInBounds()
     QVERIFY(flipped->geometry().bottom() < bottomAnchor->y());
 }
 
-void TestRunnerState::dexnomReadsInstalledEverywhere()
+void TestRunnerState::sourceBuildReadsInstalledEverywhere()
 {
     const Game g = game();
     QVERIFY(g.isValid());
@@ -474,6 +475,7 @@ void TestRunnerState::changeLocationWaitsForItsRuns()
     const Game g = game();
     Services s;
     s.settings.setGameOverride(g.titleId(), QStringLiteral("runner"), kId);
+    s.settings.setRunnerExpanded(kId, true); // the card open: Change... is inside it
     MainWindow w(s);
     w.resize(1280, 800);
     w.show();
@@ -484,7 +486,7 @@ void TestRunnerState::changeLocationWaitsForItsRuns()
     s.emulator.simulateForScreenshot(EmulatorController::State::Running, g, {});
     QString error;
     QVERIFY(!s.runners.relocate(kId, elsewhere, RunnerManager::Relocation::Move, &error));
-    QCOMPARE(error, QStringLiteral("VIctory (DexNom) is running Signal Garden; stop the game first."));
+    QCOMPARE(error, QStringLiteral("LITE 4 GB is running Signal Garden; stop the game first."));
     // the card's dialog says why and keeps Move disabled
     w.showPage(Page::Runners);
     QWidget* card = w.findChild<QWidget*>(QStringLiteral("runner-") + kId);
@@ -498,7 +500,7 @@ void TestRunnerState::changeLocationWaitsForItsRuns()
     QMetaObject::invokeMethod(dialog, "dismiss");
     // and Uninstall waits too: refused, and the card's button is off with the reason
     QVERIFY(!s.runners.uninstall(kId, &error));
-    QCOMPARE(error, QStringLiteral("VIctory (DexNom) is running Signal Garden; stop the game first."));
+    QCOMPARE(error, QStringLiteral("LITE 4 GB is running Signal Garden; stop the game first."));
     QCOMPARE(s.runners.status(kId).state, RunnerManager::State::Installed);
     auto* uninstall = card->findChild<QAbstractButton*>(QStringLiteral("uninstall-") + kId);
     QVERIFY(uninstall && uninstall->isVisible());
@@ -512,9 +514,9 @@ void TestRunnerState::changeLocationWaitsForItsRuns()
     p.runnerId = kId;
     s.warmup.simulateForScreenshot(WarmupController::State::Running, g, p);
     QVERIFY(!s.runners.relocate(kId, elsewhere, RunnerManager::Relocation::Move, &error));
-    QCOMPARE(error, QStringLiteral("VIctory (DexNom) is pre-caching Signal Garden; cancel the pre-cache first."));
+    QCOMPARE(error, QStringLiteral("LITE 4 GB is pre-caching Signal Garden; cancel the pre-cache first."));
     QVERIFY(!s.runners.uninstall(kId, &error));
-    QCOMPARE(error, QStringLiteral("VIctory (DexNom) is pre-caching Signal Garden; cancel the pre-cache first."));
+    QCOMPARE(error, QStringLiteral("LITE 4 GB is pre-caching Signal Garden; cancel the pre-cache first."));
     QVERIFY(!uninstall->isEnabled());
     s.warmup.simulateForScreenshot(WarmupController::State::Idle, g, {});
 
@@ -540,13 +542,13 @@ void TestRunnerState::changeLocationWaitsForItsRuns()
     // an open picker follows a location change (every runner's state at once) as one picker
     w.showGameDetails(g);
     w.gameDetailsPage()->runsWith()->openPicker();
-    s.settings.setRunnerLocation(QStringLiteral("kelvaroq"), m_dir.filePath(QStringLiteral("K")));
+    s.settings.setRunnerLocation(QStringLiteral("darner"), m_dir.filePath(QStringLiteral("K")));
     QTest::qWait(50);
     int open = 0;
     for (QWidget* pop : w.findChildren<QWidget*>(QStringLiteral("runsWithPicker")))
         open += pop->isVisible() ? 1 : 0;
     QCOMPARE(open, 1);
-    s.settings.setRunnerLocation(QStringLiteral("kelvaroq"), {});
+    s.settings.setRunnerLocation(QStringLiteral("darner"), {});
 }
 
 void TestRunnerState::leftOverFilesOfferReinstallAndUninstall()
@@ -563,7 +565,7 @@ void TestRunnerState::leftOverFilesOfferReinstallAndUninstall()
     Services s;
     const RunnerManager::Status st = s.runners.status(kId);
     QCOMPARE(st.state, RunnerManager::State::Failed);
-    QCOMPARE(st.error, QStringLiteral("Some files of VIctory (DexNom) were left in %1. Install it again over them, or uninstall to delete them.")
+    QCOMPARE(st.error, QStringLiteral("Some files of LITE 4 GB were left in %1. Install it again over them, or uninstall to delete them.")
                            .arg(QDir::toNativeSeparators(spec->dataDir())));
     QVERIFY(!s.runners.isRunnable(kId));
     MainWindow w(s);
@@ -593,63 +595,128 @@ void TestRunnerState::leftOverFilesOfferReinstallAndUninstall()
     QVERIFY(!install->isVisibleTo(card));
 }
 
-void TestRunnerState::coolfoxAmbientSwitchIsOnByDefault()
+void TestRunnerState::sourceBuildPinIsFetchedFromSourcesThatExist()
 {
-    Services s;
-    MainWindow w(s);
-    w.resize(1280, 800);
-    w.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&w));
-    w.showPage(Page::Runners);
-    QApplication::processEvents();
-    QWidget* card = w.findChild<QWidget*>(QStringLiteral("runner-coolfox"));
-    QVERIFY(card);
-    QVERIFY(anyContains(shown(card), QStringLiteral("Author's ambient light")));
-    QVERIFY(anyContains(shown(card), QStringLiteral("reports the game's licence as active")));
-    QVERIFY(anyContains(shown(card), QStringLiteral("always runs the game as a Series S")));
-    auto* toggle = card->findChild<QAbstractButton*>(QStringLiteral("option-coolfox-ambient"));
-    QVERIFY(toggle && toggle->isVisibleTo(card));
-    QVERIFY(toggle->isChecked()); // its Play-VIctory.cmd sets the light on every run
-    QVERIFY(s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), true));
-    QTest::mouseClick(toggle, Qt::LeftButton);
-    QVERIFY(!toggle->isChecked());
-    QVERIFY(!s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), true));
-    QTest::mouseClick(toggle, Qt::LeftButton);
-    QVERIFY(toggle->isChecked());
-    QVERIFY(s.settings.runnerOptions(QStringLiteral("coolfox")).value(QStringLiteral("ambient"), false));
-}
-
-void TestRunnerState::the7900xtxPinIsFetchedFromSourcesThatExist()
-{
-    // The fork's own GitHub repository (and its author's account) is gone, and upstream VIctory is under
-    // a DMCA block; the curated entry must therefore name the audited commit, its tree, and more than
-    // one source off GitHub to fetch it from, its own copy on its forge first. The feed above re-pins
-    // VIctory (DexNom) only, so this reads the curated list as it ships.
-    const RunnerSpec* r = Runners::find(QStringLiteral("victory-7900xtx"));
-    QVERIFY(r);
+    // A source build's curated entry names the audited commit, its tree, and more than one source to
+    // fetch it from, at least one off GitHub, with every mirror among them. The feed above re-pins
+    // LITE 4 GB, so this reads the curated list as it ships.
+    const RunnerCatalog curated = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    QVERIFY2(curated.usable(), qPrintable(curated.error));
+    const auto lite = std::find_if(curated.runners.cbegin(), curated.runners.cend(), [](const RunnerSpec& r) { return r.id == kId; });
+    QVERIFY(lite != curated.runners.cend());
+    const RunnerSpec* r = &*lite;
     QCOMPARE(r->install, RunnerSpec::Install::BuildFromSource);
     QCOMPARE(r->commit.size(), 40);
     QCOMPARE(r->tree.size(), 40);
     QVERIFY(r->remotes.size() >= 2);
+    QVERIFY(!r->mirrors.isEmpty());
     QCOMPARE(r->fetchUrls().first(), r->cloneUrl());
-    QCOMPARE(RunnerUi::owner(*r), QStringLiteral("by avatarmanz")); // not the copy's "github/" folder
+    QCOMPARE(RunnerUi::owner(*r), QStringLiteral("by vix0e0e"));
+    bool offGitHub = false;
     for (const QString& url : r->fetchUrls()) {
         QVERIFY2(url.startsWith(QLatin1String("https://")) && url.endsWith(QLatin1String(".git")), qPrintable(url));
-        QVERIFY2(!url.startsWith(QLatin1String("https://github.com/")), qPrintable(url)); // every GitHub source is gone
+        offGitHub = offGitHub || !url.startsWith(QLatin1String("https://github.com/"));
     }
-    // the build it pins is the fork's own: the diag profile and the diagnostics feature
+    QVERIFY(offGitHub);
+    for (const RunnerSpec& home : r->homes().mid(1))
+        QVERIFY2(r->fetchUrls().contains(home.cloneUrl(), Qt::CaseInsensitive), qPrintable(home.cloneUrl()));
+    // the build it pins is its own: a release build with the diagnostics feature
     QCOMPARE(r->buildSteps.size(), 1);
-    QVERIFY(r->buildSteps.first().contains(QStringLiteral("diag")));
+    QVERIFY(r->buildSteps.first().contains(QStringLiteral("--release")));
     QVERIFY(r->buildSteps.first().contains(QStringLiteral("diagnostics")));
-    QCOMPARE(r->artifacts, (QList<QPair<QString, QString>>{{QStringLiteral("diag/victory.exe"), QStringLiteral("victory.exe")}}));
+    QCOMPARE(r->artifacts, (QList<QPair<QString, QString>>{{QStringLiteral("x86_64-pc-windows-msvc/release/victory.exe"), QStringLiteral("victory.exe")}}));
 
-    // and the other source builds name their audited tree too
-    for (const QString& id : {QStringLiteral("victory-dexnom"), QStringLiteral("coolfox")}) {
-        const RunnerSpec* s = Runners::find(id);
-        QVERIFY(s);
-        if (s->commit != m_commit) // the feed re-pins VIctory (DexNom) here
-            QCOMPARE(s->tree.size(), 40);
+    // and every source build names its audited tree too
+    for (const RunnerSpec& s : curated.runners) {
+        if (s.install == RunnerSpec::Install::BuildFromSource)
+            QVERIFY2(s.tree.size() == 40, qPrintable(s.id));
     }
+}
+
+// The daily pin bump moves a runner's pin past the copy a person has installed; a pre-cache runs that
+// installed copy, so the Warm-up page names its version, before and during the pass.
+void TestRunnerState::warmupNamesTheInstalledCopyNotThePin()
+{
+    const QString id = QStringLiteral("darner");
+    const QString installedVersion = QStringLiteral("v0.1.9");
+    const QString pin = Runners::find(id)->pinnedVersion();
+    QVERIFY(!pin.isEmpty() && pin != installedVersion);
+
+    Services s;
+    s.settings.setFirstLaunchDone(true);
+    s.settings.setGameFolders({m_dir.filePath(QStringLiteral("games"))});
+    s.library.rescanNow();
+    const Game picked = s.library.game(game().titleId());
+    QVERIFY(picked.isValid());
+    const QString exe = m_dir.filePath(QStringLiteral("darner-older/darner.exe"));
+    QVERIFY(QDir().mkpath(QFileInfo(exe).absolutePath()));
+    QFile program(exe);
+    QVERIFY(program.open(QIODevice::WriteOnly));
+    program.write("MZ");
+    program.close();
+    RunnerManager::Status older;
+    older.state = RunnerManager::State::UpdateAvailable;
+    older.installedVersion = installedVersion;
+    older.pinnedVersion = pin;
+    older.updateVersion = pin;
+    older.executable = exe;
+    s.runners.simulateForScreenshot(id, older);
+    s.settings.setGameOverride(picked.titleId(), QStringLiteral("runner"), id);
+    QCOMPARE(s.warmup.runnerFor(picked)->id, id);
+
+    MainWindow w(s);
+    w.resize(1280, 720);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.showPage(Page::Warmup);
+    QWidget* page = nullptr;
+    for (QWidget* child : w.gameDetailsPage()->parentWidget()->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+        if (QByteArray(child->metaObject()->className()) == "WarmupPage")
+            page = child;
+    }
+    QVERIFY(page);
+    QComboBox* games = nullptr;
+    for (QComboBox* box : page->findChildren<QComboBox*>()) {
+        if (box->findData(picked.titleId()) >= 0)
+            games = box;
+    }
+    QVERIFY(games);
+    // as a person picks it: the page follows activated, not a programmatic index change
+    const auto pick = [games, &picked] {
+        games->setCurrentIndex(games->findData(picked.titleId()));
+        emit games->activated(games->currentIndex());
+    };
+    pick();
+
+    const QString named = QStringLiteral("Darner ") + installedVersion;
+    QTRY_VERIFY2(shown(page).contains(named), qPrintable(shown(page).join(QStringLiteral(" | "))));
+    QVERIFY2(!anyContains(shown(page), pin), qPrintable(shown(page).join(QStringLiteral(" | "))));
+
+    WarmupController::Progress running;
+    running.runnerId = id;
+    running.phase = QStringLiteral("Building pipelines");
+    running.step = 2;
+    running.stepCount = 2;
+    running.done = 120;
+    running.total = 812;
+    s.warmup.simulateForScreenshot(WarmupController::State::Running, picked, running);
+    QTRY_VERIFY(shown(page).contains(QStringLiteral("Pre-caching shaders with Darner")));
+    QVERIFY2(anyContains(shown(page), named + QStringLiteral(" \u00B7 Building pipelines")), qPrintable(shown(page).join(QStringLiteral(" | "))));
+    QVERIFY(!anyContains(shown(page), pin));
+    s.warmup.simulateForScreenshot(WarmupController::State::Cancelled, picked, running);
+
+    // a runner with no pre-cache says so on the page instead of naming a pass it cannot run
+    const QString larp = QStringLiteral("larp");
+    QVERIFY(!Runners::find(larp)->supportsPrecache());
+    RunnerManager::Status installed;
+    installed.state = RunnerManager::State::Installed;
+    installed.installedVersion = Runners::find(larp)->pinnedVersion();
+    installed.pinnedVersion = installed.installedVersion;
+    installed.executable = exe;
+    s.runners.simulateForScreenshot(larp, installed);
+    s.settings.setGameOverride(picked.titleId(), QStringLiteral("runner"), larp);
+    pick();
+    QTRY_VERIFY2(shown(page).contains(Runners::find(larp)->precacheUnsupportedReason()), qPrintable(shown(page).join(QStringLiteral(" | "))));
 }
 
 QTEST_MAIN(TestRunnerState)

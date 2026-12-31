@@ -56,6 +56,72 @@ pub fn zlib(src: &[u8], dst: &mut [u8]) -> Result<usize, i32> {
     })
 }
 
+/// How the bytes a destination held differed from a stream's whole output, before that was copied over them: for
+/// telling what wrote them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Differed {
+    /// Bytes that differed, the first and last of them (offsets), and how many of them the destination held as zero.
+    pub bytes: usize,
+    pub first: usize,
+    pub last: usize,
+    pub zeros: usize,
+    /// The first few that differed: offset, the byte the destination held and the output's.
+    pub seen: [(usize, u8, u8); 4],
+}
+
+impl Differed {
+    fn of(held: &[u8], whole: &[u8]) -> Differed {
+        let mut d = Differed::default();
+        for (i, (&h, &w)) in held.iter().zip(whole).enumerate() {
+            if h != w {
+                if d.bytes == 0 {
+                    d.first = i;
+                }
+                if let Some(s) = d.seen.get_mut(d.bytes) {
+                    *s = (i, h, w);
+                }
+                d.bytes += 1;
+                d.last = i;
+                d.zeros += usize::from(h == 0);
+            }
+        }
+        d
+    }
+}
+
+impl std::fmt::Display for Differed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.bytes {
+            0 => write!(f, "it held the whole output by then"),
+            n => {
+                write!(f, "{n} bytes differed, from {:#x} to {:#x}, {} of them zero:", self.first, self.last, self.zeros)?;
+                for (at, held, whole) in &self.seen[..n.min(self.seen.len())] {
+                    write!(f, " at {at:#x} {held:#04x} for {whole:#04x}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// As [`zlib`], but inflated into memory of its own and copied to `dst` only once its checksum matches: what the
+/// inflater reads back of what it wrote is then its own, whatever else writes `dst` meanwhile. `dst` is untouched on a
+/// failure. With the bytes written, how what `dst` held differed from them.
+pub fn zlib_apart(src: &[u8], dst: &mut [u8]) -> Result<(usize, Differed), i32> {
+    let mut own = Vec::new();
+    {
+        let _scope = owner_scope(Owner::Storage);
+        if own.try_reserve_exact(dst.len()).is_err() {
+            return Err(error::ZLIB_PARITY_FAIL);
+        }
+        own.resize(dst.len(), 0);
+    }
+    let n = zlib(src, &mut own)?;
+    let differed = Differed::of(&dst[..n], &own[..n]);
+    dst[..n].copy_from_slice(&own[..n]);
+    Ok((n, differed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +150,31 @@ mod tests {
         assert_eq!(out[..5_000], other[..]);
         assert_eq!(zlib(&a, &mut out), Ok(20_000));
         assert_eq!(out, data());
+    }
+
+    #[test]
+    fn a_stream_inflated_apart_lands_whole_and_a_failed_one_leaves_the_destination() {
+        let packed = compress_to_vec_zlib(&data(), 6);
+        let whole = data();
+        let mut out = whole.clone();
+        out[0x64] ^= 1;
+        out[0x1388] ^= 0xFF;
+        let differed = zlib_apart(&packed, &mut out).map(|(n, d)| (n, d.bytes, d.first, d.last, d.zeros, d.to_string()));
+        let text = format!(
+            "2 bytes differed, from 0x64 to 0x1388, 0 of them zero: at 0x64 {:#04x} for {:#04x} at 0x1388 {:#04x} for {:#04x}",
+            whole[0x64] ^ 1,
+            whole[0x64],
+            whole[0x1388] ^ 0xFF,
+            whole[0x1388]
+        );
+        assert_eq!(differed, Ok((20_000, 2, 0x64, 0x1388, 0, text)));
+        assert_eq!(out, data());
+        let mut sum = packed.clone();
+        let last = sum.len() - 1;
+        sum[last] ^= 1;
+        let mut out = vec![0xA5; 20_000];
+        assert_eq!(zlib_apart(&sum, &mut out), Err(error::ZLIB_PARITY_FAIL));
+        assert!(out.iter().all(|&b| b == 0xA5), "untouched");
     }
 
     #[test]

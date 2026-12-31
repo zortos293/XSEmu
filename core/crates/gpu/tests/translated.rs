@@ -14,12 +14,23 @@ use std::collections::BTreeMap;
 
 use xsemu_gpu::dispatch::{Bound, Drawn, IMAGES, Image, Targets, TitleMemory, Warp};
 use xsemu_shader::container::HwStage;
-use xsemu_shader::testing::{Case, draw, suite};
-use xsemu_shader::translate::{PIXEL_DUMP_WIDTH, Translated};
+use xsemu_shader::testing::{Case, IMAGE_TABLE, draw, suite};
+use xsemu_shader::translate::{PIXEL_DUMP_WIDTH, Translated, translate_dumping_known};
 
 /// Runs `container` with the case's user data and title memory, and returns the dump, the memory after it and a pixel
 /// program's render targets.
 fn run(warp: &Warp, translated: &Translated, case: &Case) -> Result<Drawn, String> {
+    run_with(warp, translated, case, &case.known_runs(), &[])
+}
+
+/// [`run`] with `b1`'s known runs over `known_runs` and its `known_words`.
+fn run_with(
+    warp: &Warp,
+    translated: &Translated,
+    case: &Case,
+    known_runs: &[(u64, u64)],
+    known_words: &[[u32; 4]],
+) -> Result<Drawn, String> {
     let container = &translated.container[..];
     let memory: Vec<_> = case.memory.iter().map(|(address, bytes)| TitleMemory { address: *address, bytes }).collect();
     let images: Vec<Image> = case
@@ -37,7 +48,8 @@ fn run(warp: &Warp, translated: &Translated, case: &Case) -> Result<Drawn, Strin
     bound.tables[0] = 0;
     let vertex_buffers = case.vertex_buffers();
     let bound = if images.is_empty() { Bound::default() } else { bound };
-    let bound = Bound { vertex_buffers: &vertex_buffers, ..bound };
+    let first_vertex = case.pixel.as_ref().map_or(0, |p| p.first_vertex);
+    let bound = Bound { vertex_buffers: &vertex_buffers, first_vertex, known_runs, known_words, ..bound };
     match case.stage() {
         HwStage::Ps => {
             let attributes = case.pixel.as_ref().map(|p| p.attributes.clone()).unwrap_or_default();
@@ -53,10 +65,7 @@ fn run(warp: &Warp, translated: &Translated, case: &Case) -> Result<Drawn, Strin
             let size = [PIXEL_DUMP_WIDTH, 1];
             warp.draw_bound(&vertex, geometry.as_deref(), container, &case.b0(), &memory, bound, case.out_bytes(), size, targets)
         }
-        _ if !case.images.is_empty() => warp
-            .run_bound(container, &case.b0(), &memory, bound, case.out_bytes(), [case.groups, 1, 1])
-            .map(|(dump, ranges)| Drawn { dump, ranges, targets: Vec::new() }),
-        _ => warp.run_with(container, &case.b0(), &memory, case.out_bytes(), [case.groups, 1, 1]).map(|(dump, ranges)| Drawn {
+        _ => warp.run_bound(container, &case.b0(), &memory, bound, case.out_bytes(), [case.groups, 1, 1]).map(|(dump, ranges)| Drawn {
             dump,
             ranges,
             targets: Vec::new(),
@@ -186,4 +195,201 @@ fn translated_programs_compute_what_the_reference_does() {
     assert!(with_memory > 0, "no case reads title memory");
     assert!(with_targets > 0, "no case draws to render targets");
     assert!(failures.is_empty(), "{} programs differ from the reference:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// A V# read from a volatile table is guarded (`Known::buffer_guarded`): built for the words the table holds, the
+/// program computes what the reference does; built for a word 3 the table no longer holds, it reaches nothing through
+/// those V#s, as the reference does with their ranges empty.
+#[test]
+fn guarded_words_compute_what_the_reference_does_and_stale_ones_reach_nothing() {
+    let warp = match xsemu_gpu::dispatch::warp() {
+        Ok(warp) => warp,
+        Err(e) if std::env::var_os("XSEMU_REQUIRE_WARP").is_none() => {
+            eprintln!("SKIPPED: {e}");
+            return;
+        }
+        Err(e) => panic!("XSEMU_REQUIRE_WARP is set: {e}"),
+    };
+    let cases: Vec<Case> = suite().into_iter().filter(|c| c.name.starts_with("formats-from-a-table-")).collect();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let native = case.native();
+        let guarded = |known: xsemu_shader::translate::Known| xsemu_shader::translate::Known {
+            buffer_guarded: known.buffer_word3.iter().map(|&(p, _)| p).collect(),
+            buffer_runs: Vec::new(),
+            ..known
+        };
+        let fresh = guarded(case.known(&native));
+        assert!(!fresh.buffer_guarded.is_empty(), "{}", case.name);
+        let translated = translate_dumping_known(&native, &case.dump, &fresh).unwrap();
+        let got = run(warp, &translated, &case).unwrap();
+        case.check(&got.dump, &got.ranges, &got.targets).unwrap_or_else(|e| panic!("fresh words: {e}"));
+
+        let table = case.memory.iter().position(|(at, _)| *at == IMAGE_TABLE).expect("the case's table");
+        let mut stale = case.clone();
+        for (place, _) in &fresh.buffer_word3 {
+            let at = place.offset as usize;
+            let bytes = &mut stale.memory[table].1;
+            bytes[at + 8..at + 12].copy_from_slice(&0u32.to_le_bytes());
+            let word3 = u32::from_le_bytes(bytes[at + 12..at + 16].try_into().unwrap()) ^ 1;
+            bytes[at + 12..at + 16].copy_from_slice(&word3.to_le_bytes());
+        }
+        let translated = translate_dumping_known(&native, &case.dump, &guarded(stale.known(&native))).unwrap();
+        let mut got = run(warp, &translated, &case).unwrap();
+        got.ranges[table] = stale.memory[table].1.clone();
+        stale.check(&got.dump, &got.ranges, &got.targets).unwrap_or_else(|e| panic!("stale words: {e}"));
+    }
+}
+
+/// A guarded V# reads through its known run while it holds the words the run was found for (`Bindings::known_words`):
+/// built for the table's words, the program computes what the reference does; with the table's V#s changed after the
+/// bind (ranges emptied, word 3 another), it reaches nothing through them, vector and scalar loads alike; with their
+/// ranges changed to others in one run and the runs and words found again for them, as a submit does
+/// (`Bindless::recheck`), it computes what the reference does for the new ranges.
+#[test]
+fn guarded_runs_compute_what_the_reference_does_and_reach_nothing_once_their_vsharps_change() {
+    let warp = match xsemu_gpu::dispatch::warp() {
+        Ok(warp) => warp,
+        Err(e) if std::env::var_os("XSEMU_REQUIRE_WARP").is_none() => {
+            eprintln!("SKIPPED: {e}");
+            return;
+        }
+        Err(e) => panic!("XSEMU_REQUIRE_WARP is set: {e}"),
+    };
+    let cases: Vec<Case> = suite().into_iter().filter(|c| c.name.starts_with("formats-from-a-table-")).collect();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let native = case.native();
+        let mut known = case.known(&native);
+        known.buffer_guarded = known.buffer_word3.iter().map(|&(p, _)| p).collect();
+        assert!(!known.buffer_runs.is_empty(), "{}", case.name);
+        let table = case.memory.iter().position(|(at, _)| *at == IMAGE_TABLE).expect("the case's table");
+        let runs = case.known_runs();
+        let mut words = vec![[0; 4]; runs.len()];
+        for &(place, k) in &known.buffer_runs {
+            let at = place.offset as usize;
+            let bytes = &case.memory[table].1[at..at + 16];
+            words[usize::from(k)] = std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()));
+        }
+        let translated = translate_dumping_known(&native, &case.dump, &known).unwrap();
+        let got = run_with(warp, &translated, &case, &runs, &words).unwrap();
+        case.check(&got.dump, &got.ranges, &got.targets).unwrap_or_else(|e| panic!("{}, words held: {e}", case.name));
+
+        let mut stale = case.clone();
+        for (place, _) in &known.buffer_word3 {
+            let at = place.offset as usize;
+            let bytes = &mut stale.memory[table].1;
+            bytes[at + 8..at + 12].copy_from_slice(&0u32.to_le_bytes());
+            let word3 = u32::from_le_bytes(bytes[at + 12..at + 16].try_into().unwrap()) ^ 1;
+            bytes[at + 12..at + 16].copy_from_slice(&word3.to_le_bytes());
+        }
+        let got = run_with(warp, &translated, &stale, &runs, &words).unwrap();
+        stale.check(&got.dump, &got.ranges, &got.targets).unwrap_or_else(|e| panic!("{}, words changed: {e}", case.name));
+
+        let mut moved = case.clone();
+        let mut moved_words = words.clone();
+        for &(place, k) in &known.buffer_runs {
+            let at = place.offset as usize;
+            let records = moved_words[usize::from(k)][2] / 2;
+            moved.memory[table].1[at + 8..at + 12].copy_from_slice(&records.to_le_bytes());
+            moved_words[usize::from(k)][2] = records;
+        }
+        let moved_runs = moved.known_runs();
+        assert_eq!(moved_runs.len(), runs.len(), "{}", case.name);
+        let got = run_with(warp, &translated, &moved, &moved_runs, &moved_words).unwrap();
+        moved.check(&got.dump, &got.ranges, &got.targets).unwrap_or_else(|e| panic!("{}, runs found again: {e}", case.name));
+    }
+}
+
+/// Each T# at a fixed place taken as of the number class its format has (`Known::image_classes`, as a bind reads it),
+/// checked as it runs or not: every image case computes what the reference does.
+/// Image reads built for a bind's common case (`Known::images_common`) with no class from the bind: each is one op
+/// through the float view whatever the format, which gives an integer format's texels as their integer bits, so they
+/// compute what the reference does. A sample of an integer format, which HLSL can't write and the host leaves
+/// undefined, isn't the common case: there the bind's class is given, as a bind that sees the T# gives it. Cases with
+/// stores the reads may reach, D16 reads and atomics, which keep every class, are left to the other tests.
+#[test]
+fn image_reads_through_the_float_view_alone_compute_what_the_reference_does() {
+    let device =
+        if std::env::var_os("XSEMU_DISPATCH_HARDWARE").is_some() { xsemu_gpu::dispatch::hardware() } else { xsemu_gpu::dispatch::warp() };
+    let warp = match device {
+        Ok(warp) => warp,
+        Err(e) if std::env::var_os("XSEMU_REQUIRE_WARP").is_none() => {
+            eprintln!("SKIPPED: {e}");
+            return;
+        }
+        Err(e) => panic!("XSEMU_REQUIRE_WARP is set: {e}"),
+    };
+    let apart = |name: &str| ["stores", "stored", "written", "d16", "atomics"].iter().any(|w| name.contains(w));
+    let (mut ran, mut failures) = (0, Vec::new());
+    for case in suite().into_iter().filter(|c| c.name.starts_with("image-") && c.pixel.is_none() && !apart(&c.name)) {
+        if avx512_warp_skips(&case.name) {
+            continue;
+        }
+        let native = case.native();
+        let table = case.memory.iter().find(|(at, _)| *at == IMAGE_TABLE).map(|(_, t)| t);
+        let integer = |&(k, offset): &(u32, i64)| {
+            let at = usize::try_from(offset).ok().filter(|_| k == 0 && case.name.starts_with("image-samples"))? + 4;
+            let word1 = u32::from_le_bytes(table?.get(at..at + 4)?.try_into().ok()?);
+            let class = xsemu_shader::translate::image_class(word1 >> 20 & 0x1FF);
+            (class != 0).then_some(((k, offset), class))
+        };
+        let image_classes = xsemu_shader::translate::image_places(&native).iter().filter_map(integer).collect();
+        let known = xsemu_shader::translate::Known { images_common: true, image_classes, ..case.known(&native) };
+        let translated = translate_dumping_known(&native, &case.dump, &known).unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        if warp.lacks(&translated.container).is_some() {
+            continue;
+        }
+        ran += 1;
+        if let Err(e) = run(warp, &translated, &case).and_then(|got| case.check(&got.dump, &got.ranges, &got.targets)) {
+            failures.push(format!("{}: {e}", case.name));
+        }
+    }
+    eprintln!("{ran} image cases read through the float view alone on {}", warp.caps.adapter);
+    assert!(ran > 0);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn images_of_a_known_class_compute_what_the_reference_does() {
+    let warp = match xsemu_gpu::dispatch::warp() {
+        Ok(warp) => warp,
+        Err(e) if std::env::var_os("XSEMU_REQUIRE_WARP").is_none() => {
+            eprintln!("SKIPPED: {e}");
+            return;
+        }
+        Err(e) => panic!("XSEMU_REQUIRE_WARP is set: {e}"),
+    };
+    let (mut classed, mut failures) = (0, Vec::new());
+    for case in suite().into_iter().filter(|c| c.name.starts_with("image-") && c.pixel.is_none()) {
+        if avx512_warp_skips(&case.name) {
+            continue;
+        }
+        let native = case.native();
+        let Some((_, table)) = case.memory.iter().find(|(at, _)| *at == IMAGE_TABLE) else { continue };
+        let class = |&(k, offset): &(u32, i64)| {
+            let at = usize::try_from(offset).ok().filter(|_| k == 0)? + 4;
+            let word1 = u32::from_le_bytes(table.get(at..at + 4)?.try_into().ok()?);
+            Some(((k, offset), xsemu_shader::translate::image_class(word1 >> 20 & 0x1FF)))
+        };
+        let image_classes: Vec<_> = xsemu_shader::translate::image_places(&native).iter().filter_map(class).collect();
+        if image_classes.is_empty() {
+            continue;
+        }
+        classed += 1;
+        for guarded in [false, true] {
+            let image_guarded = if guarded { image_classes.iter().map(|&(p, _)| p).collect() } else { Vec::new() };
+            let known = xsemu_shader::translate::Known { image_classes: image_classes.clone(), image_guarded, ..case.known(&native) };
+            let translated = translate_dumping_known(&native, &case.dump, &known).unwrap_or_else(|e| panic!("{}: {e}", case.name));
+            if warp.lacks(&translated.container).is_some() {
+                continue;
+            }
+            if let Err(e) = run(warp, &translated, &case).and_then(|got| case.check(&got.dump, &got.ranges, &got.targets)) {
+                failures.push(format!("{} (guarded: {guarded}): {e}", case.name));
+            }
+        }
+    }
+    eprintln!("{classed} image cases with known classes");
+    assert!(classed > 0);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

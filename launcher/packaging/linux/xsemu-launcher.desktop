@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=XSEmu Launcher
+Comment=Game library and runners for Xbox Series games on Linux
+Exec=XSEmuLauncher
+Icon=xsemu-launcher
+Categories=Game;Emulator;
+Terminal=false
+StartupWMClass=XSEmuLauncher

@@ -1,9 +1,12 @@
 #include "RunsWithPicker.h"
 
+#include "shell/LaunchErrors.h"
+
 #include "RunnerUi.h"
 #include "app/Services.h"
 #include "core/HardwareInfo.h"
 #include "core/LaunchConfig.h"
+#include "shell/LaunchErrors.h"
 #include "widgets/Badge.h"
 #include "widgets/Button.h"
 #include "widgets/Card.h"
@@ -18,6 +21,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -50,7 +54,8 @@ QString pickerLine(Services& s, const RunnerSpec& spec)
     case S::Missing: line = QStringLiteral("Not found \u00B7 its folder is gone"); break;
     case S::Unavailable:
         line = !spec.replacedBy.isEmpty() ? QStringLiteral("Replaced by %1").arg((Runners::find(spec.replacedBy) ? Runners::find(spec.replacedBy)->name : spec.replacedBy))
-               : spec.windowsOnly         ? QStringLiteral("Runs on Windows only")
+               : !spec.withdrawn.isEmpty() ? QStringLiteral("No longer available")
+               : !spec.availableHere()    ? QStringLiteral("Not available on Linux")
                                           : QStringLiteral("Not available on this PC");
         break;
     }
@@ -225,7 +230,7 @@ private:
         const QRect anchor(m_anchor->mapTo(parentWidget(), QPoint()), m_anchor->size());
         const QLayout* layout = m_card->layout();
         const auto insets = layout->contentsMargins();
-        const int gutter = m_list->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, m_list);
+        const int gutter = m_list->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, m_list->verticalScrollBar());
         const int padding = insets.left() + insets.right() + gutter;
         const int cardWidth = qMin(bounds.width(), qMax(460, m_list->widget()->minimumSizeHint().width() + padding));
         const int listHeight = m_list->widget()->heightForWidth(cardWidth - padding);
@@ -429,6 +434,8 @@ void RunsWithSelector::openPicker()
             else
                 m_s.settings.setGameOverride(titleId, QStringLiteral("runner"), id);
             pop->close();
+            if (!m_s.emulator.isActive())
+                LaunchErrors::syncSaves(window(), m_s, m_game, {});
         };
         auto install = [this, pop, win, id] {
             pop->close();

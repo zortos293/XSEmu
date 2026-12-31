@@ -28,6 +28,8 @@ constexpr int PageColumnWide = 1120; // the library grid
 constexpr int ShellRadius = 14; // a shell's frame; its panel sits 1 px in (13)
 constexpr int ShellStrip = 40;  // a shell's title strip and footer
 constexpr int BadgeHeight = 22;
+constexpr int ScrollBar = 16;          // a scroll bar's thickness: a finger's grip
+constexpr int ScrollBarHandleMin = 56;  // its handle's shortest length
 // radii (--radius-*)
 constexpr int RadiusSm = 4;
 constexpr int RadiusMd = 6;

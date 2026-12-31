@@ -36,6 +36,8 @@ mod physical;
 mod registry;
 pub mod sandbox;
 pub mod saves;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod spans;
 #[cfg(windows)]
 pub mod start;
 #[cfg(windows)]
@@ -48,15 +50,20 @@ pub mod tls_loads;
 #[cfg(windows)]
 pub mod trap;
 pub mod unimplemented;
+pub mod windowing;
 pub mod withheld;
 pub mod xalloc;
 #[cfg(windows)]
 pub mod xmem;
+#[cfg(windows)]
+mod xuser;
 
 pub use binder::{Binder, HostLookup, MakeTrap, Route, Tally};
 pub use dlls::{Found, TitleDlls};
 pub use exports::{Export, Exports, family};
 pub use modules::{GameRuntime, Source, file_name, game_runtime, is_bare_name, set_game_runtime, shipped_dlls, source};
+#[cfg(windows)]
+pub use physical::{set_commit_at_map, set_commit_on_use};
 
 use xsemu_settings::{Apply, Def, Kind};
 
@@ -77,6 +84,22 @@ pub const SETTINGS: &[Def] = &[
         kind: Kind::Choice { options: unimplemented::Mode::OPTIONS, default: 0 },
         apply: Apply::Restart,
     },
+    Def {
+        id: "memory.commit_on_use",
+        group: "System",
+        label: "Commit memory on use",
+        help: "on: the title's physical pages are reserved, and each is committed (and counted) the first time anything uses it. off: each section of them is committed whole when the title allocates it, as a reference.",
+        kind: Kind::Bool { default: true },
+        apply: Apply::Restart,
+    },
+    Def {
+        id: "memory.commit_at_map",
+        group: "System",
+        label: "Commit memory at map",
+        help: "With memory on use: on: a page is committed when the title maps it, before anything can reach it through the mapping; pages allocated and never mapped stay uncommitted. off: at its first touch, which loses stores that race the commit (a reference only).",
+        kind: Kind::Bool { default: true },
+        apply: Apply::Restart,
+    },
 ];
 
 /// Every function the Core takes over from the modules a title imports.
@@ -90,6 +113,7 @@ pub fn core_exports() -> Exports {
         registry::exports(),
         sysinfo::exports(),
         threads::exports(),
+        windowing::exports(),
         xmem::exports(),
     ]
     .concat();

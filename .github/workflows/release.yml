@@ -1,5 +1,7 @@
-# A tagged release: one zip of the launcher and xsemu-manifest.json (scripts/package_release.py).
-# The launcher updates itself from these assets (launcher/src/core/UpdateService.cpp).
+# A tagged release: one zip of the launcher, the Linux launcher's AppImage and xsemu-manifest.json
+# (scripts/package_release.py). The launcher updates itself from these assets
+# (launcher/src/core/UpdateService.cpp). The linux job builds the AppImage first; when it fails, the
+# Windows release still goes out, without it.
 #
 #   git tag v0.1.0-pre.2 && git push origin v0.1.0-pre.2
 #
@@ -20,7 +22,59 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Read the version from the tag
+        id: version
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo "the tag '$TAG' is not v<version>" >&2; exit 1; fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Install Qt 6.8 (GCC, x86_64)
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: "6.8.3"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+      - name: Install the build tools and the libraries Qt's xcb plugin needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libvulkan-dev libgl-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 xvfb xauth
+      - name: Configure the launcher
+        shell: pwsh
+        env:
+          LAUNCHER_VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/configure-launcher-release.ps1 -Version $env:LAUNCHER_VERSION
+      - name: Build the launcher
+        run: cmake --build build --target XSEmuLauncher
+      - name: Package the AppImage
+        run: QMAKE="$QT_ROOT_DIR/bin/qmake" scripts/build-linux-appimage.sh build out/XSEmuLauncher-linux-x86_64.AppImage
+      - name: Check the AppImage starts
+        run: |
+          set +e
+          XSEMU_LAUNCHER_DATA="$RUNNER_TEMP/launcher-data" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 20 out/XSEmuLauncher-linux-x86_64.AppImage
+          code=$?
+          [ "$code" -eq 124 ] || { echo "the AppImage exited with $code before 20 s" >&2; exit 1; }
+      - name: Upload the AppImage for the release job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-appimage
+          path: out/XSEmuLauncher-linux-x86_64.AppImage
+          if-no-files-found: error
+
   release:
+    needs: linux
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -62,6 +116,12 @@ jobs:
         run: cmake --build build
       - name: Install the launcher and deploy Qt
         run: cmake --install build --prefix dist
+      - name: Fetch the Linux AppImage
+        if: ${{ needs.linux.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-appimage
+          path: linux
       - name: Fetch Microsoft's VC++ runtime installer
         continue-on-error: true
         shell: pwsh
@@ -78,6 +138,8 @@ jobs:
                     '--version', '${{ steps.version.outputs.version }}', '--tag', '${{ steps.version.outputs.tag }}',
                     '--notes', 'out\notes.md')
           if (Test-Path $redist) { $args += @('--vc-redist', $redist) }
+          $appimage = 'linux\XSEmuLauncher-linux-x86_64.AppImage'
+          if (Test-Path $appimage) { $args += @('--linux-appimage', $appimage) } else { Write-Warning 'no Linux AppImage this run' }
           # docs/releases/<tag>.md, when there is one, opens the release body with what is new
           $changes = "docs\releases\$env:TAG.md"
           if (Test-Path $changes) { $args += @('--changes', $changes) }
@@ -95,6 +157,7 @@ jobs:
           name: XSEmu-${{ steps.version.outputs.version }}
           path: |
             out/XSEmuLauncher-windows.zip
+            out/XSEmuLauncher-linux-x86_64.AppImage
             out/xsemu-manifest.json
             out/notes.md
           if-no-files-found: error
@@ -107,6 +170,7 @@ jobs:
         run: |
           $tag = $env:TAG
           $assets = @('out\XSEmuLauncher-windows.zip', 'out\xsemu-manifest.json')
+          if (Test-Path 'out\XSEmuLauncher-linux-x86_64.AppImage') { $assets += 'out\XSEmuLauncher-linux-x86_64.AppImage' }
           # A real array, filled in place: `$flags = if (...) { @('--prerelease') } else { @() }` collapses
           # to the bare string on one branch, and splatting a string passes it one character at a time.
           $flags = @('--repo', $env:GITHUB_REPOSITORY)
@@ -116,6 +180,15 @@ jobs:
             Write-Host "the release $tag exists: replacing its assets and notes"
             gh release upload $tag @assets --clobber --repo $env:GITHUB_REPOSITORY
             if ($LASTEXITCODE -ne 0) { throw 'uploading the assets failed' }
+            # an AppImage from an earlier run that this run's manifest does not name is taken off
+            if (-not (Test-Path 'out\XSEmuLauncher-linux-x86_64.AppImage')) {
+              $names = gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name'
+              if ($LASTEXITCODE -ne 0) { throw 'listing the release assets failed' }
+              if ($names | Where-Object { $_ -eq 'XSEmuLauncher-linux-x86_64.AppImage' }) {
+                gh release delete-asset $tag 'XSEmuLauncher-linux-x86_64.AppImage' --yes --repo $env:GITHUB_REPOSITORY
+                if ($LASTEXITCODE -ne 0) { throw 'removing the earlier AppImage failed' }
+              }
+            }
             gh release edit $tag --notes-file out\notes.md @flags
           } else {
             gh release create $tag @assets --title "XSEmu $env:VERSION" --notes-file out\notes.md --verify-tag @flags

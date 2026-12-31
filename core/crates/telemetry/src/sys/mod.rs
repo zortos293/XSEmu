@@ -3,23 +3,25 @@
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use self::windows::{Probe, close_thread, current_thread, current_tid, duplicate_thread};
+pub(crate) use self::windows::{Probe, close_thread, current_thread, current_tid, duplicate_thread, module_at, private_in};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use self::linux::{Probe, close_thread, current_thread, current_tid, duplicate_thread};
+pub(crate) use self::linux::{Probe, close_thread, current_thread, current_tid, duplicate_thread, module_at, private_in};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod none;
 #[cfg(not(any(windows, target_os = "linux")))]
-pub(crate) use self::none::{Probe, close_thread, current_thread, current_tid, duplicate_thread};
+pub(crate) use self::none::{Probe, close_thread, current_thread, current_tid, duplicate_thread, module_at, private_in};
 
 use crate::sampler::{ProcessMemory, SystemMemory};
 
 pub(crate) struct RawThread {
     pub tid: u64,
     pub os_name: Option<String>,
+    /// The address the thread started at (the Win32 start address on Windows), 0 if unknown.
+    pub start: u64,
     pub load: f32,
 }
 

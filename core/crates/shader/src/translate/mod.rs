@@ -4,8 +4,9 @@
 //! - Registers are 32-bit slots (SGPRs, VCC, M0, EXEC, trap temporaries, VGPRs) plus SCC as a bit, put into SSA form
 //!   while the blocks are walked ([`ssa`], after Braun et al., "Simple and Efficient Construction of Static Single
 //!   Assignment Form"). Every host thread holds the whole wave's scalar state; it is the same in every lane.
-//! - EXEC is data: a vector instruction writes `exec & (1 << lane) ? result : old`. Control flow only ever branches on
-//!   scalar state, so the host's lanes never diverge and wave operations always see the whole wave.
+//! - EXEC is data: a vector instruction writes `exec & (1 << lane) ? result : old`, or just `result` where [`exec`]
+//!   proves EXEC whole. Control flow only ever branches on scalar state, so the host's lanes never diverge and wave
+//!   operations always see the whole wave.
 //! - A lane mask written by a vector instruction (a compare, a carry) is the ballot of its per-lane bit and EXEC.
 //! - A 64-lane program takes one of two layouts ([`Layout`], chosen in [`layout`]). One with nothing reaching across
 //!   its halves ([`crate::ir::halves`]) runs as two host waves of 32, one per half (bit 5 of the flattened thread
@@ -23,6 +24,8 @@
 pub mod coverage;
 pub mod descriptors;
 mod dpp;
+mod dynamic;
+mod exec;
 mod f16;
 mod fetch;
 mod formats;
@@ -31,9 +34,11 @@ pub mod hwreg;
 mod images;
 mod lds;
 mod memory;
+mod mesh;
 mod packed;
 mod pixel;
 mod rect;
+mod rt;
 mod scalar;
 mod ssa;
 mod swizzle;
@@ -44,7 +49,7 @@ mod vertex;
 
 pub use rect::{quad_gs, rect_gs};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::container::native::{ExportFormat, RootType};
 use crate::container::{HwStage, NativeProgram, StageIo, Wave};
@@ -74,6 +79,8 @@ pub enum Refusal {
     },
     /// A refusal read back from the translation cache, as its text.
     Kept(&'static str),
+    /// A compute program's dispatch settings the host can't run, by name.
+    Dispatch(&'static str),
 }
 
 impl Refusal {
@@ -93,9 +100,22 @@ impl std::fmt::Display for Refusal {
             Refusal::Form(op, why) => write!(f, "{} with {why}", op.name()),
             Refusal::Hwreg { op, field, value: Some(v), why } => write!(f, "{} of {field} = {v:#x} {why}", op.name()),
             Refusal::Hwreg { op, field, value: None, why } => write!(f, "{} of {field} {why}", op.name()),
-            Refusal::Kept(text) => f.write_str(text),
+            Refusal::Kept(text) | Refusal::Dispatch(text) => f.write_str(text),
         }
     }
+}
+
+/// A refusal's text as a `'static` one, each distinct text kept once for the process.
+pub(crate) fn interned(text: &str) -> &'static str {
+    static TEXTS: std::sync::Mutex<Option<std::collections::HashSet<&'static str>>> = std::sync::Mutex::new(None);
+    let mut guard = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    let texts = guard.get_or_insert_with(std::collections::HashSet::new);
+    if let Some(&t) = texts.get(text) {
+        return t;
+    }
+    let t: &'static str = Box::leak(text.to_owned().into_boxed_str());
+    texts.insert(t);
+    t
 }
 
 pub type Result<T> = std::result::Result<T, Refusal>;
@@ -155,6 +175,9 @@ pub struct Translated {
     /// The root slots whose table or heap the program indexes the heap through for images (`crate::binding`): the
     /// binder fails a draw or dispatch by name where one of them is unresolved.
     pub heap_slots: Vec<u32>,
+    /// The root constants it reads a table's address from for images, by their entry in `Bindings::tables`, each once:
+    /// the binder resolves each there as it does a table (`crate::binding::ConstantTable`).
+    pub constant_tables: Vec<crate::binding::ConstantTable>,
     /// Whether the program reads its code's address from `b0` (`crate::binding::CODE_ADDRESS_DWORD`).
     pub code_address: bool,
     /// Whether it loads images through their write views (typed UAV loads, `crate::binding::UavFormats`).
@@ -181,8 +204,232 @@ pub use vertex::link;
 /// Where a static sampler with this S# is: its `SamplerDescriptorHeap` index, or none where it has no place.
 pub type PlaceSampler<'a> = dyn FnMut(&[u32; 4]) -> Option<u32> + 'a;
 
+/// Where a bind reads a V# the program loads from one place: `offset` bytes into the table or heap root parameter
+/// `param` (an index into the program's layout) points at, with no SGPR offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BufferPlace {
+    pub param: u32,
+    pub offset: u32,
+}
+
+/// Descriptor words a bind read from title memory, which the translation takes as the program's: each V#'s word 3
+/// (DST_SEL, format, OOB_SELECT) at its place, so its typed accesses and range checks are written for that shape alone
+/// and the generic decode of every format and range mode isn't. A pipeline is built again for another shape.
+///
+/// `buffer_runs` names the places whose V#'s range (`KnownRun::range`) the binder found in one directory run, each with its entry
+/// of `Bindings::known_runs` (`crate::binding`'s known runs): an access there whose range check bounds it by that range
+/// (its known word 3 says OOB_SELECT 3 and it has no index, or OOB_SELECT 0 and no SGPR offset), and every scalar load
+/// there (`s_buffer_load_*`, whose range the run's holds), reads the entry's views instead of the directory.
+///
+/// `buffer_guarded` names the places whose V# the binder read from a volatile table, which the title may change until
+/// the list runs: an access there checks the V#'s word 3 as it runs against the one the build was written for, and
+/// where they differ reaches nothing (its range taken as empty), as a draw whose build isn't ready is dropped. One that
+/// reads through a known run checks the V#'s four words against those the run was found for (`Bindings::known_words`)
+/// and reaches nothing where they differ.
+///
+/// `image_classes` gives the number class (0 float, 1 UINT, 2 SINT: [`image_class`]) of the T# at each place of
+/// [`image_places`] the binder read one at, so an access there reads through that class's view alone, not a switch
+/// over all three. Those in `image_guarded` came from where the title may still change them before the list runs (a
+/// volatile table or the resource heap): an access there works the class out as it runs too and reaches nothing
+/// (reads 0, writes nothing) where it isn't the known one.
+///
+/// `table_runs` names the table root parameters (by index in the layout, as [`table_reads`] gives them) whose table
+/// the binder found in one directory run over every byte the program's scalar loads read from it, each with its entry
+/// of `Bindings::known_runs`: those loads read the entry's views instead of the directory.
+///
+/// `images_apart` says the binder found every pair of [`image_pairs`] at two different descriptors, so an image read
+/// beside a store reads its own view and the write view's copy of it (software filtering for a sample) isn't written.
+///
+/// `images_common` builds the program's image accesses for the common case alone, which the host asks for until a
+/// run reports otherwise. A read whose T#'s number class no bind gave is one host op through the float view, with no
+/// check of the class as it runs: the host's texture unit converts by the view's format, not the op's return type, so
+/// a float-typed load of an integer view gives the texel's integer bits, as the console's does (a sample of an integer
+/// format, which HLSL can't write, is left as undefined as the host leaves it). A store, and a D16
+/// read (whose narrowing depends on the class), keep every class. A read whose T# the program chooses as it runs,
+/// which no bind can pair with a store, reads its own view, its slot compared with the stores'. One that finds a
+/// store's slot reads its own view and reports it (`binding::dynamic::report`, the word of [`report_tag`]), and the host builds the program without
+/// this from then on: a switch over all three classes, and the write view's copy at a store's slot, as every build
+/// that isn't for a bind's shape has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Known {
+    pub buffer_word3: Vec<(BufferPlace, u32)>,
+    pub buffer_runs: Vec<(BufferPlace, u8)>,
+    pub buffer_guarded: Vec<BufferPlace>,
+    pub image_classes: Vec<((u32, i64), u8)>,
+    pub image_guarded: Vec<(u32, i64)>,
+    pub table_runs: Vec<(u32, u8)>,
+    pub images_apart: bool,
+    pub images_common: bool,
+}
+
+/// An image read and a store whose T#s are at fixed places (a root slot and a byte offset in its table or heap) of
+/// different root slots, so whether they are one descriptor depends on the tables bound: a read the translation checks
+/// against the store as it runs, unless [`Known::images_apart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ImagePair {
+    pub read: (u32, i64),
+    pub store: (u32, i64),
+}
+
+/// Every [`ImagePair`] of `native`, each once; none where it can't be built.
+pub fn image_pairs(native: &NativeProgram) -> Vec<ImagePair> {
+    let code = native.code_with_exports(|_| ExportFormat::Abgr32);
+    let Ok(program) = Program::build(&code, native.stage, native.wave) else { return Vec::new() };
+    let sources = crate::ir::sources::Sources::new(&program);
+    let Ok((bounds, ..)) = images::bind(&sources, native, &mut |_| Some(0), false, false) else { return Vec::new() };
+    let mut pairs: Vec<ImagePair> = bounds.values().flat_map(images::pairs).collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    pairs
+}
+
+/// The tag `native`'s reports name it by ([`Known::images_common`]): a hash of its code. `None` for a program with no
+/// image access its common case changes, which the host never builds with `images_common`.
+pub fn report_tag(native: &NativeProgram) -> Option<u64> {
+    let code = native.code_with_exports(|_| ExportFormat::Abgr32);
+    let program = Program::build(&code, native.stage, native.wave).ok()?;
+    let sources = crate::ir::sources::Sources::new(&program);
+    let (bounds, ..) = images::bind(&sources, native, &mut |_| Some(0), false, true).ok()?;
+    let classed = |&(b, i): &(usize, usize)| images::classed(program.blocks[b].insts[i].op);
+    bounds.iter().any(|(at, b)| !b.report.is_empty() || classed(at)).then(|| tag_of(native))
+}
+
+/// FNV-1a over `native`'s code words, 64 bits.
+fn tag_of(native: &NativeProgram) -> u64 {
+    native.code.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &w| (h ^ u64::from(w)).wrapping_mul(0x0000_0100_0000_01B3))
+}
+
+/// The root slot and byte offset of each image access's T# in `native` that is read from one place with no SGPR
+/// offset (atomics aside), each once: the places a bind reads [`Known::image_classes`] at.
+pub fn image_places(native: &NativeProgram) -> Vec<(u32, i64)> {
+    let code = native.code_with_exports(|_| ExportFormat::Abgr32);
+    let Ok(program) = Program::build(&code, native.stage, native.wave) else { return Vec::new() };
+    let sources = crate::ir::sources::Sources::new(&program);
+    let Ok((bounds, ..)) = images::bind(&sources, native, &mut |_| Some(0), false, false) else { return Vec::new() };
+    let mut places: Vec<(u32, i64)> = bounds
+        .iter()
+        .filter(|&(&(b, i), _)| images::classed(program.blocks[b].insts[i].op))
+        .filter_map(|(_, bound)| bound.place.fixed())
+        .collect();
+    places.sort_unstable();
+    places.dedup();
+    places
+}
+
+/// The number class of GFX10 image format `format` as an image access reads it: 0 float, 1 UINT, 2 SINT.
+pub fn image_class(format: u32) -> u8 {
+    images::class_of_format(format)
+}
+
+/// The table root parameters (by index in `native`'s layout) that scalar loads (`s_load_dword*`) read from at constant
+/// offsets, each with the bytes from the table's start they reach and, for a table of one SGPR, the high 16 bits of
+/// the address the program gives it (the same for every load, or the table is left out): the ranges a bind looks for a
+/// known run over ([`Known::table_runs`]), where the table's address has those high bits.
+pub fn table_reads(native: &NativeProgram) -> Vec<(u32, u32, Option<u32>)> {
+    let code = native.code_with_exports(|_| ExportFormat::Abgr32);
+    let Ok(program) = Program::build(&code, native.stage, native.wave) else { return Vec::new() };
+    let sources = crate::ir::sources::Sources::new(&program);
+    let mut reach: Vec<(u32, u32, Option<u32>)> = Vec::new();
+    let mut mixed = Vec::new();
+    for (_, param, end, high) in table_loads(&sources, native) {
+        match reach.iter_mut().find(|(p, ..)| *p == param) {
+            Some((_, bytes, h)) => {
+                *bytes = (*bytes).max(end);
+                if *h != high {
+                    mixed.push(param);
+                }
+            }
+            None => reach.push((param, end, high)),
+        }
+    }
+    reach.retain(|(p, ..)| !mixed.contains(p));
+    reach.sort_unstable();
+    reach
+}
+
+/// Each scalar load (block, instruction) whose base is a table root parameter's address as the program starts, at a
+/// constant offset: that parameter's index in the layout, the end of the bytes it reads and, for a table of one SGPR,
+/// the constant high 16 bits the program gives its address.
+type TableLoad = ((usize, usize), u32, u32, Option<u32>);
+
+fn table_loads(sources: &crate::ir::sources::Sources<'_>, native: &NativeProgram) -> Vec<TableLoad> {
+    let mut out = Vec::new();
+    for (b, block) in sources.program.blocks.iter().enumerate() {
+        for (i, inst) in block.insts.iter().enumerate() {
+            let Fields::Smem(s) = &inst.fields else { continue };
+            let Some(n) = memory::scalar_load_dwords(inst.op) else { continue };
+            if s.soffset.is_some() || s.offset < 0 {
+                continue;
+            }
+            let entry = |reg: u8| descriptors::entry(sources, b as u32, i, reg);
+            let Some(r) = entry(s.sbase) else { continue };
+            let Some(param) = native.layout.iter().position(|p| p.root == RootType::Table && native.stage.user_sgpr(p.user_data) == r)
+            else {
+                continue;
+            };
+            let high = match native.layout[param].sgprs {
+                2 if entry(s.sbase + 1) == Some(r + 1) => None,
+                2 => continue,
+                _ => match descriptors::constant(sources, b as u32, i, s.sbase + 1, 1) {
+                    Some(h) => Some(h[0] & 0xFFFF),
+                    None => continue,
+                },
+            };
+            out.push(((b, i), param as u32, s.offset as u32 + 4 * n, high));
+        }
+    }
+    out
+}
+
+/// Where the V# of each buffer access (MUBUF, MTBUF) in `native` is read from, where it is read from one place: the
+/// places a bind reads [`Known::buffer_word3`] at.
+pub fn buffer_places(native: &NativeProgram) -> std::result::Result<Vec<BufferPlace>, Refusals> {
+    let code = native.code_with_exports(|_| ExportFormat::Abgr32);
+    let program = Program::build(&code, native.stage, native.wave).map_err(Refusal::Cfg)?;
+    let sources = crate::ir::sources::Sources::new(&program);
+    let mut places: Vec<BufferPlace> = buffers_at(&sources, native).into_values().collect();
+    places.sort_unstable();
+    places.dedup();
+    Ok(places)
+}
+
+/// Each buffer access and scalar buffer load whose V# is read from one place, by block and instruction, with that place.
+fn buffers_at(sources: &crate::ir::sources::Sources<'_>, native: &NativeProgram) -> HashMap<(usize, usize), BufferPlace> {
+    let mut at = HashMap::new();
+    for (b, block) in sources.program.blocks.iter().enumerate() {
+        for (i, inst) in block.insts.iter().enumerate() {
+            let srsrc = match &inst.fields {
+                Fields::Buf(buf) if matches!(inst.op.format(), Format::Mubuf | Format::Mtbuf) => buf.srsrc,
+                Fields::Smem(s) if memory::buffer_load_dwords(inst.op).is_some() => s.sbase,
+                _ => continue,
+            };
+            let origin = descriptors::trace(sources, native, b as u32, i, srsrc, 4);
+            if let descriptors::Origin::Indexed {
+                param,
+                root: RootType::Table | RootType::ResourceHeap,
+                offset,
+                soffset: None,
+                address: None,
+                ..
+            } = origin
+                && let (Ok(param), Ok(offset)) = (u32::try_from(param), u32::try_from(offset))
+            {
+                at.insert((b, i), BufferPlace { param, offset });
+            }
+        }
+    }
+    at
+}
+
+/// Whether `native` traces rays (`image_bvh_intersect_ray`, `image_bvh64_intersect_ray`), which the Core runs only with
+/// ray tracing on; a program whose code doesn't decode doesn't.
+pub fn traces_rays(native: &NativeProgram) -> bool {
+    let Ok(program) = Program::build(&native.code, native.stage, native.wave) else { return false };
+    program.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(i.op, Op::ImageBvhIntersectRay | Op::ImageBvh64IntersectRay))
+}
+
 pub fn translate(native: &NativeProgram) -> std::result::Result<Translated, Refusals> {
-    translate_with(native, &[], false, None, &[], None)
+    translate_with(native, &[], false, None, &[], None, &Known::default())
 }
 
 /// [`translate`] for the host: `params` and `attributes` as [`translate_vertex`] takes them, for a vertex program, and
@@ -192,8 +439,9 @@ pub fn translate_on_host(
     params: Option<&[(u8, u8)]>,
     attributes: &[Attribute],
     place: &mut PlaceSampler<'_>,
+    known: &Known,
 ) -> std::result::Result<Translated, Refusals> {
-    translate_with(native, &[], false, params, attributes, Some(place))
+    translate_with(native, &[], false, params, attributes, Some(place), known)
 }
 
 /// [`translate`] for a vertex program whose `exp param<n>` feed a pixel program's input rows as `params` pairs them
@@ -204,7 +452,14 @@ pub fn translate_vertex(
     params: &[(u8, u8)],
     attributes: &[Attribute],
 ) -> std::result::Result<Translated, Refusals> {
-    translate_with(native, &[], false, Some(params), attributes, None)
+    translate_with(native, &[], false, Some(params), attributes, None, &Known::default())
+}
+
+/// [`translate`] for a container's vertex program whose fetch loads its inputs as `attributes` has them, one per
+/// input ([`attributes`]), each parameter linked as [`translate`] links it: for the census, which has no pipeline to
+/// give the input layout.
+pub fn translate_fetching(native: &NativeProgram, attributes: &[Attribute]) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, &[], false, None, attributes, None, &Known::default())
 }
 
 /// The space of the test dump's UAV, `u0`: a raw buffer.
@@ -219,14 +474,20 @@ pub const PIXEL_DUMP_WIDTH: u32 = 64;
 /// thread `y * PIXEL_DUMP_WIDTH + x` of group 0. For the dispatch tests.
 #[cfg(any(test, feature = "testing"))]
 pub fn translate_dumping(native: &NativeProgram, dump: &[Operand]) -> std::result::Result<Translated, Refusals> {
-    translate_with(native, dump, false, None, &[], None)
+    translate_with(native, dump, false, None, &[], None, &Known::default())
+}
+
+/// [`translate_dumping`] with descriptor words a bind would have read ([`Known`]).
+#[cfg(any(test, feature = "testing"))]
+pub fn translate_dumping_known(native: &NativeProgram, dump: &[Operand], known: &Known) -> std::result::Result<Translated, Refusals> {
+    translate_with(native, dump, false, None, &[], None, known)
 }
 
 /// [`translate_dumping`] with a 64-lane program in pairs even where [`layout`] would run it in halves, which pairs
 /// always can: for measuring what pairs cost against halves. The translator itself only ever uses [`layout`]'s choice.
 #[cfg(any(test, feature = "testing"))]
 pub fn translate_dumping_in_pairs(native: &NativeProgram, dump: &[Operand]) -> std::result::Result<Translated, Refusals> {
-    translate_with(native, dump, true, None, &[], None)
+    translate_with(native, dump, true, None, &[], None, &Known::default())
 }
 
 fn translate_with(
@@ -236,24 +497,32 @@ fn translate_with(
     params: Option<&[(u8, u8)]>,
     attributes: &[Attribute],
     mut host: Option<&mut PlaceSampler<'_>>,
+    known: &Known,
 ) -> std::result::Result<Translated, Refusals> {
     let code = native.code_with_exports(|_| ExportFormat::Abgr32);
     let program = Program::build(&code, native.stage, native.wave).map_err(Refusal::Cfg)?;
     let graphics_layout = if native.wave == Wave::W64 { Layout::Lower } else { Layout::Wave32 };
     let graphics_users = native.layout.iter().map(|p| u32::from(native.stage.user_sgpr(p.user_data)) + p.sgprs).max().unwrap_or(0);
     let graphics_users = graphics_users.min(32) as u8;
-    let (layout, pixel, vertex, user_sgprs) = match &native.io {
+    let compute_layout = if pairs && native.wave == Wave::W64 { Layout::Pairs } else { layout(&program) };
+    let (layout, pixel, vertex, mesh, user_sgprs) = match &native.io {
         StageIo::Cs(io) => {
-            let layout = if pairs && native.wave == Wave::W64 { Layout::Pairs } else { layout(&program) };
-            (layout, None, None, io.user_sgprs())
+            group_threads(io)?;
+            (compute_layout, None, None, None, io.user_sgprs())
         }
         StageIo::Ps { inputs, input_addr, exports, .. } => {
-            (graphics_layout, Some(pixel::Pixel::new(&program, inputs, *input_addr, exports, !dump.is_empty())?), None, graphics_users)
+            let p = pixel::Pixel::new(&program, inputs, *input_addr, exports, !dump.is_empty())?;
+            (graphics_layout, Some(p), None, None, graphics_users)
         }
         StageIo::Vs { inputs, outputs, clip_cntl } if native.stage == HwStage::Vs => {
             let own = vertex::own_rows(outputs);
             let v = vertex::Vertex::new(&program, inputs, params.unwrap_or(&own), attributes, *clip_cntl)?;
-            (graphics_layout, None, Some(v), graphics_users)
+            (graphics_layout, None, Some(v), None, graphics_users)
+        }
+        StageIo::Ms(io) => {
+            let own = vertex::own_rows(&io.outputs);
+            let m = mesh::Mesh::new(&program, io, params.unwrap_or(&own))?;
+            (compute_layout, None, None, Some(m), graphics_users)
         }
         _ => return Err(Refusal::Stage(native.stage).into()),
     };
@@ -269,7 +538,26 @@ fn translate_with(
         }
     };
     let sources = crate::ir::sources::Sources::new(&program);
-    let (images, follows) = images::bind(&sources, native, &mut place)?;
+    let (images, follows, mut constant_tables) = images::bind(&sources, native, &mut place, known.images_apart, known.images_common)?;
+    let known_word3: HashMap<(usize, usize), u32> = buffers_at(&sources, native)
+        .into_iter()
+        .filter_map(|(at, place)| known.buffer_word3.iter().find(|(p, _)| *p == place).map(|&(_, w)| (at, w)))
+        .collect();
+    let known_runs: HashMap<(usize, usize), u8> = buffers_at(&sources, native)
+        .into_iter()
+        .filter_map(|(at, place)| known.buffer_runs.iter().find(|(p, _)| *p == place).map(|&(_, k)| (at, k)))
+        .collect();
+    let known_runs: HashMap<(usize, usize), u8> = known_runs
+        .into_iter()
+        .chain(
+            table_loads(&sources, native)
+                .into_iter()
+                .filter_map(|(at, param, ..)| known.table_runs.iter().find(|(p, _)| *p == param).map(|&(_, k)| (at, k))),
+        )
+        .collect();
+    let guarded: HashSet<(usize, usize)> =
+        buffers_at(&sources, native).into_iter().filter(|(_, place)| known.buffer_guarded.contains(place)).map(|(at, _)| at).collect();
+    constant_tables.sort_unstable_by_key(|t| t.entry);
     let sampler_slots = images.values().flat_map(|b| match &b.sampler {
         Some(images::SamplerAt::Heap(place)) => place.slots(),
         _ => Vec::new(),
@@ -282,18 +570,42 @@ fn translate_with(
         images.iter().any(|(&(b, i), bound)| bound.view != images::View::Read && !images::writes(program.blocks[b].insts[i].op));
     let code_address = reads_code_address(&program);
     let mut refused = Refusals::default();
-    let mode = hwreg::scan(&program).unwrap_or_else(|e| {
+    let float = hwreg::scan(&program).unwrap_or_else(|e| {
         refused.add(e);
-        hwreg::Mode::default()
+        hwreg::Float::default()
     });
-    let attrs: Vec<Attr> = pixel.iter().flat_map(|_| pixel::MAIN.iter().copied()).chain(mode.denorm()).collect();
+    let attrs: Vec<Attr> = pixel.iter().flat_map(|_| pixel::MAIN.iter().copied()).chain(float.mode.denorm()).collect();
     let mut m = Module::new();
     let t = Types::new(&mut m);
-    let (main, double_ext) = {
+    let main = {
         let b = m.define("main", t.void, &[], &attrs);
         let mut cx = Ctx::new(b, t, &sources, layout);
         cx.dump = dump.to_vec();
-        cx.images = images;
+        cx.known_word3 = known_word3;
+        cx.known_runs = known_runs;
+        cx.guarded = guarded;
+        cx.tag = tag_of(native);
+        #[cfg(any(test, feature = "testing"))]
+        {
+            cx.lowered = crate::testing::accesses::tallying().then(Vec::new);
+        }
+        cx.modes = float.at;
+        cx.images = images
+            .into_iter()
+            .map(|(at, mut bound)| {
+                let op = program.blocks[at.0].insts[at.1].op;
+                let classed = images::classed(op);
+                bound.class = bound.place.fixed().filter(|_| classed).and_then(|place| {
+                    let &(_, class) = known.image_classes.iter().find(|(p, _)| *p == place)?;
+                    Some((class, known.image_guarded.contains(&place)))
+                });
+                let d16 = matches!(&program.blocks[at.0].insts[at.1].fields, Fields::Mimg(m) if m.d16);
+                if bound.class.is_none() && classed && !images::writes(op) && !d16 && known.images_common {
+                    bound.class = Some((0, false));
+                }
+                (at, bound)
+            })
+            .collect();
         cx.follows = follows;
         cx.reads_code_address = code_address;
         cx.driver_sgprs = native
@@ -305,9 +617,16 @@ fn translate_with(
         cx.lds_bytes = native.lds_bytes;
         cx.vgprs = native.vgprs;
         cx.refused = refused;
+        let lanes = if native.wave == Wave::W64 { 64 } else { 32 };
+        let whole = match (&native.io, &mesh) {
+            (StageIo::Cs(io), _) => group_threads(io)? % lanes == 0,
+            (_, Some(m)) => m.threads % lanes == 0,
+            _ => vertex.is_some(),
+        };
+        cx.exec_facts = exec::Facts::of(&program, whole);
         match (&native.io, &pixel) {
             (StageIo::Cs(io), _) => {
-                cx.threads = io.threads.iter().product();
+                cx.threads = group_threads(io)?;
                 if let Err(e) = cx.prologue(io) {
                     return Err(std::mem::take(&mut cx.refused).with(e));
                 }
@@ -323,22 +642,49 @@ fn translate_with(
                 cx.fetch(&v.fetched);
                 cx.end_prologue();
             }
+            _ if let Some(m) = &mesh => {
+                cx.threads = m.threads;
+                cx.mesh_prologue(m, user_sgprs);
+            }
             _ => return Err(Refusal::Stage(native.stage).into()),
         }
         cx.pixel = pixel.clone();
         cx.vertex = vertex.clone();
+        let exit = mesh.as_ref().map(|_| cx.add_exit());
+        cx.mesh_exit = exit;
+        cx.mesh_pads = mesh.as_ref().map(|m| m.pads.clone()).unwrap_or_default();
         for block in program.rpo() {
             if let Err(e) = cx.block(block as usize) {
                 return Err(std::mem::take(&mut cx.refused).with(e));
             }
         }
+        if let (Some(m), Some(exit)) = (&mesh, exit)
+            && let Err(e) = cx.mesh_epilogue(m, exit)
+        {
+            return Err(std::mem::take(&mut cx.refused).with(e));
+        }
         if !cx.refused.0.is_empty() {
             return Err(std::mem::take(&mut cx.refused));
         }
-        let double_ext = cx.double_ext;
-        (cx.b.finish(), double_ext)
+        #[cfg(any(test, feature = "testing"))]
+        let lowered = cx.lowered.take();
+        let main = cx.b.finish();
+        #[cfg(any(test, feature = "testing"))]
+        if let (Some(lowered), Some(body)) = (&lowered, &m.function(main).body) {
+            crate::testing::accesses::tally(body, lowered);
+        }
+        main
     };
     let mut entry = match (&pixel, &vertex) {
+        _ if let Some(m) = &mesh => {
+            let mut entry = Entry::new(Kind::Mesh, MODEL);
+            entry.threads = [host_threads(layout, m.threads), 1, 1];
+            entry.mesh = m.info;
+            entry.outputs = m.outputs.clone();
+            entry.primitive_outputs = m.primitive_outputs.clone();
+            entry.output_position = m.position();
+            entry
+        }
         (_, Some(v)) => {
             let mut entry = Entry::new(Kind::Vertex, MODEL);
             entry.inputs = v.inputs.clone();
@@ -359,11 +705,14 @@ fn translate_with(
         (None, None) => {
             let mut entry = Entry::new(Kind::Compute, MODEL);
             let StageIo::Cs(io) = &native.io else { return Err(Refusal::Stage(native.stage).into()) };
-            entry.threads = [host_threads(layout, io.threads.iter().product()), 1, 1];
+            entry.threads = [host_threads(layout, group_threads(io)?), 1, 1];
             entry.wave_size = Some(32);
             entry
         }
     };
+    if entry.kind == Kind::Mesh {
+        crate::dxil::mesh::limits(&entry, m.group_shared_bytes()).map_err(|why| Refusal::Form(Op::Exp, why))?;
+    }
     if user_sgprs > 0 || code_address {
         let mut cb = Resource::new(Class::Cbv, shape::CBUFFER, 0, 0, 1);
         cb.size = user_data_bytes(user_sgprs, code_address);
@@ -384,8 +733,8 @@ fn translate_with(
     if m.declares(|name| name == "dx.op.sampleCmpLevel.f32") {
         entry.model = entry.model.max(SAMPLE_CMP_LEVEL_MODEL);
     }
-    (entry.flags, entry.features) = flags(&m, &entry.resources, double_ext);
-    if uav_loads {
+    (entry.flags, entry.features) = flags(&m, &entry.resources);
+    if m.loads_multicomponent_write_views() {
         entry.flags |= 1 << 13;
         entry.features |= 0x800;
     }
@@ -396,15 +745,10 @@ fn translate_with(
         entry.features |= 0x20000;
     }
     entry.metadata(&mut m, main);
-    Ok(Translated {
-        container: crate::dxil::container::build(&m, &entry),
-        user_sgprs,
-        code_address,
-        heap_slots,
-        uav_loads,
-        samplers,
-        samples,
-    })
+    let container = crate::dxil::container::build(&m, &entry);
+    #[cfg(test)]
+    tests::LAST.with(|last| *last.borrow_mut() = Some((m, main)));
+    Ok(Translated { container, user_sgprs, code_address, heap_slots, constant_tables, uav_loads, samplers, samples })
 }
 
 /// How a console wave sits on the host's 32-lane waves.
@@ -432,6 +776,22 @@ pub fn layout(program: &Program) -> Layout {
 /// The host group for a console group of `threads`: whole host waves of 32, flat. A console wave is always whole too,
 /// its threads past the group's end with their EXEC bits clear; a host group that ended in part of a wave would leave
 /// that wave's lanes for the host to drop, which not every host does alike.
+/// The threads of a compute program's group, refused by name where the host can't run its dispatch settings: a
+/// group over the host's 1024 threads, or the thread ids of the reserved TIDIG_COMP_CNT = 3.
+fn group_threads(io: &crate::container::native::ComputeIo) -> std::result::Result<u32, Refusal> {
+    if io.thread_id_vgprs() > 3 {
+        return Err(Refusal::Dispatch("thread ids of the reserved TIDIG_COMP_CNT 3"));
+    }
+    let threads = io.threads.iter().fold(1u64, |n, &t| n.saturating_mul(u64::from(t)));
+    if threads > MAX_GROUP_THREADS {
+        return Err(Refusal::Dispatch("a thread group over the host's 1024 threads"));
+    }
+    Ok(threads as u32)
+}
+
+/// The host's largest thread group (D3D12's `D3D12_CS_THREAD_GROUP_MAX_THREADS_PER_GROUP`).
+const MAX_GROUP_THREADS: u64 = 1024;
+
 fn host_threads(layout: Layout, threads: u32) -> u32 {
     match layout {
         Layout::Pairs => threads.div_ceil(64) * 32,
@@ -451,9 +811,9 @@ fn reads_code_address(program: &Program) -> bool {
 
 /// The shader flags and `SFI0` features the module's types, operations and bound resources need, as the validator
 /// works them out.
-fn flags(m: &Module, resources: &[Resource], double_ext: bool) -> (u64, u64) {
+fn flags(m: &Module, resources: &[Resource]) -> (u64, u64) {
     let (mut flags, mut features) = (0u64, 0u64);
-    if m.has_type(&Type::Double) {
+    if m.uses_type(&Type::Double) {
         flags |= 1 << 2;
         features |= 0x1;
     }
@@ -470,21 +830,25 @@ fn flags(m: &Module, resources: &[Resource], double_ext: bool) -> (u64, u64) {
     if resources.iter().any(|r| matches!(r.shape, shape::RAW_BUFFER | shape::STRUCTURED_BUFFER)) {
         flags |= 1 << 4;
     }
-    if m.has_type(&Type::Int(64)) {
+    if m.uses_type(&Type::Int(64)) {
         flags |= 1 << 20;
         features |= 0x8000;
     }
-    if m.declares(|name| name.starts_with("dx.op.wave") || name.starts_with("dx.op.quadOp")) {
+    if m.declares(|name| name.starts_with("dx.op.wave") || name.starts_with("dx.op.quad")) {
         flags |= 1 << 19;
         features |= 0x4000;
     }
-    if double_ext || m.declares(|name| name == "dx.op.tertiary.f64") {
+    if m.uses_double_extensions() {
         flags |= 1 << 6;
         features |= 0x20;
     }
     if m.declares(|name| name == "dx.op.sampleCmpLevel.f32") {
         flags |= 1 << 34;
         features |= 1 << 29;
+    }
+    if m.clamps_sample_levels() {
+        flags |= 1 << 12;
+        features |= 0x100;
     }
     (flags, features)
 }
@@ -531,7 +895,35 @@ const RN: &[Attr] = &[Attr::NoUnwind, Attr::ReadNone];
 const RO: &[Attr] = &[Attr::NoUnwind, Attr::ReadOnly];
 const NU: &[Attr] = &[Attr::NoUnwind];
 
+/// What one console instruction (block and index) was lowered to, for the compile lever's tallies: the instructions
+/// made from it, by id, and where each named part of its lowering starts ([`Ctx::part`]).
+pub(crate) struct Lowered {
+    pub at: (usize, usize),
+    pub op: &'static str,
+    pub insts: std::ops::Range<u32>,
+    pub parts: Vec<(u32, &'static str)>,
+}
+
 pub(crate) struct Ctx<'m, 'p> {
+    /// Each console instruction's [`Lowered`], kept only while the compile lever tallies them.
+    pub(crate) lowered: Option<Vec<Lowered>>,
+    /// The program's [`report_tag`], which its reports name it by.
+    pub(super) tag: u64,
+    /// The V# word 3 a bind read for each buffer access (block, instruction) whose V# is read from one place.
+    known_word3: HashMap<(usize, usize), u32>,
+    /// Registers that read as constants while the current instruction lowers: a known V#'s word 3.
+    known: Option<(Slot, u32)>,
+    /// The `Bindings::known_runs` entry of each buffer access (block, instruction) whose V#'s range is in one run.
+    known_runs: HashMap<(usize, usize), u8>,
+    /// The buffer accesses (block, instruction) whose known word 3 is checked as the program runs ([`Known::buffer_guarded`]).
+    guarded: HashSet<(usize, usize)>,
+    /// Whether the current buffer access is one of them.
+    guard: bool,
+    /// The known run the current buffer access reads instead of the directory.
+    pub(super) known_run: Option<u8>,
+    /// The first register of the current access's V#, where it reads through a known run only while the V# holds the
+    /// words that run was found for ([`Known::buffer_guarded`]).
+    pub(super) run_words: Option<Slot>,
     pub b: Builder<'m>,
     pub t: Types,
     program: &'p Program,
@@ -562,13 +954,20 @@ pub(crate) struct Ctx<'m, 'p> {
     reads_code_address: bool,
     /// The driver's own user SGPRs ([`RootType::VertexBuffers`] and the rest): the first SGPR of each and its kind.
     driver_sgprs: Vec<(u8, RootType)>,
-    /// The float mode bits written so far, in program order ([`hwreg`]).
+    /// The float mode at the current instruction ([`hwreg`]): the block's start, then its writes.
     pub mode: hwreg::Mode,
+    /// The float mode each block starts in.
+    modes: Vec<hwreg::Mode>,
     code_address: Option<Value>,
     /// The dword offset, in the program's code, of the instruction after the one being translated.
     next: u32,
     /// EXEC's bit for this lane, for the current instruction.
     active: Option<Value>,
+    /// The lanes in EXEC the current instruction writes, where it leaves some unwritten (DPP's rules).
+    narrowed: Option<Value>,
+    /// Where EXEC is whole ([`exec`]), and what is known of it before the current instruction.
+    exec_facts: exec::Facts,
+    exec_known: Option<exec::State>,
     /// Source 0 of the current instruction as its DPP read it.
     dpp: Option<Value>,
     /// The current instruction's SDWA selections: its sources' parts as it reads them and the part of `vdst` it writes.
@@ -591,11 +990,16 @@ pub(crate) struct Ctx<'m, 'p> {
     pixel: Option<pixel::Pixel>,
     /// A vertex program's signatures and exports.
     vertex: Option<vertex::Vertex>,
+    /// A mesh program's end block, every console end block's successor, and the group barriers each block meets before
+    /// it ([`mesh::Mesh::pads`]); the console thread each host lane is in each pass; and the groupshared dword its counts
+    /// are kept in, once declared.
+    mesh_exit: Option<usize>,
+    mesh_pads: Vec<[usize; 2]>,
+    mesh_threads: Vec<Value>,
+    mesh_counts: Option<Value>,
     threads: u32,
     /// The instruction being translated, for refusals.
     pub op: Op,
-    /// Whether a conversion between doubles and integers was written (one of the double extensions).
-    pub double_ext: bool,
     /// The program's LDS allocation in bytes, and its groupshared array once an instruction uses it.
     lds_bytes: u32,
     lds: Option<Value>,
@@ -636,9 +1040,13 @@ impl<'m, 'p> Ctx<'m, 'p> {
             reads_code_address: false,
             driver_sgprs: Vec::new(),
             mode: hwreg::Mode::default(),
+            modes: Vec::new(),
             code_address: None,
             next: 0,
             active: None,
+            narrowed: None,
+            exec_facts: exec::Facts::default(),
+            exec_known: None,
             dpp: None,
             sdwa: None,
             layout,
@@ -646,16 +1054,36 @@ impl<'m, 'p> Ctx<'m, 'p> {
             sub: 0,
             deferred: None,
             refused: Refusals::default(),
+            lowered: None,
+            tag: 0,
+            known_word3: HashMap::new(),
+            known: None,
+            known_runs: HashMap::new(),
+            guarded: HashSet::new(),
+            guard: false,
+            known_run: None,
+            run_words: None,
             memory: None,
             dump: Vec::new(),
             pixel: None,
             vertex: None,
+            mesh_exit: None,
+            mesh_pads: Vec::new(),
+            mesh_threads: Vec::new(),
+            mesh_counts: None,
             threads: 0,
             op: Op::SNop,
-            double_ext: false,
             lds_bytes: 0,
             lds: None,
             vgprs: 256,
+        }
+    }
+
+    /// Names the part of the current instruction's lowering that starts here, for the compile lever's tallies.
+    pub(super) fn part(&mut self, name: &'static str) {
+        let at = self.b.made();
+        if let Some(l) = self.lowered.as_mut().and_then(|l| l.last_mut()) {
+            l.parts.push((at, name));
         }
     }
 
@@ -663,8 +1091,24 @@ impl<'m, 'p> Ctx<'m, 'p> {
         self.program.blocks.len()
     }
 
-    /// The registers the hardware sets before the first instruction.
-    fn prologue(&mut self, io: &crate::container::native::ComputeIo) -> Result<()> {
+    /// A block after the program's end blocks, which they branch to instead of returning: its index.
+    fn add_exit(&mut self) -> usize {
+        let ends: Vec<usize> = (0..self.program.blocks.len()).filter(|&i| matches!(self.program.blocks[i].term, Term::End)).collect();
+        let entry = self.exit[self.prologue_index()];
+        self.first.push(entry);
+        let block = self.b.new_block();
+        self.first.push(block);
+        self.preds.push(ends);
+        self.exit.push(block);
+        self.filled.push(false);
+        self.sealed.push(false);
+        self.incomplete.push(Vec::new());
+        self.first.len() - 1
+    }
+
+    /// EXEC for a group of `count` console threads, and the console thread each host lane is in each pass (two in
+    /// pairs), with the host's flat thread index.
+    fn group(&mut self, count: u32) -> (Value, Vec<Value>) {
         self.lane = self.op_call("dx.op.waveGetLaneIndex", 111, self.t.i32, &[], RO, &[]);
         let one = self.i32(1);
         self.lane_bit = self.b.bin(BinOp::Shl, one, self.lane);
@@ -673,14 +1117,14 @@ impl<'m, 'p> Ctx<'m, 'p> {
         // The host group is whole host waves (see `host_threads`): host threads past the console group run with their
         // EXEC bit clear. Console thread 64w + 32s + l is host thread 32w + l, pass s, in pairs; else host thread t.
         let flat = self.op_call("dx.op.flattenedThreadIdInGroup.i32", 96, self.t.i32, &[], RN, &[]);
-        let [x, y, z] = io.threads;
-        let count = self.i32(i64::from(x * y * z));
+        let count = self.i32(i64::from(count));
         if self.layout == Layout::Halves {
             let k = self.i32(32);
             let bit = self.b.bin(BinOp::And, flat, k);
             self.half = Some(self.b.cmp(Pred::INe, bit, zero));
         }
         let subs: u8 = if self.layout == Layout::Pairs { 2 } else { 1 };
+        let mut threads = Vec::new();
         for sub in 0..subs {
             let t = if self.layout == Layout::Pairs {
                 let k = self.i32(!31);
@@ -698,8 +1142,18 @@ impl<'m, 'p> Ctx<'m, 'p> {
                 Layout::Halves => self.set_mask(EXEC, exec),
                 _ => self.set(EXEC + Slot::from(sub), exec),
             }
-            let (kx, kxy) = (self.i32(x.into()), self.i32(i64::from(x * y)));
-            let ky = self.i32(y.into());
+            threads.push(t);
+        }
+        (flat, threads)
+    }
+
+    /// The registers the hardware sets before the first instruction.
+    fn prologue(&mut self, io: &crate::container::native::ComputeIo) -> Result<()> {
+        let (flat, threads) = self.group(group_threads(io)?);
+        let [x, y, z] = io.threads.map(i64::from);
+        for (sub, t) in (0u8..).zip(threads) {
+            let (kx, kxy) = (self.i32(x), self.i32(x * y));
+            let ky = self.i32(y);
             let ids = [
                 self.b.bin(BinOp::URem, t, kx),
                 {
@@ -729,7 +1183,7 @@ impl<'m, 'p> Ctx<'m, 'p> {
             let ordered = self.b.bin(BinOp::Shl, wave, six);
             let index = self.b.bin(BinOp::Shl, wave, twenty);
             let ids = self.b.bin(BinOp::Or, ordered, index);
-            let waves = self.i32(i64::from((x * y * z).div_ceil(lanes)));
+            let waves = self.i32((x * y * z + lanes - 1) / lanes);
             let value = self.b.bin(BinOp::Or, ids, waves);
             self.set(Slot::from(s), value);
         }
@@ -910,29 +1364,63 @@ impl<'m, 'p> Ctx<'m, 'p> {
 
     fn block(&mut self, i: usize) -> Result<()> {
         self.cur = i;
+        self.mode = self.modes.get(i).copied().unwrap_or_default();
         self.b.at(self.first[i]);
         let program = self.program;
         let block = &program.blocks[i];
+        self.exec_known = self.exec_facts.entry(i);
         let mut next = block.at;
         for (index, inst) in block.insts.iter().enumerate() {
             self.index = index;
             next += u32::from(inst.words);
             self.next = next;
-            if let Err(e) = self.inst(inst) {
+            let first = self.b.made();
+            if let Some(l) = &mut self.lowered {
+                l.push(Lowered { at: (i, index), op: inst.op.name(), insts: first..first, parts: Vec::new() });
+            }
+            let lowered = self.inst(inst);
+            let end = self.b.made();
+            if let Some(l) = self.lowered.as_mut().and_then(|l| l.last_mut()) {
+                l.insts.end = end;
+            }
+            if let Err(e) = lowered {
                 self.refused.add(e);
                 self.deferred = None;
                 self.sub = 0;
                 self.active = None;
+                self.narrowed = None;
                 self.dpp = None;
                 self.sdwa = None;
             }
             self.follow(inst);
+            if let Some(known) = &mut self.exec_known {
+                known.step(inst, program.wave);
+            }
         }
+        let pads = self.mesh_pads.get(i).copied().unwrap_or_default();
         match block.term {
-            Term::Jump(to) => self.b.br(self.first[to as usize]),
+            Term::Jump(to) => {
+                self.group_barriers(pads[0]);
+                self.b.br(self.first[to as usize]);
+            }
             Term::Branch { cond, taken, next } => {
                 let c = self.cond(cond);
+                let both = pads[0].min(pads[1]);
+                self.group_barriers(both);
+                if pads[0] > both {
+                    self.group_barriers_where(c, pads[0] - both);
+                } else if pads[1] > both {
+                    let yes = self.b.module.i1(true);
+                    let not = self.b.bin(BinOp::Xor, c, yes);
+                    self.group_barriers_where(not, pads[1] - both);
+                }
+                let c = self.uniform(c);
                 self.b.cond_br(c, self.first[taken as usize], self.first[next as usize]);
+            }
+            Term::End if let Some(exit) = self.mesh_exit => {
+                self.write_dump();
+                self.group_barriers(pads[0]);
+                self.b.br(self.first[exit]);
             }
             Term::End => {
                 self.write_dump();
@@ -971,20 +1459,53 @@ impl<'m, 'p> Ctx<'m, 'p> {
 
     fn inst(&mut self, inst: &Inst) -> Result<()> {
         self.active = None;
+        self.narrowed = None;
         self.op = inst.op;
         match &inst.fields {
             _ if hwreg::accesses(inst.op) => hwreg::lower(self, inst),
             Fields::Sop2 { .. } | Fields::Sop1 { .. } | Fields::Sopk { .. } | Fields::Sopc { .. } => scalar::lower(self, inst),
+            Fields::Sopp { simm16 } if inst.op == Op::SSendmsg && self.mesh_exit.is_some() && *simm16 == mesh::ALLOC_REQ => {
+                self.mesh_alloc();
+                Ok(())
+            }
             Fields::Sopp { .. } => self.sopp(inst.op),
-            Fields::Smem(s) => memory::smem(self, inst.op, s),
+            Fields::Smem(s) => {
+                let at = (self.cur, self.index);
+                self.known_run = self.known_runs.get(&at).copied().filter(|_| memory::dwords(inst.op).is_some());
+                self.run_words = (self.known_run.is_some() && self.guarded.contains(&at)).then_some(Slot::from(s.sbase));
+                let lowered = memory::smem(self, inst.op, s);
+                self.known_run = None;
+                self.run_words = None;
+                lowered
+            }
             Fields::Valu(v) if !vector::once(inst.op) => self.per_lane(|cx| vector::lower(cx, inst.op, v)),
             Fields::Valu(v) => vector::lower(self, inst.op, v),
             Fields::Buf(b) if matches!(inst.op.format(), Format::Mubuf | Format::Mtbuf) => {
-                self.per_lane(|cx| memory::buffer(cx, inst.op, b))
+                let word3 = self.known_word3.get(&(self.cur, self.index)).copied();
+                self.known = word3.map(|w| (Slot::from(b.srsrc) + 3, w));
+                self.guard = word3.is_some() && self.guarded.contains(&(self.cur, self.index));
+                let bounded = |w: u32| match w >> 28 & 3 {
+                    3 => !b.idxen,
+                    0 => matches!(b.soffset, Operand::Null | Operand::Int(0)),
+                    _ => false,
+                };
+                self.known_run = self.known_runs.get(&(self.cur, self.index)).copied().filter(|_| word3.is_some_and(bounded));
+                self.run_words = (self.guard && self.known_run.is_some()).then_some(Slot::from(b.srsrc));
+                let lowered = self.per_lane(|cx| memory::buffer(cx, inst.op, b));
+                self.known = None;
+                self.known_run = None;
+                self.run_words = None;
+                self.guard = false;
+                lowered
             }
             Fields::Flat(f) if inst.op.format() == Format::Global => self.per_lane(|cx| memory::global(cx, inst.op, f)),
             Fields::Mimg(m) => self.per_lane(|cx| images::lower(cx, inst.op, m)),
+            Fields::Ds(d) if matches!(inst.op, Op::DsAppend | Op::DsConsume) => lds::counter(self, inst.op, d),
             Fields::Ds(d) => self.per_lane(|cx| lds::lower(cx, inst.op, d)),
+            Fields::Exp(e) if self.mesh_exit.is_some() => self.per_lane(|cx| {
+                cx.mesh_export(e.target, e.enable, e.src);
+                Ok(())
+            }),
             Fields::Exp(e) if self.pixel.is_some() || self.vertex.is_some() => self.export(e),
             Fields::Vintrp { vdst, vsrc, attr, chan } if self.pixel.is_some() => self.interp(inst.op, *vsrc, *chan, *attr, *vdst),
             _ => Err(Refusal::Op(inst.op)),
@@ -1001,14 +1522,26 @@ impl<'m, 'p> Ctx<'m, 'p> {
         for sub in 0..2 {
             self.sub = sub;
             self.active = None;
+            self.narrowed = None;
             lower(self)?;
         }
         self.sub = 0;
         self.active = None;
+        self.narrowed = None;
         for (slot, v) in self.deferred.take().unwrap_or_default() {
             self.set(slot, v);
         }
         Ok(())
+    }
+
+    /// A branch condition as the host's compiler can see it is the same in every lane: it is, being scalar state, but
+    /// a branch it can't prove uniform it must reconverge, and it gives up on large programs of the console's
+    /// multi-exit regions (NVIDIA's with E_OUTOFMEMORY).
+    fn uniform(&mut self, c: Value) -> Value {
+        let w = self.b.cast(CastOp::ZExt, c, self.t.i32);
+        let w = self.op_call("dx.op.waveReadLaneFirst.i32", 118, self.t.i32, &[self.t.i32], NU, &[w]);
+        let zero = self.i32(0);
+        self.b.cmp(Pred::INe, w, zero)
     }
 
     /// Program control: branches are the block's terminator, waits and hints have nothing to do on the host.
@@ -1154,10 +1687,10 @@ impl<'m, 'p> Ctx<'m, 'p> {
 
     /// Runs `f` for the vector pass of console lane `l + 32 * sub` (pairs only).
     pub fn with_sub<T>(&mut self, sub: u8, f: impl FnOnce(&mut Self) -> T) -> T {
-        let (old, old_active) = (self.sub, self.active.take());
+        let (old, old_active, old_narrowed) = (self.sub, self.active.take(), self.narrowed.take());
         self.sub = sub;
         let r = f(self);
-        (self.sub, self.active) = (old, old_active);
+        (self.sub, self.active, self.narrowed) = (old, old_active, old_narrowed);
         r
     }
 
@@ -1177,6 +1710,16 @@ impl<'m, 'p> Ctx<'m, 'p> {
         let a = self.b.cmp(Pred::INe, bit, zero);
         self.active = Some(a);
         a
+    }
+
+    /// Leaves the lanes where `on` is false unwritten by the current instruction.
+    pub fn narrow(&mut self, on: Value) {
+        let a = self.active();
+        self.active = Some(self.b.bin(BinOp::And, a, on));
+        self.narrowed = Some(match self.narrowed {
+            Some(n) => self.b.bin(BinOp::And, n, on),
+            None => on,
+        });
     }
 
     /// `i64` and `double` are interned when first used: their presence sets shader flags.
@@ -1297,16 +1840,21 @@ impl<'m, 'p> Ctx<'m, 'p> {
         }
     }
 
-    /// Writes `v[n]` in the lanes EXEC enables, into the part SDWA selects.
+    /// Writes `v[n]` in the lanes EXEC enables, into the part SDWA selects; where EXEC is whole, in every lane the
+    /// instruction writes.
     pub fn vdst(&mut self, n: u8, v: Value) {
-        let active = self.active();
+        let whole = self.exec_known.as_ref().is_some_and(|k| k.whole(self.exec_facts.quiet));
+        let keep = if whole { self.narrowed } else { Some(self.active()) };
         let slot = self.vgpr(n);
-        let old = self.get(slot);
-        let v = match self.sdwa {
-            Some(s) => vector::sdwa_dst(self, s, v, old),
-            None => v,
+        let old = (keep.is_some() || self.sdwa.is_some()).then(|| self.get(slot));
+        let v = match (self.sdwa, old) {
+            (Some(s), Some(old)) => vector::sdwa_dst(self, s, v, old),
+            _ => v,
         };
-        let v = self.b.select(active, v, old);
+        let v = match (keep, old) {
+            (Some(keep), Some(old)) => self.b.select(keep, v, old),
+            _ => v,
+        };
         self.set(slot, v);
     }
 }

@@ -10,6 +10,9 @@
     <file>icons/sidebar.svg</file>
     <file>icons/save.svg</file>
     <file>icons/save-bold.svg</file>
+    <file>icons/mods.svg</file>
+    <file>icons/mods-bold.svg</file>
+    <file>icons/chevron-up.svg</file>
     <file>icons/runner-bold.svg</file>
     <file>icons/play-bold.svg</file>
     <file>icons/pause-bold.svg</file>

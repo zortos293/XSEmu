@@ -10,6 +10,7 @@
 #include "RunnerInstall.h"
 #include "RunnerManager.h"
 #include "LaunchConfig.h"
+#include "WineLauncher.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -49,6 +50,13 @@ WarmupController::WarmupController(AppSettings& settings, ProcessGate& gate, QOb
     , m_gate(gate)
 {
     qRegisterMetaType<WarmupRun>();
+    // runs while the warm-up was off went unchecked, so no count from before the switch still holds
+    connect(&m_settings, &AppSettings::changed, this, [this](const QString& key) {
+        if (key == QLatin1String(AppSettings::Key::XsemuWarmup)) {
+            m_unwarmed.clear();
+            m_asked.clear();
+        }
+    });
 }
 
 WarmupController::~WarmupController()
@@ -66,12 +74,16 @@ WarmupController::~WarmupController()
     }
 }
 
-QStringList WarmupController::warmupArguments(bool full)
+QStringList WarmupController::warmupArguments(bool full, const QString& gameFolder, const QString& settingsFile)
 {
     QStringList args{QStringLiteral("warm-up")};
     if (full)
         args << QStringLiteral("--full");
     args << QStringLiteral("--progress-json");
+    if (!settingsFile.isEmpty())
+        args << QStringLiteral("--settings") << QDir::toNativeSeparators(settingsFile);
+    if (!gameFolder.isEmpty())
+        args << QDir::toNativeSeparators(gameFolder);
     return args;
 }
 
@@ -94,7 +106,7 @@ QString WarmupController::checkStart(const Game& forGame) const
         return QStringLiteral("No runner is installed. Pick and install one on the Runners page.");
     const RunnerSpec& spec = *chosen;
     if (spec.speaksCoreProtocol() && !m_settings.xsemuWarmup())
-        return QStringLiteral("The XSEmu Core warm-up is turned off in this build.");
+        return QStringLiteral("The XSEmu Core warm-up is turned off in Settings.");
     if (!m_gate.isFree())
         return m_gate.blockedReason(ProcessGate::Action::StartWarmup);
     if (const ProcessGate::External other = m_gate.external(); other.busy())
@@ -103,6 +115,8 @@ QString WarmupController::checkStart(const Game& forGame) const
         // a program of its own: the pre-cache is its own steps, and nothing runs if it has none
         if (!m_runners || !m_runners->isRunnable(spec.id))
             return QStringLiteral("%1 is not installed. Install it on the Runners page, or pick another runner for this game.").arg(spec.name);
+        if (const RunnerManager::Status st = m_runners->status(spec.id); st.mustUpdate)
+            return RunnerManager::mustUpdateReason(spec, st);
         // An update from before the carry, or a crash between the swap and the copy, can leave
         // app/ without the runtime the kept rollback copy still has: put it back now, offline,
         // instead of refusing a pre-cache that would then succeed.
@@ -127,6 +141,7 @@ bool WarmupController::start(bool full, const Game& forGame, QString* error)
             *error = why.isEmpty() ? m_gate.blockedReason(ProcessGate::Action::StartWarmup) : why;
         return false;
     }
+    stopCheck();
     m_game = forGame;
     m_progress = {};
     m_progress.full = full;
@@ -169,8 +184,81 @@ bool WarmupController::start(bool full, const Game& forGame, QString* error)
         }
     });
     setState(State::Running);
-    p->startTree(m_settings.emulatorPath(), warmupArguments(full));
+    const QString coreSettings = forGame.isValid() ? Paths::coreSettingsToml(forGame.titleId()) : QString();
+    p->startTree(m_settings.emulatorPath(),
+                 warmupArguments(full, forGame.isValid() ? forGame.folder : QString(), QFileInfo(coreSettings).isFile() ? coreSettings : QString()));
     return true;
+}
+
+QStringList WarmupController::checkArguments(const QString& gameFolder, const QString& settingsFile)
+{
+    QStringList args{QStringLiteral("warm-up"), QStringLiteral("--check"), QStringLiteral("--progress-json")};
+    if (!settingsFile.isEmpty())
+        args << QStringLiteral("--settings") << QDir::toNativeSeparators(settingsFile);
+    args << QDir::toNativeSeparators(gameFolder);
+    return args;
+}
+
+bool WarmupController::asked(const QString& titleId) const
+{
+    return m_asked.contains(titleId);
+}
+
+bool WarmupController::checking(const QString& titleId) const
+{
+    return m_check && m_check->state() != QProcess::NotRunning && m_check->property("titleId").toString() == titleId;
+}
+
+std::optional<qint64> WarmupController::unwarmed(const QString& titleId) const
+{
+    const auto it = m_unwarmed.constFind(titleId);
+    return it == m_unwarmed.cend() ? std::nullopt : std::optional<qint64>(*it);
+}
+
+void WarmupController::check(const Game& game)
+{
+    const RunnerSpec* spec = game.isValid() ? runnerFor(game) : nullptr;
+    if (!spec || !spec->speaksCoreProtocol() || !m_settings.xsemuWarmup() || isActive() || m_check)
+        return;
+    auto* p = new ProcessTree(this);
+    m_check = p;
+    p->setProperty("titleId", game.titleId());
+    p->setProcessEnvironment(LaunchConfig::runEnvironment(QProcessEnvironment::systemEnvironment(), m_settings, game.titleId()));
+    p->setWorkingDirectory(QFileInfo(m_settings.emulatorPath()).absolutePath());
+    const QString titleId = game.titleId();
+    m_asked.insert(titleId);
+    connect(p, &QProcess::finished, this, [this, p, titleId] {
+        for (const QByteArray& line : p->readAllStandardOutput().split('\n')) {
+            const Protocol::Event ev = Protocol::parse(line.trimmed());
+            if (const auto* c = std::get_if<Protocol::WarmupCheck>(&ev)) {
+                m_unwarmed.insert(titleId, c->unwarmed);
+                emit checked(titleId, c->unwarmed);
+            }
+        }
+        p->deleteLater();
+        if (!p->property("stopped").toBool())
+            emit checkEnded(titleId, false);
+    });
+    connect(p, &QProcess::errorOccurred, this, [this, p, titleId](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            p->deleteLater();
+            emit checkEnded(titleId, false);
+        }
+    });
+    const QString coreSettings = Paths::coreSettingsToml(titleId);
+    p->startTree(m_settings.emulatorPath(), checkArguments(game.folder, QFileInfo(coreSettings).isFile() ? coreSettings : QString()));
+}
+
+void WarmupController::stopCheck()
+{
+    if (m_check && m_check->state() != QProcess::NotRunning) {
+        const QString titleId = m_check->property("titleId").toString();
+        m_asked.remove(titleId); // stopped before it answered: the next look asks again
+        m_check->setProperty("stopped", true);
+        emit checkEnded(titleId, true);
+        m_check->killTree();
+        m_check->waitForFinished(3000); // gone before a warm-up starts: the Core refuses one beside another Core
+    }
 }
 
 void WarmupController::cancel()
@@ -324,6 +412,8 @@ void WarmupController::finish(WarmupRun run)
         m_process = nullptr;
     }
     m_gate.release(ProcessGate::Owner::Warmup);
+    if (!m_spec)
+        m_unwarmed.remove(run.titleId);
     switch (run.result) {
     case WarmupRun::Result::Finished:
     case WarmupRun::Result::NothingToBuild: setState(State::Finished); break;
@@ -332,6 +422,8 @@ void WarmupController::finish(WarmupRun run)
     case WarmupRun::Result::Failed: setState(State::Failed); break;
     }
     emit finished(run);
+    if (!m_spec)
+        check(m_game);
 }
 
 void WarmupController::startRunnerStep()
@@ -339,6 +431,12 @@ void WarmupController::startRunnerStep()
     const RunnerSpec::PrecacheStep& step = m_spec->precache.at(m_step);
     const QString program = m_runners->status(m_spec->id).executable;
     const auto tokens = m_spec->tokens(m_game.folder, QDir(m_game.folder).filePath(m_game.exe), m_game.titleId(), LaunchConfig::deviceType(m_settings, m_game.titleId(), *m_spec), 0);
+    // before the step's needs are looked at: a file another version left there is gone after this
+    if (const QString why = m_spec->clearCachesOfOtherVersions(); !why.isEmpty()) {
+        m_error = why;
+        onRunnerStepFinished(-1, static_cast<int>(QProcess::NormalExit));
+        return;
+    }
     for (const QString& need : step.needs) {
         const QFileInfo file(RunnerSpec::expand(need, tokens));
         if (file.isFile() && file.size() > 0)
@@ -361,18 +459,42 @@ void WarmupController::startRunnerStep()
     m_progress.etaS.reset();
     m_progress.ramFreeMb = qint64(HardwareInfo::availableRam() / (1024 * 1024));
     m_stepClock.start();
-    if (const QString why = m_spec->writeConfig(tokens); !why.isEmpty()) {
+    if (const QString why = m_spec->writeConfig(tokens, m_settings.gameOverrides(m_game.titleId())); !why.isEmpty()) {
         m_error = why;
         onRunnerStepFinished(-1, static_cast<int>(QProcess::NormalExit));
         return;
     }
 
-    auto* p = new ProcessTree(this);
-    m_process = p;
     // the game's choices reach a pre-cache the way they reach a run: its environment only, since
     // the pre-cache command line is the runner's own
-    p->setProcessEnvironment(m_spec->processEnvironment(tokens, m_settings.runnerOptions(m_spec->id), true,
-                                                        m_settings.gameOverrides(m_game.titleId())));
+    QProcessEnvironment environment = m_spec->processEnvironment(tokens, m_settings.runnerOptions(m_spec->id, m_game.titleId()), true,
+                                                                 m_settings.gameOverrides(m_game.titleId()));
+    QString start = program;
+    // A full pass runs the rebuild arguments where the spec names them, so a runner whose
+    // incremental steps only cover what earlier runs drew warms every known pipeline instead.
+    QStringList arguments = RunnerSpec::expand(step.argsFor(m_progress.full), tokens);
+#ifdef Q_OS_LINUX
+    if (WineLauncher::isWindowsProgram(program)) {
+        const WineLauncher::Launch wine = WineLauncher::forRunner(*m_spec, m_settings, environment);
+        if (!wine.problem.isEmpty()) {
+            m_error = wine.problem;
+            onRunnerStepFinished(-1, static_cast<int>(QProcess::NormalExit));
+            return;
+        }
+        // the runner is a Windows program: every path it is given is on Wine's Z: drive
+        const WineLauncher::RunnerCall call = WineLauncher::windowsCall(*m_spec, tokens, step.argsFor(m_progress.full),
+                                                                        m_settings.runnerOptions(m_spec->id, m_game.titleId()),
+                                                                        m_settings.gameOverrides(m_game.titleId()));
+        const WineLauncher::Wrapped w = WineLauncher::wrap(wine.choice, *m_spec, wine.prefix, program, call.arguments, call.environment, wine.gpuVendorId,
+                                                           WineLauncher::sharedFolders(*m_spec, m_game.folder), tokens, wine.found);
+        environment = w.environment;
+        start = w.program;
+        arguments = w.arguments;
+    }
+#endif
+    auto* p = new ProcessTree(this);
+    m_process = p;
+    p->setProcessEnvironment(environment);
     p->setWorkingDirectory(QFileInfo(program).absolutePath());
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
         while (p->canReadLine())
@@ -387,9 +509,7 @@ void WarmupController::startRunnerStep()
         }
     });
     emit progressChanged();
-    // A full pass runs the rebuild arguments where the spec names them, so a runner whose
-    // incremental steps only cover what earlier runs drew warms every known pipeline instead.
-    p->startTree(program, RunnerSpec::expand(step.argsFor(m_progress.full), tokens));
+    p->startTree(start, arguments);
 }
 
 void WarmupController::onRunnerLine(const QString& line)

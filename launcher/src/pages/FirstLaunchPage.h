@@ -6,6 +6,7 @@
 class Badge;
 class Button;
 class Card;
+class FoundInstalls;
 class ChoiceCard;
 class InfoNote;
 class Label;
@@ -29,6 +30,7 @@ public:
 
     explicit FirstLaunchPage(Services& services, QWidget* parent = nullptr);
     void setStep(int step);
+    FoundInstalls* existingInstalls() const { return m_existing; }
 
 signals:
     void addGamesRequested();
@@ -86,6 +88,9 @@ private:
     QButtonGroup* m_runnerPicks = nullptr;
     Label* m_runnerNotice = nullptr;
     QHash<QString, RunnerRow> m_runnerCards;
+    // runners set up before the launcher: looked for from the Game folders step on, shown on Runner
+    FoundInstalls* m_existing = nullptr;
+    Card* m_existingCard = nullptr;
     QString m_runnerChoice;
     bool m_runnerPicked = false;
     QString m_installRunner;

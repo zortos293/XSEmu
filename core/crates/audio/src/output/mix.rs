@@ -4,8 +4,9 @@
 //! (rate, read linearly between neighbouring frames).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Instant;
 
 use xsemu_telemetry::Owner;
 use xsemu_telemetry::alloc::owner_scope;
@@ -36,7 +37,7 @@ impl Sample {
         }
     }
 
-    fn read(self, b: &[u8]) -> f32 {
+    pub(crate) fn read(self, b: &[u8]) -> f32 {
         match self {
             Sample::F32 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
             Sample::I16 => f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0,
@@ -150,8 +151,42 @@ pub struct Stats {
     pub opened: AtomicU64,
     /// Mix frames rendered while at least one stream played.
     pub frames: AtomicU64,
-    /// Periods in which a playing stream ran out of frames.
+    /// Periods in which a playing stream ran out of frames: `starved` of them with none queued at
+    /// the period's start (the title hadn't written, or had stopped writing), `short` with some,
+    /// fewer than the period took.
     pub underruns: AtomicU64,
+    pub starved: AtomicU64,
+    pub short: AtomicU64,
+    /// Periods a playing stream had nothing queued before its first frame since it opened or
+    /// was reset: started ahead of its data, silent, not an underrun.
+    pub waiting: AtomicU64,
+    /// With `audio.mix_times` on: periods rendered, and the time spent rendering them (the streams
+    /// summed and their period callbacks run).
+    pub periods: AtomicU64,
+    pub nanos: AtomicU64,
+}
+
+static MIX_TIMES: AtomicBool = AtomicBool::new(false);
+
+/// Times the mixer's periods and the spatial passes (setting `audio.mix_times`).
+pub fn set_mix_times(on: bool) {
+    MIX_TIMES.store(on, Ordering::Relaxed);
+}
+
+pub fn mix_times() -> bool {
+    MIX_TIMES.load(Ordering::Relaxed)
+}
+
+/// Why a playing stream ran out in a period.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ran {
+    Whole,
+    /// Nothing queued when the period started.
+    Starved,
+    /// Nothing queued yet: no frame played since it opened or was reset.
+    Waiting,
+    /// Some queued, fewer than the period took.
+    Short,
 }
 
 #[derive(Default)]
@@ -210,6 +245,18 @@ impl Stream {
             s.queue.push_back(out);
         }
         frames
+    }
+
+    /// Queues as many of `frames`, already stereo, as there is room for, and says how many that was.
+    /// The first two channel volumes apply to the left and right.
+    pub fn write_frames(&self, frames: &[[f32; 2]]) -> usize {
+        let _scope = owner_scope(Owner::Audio);
+        let mut s = self.state();
+        let n = frames.len().min(self.capacity.saturating_sub(s.queue.len()));
+        let left = s.gains.first().copied().unwrap_or(1.0);
+        let right = s.gains.get(1).copied().unwrap_or(left);
+        s.queue.extend(frames[..n].iter().map(|f| [f[0] * left, f[1] * right]));
+        n
     }
 
     /// Queues `frames` frames of silence, as many as there is room for.
@@ -284,9 +331,13 @@ impl Stream {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Adds `out.len()` mix frames of the stream to `out`: false when it ran out first.
-    fn mix_into(&self, out: &mut [[f32; 2]]) -> bool {
+    /// Adds `out.len()` mix frames of the stream to `out`, and says whether it ran out first.
+    fn mix_into(&self, out: &mut [[f32; 2]]) -> Ran {
         let mut s = self.state();
+        let starved = s.queue.is_empty();
+        if starved && s.played == 0 {
+            return Ran::Waiting;
+        }
         let step = (u64::from(self.format.rate) << 32) / u64::from(RATE);
         let volume = if s.muted { 0.0 } else { s.volume };
         let mut whole = true;
@@ -306,7 +357,11 @@ impl Stream {
         s.queue.drain(..used);
         s.phase -= (used as u64) << 32;
         s.played += used as u64;
-        whole
+        match (whole, starved) {
+            (true, _) => Ran::Whole,
+            (false, true) => Ran::Starved,
+            (false, false) => Ran::Short,
+        }
     }
 }
 
@@ -347,6 +402,7 @@ impl Mixer {
     /// The next period: every playing stream's frames summed into `out` (cleared first), then each
     /// stream's period callback.
     pub fn render(&self, out: &mut [[f32; 2]]) {
+        let start = mix_times().then(Instant::now);
         out.fill([0.0; 2]);
         let streams: Vec<Arc<Stream>> = {
             let mut s = self.streams.lock().unwrap_or_else(|e| e.into_inner());
@@ -357,9 +413,17 @@ impl Mixer {
         let mut any = false;
         for stream in streams.iter().filter(|s| s.playing()) {
             any = true;
-            if !stream.mix_into(out) {
-                self.stats.underruns.fetch_add(1, Ordering::Relaxed);
-            }
+            let cause = match stream.mix_into(out) {
+                Ran::Whole => continue,
+                Ran::Waiting => {
+                    self.stats.waiting.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                Ran::Starved => &self.stats.starved,
+                Ran::Short => &self.stats.short,
+            };
+            cause.fetch_add(1, Ordering::Relaxed);
+            self.stats.underruns.fetch_add(1, Ordering::Relaxed);
         }
         if any {
             self.stats.frames.fetch_add(out.len() as u64, Ordering::Relaxed);
@@ -369,12 +433,19 @@ impl Mixer {
                 f();
             }
         }
+        if let Some(start) = start {
+            self.stats.periods.fetch_add(1, Ordering::Relaxed);
+            self.stats.nanos.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Held by the tests that turn `audio.mix_times` on and look at what it counts.
+    pub(crate) static TIMES: Mutex<()> = Mutex::new(());
 
     fn f32s(v: &[f32]) -> Vec<u8> {
         v.iter().flat_map(|s| s.to_le_bytes()).collect()
@@ -431,6 +502,92 @@ mod tests {
         mixer.render(&mut out);
         assert_eq!(out, [[0.5, 0.5], [0.0; 2], [0.0; 2], [0.0; 2]]);
         assert_eq!(mixer.stats.underruns.load(Ordering::Relaxed), 1);
+        // Running short, then starting a period with nothing queued: the two causes apart.
+        assert_eq!((mixer.stats.short.load(Ordering::Relaxed), mixer.stats.starved.load(Ordering::Relaxed)), (1, 0));
+        mixer.render(&mut out);
+        assert_eq!((mixer.stats.short.load(Ordering::Relaxed), mixer.stats.starved.load(Ordering::Relaxed)), (1, 1));
+        assert_eq!(mixer.stats.underruns.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_stream_started_ahead_of_its_data_waits_rather_than_underruns() {
+        let mixer = Mixer::default();
+        let s = mixer.open(Format::MIX, 16);
+        s.play(true);
+        let mut out = [[0.0; 2]; 4];
+        mixer.render(&mut out);
+        mixer.render(&mut out);
+        assert_eq!((mixer.stats.waiting.load(Ordering::Relaxed), mixer.stats.underruns.load(Ordering::Relaxed)), (2, 0));
+        s.write(&f32s(&[0.5, 0.5]));
+        mixer.render(&mut out);
+        mixer.render(&mut out);
+        assert_eq!(
+            (mixer.stats.underruns.load(Ordering::Relaxed), mixer.stats.starved.load(Ordering::Relaxed)),
+            (2, 1),
+            "once it played, running dry is"
+        );
+    }
+
+    /// Release benchmark of a 10 ms period with 8 streams playing (44.1 kHz stereo, 48 kHz 7.1
+    /// float and 48 kHz stereo float), the title's write of each period included, with
+    /// `audio.mix_times` off and on:
+    /// `cargo test --release -p xsemu-audio mix_throughput -- --ignored --nocapture --test-threads=1`.
+    #[test]
+    #[ignore = "benchmark"]
+    fn mix_throughput() {
+        let _times = TIMES.lock().unwrap_or_else(|e| e.into_inner());
+        let mixer = Mixer::default();
+        let formats = [
+            Format { rate: 44_100, channels: 2, mask: 0, sample: Sample::I16 },
+            Format { rate: RATE, channels: 8, mask: 0, sample: Sample::F32 },
+            Format::MIX,
+        ];
+        let streams: Vec<(Arc<Stream>, Vec<u8>)> = (0..8)
+            .map(|i| {
+                let format = formats[i % formats.len()];
+                let frames = format.rate as usize / 100 + 1;
+                let s = mixer.open(format, 4 * frames);
+                s.play(true);
+                let bytes = (0..frames * format.frame_bytes()).map(|b| (b * 37 % 251) as u8 & 0x3f).collect();
+                (s, bytes)
+            })
+            .collect();
+        let mut out = vec![[0.0f32; 2]; 480];
+        let mut time = |on: bool| {
+            set_mix_times(on);
+            let rounds = 4000;
+            let mut best = f64::MAX;
+            for _ in 0..5 {
+                let started = Instant::now();
+                for _ in 0..rounds {
+                    for (s, bytes) in &streams {
+                        s.write(bytes);
+                    }
+                    mixer.render(&mut out);
+                }
+                best = best.min(started.elapsed().as_secs_f64() * 1e6 / rounds as f64);
+            }
+            best
+        };
+        let (off, on) = (time(false), time(true));
+        set_mix_times(false);
+        println!("mixer: 8 streams, 480-frame period: {off:.2} us (times off), {on:.2} us (times on)");
+    }
+
+    #[test]
+    fn periods_are_timed_only_with_the_setting_on() {
+        let _times = TIMES.lock().unwrap_or_else(|e| e.into_inner());
+        let mixer = Mixer::default();
+        let s = mixer.open(Format::MIX, 16);
+        s.play(true);
+        let mut out = [[0.0; 2]; 4];
+        mixer.render(&mut out);
+        assert_eq!(mixer.stats.periods.load(Ordering::Relaxed), 0);
+        set_mix_times(true);
+        mixer.render(&mut out);
+        set_mix_times(false);
+        assert_eq!(mixer.stats.periods.load(Ordering::Relaxed), 1);
+        assert!(mixer.stats.nanos.load(Ordering::Relaxed) > 0);
     }
 
     #[test]

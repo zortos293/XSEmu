@@ -60,7 +60,7 @@ pub enum Value {
     Inst(InstId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinOp {
     Add = 0,
     Sub = 1,
@@ -77,7 +77,7 @@ pub enum BinOp {
     Xor = 12,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CastOp {
     Trunc = 0,
     ZExt = 1,
@@ -92,7 +92,7 @@ pub enum CastOp {
 }
 
 /// Comparison predicates with LLVM's numbers: floating ones below 16, integer ones from 32.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pred {
     FFalse = 0,
     FOeq = 1,
@@ -215,6 +215,24 @@ pub struct Body {
     pub blocks: Vec<Vec<InstId>>,
 }
 
+impl Body {
+    /// Whether each instruction, by id, is in a block: not one the cleanup took out.
+    pub fn placed(&self) -> Vec<bool> {
+        let mut placed = vec![false; self.insts.len()];
+        for id in self.blocks.iter().flatten() {
+            placed[id.0 as usize] = true;
+        }
+        placed
+    }
+}
+
+#[cfg(test)]
+impl Body {
+    pub(crate) fn op(&self, id: InstId) -> &Op {
+        &self.insts[id.0 as usize].op
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
@@ -273,15 +291,15 @@ pub enum Md {
 #[derive(Debug)]
 pub struct Module {
     pub(super) types: Vec<Type>,
-    type_ids: FxMap<Type, TypeId>,
+    pub(super) type_ids: FxMap<Type, TypeId>,
     pub(super) consts: Vec<Const>,
     const_ids: FxMap<Const, ConstId>,
     pub(super) globals: Vec<Global>,
     pub(super) functions: Vec<Function>,
-    function_ids: FxMap<String, FuncId>,
+    pub(super) function_ids: FxMap<String, FuncId>,
     pub(super) attrs: Vec<Vec<Attr>>,
     pub(super) metadata: Vec<Md>,
-    md_ids: FxMap<Md, MdId>,
+    pub(super) md_ids: FxMap<Md, MdId>,
     pub(super) named: Vec<(String, Vec<MdId>)>,
 }
 
@@ -346,6 +364,17 @@ impl Module {
         self.consts.push(c.clone());
         self.const_ids.insert(c, id);
         id
+    }
+
+    /// The bits of an integer constant, sign-extended from its width; none for any other value.
+    pub fn int_value(&self, v: Value) -> Option<i64> {
+        match v {
+            Value::Const(c) => match self.consts[c.0 as usize] {
+                Const::Int(_, bits) => Some(bits),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub fn const_type(&self, id: ConstId) -> TypeId {
@@ -418,6 +447,45 @@ impl Module {
         GlobalId(self.globals.len() as u32 - 1)
     }
 
+    /// The bytes of every group-shared (address space 3) global, as [`DATALAYOUT`] allocates them; a mesh shader's
+    /// `PSV0` records them.
+    pub fn group_shared_bytes(&self) -> u32 {
+        self.globals.iter().filter(|g| g.addrspace == 3).map(|g| self.layout(g.ty).0).sum::<u64>() as u32
+    }
+
+    /// The size and alignment in bytes of a value of type `ty` in memory under [`DATALAYOUT`], where every scalar
+    /// narrower than 32 bits is aligned to 4 and so takes 4.
+    fn layout(&self, ty: TypeId) -> (u64, u64) {
+        let round = |size: u64, align: u64| (size.next_multiple_of(align), align);
+        match self.type_of_id(ty) {
+            Type::Int(bits) if *bits > 32 => round(u64::from(bits.div_ceil(8)), 8),
+            Type::Int(_) | Type::Half | Type::Float | Type::Pointer(..) => (4, 4),
+            Type::Double => (8, 8),
+            Type::Array(n, t) => {
+                let (size, align) = self.layout(*t);
+                (n * size, align)
+            }
+            Type::Vector(n, t) => {
+                let bits = match self.type_of_id(*t) {
+                    Type::Int(bits) => *bits,
+                    Type::Half => 16,
+                    Type::Double => 64,
+                    _ => 32,
+                };
+                let size = u64::from(n * bits).div_ceil(8);
+                round(size, size.next_power_of_two())
+            }
+            Type::Struct(_, fields) => {
+                let (size, align) = fields.iter().fold((0, 1), |(at, align), &f| {
+                    let (size, a) = self.layout(f);
+                    (u64::next_multiple_of(at, a) + size, u64::max(align, a))
+                });
+                round(size, align)
+            }
+            Type::Void | Type::Label | Type::Metadata | Type::Function(..) => (0, 1),
+        }
+    }
+
     pub fn md(&mut self, md: Md) -> MdId {
         if let Some(&id) = self.md_ids.get(&md) {
             return id;
@@ -488,6 +556,16 @@ pub struct Builder<'m> {
 impl Builder<'_> {
     pub fn func(&self) -> FuncId {
         self.func
+    }
+
+    /// Instructions the function holds so far.
+    pub fn emitted(&self) -> usize {
+        self.body.blocks.iter().map(Vec::len).sum()
+    }
+
+    /// Instructions made so far, wherever they went: the next one's id.
+    pub fn made(&self) -> u32 {
+        self.body.insts.len() as u32
     }
 
     pub fn new_block(&mut self) -> BlockId {
@@ -658,8 +736,11 @@ impl Builder<'_> {
         self.terminate(Op::Unreachable);
     }
 
-    pub fn finish(self) -> FuncId {
+    pub fn finish(mut self) -> FuncId {
+        super::simplify::simplify(self.module, &mut self.body);
+        let name = self.module.functions[self.func.0 as usize].name.clone();
         self.module.functions[self.func.0 as usize].body = Some(self.body);
-        self.func
+        super::simplify::drop_unused_declarations(self.module);
+        self.module.function_ids[&name]
     }
 }

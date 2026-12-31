@@ -27,10 +27,13 @@ xsemu_test(tst_toolchains)
 xsemu_test(tst_settings)
 xsemu_test(tst_runners)
 xsemu_test(tst_runnercatalog)
+xsemu_test(tst_runnerdetect)
 target_compile_definitions(tst_runnercatalog PRIVATE XSEMU_RUNNER_CATALOG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../../runners/catalog.json")
 xsemu_test(tst_settingsprofile)
 xsemu_test(tst_quickstart)
 target_link_libraries(tst_quickstart PRIVATE xsemu_ui)
+xsemu_test(tst_runnerterms)
+target_link_libraries(tst_runnerterms PRIVATE xsemu_ui)
 xsemu_test(tst_customrunner)
 target_link_libraries(tst_customrunner PRIVATE xsemu_ui)
 add_executable(fake-custom-runner-tools fake-custom-runner-tools.cpp)
@@ -43,9 +46,17 @@ xsemu_test(tst_saveimport)
 xsemu_test(tst_savenativezip)
 xsemu_test(tst_savestore)
 xsemu_test(tst_savetransfer)
+xsemu_test(tst_savesync)
 xsemu_test(tst_savewgs)
+xsemu_test(tst_mods)
+# the theme's scroll bars and touch scrolling on a scroll area (one finger, from a stand-in touch screen)
+xsemu_test(tst_scrolling)
+target_link_libraries(tst_scrolling PRIVATE xsemu_ui)
 xsemu_test(tst_savespage)
 target_link_libraries(tst_savespage PRIVATE xsemu_ui)
+# the Runners page's cards shut to one strip each, opened by a click or the keyboard and remembered
+xsemu_test(tst_runnerspage)
+target_link_libraries(tst_runnerspage PRIVATE xsemu_ui)
 
 # a DexNom-shaped source build read back through every runner surface, then after a restart
 # (cargo is a small program here, so the build step starts the same way on every OS)
@@ -101,4 +112,34 @@ if(XSEMU_FAKE_EMULATOR)
     # processes as another emulator and fail where a serial run passes.
     set_tests_properties(tst_controllers tst_ingame tst_perf tst_update tst_savespage
                          PROPERTIES RESOURCE_LOCK emulator_slot)
+endif()
+
+# a runner's setup step (RunnerSetup): its exit codes, the run as administrator behind a stand-in elevator,
+# and what is kept of each answer, with a stand-in for the runner's own command
+add_executable(fake-setup-step fake-setup-step.cpp)
+target_link_libraries(fake-setup-step PRIVATE Qt6::Core)
+xsemu_warnings(fake-setup-step)
+xsemu_test(tst_runnersetup)
+target_link_libraries(tst_runnersetup PRIVATE xsemu_ui)
+add_dependencies(tst_runnersetup fake-setup-step)
+target_compile_definitions(tst_runnersetup PRIVATE XSEMU_FAKE_SETUP_STEP="$<TARGET_FILE:fake-setup-step>")
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # How a Windows runner starts on Linux (WineLauncher): the tool and Proton pick, the prefix's setup
+    # script end to end, and the whole tree tracked and killed, with one stand-in playing umu-run,
+    # proton, wine and winetricks by the name it is started as
+    add_executable(fake-wine-tool fake-wine-tool.cpp)
+    xsemu_warnings(fake-wine-tool)
+    xsemu_test(tst_winelauncher)
+    add_dependencies(tst_winelauncher fake-wine-tool)
+    target_compile_definitions(tst_winelauncher PRIVATE XSEMU_FAKE_WINE_TOOL="$<TARGET_FILE:fake-wine-tool>")
+    # it starts a process named like an emulator, which the tests that ask "is another one running" would see
+    set_tests_properties(tst_winelauncher PROPERTIES RESOURCE_LOCK emulator_slot)
+    # the GPU read from a Vulkan loader, with fake-vulkan standing in for libvulkan.so.1
+    add_library(fake-vulkan SHARED fake-vulkan.cpp)
+    target_include_directories(fake-vulkan PRIVATE ${XSEMU_VULKAN_INCLUDE})
+    xsemu_warnings(fake-vulkan)
+    xsemu_test(tst_hardwareinfo)
+    add_dependencies(tst_hardwareinfo fake-vulkan)
+    target_compile_definitions(tst_hardwareinfo PRIVATE XSEMU_FAKE_VULKAN="$<TARGET_FILE:fake-vulkan>")
 endif()

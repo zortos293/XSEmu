@@ -4,12 +4,17 @@
 //! title expects its image), committed and protected page by page, with the committed bytes charged
 //! to an owner. The rest comes with Phase 4 of docs/core/ARCHITECTURE.md.
 
+pub mod commit;
 pub mod console;
+pub mod core_view;
+pub mod gpu_visible;
 pub mod pages;
+pub mod profile;
 mod protect;
 #[cfg(windows)]
 mod region;
 pub mod sections;
+pub mod title_alloc;
 pub mod tracking;
 pub mod watch;
 
@@ -28,6 +33,25 @@ pub fn releases() -> u64 {
 /// Records that the title gave address space back (a `VirtualFree` with `MEM_RELEASE`).
 pub fn released() {
     RELEASES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+const BASES: usize = 4096;
+static BASE_RELEASES: [std::sync::atomic::AtomicU64; BASES] = [const { std::sync::atomic::AtomicU64::new(0) }; BASES];
+
+fn base_slot(base: u64) -> &'static std::sync::atomic::AtomicU64 {
+    &BASE_RELEASES[((base >> 16).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 52) as usize % BASES]
+}
+
+/// How many times an allocation starting at `base` has been given back ([`released_at`]), shared by the bases that
+/// hash alike: something opened over the allocation at `base` still describes the one there while this is unchanged.
+pub fn releases_at(base: u64) -> u64 {
+    base_slot(base).load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Records that the allocation starting at `base` was given back, by the title or by the Core.
+pub fn released_at(base: u64) {
+    base_slot(base).fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    released();
 }
 
 #[cfg(all(test, windows))]

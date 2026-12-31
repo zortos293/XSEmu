@@ -11,6 +11,7 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
+use super::allocator::Kind;
 use super::com::{Com, E_INVALIDARG, E_NOTIMPL, downcast};
 use super::descriptors::{DSV, RTV, host_view};
 use super::failures;
@@ -29,9 +30,16 @@ pub(super) fn rec<'a, T: List>(p: *mut Com<T>) -> &'a Recorder {
 }
 
 /// The host resource behind a title's resource pointer, borrowed for one recorded command (the
-/// title keeps its resources alive until the GPU is done with them).
+/// title keeps its resources alive until the GPU is done with them); none for a buffer whose bytes are several host
+/// buffers ([`Resource::whole`]).
 fn host<'a>(raw: *mut c_void) -> Option<&'a ID3D12Resource> {
-    resource(raw).map(|r| &r.host)
+    resource(raw).filter(|r| r.whole()).map(Resource::barrier_host)
+}
+
+/// As [`host`], the resource's own host resource, placed now if it had none; none (any resource) when the host refused
+/// to place it.
+fn own_host<'a>(raw: *mut c_void) -> Option<&'a ID3D12Resource> {
+    resource(raw).filter(|r| r.whole()).and_then(|r| r.own(r.host_state_now()))
 }
 
 /// The title's resource behind a pointer.
@@ -42,28 +50,28 @@ pub(super) fn resource<'a>(raw: *mut c_void) -> Option<&'a Resource> {
 
 /// Every host resource behind a title's resource pointer: one, or one per run of a buffer on title
 /// memory mapped out of order.
-pub(super) fn hosts<'a>(raw: *mut c_void) -> Vec<&'a ID3D12Resource> {
+pub(super) fn hosts(raw: *mut c_void) -> Vec<ID3D12Resource> {
     resource(raw).map(Resource::hosts).unwrap_or_default()
 }
 
 /// Bytes `[dst_at, dst_at + bytes)` of `dst` from `[src_at, ..)` of `src` as host buffer copies,
 /// split wherever either side moves to another host buffer.
-fn buffer_copies<'a>(
-    dst: &'a Resource,
+fn buffer_copies(
+    dst: &Resource,
     dst_at: u64,
-    src: &'a Resource,
+    src: &Resource,
     src_at: u64,
     bytes: u64,
-) -> Vec<(&'a ID3D12Resource, u64, &'a ID3D12Resource, u64, u64)> {
-    let _scope = owner_scope(Owner::TitleGraphics);
+) -> Vec<(ID3D12Resource, u64, ID3D12Resource, u64, u64)> {
+    let _scope = owner_scope(Owner::GpuObjects);
     let mut out = Vec::new();
     let mut done = 0;
     for (d, d_off, d_len) in dst.pieces(dst_at, bytes) {
         let mut taken = 0;
         while taken < d_len {
-            let Some(&(s, s_off, s_len)) = src.pieces(src_at + done, d_len - taken).first() else { return out };
+            let Some((s, s_off, s_len)) = src.pieces(src_at + done, d_len - taken).into_iter().next() else { return out };
             let n = s_len.min(d_len - taken);
-            out.push((d, d_off + taken, s, s_off, n));
+            out.push((d.clone(), d_off + taken, s, s_off, n));
             taken += n;
             done += n;
         }
@@ -121,20 +129,201 @@ fn host_states(r: Option<&Resource>) -> fn(u32) -> u32 {
     }
 }
 
-pub(super) fn barriers(count: u32, list: *const Barrier) -> Vec<D3D12_RESOURCE_BARRIER> {
-    let _scope = owner_scope(Owner::TitleGraphics);
+/// The host's side of the title's barriers, in the title's order: runs of barriers, and between them the copies
+/// between depth targets and their shadows that transitions into and out of unordered access take
+/// ([`shadow_transition`]).
+#[derive(Default)]
+pub(super) struct HostBarriers {
+    steps: Vec<Step>,
+}
+
+enum Step {
+    Barriers(Vec<D3D12_RESOURCE_BARRIER>),
+    Copy(ShadowCopy),
+}
+
+/// A copy between a depth target and its shadow: one subresource, or all of them.
+struct ShadowCopy {
+    to: ID3D12Resource,
+    from: ID3D12Resource,
+    subresource: Option<u32>,
+}
+
+impl HostBarriers {
+    pub(super) fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    /// Adds a barrier after everything so far.
+    fn push(&mut self, b: D3D12_RESOURCE_BARRIER) {
+        match self.steps.last_mut() {
+            Some(Step::Barriers(run)) => run.push(b),
+            _ => self.steps.push(Step::Barriers(vec![b])),
+        }
+    }
+
+    /// The barriers before any copy.
+    #[cfg(test)]
+    pub(super) fn first(&self) -> &[D3D12_RESOURCE_BARRIER] {
+        match self.steps.first() {
+            Some(Step::Barriers(run)) => run,
+            _ => &[],
+        }
+    }
+
+    /// [`for_queue`] on each run of barriers.
+    pub(super) fn for_queue(&mut self, kind: Kind) {
+        for step in &mut self.steps {
+            if let Step::Barriers(run) = step {
+                for_queue(kind, run);
+            }
+        }
+    }
+
+    /// Every host barrier, in order, and the resources the steps copy between, for `gpu.frame_diag`.
+    pub(super) fn all(&self) -> (Vec<&D3D12_RESOURCE_BARRIER>, Vec<usize>) {
+        let mut barriers = Vec::new();
+        let mut copied = Vec::new();
+        for s in &self.steps {
+            match s {
+                Step::Barriers(run) => barriers.extend(run.iter()),
+                Step::Copy(c) => copied.extend([c.to.as_raw() as usize, c.from.as_raw() as usize]),
+            }
+        }
+        (barriers, copied)
+    }
+
+    /// What `gpu.time_calls` times them as: barriers, or barriers with a depth target's shadow copies.
+    pub(super) fn work(&self) -> super::call_times::Kind {
+        match self.steps.iter().any(|s| matches!(s, Step::Copy(_))) {
+            true => super::call_times::Kind::Shadow,
+            false => super::call_times::Kind::Barriers,
+        }
+    }
+
+    /// Records them on `l`, then under `gpu.frame_diag` copies each texture they move out of a write state, for the
+    /// list `rec`.
+    pub(super) fn record_for(&self, l: &ID3D12GraphicsCommandList, rec: &super::list::Recorder) {
+        self.record(l);
+        if super::frame_diag::recording() {
+            let (barriers, copied) = self.all();
+            super::frame_diag::after_barriers(&rec.device().inner.gpu.device, l, rec as *const _ as usize, &barriers, &copied);
+        }
+    }
+
+    /// Records them on `l`, in order.
+    pub(super) fn record(&self, l: &ID3D12GraphicsCommandList) {
+        for step in &self.steps {
+            match step {
+                Step::Barriers(run) if run.is_empty() => {}
+                // SAFETY: barriers on live host resources.
+                Step::Barriers(run) => unsafe { l.ResourceBarrier(run) },
+                Step::Copy(c) => match c.subresource {
+                    // SAFETY: a whole-resource copy between a depth target and its shadow, of one format and size.
+                    None => unsafe { l.CopyResource(&c.to, &c.from) },
+                    Some(sub) => {
+                        let at = |r: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+                            pResource: borrow(r),
+                            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: sub },
+                        };
+                        // SAFETY: one whole subresource between a depth target and its shadow, of one format and size.
+                        unsafe { l.CopyTextureRegion(&at(&c.to), 0, 0, 0, &at(&c.from), None) };
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// A transition of `subresource` of `r` from `before` to `after`, none when they are the same.
+fn transition(r: &ID3D12Resource, subresource: u32, before: u32, after: u32) -> Option<D3D12_RESOURCE_BARRIER> {
+    (before != after).then(|| D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            Transition: ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                pResource: borrow(r),
+                Subresource: subresource,
+                StateBefore: D3D12_RESOURCE_STATES(before as i32),
+                StateAfter: D3D12_RESOURCE_STATES(after as i32),
+            }),
+        },
+    })
+}
+
+/// A depth target shaders also write ([`Resource::depth_shadowed`]) moving into or out of unordered access, where its
+/// shadow holds what shaders write: into it, the depth is copied to the shadow; out of it, the shadow back to the
+/// depth, which waits in a copy state meanwhile. False, for the plain transition, when it has no shadow to leave or
+/// the host refused the one it would enter.
+fn shadow_transition(r: &Resource, b: &Barrier, out: &mut HostBarriers) -> bool {
+    const UAV: u32 = D3D12_RESOURCE_STATE_UNORDERED_ACCESS.0 as u32;
+    const SOURCE: u32 = D3D12_RESOURCE_STATE_COPY_SOURCE.0 as u32;
+    const DEST: u32 = D3D12_RESOURCE_STATE_COPY_DEST.0 as u32;
+    let entering = b.after() & UAV != 0;
+    let shadow = if entering { r.make_shadow() } else { r.shadow() };
+    let Some(shadow) = shadow.cloned() else { return false };
+    let (before, after) = (states::host_state_without_uav(b.before()), states::host_state_without_uav(b.after()));
+    let sub = b.subresource();
+    let (depth_copy, shadow_copy) = if entering { (SOURCE, DEST) } else { (DEST, SOURCE) };
+    let all = sub == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    let (to, from) = if entering { (shadow.clone(), r.host().clone()) } else { (r.host().clone(), shadow.clone()) };
+    transition(r.host(), sub, before, depth_copy).into_iter().chain(transition(&shadow, sub, UAV, shadow_copy)).for_each(|b| out.push(b));
+    out.steps.push(Step::Copy(ShadowCopy { to, from, subresource: (!all).then_some(sub) }));
+    transition(&shadow, sub, shadow_copy, UAV).into_iter().chain(transition(r.host(), sub, depth_copy, after)).for_each(|b| out.push(b));
+    let layers = if all { u64::from(r.desc.DepthOrArraySize) } else { 1 };
+    super::activity::add(super::activity::Count::ShadowCopies, 1);
+    super::activity::add(super::activity::Count::ShadowBytes, r.desc.Width * u64::from(r.desc.Height) * layers * r.host_format_bytes());
+    true
+}
+
+pub(super) fn barriers(count: u32, list: *const Barrier) -> HostBarriers {
+    let _scope = owner_scope(Owner::GpuObjects);
+    let mut out = HostBarriers::default();
     if list.is_null() {
-        return Vec::new();
+        return out;
     }
     // SAFETY: the title's array of `count` barriers.
     let list = unsafe { std::slice::from_raw_parts(list, count as usize) };
-    let mut out = Vec::with_capacity(list.len());
     for b in list {
         let flags = D3D12_RESOURCE_BARRIER_FLAGS(states::host_barrier_flags(b.flags) as i32);
         let anon = match D3D12_RESOURCE_BARRIER_TYPE(b.kind as i32) {
             D3D12_RESOURCE_BARRIER_TYPE_TRANSITION => {
                 if let Some(r) = resource(b.a) {
+                    let map = host_states(Some(r));
+                    let changes = r.shared().is_some() && map(b.before()) != map(b.after());
+                    let refused = changes && r.own(D3D12_RESOURCE_STATES(map(b.before()) as i32)).is_none();
                     r.states.set(b.subresource(), b.after());
+                    if refused {
+                        // With no buffer of its own to transition, the transition orders all work, as a sync point does.
+                        out.push(D3D12_RESOURCE_BARRIER {
+                            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                                UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: ManuallyDrop::new(None) }),
+                            },
+                        });
+                        out.push(D3D12_RESOURCE_BARRIER {
+                            Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+                            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                                Aliasing: ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
+                                    pResourceBefore: ManuallyDrop::new(None),
+                                    pResourceAfter: ManuallyDrop::new(None),
+                                }),
+                            },
+                        });
+                        continue;
+                    }
+                }
+                const UAV: u32 = D3D12_RESOURCE_STATE_UNORDERED_ACCESS.0 as u32;
+                if let Some(r) = resource(b.a).filter(|r| r.depth_shadowed())
+                    && (b.before() & UAV != 0) != (b.after() & UAV != 0)
+                {
+                    // A split transition's copies go at its end, as one whole transition.
+                    if flags.contains(D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) || shadow_transition(r, b, &mut out) {
+                        continue;
+                    }
                 }
                 let r = resource(b.a);
                 let writable = r.is_some_and(Resource::shader_writable);
@@ -154,7 +343,7 @@ pub(super) fn barriers(count: u32, list: *const Barrier) -> Vec<D3D12_RESOURCE_B
                     if writable && before == D3D12_RESOURCE_STATE_UNORDERED_ACCESS.0 as u32 && b.before() != b.after() && !begin_only {
                         for r in hosts(b.a) {
                             let anon =
-                                D3D12_RESOURCE_BARRIER_0 { UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: borrow(r) }) };
+                                D3D12_RESOURCE_BARRIER_0 { UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: borrow(&r) }) };
                             out.push(D3D12_RESOURCE_BARRIER {
                                 Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                                 Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -167,7 +356,7 @@ pub(super) fn barriers(count: u32, list: *const Barrier) -> Vec<D3D12_RESOURCE_B
                 for r in hosts(b.a) {
                     let anon = D3D12_RESOURCE_BARRIER_0 {
                         Transition: ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
-                            pResource: borrow(r),
+                            pResource: borrow(&r),
                             Subresource: b.subresource(),
                             StateBefore: D3D12_RESOURCE_STATES(before as i32),
                             StateAfter: D3D12_RESOURCE_STATES(after as i32),
@@ -179,15 +368,19 @@ pub(super) fn barriers(count: u32, list: *const Barrier) -> Vec<D3D12_RESOURCE_B
             }
             D3D12_RESOURCE_BARRIER_TYPE_ALIASING => D3D12_RESOURCE_BARRIER_0 {
                 Aliasing: ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
-                    pResourceBefore: host(b.a).map(borrow).unwrap_or_default(),
-                    pResourceAfter: host(b.b as *mut c_void).map(borrow).unwrap_or_default(),
+                    pResourceBefore: own_host(b.a).map(borrow).unwrap_or_default(),
+                    pResourceAfter: own_host(b.b as *mut c_void).map(borrow).unwrap_or_default(),
                 }),
             },
             // A resource the host made without unordered access has no unordered accesses to order.
-            D3D12_RESOURCE_BARRIER_TYPE_UAV if resource(b.a).is_some_and(|r| !r.takes_uav()) => continue,
-            D3D12_RESOURCE_BARRIER_TYPE_UAV if hosts(b.a).len() > 1 => {
+            // A resource the host made without unordered access has no unordered accesses to order, but its shadow's.
+            D3D12_RESOURCE_BARRIER_TYPE_UAV if resource(b.a).is_some_and(|r| !r.takes_uav()) => {
+                let Some(shadow) = resource(b.a).and_then(Resource::shadow) else { continue };
+                D3D12_RESOURCE_BARRIER_0 { UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: borrow(shadow) }) }
+            }
+            D3D12_RESOURCE_BARRIER_TYPE_UAV if resource(b.a).is_some_and(|r| !r.whole()) => {
                 for r in hosts(b.a) {
-                    let anon = D3D12_RESOURCE_BARRIER_0 { UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: borrow(r) }) };
+                    let anon = D3D12_RESOURCE_BARRIER_0 { UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: borrow(&r) }) };
                     out.push(D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE(b.kind as i32), Flags: flags, Anonymous: anon });
                 }
                 continue;
@@ -222,14 +415,74 @@ pub(super) fn filled_transitions(count: u32, list: *const Barrier) -> Vec<Transi
     .collect()
 }
 
+/// The host states a compute list may name in a barrier (`D3D12_RESOURCE_STATES`): common, vertex and constant
+/// buffer, unordered access, non-pixel shader resource, indirect argument, copy destination and source, and
+/// acceleration structure.
+const COMPUTE_STATES: i32 = 0x1 | 0x8 | 0x40 | 0x200 | 0x400 | 0x800 | 0x40_0000;
+
+/// The host states a copy list may name: common, copy destination and source.
+const COPY_STATES: i32 = 0x400 | 0x800;
+
+/// Fits `barriers` to the host queue a list of `kind` runs on, whose runtime fails the list's `Close` for a state it
+/// can't reach. The console's compute and DMA queues take the direct queue's states; on the host, a compute list's
+/// pixel-shader read becomes the non-pixel read it can do, and other states a queue can't reach are left out, along
+/// with a transition left with nothing to change. A direct list's barriers stay as they are.
+pub(super) fn for_queue(kind: Kind, barriers: &mut Vec<D3D12_RESOURCE_BARRIER>) {
+    if kind == Kind::Direct {
+        return;
+    }
+    barriers.retain_mut(|b| {
+        if b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION {
+            return true;
+        }
+        // SAFETY: a transition barrier's union member.
+        let t = unsafe { &mut *b.Anonymous.Transition };
+        (t.StateBefore, t.StateAfter) = (queue_state(kind, t.StateBefore), queue_state(kind, t.StateAfter));
+        t.StateBefore != t.StateAfter
+    });
+}
+
+/// The host state `s` as a list of `kind` names it ([`for_queue`]).
+pub(super) fn queue_state(kind: Kind, s: D3D12_RESOURCE_STATES) -> D3D12_RESOURCE_STATES {
+    match kind {
+        Kind::Direct => s,
+        Kind::Compute => {
+            let read = if s.0 & 0x80 != 0 { 0x40 } else { 0 };
+            D3D12_RESOURCE_STATES((s.0 | read) & COMPUTE_STATES)
+        }
+        Kind::Dma => D3D12_RESOURCE_STATES(s.0 & COPY_STATES),
+    }
+}
+
+/// The host state each buffer a transition of `list` names is left in on a list of `kind`, by its pointer and serial:
+/// what the recording list knows of them, since other lists recording at once move the states the resources keep.
+pub(super) fn buffer_states(kind: Kind, count: u32, list: *const Barrier) -> Vec<((u64, u64), D3D12_RESOURCE_STATES)> {
+    if list.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: the title's array of `count` barriers.
+    let list = unsafe { std::slice::from_raw_parts(list, count as usize) };
+    let ends = list.iter().filter(|b| {
+        D3D12_RESOURCE_BARRIER_TYPE(b.kind as i32) == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION
+            && !D3D12_RESOURCE_BARRIER_FLAGS(states::host_barrier_flags(b.flags) as i32).contains(D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY)
+    });
+    ends.filter_map(|b| {
+        let r = resource(b.a).filter(|r| r.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)?;
+        Some(((b.a as u64, r.serial), queue_state(kind, D3D12_RESOURCE_STATES(host_states(Some(r))(b.after()) as i32))))
+    })
+    .collect()
+}
+
 /// `ResourceBarrier` returns the console's "barrier actions" (u64): none to report.
 unsafe extern "system" fn resource_barrier<T: List>(p: *mut Com<T>, count: u32, list: *const Barrier) -> u64 {
-    let _scope = owner_scope(Owner::TitleGraphics);
-    let b = barriers(count, list);
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Barrier);
+    let _scope = owner_scope(Owner::GpuObjects);
+    let mut b = barriers(count, list);
+    b.for_queue(rec(p).kind);
     if !b.is_empty() {
-        // SAFETY: barriers on live host resources.
-        rec(p).record(|l| unsafe { l.ResourceBarrier(&b) });
+        rec(p).record_as(b.work(), |l| b.record_for(l, rec(p)));
         rec(p).transitions(filled_transitions(count, list));
+        rec(p).note_buffer_states(buffer_states(rec(p).kind, count, list));
     }
     0
 }
@@ -252,16 +505,93 @@ fn unknown_view(what: &str, handle: u64, kind: u32) {
 }
 
 unsafe extern "system" fn clear_rtv(p: *mut Com<GraphicsList>, handle: u64, color: *const [f32; 4], count: u32, list: *const RECT) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Clear);
     // SAFETY: a render target view descriptor in title memory.
     let Some((r, h)) = (unsafe { host_view(handle, RTV) }) else { return unknown_view("ClearRenderTargetView", handle, RTV) };
     // SAFETY: the title's colour.
     let mut color = unsafe { color.as_ref() }.copied().unwrap_or_default();
-    if super::resource::rendered_as(&r.inner.desc).is_some() {
+    if super::resource::rendered_as(&r.inner.desc).is_some() && crate::formats::dxgi::stored_without_alpha(r.inner.desc.Format.0 as u32) {
         color[3] = 1.0;
     }
     let rects = rects(count, list);
+    super::frame_diag::clear(rec(p) as *const _ as usize, "render target", r.inner.host().as_raw() as usize, color);
     // SAFETY: a live host view.
-    rec(p).record(|l| unsafe { l.ClearRenderTargetView(h, &color, (!rects.is_empty()).then_some(rects)) });
+    rec(p)
+        .record_as(super::call_times::Kind::Clear, |l| unsafe { l.ClearRenderTargetView(h, &color, (!rects.is_empty()).then_some(rects)) });
+}
+
+/// The host views of a UAV clear: the console slot at `gpu` in the list's heap, holding the descriptor the title
+/// wrote at `cpu`, read from those bytes. `None`, with the clear named once, when it names nothing the
+/// host can write.
+fn clear_views(p: *mut Com<GraphicsList>, what: &'static str, gpu: u64, cpu: u64) -> Option<super::heaps::ClearViews> {
+    let device = rec(p).device();
+    let read = || {
+        // SAFETY: a readable 32-byte console descriptor.
+        super::fill::readable(cpu, 32).then(|| unsafe { std::ptr::read_unaligned(cpu as *const [u32; 8]) })
+    };
+    let inner = &device.inner;
+    let views = inner.bindless.clear_views(gpu, read, |a, bytes| {
+        let _placing = super::resource::placing();
+        inner.chunks.target_at(&inner.gpu.device, &inner.bindless, a, bytes)
+    });
+    if views.is_none() {
+        failures::failed(E_NOTIMPL, what, || format!("view at {gpu:#x} (CPU {cpu:#x}) names nothing the host can write; skipped"));
+    }
+    views
+}
+
+/// `ClearUnorderedAccessViewUint`, on the host's view of the same memory.
+unsafe extern "system" fn clear_uav_uint(
+    p: *mut Com<GraphicsList>,
+    gpu: u64,
+    cpu: u64,
+    _resource: *mut c_void,
+    values: *const [u32; 4],
+    count: u32,
+    list: *const RECT,
+) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Clear);
+    let Some(v) = clear_views(p, "ClearUnorderedAccessViewUint", gpu, cpu) else { return };
+    // SAFETY: the title's four values.
+    let values = unsafe { values.as_ref() }.copied().unwrap_or_default();
+    let rects = rects(count, list);
+    let bindless = &rec(p).device().inner.bindless;
+    // SAFETY: live host views in our heaps, the shader-visible one set on the list first.
+    let recorded = rec(p).record_clear(&v, |l| unsafe {
+        l.SetDescriptorHeaps(&[Some(bindless.heap.clone()), Some(bindless.sampler_heap.clone())]);
+        bindless.with_clear_view(&v, |cpu| l.ClearUnorderedAccessViewUint(v.gpu, cpu, &v.resource, &values, rects))
+    });
+    if !recorded {
+        failures::failed(E_NOTIMPL, "ClearUnorderedAccessViewUint", || format!("view at {gpu:#x}: no recording list; skipped"));
+    }
+    rec(p).probe("ClearUnorderedAccessViewUint");
+}
+
+/// `ClearUnorderedAccessViewFloat`, as [`clear_uav_uint`].
+unsafe extern "system" fn clear_uav_float(
+    p: *mut Com<GraphicsList>,
+    gpu: u64,
+    cpu: u64,
+    _resource: *mut c_void,
+    values: *const [f32; 4],
+    count: u32,
+    list: *const RECT,
+) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Clear);
+    let Some(v) = clear_views(p, "ClearUnorderedAccessViewFloat", gpu, cpu) else { return };
+    // SAFETY: the title's four values.
+    let values = unsafe { values.as_ref() }.copied().unwrap_or_default();
+    let rects = rects(count, list);
+    let bindless = &rec(p).device().inner.bindless;
+    // SAFETY: as above.
+    let recorded = rec(p).record_clear(&v, |l| unsafe {
+        l.SetDescriptorHeaps(&[Some(bindless.heap.clone()), Some(bindless.sampler_heap.clone())]);
+        bindless.with_clear_view(&v, |cpu| l.ClearUnorderedAccessViewFloat(v.gpu, cpu, &v.resource, &values, rects))
+    });
+    if !recorded {
+        failures::failed(E_NOTIMPL, "ClearUnorderedAccessViewFloat", || format!("view at {gpu:#x}: no recording list; skipped"));
+    }
+    rec(p).probe("ClearUnorderedAccessViewFloat");
 }
 
 unsafe extern "system" fn clear_dsv(
@@ -273,11 +603,18 @@ unsafe extern "system" fn clear_dsv(
     count: u32,
     list: *const RECT,
 ) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Clear);
     // SAFETY: a depth view descriptor in title memory.
-    let Some((_r, h)) = (unsafe { host_view(handle, DSV) }) else { return unknown_view("ClearDepthStencilView", handle, DSV) };
+    let Some((r, h)) = (unsafe { host_view(handle, DSV) }) else { return unknown_view("ClearDepthStencilView", handle, DSV) };
+    super::frame_diag::clear(
+        rec(p) as *const _ as usize,
+        "depth",
+        r.inner.host().as_raw() as usize,
+        [depth, f32::from(stencil), flags as f32, 0.0],
+    );
     let rects = rects(count, list);
     // SAFETY: a live host view.
-    rec(p).record(|l| unsafe {
+    rec(p).record_as(super::call_times::Kind::Clear, |l| unsafe {
         l.ClearDepthStencilView(h, D3D12_CLEAR_FLAGS(flags as i32), depth, stencil, (!rects.is_empty()).then_some(rects))
     });
 }
@@ -290,14 +627,16 @@ unsafe extern "system" fn copy_buffer_region<T: List>(
     src_offset: u64,
     bytes: u64,
 ) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     let (Some(d), Some(s)) = (resource(dst), resource(src)) else { return };
     let copies = buffer_copies(d, dst_offset, s, src_offset, bytes);
-    rec(p).record(|l| {
-        for &(d, d_at, s, s_at, n) in &copies {
+    rec(p).record_as(super::call_times::Kind::Copy, |l| {
+        for (d, d_at, s, s_at, n) in &copies {
             // SAFETY: live host buffers.
-            unsafe { l.CopyBufferRegion(d, d_at, s, s_at, n) };
+            unsafe { l.CopyBufferRegion(d, *d_at, s, *s_at, *n) };
         }
     });
+    rec(p).probe("CopyBufferRegion");
 }
 
 /// The console's copy location: the PC's layout, its resource the console's object.
@@ -317,7 +656,7 @@ fn location(loc: *const Location) -> Option<D3D12_TEXTURE_COPY_LOCATION> {
     let l = unsafe { loc.as_ref() }?;
     let res = resource(l.resource)?;
     let (r, anon) = if l.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX.0 as u32 {
-        (&res.host, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: l.footprint.Offset as u32 })
+        (res.host().clone(), D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: l.footprint.Offset as u32 })
     } else {
         let need = footprint_bytes(&l.footprint.Footprint);
         let pieces = res.pieces(l.footprint.Offset, need);
@@ -327,10 +666,11 @@ fn location(loc: *const Location) -> Option<D3D12_TEXTURE_COPY_LOCATION> {
             });
             return None;
         }
-        let (r, at, _) = *pieces.first()?;
+        let (r, at, _) = pieces.into_iter().next()?;
         (r, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: at, ..l.footprint } })
     };
-    Some(D3D12_TEXTURE_COPY_LOCATION { pResource: borrow(r), Type: D3D12_TEXTURE_COPY_TYPE(l.kind as i32), Anonymous: anon })
+    // The resource (or its run) keeps the host resource alive past this clone, for the recorded command.
+    Some(D3D12_TEXTURE_COPY_LOCATION { pResource: borrow(&r), Type: D3D12_TEXTURE_COPY_TYPE(l.kind as i32), Anonymous: anon })
 }
 
 /// The bytes a buffer footprint spans: every row of every slice, the last row only as wide as the
@@ -372,6 +712,7 @@ unsafe extern "system" fn copy_texture_region<T: List>(
     src: *const Location,
     area: *const D3D12_BOX,
 ) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     // SAFETY: the title's locations, or null.
     let named = |l: *const Location| unsafe { l.as_ref() }.and_then(|l| resource(l.resource));
     if let (Some(d), Some(s)) = (named(dst), named(src))
@@ -379,20 +720,34 @@ unsafe extern "system" fn copy_texture_region<T: List>(
     {
         return;
     }
+    // SAFETY: the title's location, or null.
+    if let Some(l) = unsafe { dst.as_ref() }
+        && l.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX.0 as u32
+        && let Some(r) = resource(l.resource)
+    {
+        r.device.inner.fills.map_for_copy(&r.device.inner.gpu.device, r, Some(&[l.footprint.Offset as u32]));
+    }
+    // SAFETY: the title's location, or null.
+    if let Some(l) = unsafe { src.as_ref() }
+        && let Some(r) = resource(l.resource)
+    {
+        r.device.inner.fills.touch(r);
+    }
     let (Some(d), Some(s)) = (location(dst), location(src)) else { return };
     // SAFETY: live host resources; the title's box, or null.
-    rec(p).record(|l| unsafe { l.CopyTextureRegion(&d, x, y, z, &s, (!area.is_null()).then_some(area)) });
+    rec(p).record_as(super::call_times::Kind::Copy, |l| unsafe { l.CopyTextureRegion(&d, x, y, z, &s, (!area.is_null()).then_some(area)) });
+    rec(p).probe("CopyTextureRegion");
 }
 
-/// Whether a copy between `d` and `s` is one the host can't make, logged at `site`: a texture stored in a wider
-/// format than the title's ([`super::resource::rendered_as`]) copied to or from anything not stored the same way,
+/// Whether a copy between `d` and `s` is one the host can't make, logged at `site`: a texture stored in another
+/// format than the title's ([`super::resource::stored_form`]) copied to or from anything not stored the same way,
 /// whose bytes are laid out in the title's format.
 fn stored_apart(site: &'static str, d: &Resource, s: &Resource) -> bool {
-    let (to, from) = (super::resource::rendered_as(&d.desc), super::resource::rendered_as(&s.desc));
+    let (to, from) = (super::resource::stored_form(&d.desc), super::resource::stored_form(&s.desc));
     if to == from {
         return false;
     }
-    failures::failed_each(E_NOTIMPL, site, "a texture stored in a wider format on the host", || {
+    failures::failed_each(E_NOTIMPL, site, "a texture stored in another format on the host", || {
         format!("to {:#x} (format {}), from {:#x} (format {})", d.address, d.desc.Format.0, s.address, s.desc.Format.0)
     });
     true
@@ -409,32 +764,40 @@ unsafe extern "system" fn copy_texture_region_x(
     area: *const D3D12_BOX,
     _flags: u32,
 ) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     // SAFETY: the same shape without the flags.
     unsafe { copy_texture_region(p, dst, x, y, z, src, area) }
 }
 
 /// A buffer that starts inside its host buffer copies as a region of its own width.
 unsafe extern "system" fn copy_resource<T: List>(p: *mut Com<T>, dst: *mut c_void, src: *mut c_void) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     let (Some(dr), Some(sr)) = (resource(dst), resource(src)) else { return };
     if stored_apart("ID3D12GraphicsCommandList::CopyResource", dr, sr) {
         return;
     }
-    let (d, d_at, s, s_at) = (&dr.host, dr.offset, &sr.host, sr.offset);
-    if d_at == 0 && s_at == 0 && dr.runs.is_empty() && sr.runs.is_empty() {
+    dr.device.inner.fills.map_for_copy(&dr.device.inner.gpu.device, dr, None);
+    sr.device.inner.fills.touch(sr);
+    let (d_at, s_at) = (dr.offset, sr.offset);
+    if d_at == 0 && s_at == 0 && dr.whole() && sr.whole() && dr.shared().is_none() && sr.shared().is_none() {
+        let (d, s) = (dr.host(), sr.host());
         // SAFETY: live host resources.
-        rec(p).record(|l| unsafe { l.CopyResource(d, s) });
+        rec(p).record_as(super::call_times::Kind::Copy, |l| unsafe { l.CopyResource(d, s) });
+        rec(p).probe("CopyResource");
         return;
     }
     let copies = buffer_copies(dr, 0, sr, 0, dr.desc.Width);
-    rec(p).record(|l| {
-        for &(d, d_at, s, s_at, n) in &copies {
+    rec(p).record_as(super::call_times::Kind::Copy, |l| {
+        for (d, d_at, s, s_at, n) in &copies {
             // SAFETY: live host buffers.
-            unsafe { l.CopyBufferRegion(d, d_at, s, s_at, n) };
+            unsafe { l.CopyBufferRegion(d, *d_at, s, *s_at, *n) };
         }
     });
+    rec(p).probe("CopyResource");
 }
 
 unsafe extern "system" fn copy_resource_x(p: *mut Com<GraphicsList>, dst: *mut c_void, src: *mut c_void, _flags: u32) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     // SAFETY: the same shape without the flags.
     unsafe { copy_resource(p, dst, src) }
 }
@@ -447,7 +810,7 @@ unsafe extern "system" fn copy_resource_x(p: *mut Com<GraphicsList>, dst: *mut c
 /// device's features, resolve ones on sampler feedback). Without them, it is the widest legacy
 /// pair: every UAV access, and an aliasing barrier over every placed resource.
 unsafe extern "system" fn sync_x(p: *mut Com<GraphicsList>, _sync: u32, _control: u32, _address: u64, _size: usize) {
-    rec(p).record(|l| {
+    rec(p).record_as(super::call_times::Kind::Barriers, |l| {
         if let Some(l7) = enhanced(l) {
             let global = D3D12_GLOBAL_BARRIER {
                 SyncBefore: D3D12_BARRIER_SYNC_ALL,
@@ -547,9 +910,10 @@ unsafe extern "system" fn resolve_query_data<T: List>(
         });
         return;
     }
-    let Some(&(d, d_at, _)) = pieces.first() else { return };
+    let Some((d, d_at, _)) = pieces.into_iter().next() else { return };
     // SAFETY: a live host query heap and buffer.
-    rec(p).record(|l| unsafe { l.ResolveQueryData(h, host, first, count, d, d_at) });
+    rec(p).record(|l| unsafe { l.ResolveQueryData(h, host, first, count, &d, d_at) });
+    rec(p).probe("ResolveQueryData");
 }
 
 /// `SetPredication(buffer, offset, op)`: draws and dispatches skip while the 64-bit value there is
@@ -560,8 +924,8 @@ unsafe extern "system" fn set_predication(p: *mut Com<GraphicsList>, buffer: *mu
         return;
     }
     let Some(res) = resource(buffer) else { return };
-    let Some(&(b, at, _)) = res.pieces(offset, 8).first() else { return };
-    rec(p).set_predication(Some((b.clone(), at, D3D12_PREDICATION_OP(op))));
+    let Some((b, at, _)) = res.pieces(offset, 8).into_iter().next() else { return };
+    rec(p).set_predication(Some((b, at, D3D12_PREDICATION_OP(op))));
 }
 
 /// `SetPerfectOcclusionQueriesX(enable)`: the host's occlusion counts are always exact.
@@ -573,15 +937,15 @@ type Pieces = Vec<(ID3D12Resource, u64, u64)>;
 /// The host buffers under `len` bytes at title GPU address `address`, for the GPU to read or with
 /// `write` to write: the pieces of the title's buffer there (one per run of a buffer mapped out of
 /// order), else the title memory there seen as a heap, which the list's allocator keeps open.
-fn host_spans(rec: &Recorder, address: u64, len: u64, write: bool) -> Result<(Pieces, Option<Arc<Chunk>>), String> {
-    let _scope = owner_scope(Owner::TitleGraphics);
+pub(super) fn host_spans(rec: &Recorder, address: u64, len: u64, write: bool) -> Result<(Pieces, Option<Arc<Chunk>>), String> {
+    let _scope = owner_scope(Owner::GpuObjects);
     if let Some(r) = buffer_at(address) {
         let res = &r.inner;
         let at = address - res.address;
         if at + len > res.desc.Width {
             return Err(format!("{len:#x} bytes at {address:#x} run past the buffer there"));
         }
-        let pieces: Pieces = res.pieces(at, len).into_iter().map(|(h, o, n)| (h.clone(), o, n)).collect();
+        let pieces: Pieces = res.pieces(at, len);
         for (host, ..) in &pieces {
             let mut heap = D3D12_HEAP_PROPERTIES::default();
             // SAFETY: a live host resource and an out struct.
@@ -590,6 +954,10 @@ fn host_spans(rec: &Recorder, address: u64, len: u64, write: bool) -> Result<(Pi
             }
         }
         return Ok((pieces, None));
+    }
+    if write && !xsemu_memory::gpu_visible::all(address..address + len) {
+        super::activity::add(super::activity::Count::WritesRefused, 1);
+        return Err(format!("{len:#x} bytes at {address:#x} aren't all title memory the title gave the GPU access to"));
     }
     let d = &rec.device().inner;
     let (chunk, at) = d.chunks.open(&d.gpu.device, &d.bindless, address, len).map_err(|e| e.message())?;
@@ -642,6 +1010,7 @@ fn write_value<T: List>(p: *mut Com<T>, site: &'static str, address: u64, value:
         // SAFETY: parameters and modes of `n` entries, alive for the call.
         unsafe { l2.WriteBufferImmediate(n, params.as_ptr(), Some(modes.as_ptr())) };
     });
+    rec.probe(site);
 }
 
 /// `Write32BitValueBottomOfPipeX(address, value, flush, flags)`: after all the work before it.
@@ -670,7 +1039,7 @@ unsafe extern "system" fn write64_bottom<T: List>(p: *mut Com<T>, address: u64, 
     if flags != 0 {
         static SEEN: AtomicU32 = AtomicU32::new(0);
         if SEEN.fetch_or(flags, Ordering::Relaxed) & flags == 0 {
-            let _scope = owner_scope(Owner::TitleGraphics);
+            let _scope = owner_scope(Owner::GpuObjects);
             eprintln!("xsemu-core: d3d12_xs: {SITE}: timestamp flags {flags:#x}, the GPU's timestamp");
         }
         write_stamp(p, SITE, address);
@@ -770,6 +1139,27 @@ unsafe extern "system" fn rs_set_shading_rate(p: *mut Com<GraphicsList>, rate: u
 /// which costs only time.
 unsafe extern "system" fn rs_set_shading_rate_x(_: *mut Com<GraphicsList>, _settings: *const c_void) {}
 
+/// `AllocateFromCommandAllocatorX(size, alignment)`: `size` bytes at a multiple of `alignment` (a power of two; 0
+/// takes 1) from the list's allocator, which the title writes with the CPU and hands the GPU at the same address, as a
+/// root view or a table, until it resets the allocator. Null when it can't be had.
+unsafe extern "system" fn allocate_from_command_allocator_x(p: *mut Com<GraphicsList>, size: u32, alignment: u32) -> *mut c_void {
+    let align = u64::from(alignment.max(1));
+    let got = if align.is_power_of_two() {
+        rec(p).allocate(u64::from(size), align).unwrap_or_else(|| Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL)))
+    } else {
+        Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))
+    };
+    match got {
+        Ok(at) => at as *mut c_void,
+        Err(e) => {
+            failures::failed(e.code().0, "ID3D12GraphicsCommandList::AllocateFromCommandAllocatorX", || {
+                format!("p = {p:?}, size = {size:#x}, alignment = {alignment:#x}: {e}")
+            });
+            std::ptr::null_mut()
+        }
+    }
+}
+
 /// `SetShaderScratchSpaceX(flags, address, bytes, waves)`: memory for the console's shaders to
 /// spill into; the host's driver gives its own shaders theirs.
 unsafe extern "system" fn set_shader_scratch_space_x(_: *mut Com<GraphicsList>, _flags: u32, _address: u64, _bytes: u64, _waves: u32) {}
@@ -795,6 +1185,7 @@ unsafe extern "system" fn wait64<T: List>(p: *mut Com<T>, address: u64, func: u3
 
 /// `CopyMemoryToMemoryX(dst, src, bytes, flags)`: a buffer copy between title GPU addresses.
 unsafe extern "system" fn copy_memory<T: List>(p: *mut Com<T>, dst: u64, src: u64, bytes: u64, _flags: u32) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     const SITE: &str = "ID3D12GraphicsCommandList::CopyMemoryToMemoryX";
     if bytes == 0 {
         return;
@@ -808,7 +1199,7 @@ unsafe extern "system" fn copy_memory<T: List>(p: *mut Com<T>, dst: u64, src: u6
             return;
         }
     };
-    rec.record_holding(d_chunk.into_iter().chain(s_chunk), |l| {
+    rec.record_holding_as(super::call_times::Kind::Copy, d_chunk.into_iter().chain(s_chunk), |l| {
         // One copy per stretch that lies in one piece on both sides.
         let (mut di, mut si, mut d_used, mut s_used) = (0, 0, 0, 0);
         while di < d.len() && si < s.len() {
@@ -851,7 +1242,7 @@ fn fill<T: List>(p: *mut Com<T>, site: &'static str, dst: u64, bytes: u64, value
         }
     };
     let pattern: Vec<u32> = {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         value.iter().copied().cycle().take(((bytes.min(PATTERN) + unit) / 4) as usize).collect()
     };
     let (s, s_at) = match rec.staged(&pattern) {
@@ -862,7 +1253,7 @@ fn fill<T: List>(p: *mut Com<T>, site: &'static str, dst: u64, bytes: u64, value
         }
         None => return,
     };
-    rec.record_holding(chunk, |l| {
+    rec.record_holding_as(super::call_times::Kind::Clear, chunk, |l| {
         // Each piece reads the pattern from its own phase in it: a piece may start mid-value. The
         // pattern is one value longer than any copy, for that.
         let mut start = 0;
@@ -882,16 +1273,19 @@ fn fill<T: List>(p: *mut Com<T>, site: &'static str, dst: u64, bytes: u64, value
 
 /// `FillMemoryWith32BitValueX(dst, bytes, value, flags)`.
 unsafe extern "system" fn fill32<T: List>(p: *mut Com<T>, dst: u64, bytes: u64, value: u32, _flags: u32) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     fill(p, "ID3D12GraphicsCommandList::FillMemoryWith32BitValueX", dst, bytes, &[value]);
 }
 
 /// `FillMemoryWith64BitValueX(dst, bytes, value, flags)`.
 unsafe extern "system" fn fill64(p: *mut Com<GraphicsList>, dst: u64, bytes: u64, value: u64, _flags: u32) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     fill(p, "ID3D12GraphicsCommandList::FillMemoryWith64BitValueX", dst, bytes, &[value as u32, (value >> 32) as u32]);
 }
 
 /// `FillMemoryWith128BitValueX(dst, bytes, value[4], flags)`.
 unsafe extern "system" fn fill128(p: *mut Com<GraphicsList>, dst: u64, bytes: u64, value: *const [u32; 4], _flags: u32) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     // SAFETY: the title's four values, or null.
     let Some(v) = (unsafe { value.as_ref() }) else { return };
     fill(p, "ID3D12GraphicsCommandList::FillMemoryWith128BitValueX", dst, bytes, v);
@@ -906,6 +1300,7 @@ unsafe extern "system" fn resolve_subresource(
     src_sub: u32,
     format: u32,
 ) {
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Copy);
     let (Some(d), Some(s)) = (resource(dst), resource(src)) else { return };
     if stored_apart("ID3D12GraphicsCommandList::ResolveSubresource", d, s) {
         return;
@@ -913,14 +1308,15 @@ unsafe extern "system" fn resolve_subresource(
     let stored = super::resource::rendered_as(&d.desc).and_then(|_| crate::formats::dxgi::rendered_as(format));
     let format = windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(stored.unwrap_or(format) as i32);
     // SAFETY: live host textures.
-    rec(p).record(|l| unsafe { l.ResolveSubresource(&d.host, dst_sub, &s.host, src_sub, format) });
+    rec(p).record(|l| unsafe { l.ResolveSubresource(d.host(), dst_sub, s.host(), src_sub, format) });
 }
 
-/// `DiscardResource(resource, region)`: the region's layout is the PC's.
+/// `DiscardResource(resource, region)`: the region's layout is the PC's. A buffer that is part of its chunk's buffer
+/// keeps its bytes, which a discard allows: the chunk's other bytes aren't the title's to discard.
 unsafe extern "system" fn discard_resource(p: *mut Com<GraphicsList>, res: *mut c_void, region: *const D3D12_DISCARD_REGION) {
-    let Some(r) = resource(res) else { return };
+    let Some(r) = resource(res).filter(|r| r.whole() && r.shared().is_none()) else { return };
     // SAFETY: a live host resource and the title's region, or null.
-    rec(p).record(|l| unsafe { l.DiscardResource(&r.host, (!region.is_null()).then_some(region)) });
+    rec(p).record(|l| unsafe { l.DiscardResource(r.host(), (!region.is_null()).then_some(region)) });
 }
 
 fn queries<T: List>() -> [(&'static str, usize); 3] {
@@ -931,11 +1327,20 @@ fn queries<T: List>() -> [(&'static str, usize); 3] {
     ]
 }
 
+/// Commands whose work has no host form and nothing the title reads back depends on: the driver's
+/// hints and the GPU's performance counters, which only profiling reads. Recorded as nothing,
+/// answering 0 (S_OK where a result is asked for).
+unsafe extern "system" fn ignored(_: *mut Com<GraphicsList>) -> u64 {
+    0
+}
+
 pub fn graphics() -> Vec<(&'static str, usize)> {
     vec![
         ("ResourceBarrier", resource_barrier::<GraphicsList> as *const () as usize),
         ("ClearRenderTargetView", clear_rtv as *const () as usize),
         ("ClearDepthStencilView", clear_dsv as *const () as usize),
+        ("ClearUnorderedAccessViewUint", clear_uav_uint as *const () as usize),
+        ("ClearUnorderedAccessViewFloat", clear_uav_float as *const () as usize),
         ("CopyBufferRegion", copy_buffer_region::<GraphicsList> as *const () as usize),
         ("CopyTextureRegion", copy_texture_region::<GraphicsList> as *const () as usize),
         ("CopyTextureRegionX", copy_texture_region_x as *const () as usize),
@@ -945,6 +1350,10 @@ pub fn graphics() -> Vec<(&'static str, usize)> {
         ("SyncBottomOfPipeX", sync_x as *const () as usize),
         ("SetPredication", set_predication as *const () as usize),
         ("SetPerfectOcclusionQueriesX", set_perfect_occlusion_queries_x as *const () as usize),
+        ("DriverHintX", ignored as *const () as usize),
+        ("StartCountersX", ignored as *const () as usize),
+        ("SampleCountersX", ignored as *const () as usize),
+        ("StopCountersX", ignored as *const () as usize),
         ("Write32BitValueBottomOfPipeX", write32_bottom::<GraphicsList> as *const () as usize),
         ("Write64BitValueBottomOfPipeX", write64_bottom::<GraphicsList> as *const () as usize),
         ("Write32BitValueTopOfPipeX", write32_top as *const () as usize),
@@ -963,6 +1372,7 @@ pub fn graphics() -> Vec<(&'static str, usize)> {
         ("RSSetShadingRate", rs_set_shading_rate as *const () as usize),
         ("RSSetShadingRateX", rs_set_shading_rate_x as *const () as usize),
         ("SetShaderScratchSpaceX", set_shader_scratch_space_x as *const () as usize),
+        ("AllocateFromCommandAllocatorX", allocate_from_command_allocator_x as *const () as usize),
     ]
     .into_iter()
     .chain(queries::<GraphicsList>())

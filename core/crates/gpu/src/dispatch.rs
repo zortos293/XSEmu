@@ -44,7 +44,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::CreateEventW;
 use windows::core::{GUID, HSTRING, Interface, PCSTR, w};
-use xsemu_shader::binding::{Bindings, MAX_TABLES, PLAIN_SAMPLERS};
+use xsemu_shader::binding::{Bindings, KnownRun, PLAIN_SAMPLERS, TABLES};
 use xsemu_telemetry::alloc::owner_scope;
 use xsemu_telemetry::{Domain, Owner, charge};
 
@@ -53,8 +53,8 @@ use crate::xs::bindless::{Entry, Packed, UNRESOLVED};
 use crate::xs::heaps::{DIRECTORY, REMAP, RESOURCE_REMAP, TOP};
 
 /// The title memory's raw read view, after the directory's and the remaps' places, with a write view of it there for
-/// the directory and another at `+ uav_offset` for the resource remap; then the shared null pair (a null raw SRV, and
-/// a null raw UAV at `+ uav_offset`). Resource remap entries name one of the two.
+/// the directory and another at `+ UAV_OFFSET` for the resource remap; then the shared null pair (a null raw SRV, and
+/// a null raw UAV at `+ UAV_OFFSET`). Resource remap entries name one of the two, read view and write view.
 pub const MEMORY_VIEW: u32 = RESOURCE_REMAP + 1;
 const MEMORY_UAV: u32 = MEMORY_VIEW + 1;
 pub const NULL_VIEW: u32 = MEMORY_UAV + 1;
@@ -62,7 +62,7 @@ pub const NULL_VIEW: u32 = MEMORY_UAV + 1;
 /// `+ uav_offset`; at most [`MAX_IMAGES`].
 pub const IMAGES: u32 = NULL_VIEW + 1;
 pub const MAX_IMAGES: u32 = 8;
-/// Twice the places used, so the upper half, from `Bindings::uav_offset`, is all past them.
+/// Twice the places used, so the upper half, from `UAV_OFFSET`, is all past them.
 const HEAP_DESCRIPTORS: u32 = 2 * (IMAGES + MAX_IMAGES);
 const UAV_OFFSET: u32 = HEAP_DESCRIPTORS / 2;
 
@@ -414,22 +414,33 @@ impl Warp {
         for (v, given) in vertex_buffers.iter_mut().zip(bound.vertex_buffers) {
             *v = *given;
         }
-        let bindings = Bindings {
+        let mut bindings = Bindings {
             directory_top: TOP,
             directory: DIRECTORY,
             sampler_remap: REMAP,
-            uav_offset: UAV_OFFSET,
+            null_write_view: NULL_VIEW + UAV_OFFSET,
             resource_remap: RESOURCE_REMAP,
             tables: bound.tables,
             start_instance: 0,
             clock: 0,
-            first_vertex: 0,
+            first_vertex: bound.first_vertex as i32,
             null_view: NULL_VIEW,
-            reserved: [0; 2],
+            dynamic: NULL_VIEW + UAV_OFFSET,
+            reserved: 0,
             vertex_buffers,
+            known_runs: Default::default(),
+            known_words: Default::default(),
         };
-        let resource_remap = if bound.remap.is_empty() { &[NULL_VIEW][..] } else { bound.remap };
+        let reads = if bound.remap.is_empty() { &[NULL_VIEW][..] } else { bound.remap };
+        let resource_remap: Vec<[u32; 2]> = reads.iter().map(|&r| [r, r + UAV_OFFSET]).collect();
         let directory = packed.directory(MEMORY_VIEW, MEMORY_UAV);
+        for (entry, &(address, bytes)) in bindings.known_runs.iter_mut().zip(bound.known_runs) {
+            let (srv, uav, delta) = directory.run_covering(address, bytes).unwrap_or((NULL_VIEW, NULL_VIEW + UAV_OFFSET, 0));
+            *entry = KnownRun { srv, uav, delta, reserved: 0 };
+        }
+        for (entry, words) in bindings.known_words.iter_mut().zip(bound.known_words) {
+            *entry = *words;
+        }
         let mut entries: Vec<Entry> = directory.blocks.iter().flatten().copied().collect();
         if entries.is_empty() {
             entries.push(Entry::UNMAPPED);
@@ -455,7 +466,7 @@ impl Warp {
                     + bindings_bytes
                     + directory_bytes
                     + 4
-                    + 4 * resource_remap.len() as u64
+                    + 8 * resource_remap.len() as u64
                     + out_len
                     + 2 * title_len
                     + timestamp_bytes,
@@ -467,7 +478,7 @@ impl Warp {
         let top = upload(device, as_bytes(&directory.top), directory.top.len() as u64 * 4)?;
         let blocks = upload(device, as_bytes(&entries), size_of_val(entries.as_slice()) as u64)?;
         let remap = upload(device, as_bytes(&[0u32]), 4)?;
-        let resources = upload(device, as_bytes(resource_remap), 4 * resource_remap.len() as u64)?;
+        let resources = upload(device, as_bytes(&resource_remap), 8 * resource_remap.len() as u64)?;
         let out = uav_buffer(device, out_len, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)?;
         let readback = d3d::buffer(device, D3D12_HEAP_TYPE_READBACK, out_len, D3D12_RESOURCE_STATE_COPY_DEST)?;
         let title_buffers = if title.is_empty() {
@@ -504,7 +515,7 @@ impl Warp {
         structured(&top, directory.top.len(), 4, TOP);
         structured(&blocks, entries.len(), size_of::<Entry>() as u32, DIRECTORY);
         structured(&remap, 1, 4, REMAP);
-        structured(&resources, resource_remap.len(), 4, RESOURCE_REMAP);
+        structured(&resources, resource_remap.len(), 8, RESOURCE_REMAP);
         let raw_views = |elements: u32| {
             let srv = srv_desc(DXGI_FORMAT_R32_TYPELESS, elements, 0, D3D12_BUFFER_SRV_FLAG_RAW);
             let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
@@ -602,7 +613,7 @@ impl Warp {
                     if let Some(r) = &rendered {
                         r.bind(&list);
                     }
-                    list.DrawInstanced(3, 1, 0, 0);
+                    list.DrawInstanced(3, 1, bound.first_vertex, 0);
                     if let Some(r) = &rendered {
                         r.copy(&list);
                     }
@@ -711,22 +722,38 @@ struct Dispatch<'a> {
 
 /// What a dispatch's `b1` resolves its descriptor tables to: `tables` as [`Bindings::tables`] has them, indexing
 /// `remap`, the resource remap, whose entries are [`MEMORY_VIEW`], [`NULL_VIEW`] or [`IMAGES`] plus an image's index
-/// in `images`. With no remap, the remap is one entry naming the null pair. `samplers` are the S#s of the program's
+/// in `images`. With no remap, the remap is one entry naming the null pair; entry 0 is what a descriptor looked up by
+/// its words reads (`Bindings::dynamic` is the null write view here, so every lookup misses). `samplers` are the S#s of the program's
 /// static samplers (`Translated::samplers`), sampler `i` made at `SamplerDescriptorHeap[i]` and its twin without a
 /// depth comparison `PLAIN_SAMPLERS` above it; with none, both places hold a point sampler. `vertex_buffers` are a
-/// draw's V#s, slot by slot from 0, in `b1` (`Bindings::vertex_buffers`).
+/// draw's V#s, slot by slot from 0, in `b1` (`Bindings::vertex_buffers`), and `first_vertex` its first vertex, the
+/// draw's own and `b1`'s (`Bindings::first_vertex`). `known_runs` are the ranges of `b1`'s known
+/// runs, entry by entry, each the run of packed pages that holds it (or the null pair where one doesn't), and
+/// `known_words` the words a guarded V# is checked against, entry by entry (`Bindings::known_words`).
 #[derive(Clone, Copy, Debug)]
 pub struct Bound<'a> {
-    pub tables: [u32; MAX_TABLES],
+    pub tables: [u32; TABLES],
     pub remap: &'a [u32],
     pub images: &'a [Image],
     pub samplers: &'a [[u32; 4]],
     pub vertex_buffers: &'a [[u32; 4]],
+    pub first_vertex: u32,
+    pub known_runs: &'a [(u64, u64)],
+    pub known_words: &'a [[u32; 4]],
 }
 
 impl Default for Bound<'_> {
     fn default() -> Self {
-        Bound { tables: [UNRESOLVED; MAX_TABLES], remap: &[], images: &[], samplers: &[], vertex_buffers: &[] }
+        Bound {
+            tables: [UNRESOLVED; TABLES],
+            remap: &[],
+            images: &[],
+            samplers: &[],
+            vertex_buffers: &[],
+            first_vertex: 0,
+            known_runs: &[],
+            known_words: &[],
+        }
     }
 }
 

@@ -65,6 +65,9 @@ public:
     // ("v2026.11.28.03" above "v2026.11.27.09"). Equal or incomparable is not newer, so a check can
     // never offer a downgrade.
     static bool isNewerTag(const QString& candidate, const QString& installed);
+    // True when the spec has a repository on a forge to ask for its releases or commits. A runner
+    // shared on Fluxer, Discord or a website has none: its pins move with the runner list.
+    static bool canAsk(const RunnerSpec& spec);
 
     QString cachePath() const;
     // Read the cache; the constructor does this too. Emits nothing.

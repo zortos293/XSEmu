@@ -4,8 +4,10 @@
 A release publishes the launcher only; the launcher updates itself from it
 (launcher/src/core/UpdateService.cpp). The manifest names the launcher's asset with its SHA-256:
 
-  XSEmuLauncher-windows.zip   XSEmuLauncher/bin/**  the launcher and its Qt runtime
-  xsemu-manifest.json         schema 1: the tag and the launcher's entry
+  XSEmuLauncher-windows.zip            XSEmuLauncher/bin/**  the launcher and its Qt runtime
+  XSEmuLauncher-linux-x86_64.AppImage  the Linux launcher, when the release workflow's linux job built it
+  xsemu-manifest.json                  schema 1: the tag, the launcher's entry and, with the AppImage,
+                                       its "launcherLinux" entry (docs/launcher-linux.md)
 
 The script only assembles files; .github/workflows/release.yml builds them, then hands the result to
 `gh release create`. Run it by hand the same way:
@@ -29,6 +31,8 @@ import zipfile
 from pathlib import Path
 
 LAUNCHER_ASSET = "XSEmuLauncher-windows.zip"
+LINUX_ASSET = "XSEmuLauncher-linux-x86_64.AppImage"
+LINUX_ENTRY = "launcherLinux"
 MANIFEST_ASSET = "xsemu-manifest.json"
 BUNDLE_DIR = "XSEmuLauncher"
 # A zip entry from before 1980 upsets some unpackers; a fixed stamp also keeps the archive
@@ -70,7 +74,7 @@ def assemble(bundle: Path, dist: Path, vc_redist: Path | None) -> None:
 
 
 def build(version: str, tag: str, dist: Path, out: Path, vc_redist: Path | None, notes: Path | None,
-          changes: Path | None = None) -> dict:
+          changes: Path | None = None, linux_appimage: Path | None = None) -> dict:
     if out.exists():
         shutil.rmtree(out)
     bundle = out / BUNDLE_DIR
@@ -91,6 +95,16 @@ def build(version: str, tag: str, dist: Path, out: Path, vc_redist: Path | None,
             "size": launcher_zip.stat().st_size,
         },
     }
+    if linux_appimage is not None:
+        appimage = out / LINUX_ASSET
+        shutil.copyfile(linux_appimage, appimage)
+        appimage.chmod(0o755)
+        manifest[LINUX_ENTRY] = {
+            "version": version,
+            "asset": LINUX_ASSET,
+            "sha256": sha256_of(appimage),
+            "size": appimage.stat().st_size,
+        }
     (out / MANIFEST_ASSET).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if notes is not None:
         what_is_new = changes.read_text(encoding="utf-8").strip() if changes is not None else ""
@@ -114,6 +128,14 @@ def release_notes(manifest: dict, with_redist: bool, what_is_new: str = "") -> s
         "| --- | --- | --- |",
         "| %s | The launcher, Qt 6 / MSVC x64 | `%s` |" % (launcher["asset"], launcher["sha256"]),
     ]
+    linux = manifest.get(LINUX_ENTRY)
+    if linux:
+        install += [
+            "",
+            "Linux (x86_64): make **%s** executable (`chmod +x`) and start it. Windows runners start "
+            "through umu-run, Proton or Wine; docs/launcher-linux.md says how, and what is untested." % linux["asset"],
+        ]
+        table.append("| %s | The launcher for Linux, Qt 6 / x86_64 AppImage | `%s` |" % (linux["asset"], linux["sha256"]))
     return "\n".join([
         "# XSEmu %s" % version,
         "",
@@ -131,6 +153,15 @@ def release_notes(manifest: dict, with_redist: bool, what_is_new: str = "") -> s
         "## Assets",
         "",
         *table,
+        "",
+        "## Runners and their terms",
+        "",
+        "No runner comes with this release. The launcher downloads one only when you install it, and "
+        "before it installs, updates or adopts a runner from its list it lists the licences and terms of "
+        "that runner and of every third-party part it brings (upscalers, frame generation, Microsoft's "
+        "DirectX runtime and the like), each with a link to its text or, where nobody knows it, marked "
+        "licence unknown. Those files come from their authors and vendors under their own terms, not "
+        "from XSEmu, and you must accept those terms before the launcher installs them.",
         "",
         "## Source and licence",
         "",
@@ -150,12 +181,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--out", required=True, type=Path, help="where the assets are written")
     parser.add_argument("--vc-redist", type=Path, default=None, help="Microsoft's VC++ runtime installer")
     parser.add_argument("--notes", type=Path, default=None, help="write the release body here")
+    parser.add_argument("--linux-appimage", type=Path, default=None,
+                        help="the Linux launcher's AppImage, published beside the Windows zip")
     parser.add_argument("--changes", type=Path, default=None,
                         help="what is new in this release (docs/releases/<tag>.md), put at the top of the body")
     args = parser.parse_args(argv)
-    manifest = build(args.version, args.tag, args.dist, args.out, args.vc_redist, args.notes, args.changes)
-    entry = manifest["launcher"]
-    print("%-48s %8d bytes  %s" % (entry["asset"], entry["size"], entry["sha256"]))
+    manifest = build(args.version, args.tag, args.dist, args.out, args.vc_redist, args.notes, args.changes,
+                     args.linux_appimage)
+    for entry in (manifest["launcher"], manifest.get(LINUX_ENTRY)):
+        if entry:
+            print("%-48s %8d bytes  %s" % (entry["asset"], entry["size"], entry["sha256"]))
     print("%-48s %8d bytes" % (MANIFEST_ASSET, (args.out / MANIFEST_ASSET).stat().st_size))
     return 0
 

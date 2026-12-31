@@ -13,6 +13,8 @@ public:
     QString text() const { return m_edit->text(); }
     void setText(const QString& t) { m_edit->setText(t); }
     QLineEdit* lineEdit() const { return m_edit; }
+    // The shortcut shown while empty ("Ctrl F" where the page's own Ctrl+F focuses it).
+    void setHint(const QString& hint);
 
     QSize sizeHint() const override { return {260, 32}; }
 
@@ -31,4 +33,5 @@ private:
     void applyTheme();
 
     QLineEdit* m_edit;
+    QString m_hint = QStringLiteral("Ctrl K");
 };

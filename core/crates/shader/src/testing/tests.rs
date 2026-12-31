@@ -49,6 +49,20 @@ fn the_reference_starts_partial_waves_without_the_missing_threads() {
     }
 }
 
+#[test]
+fn the_reference_runs_a_whole_wave_section_in_the_lanes_past_the_group() {
+    for case in cases().into_iter().filter(|c| c.name.starts_with("section-partial")) {
+        for t in 0..case.threads {
+            let v3 = match t {
+                _ if t % 16 == 15 => 0,
+                _ if t + 1 >= case.threads => 0xDEAD,
+                _ => t + 2,
+            };
+            assert_eq!(dump_of(&case, 1, t), vec![t + 1, v3, v3.wrapping_add(t + 1)], "{} {t}", case.name);
+        }
+    }
+}
+
 /// Every case of the suite runs in the reference, translates, passes the validator where one is set up, and takes the
 /// layout its kind is for.
 #[test]
@@ -197,6 +211,76 @@ fn the_reference_stores_as_the_console_does() {
 }
 
 #[test]
+fn the_reference_counts_a_waves_lanes_into_an_lds_dword_once() {
+    for case in cases().into_iter().filter(|c| c.name.starts_with("counter-lds-")) {
+        let lanes = case.wave.lanes();
+        let sparse = lanes / 2;
+        let low16 = 16 * (lanes / 32);
+        for g in 0..case.groups {
+            for t in 0..lanes {
+                let d = dump_of(&case, g, t);
+                let first = if t % 8 < 4 { 1000 } else { 7 };
+                let consumed = if t % 32 < 16 { 1000 + sparse + lanes } else { 7 };
+                let want = [first, 1000 + sparse, consumed, 0, 1000 + sparse + lanes - low16];
+                assert_eq!(d, want, "{} group {g} thread {t}", case.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_reference_packs_two_16_bit_results_from_32_bit_sources() {
+    let case = cases().into_iter().find(|c| c.name == "pack16-32").unwrap();
+    for t in [0u32, 1, 5, 17, 31, 40, 63] {
+        let (x, y) = (t.wrapping_mul(0x9E37_79B9), t.wrapping_mul(0x85EB_CA6B));
+        let a = t as f32 * 0.05 - 1.5;
+        let b = 1.5 - a;
+        let (p, q) = ((t << 10).wrapping_sub(32000), 40000u32.wrapping_sub((t << 10).wrapping_sub(32000)));
+        let norm = |f: f32, signed: bool| {
+            let (lo, scale) = if signed { (-1.0, 32767.0) } else { (0.0, 65535.0) };
+            let f = if f.is_nan() { lo } else { f.clamp(lo, 1.0) };
+            (f * scale).round_ties_even() as i32 as u32 & 0xFFFF
+        };
+        let pair = |lo: u32, hi: u32| lo | hi << 16;
+        let sat_u = |w: u32| w.min(0xFFFF);
+        let sat_i = |w: u32| (w as i32).clamp(-0x8000, 0x7FFF) as u32 & 0xFFFF;
+        let (fx, fy) = (f32::from_bits(x), f32::from_bits(y));
+        let want = [
+            pair(norm(fx, true), norm(fy, true)),
+            pair(norm(fx, false), norm(fy, false)),
+            pair(norm(a, true), norm(b, true)),
+            pair(norm(a, false), norm(b, false)),
+            pair(sat_u(x), sat_u(y)),
+            pair(sat_i(x), sat_i(y)),
+            pair(sat_u(p), sat_u(q)),
+            pair(sat_i(p), sat_i(q)),
+        ];
+        assert_eq!(dump_of(&case, 0, t), want, "thread {t}");
+    }
+}
+
+#[test]
+fn the_reference_saturates_32_bit_adds_and_subtractions_with_clamp() {
+    let case = cases().into_iter().find(|c| c.name == "int32-clamped-32").unwrap();
+    let mut saturated = 0;
+    for t in 0..64u32 {
+        let (x, y) = (t.wrapping_mul(0x9E37_79B9), t.wrapping_mul(0x85EB_CA6B));
+        let (i, j) = (x as i32, y as i32);
+        let want = [
+            x.saturating_add(y),
+            i.saturating_add(j) as u32,
+            x.saturating_sub(y),
+            i.saturating_sub(j) as u32,
+            y.saturating_sub(x),
+            x.wrapping_add(y),
+        ];
+        assert_eq!(dump_of(&case, 0, t), want, "thread {t}");
+        saturated += usize::from(x.checked_add(y).is_none()) + usize::from(i.checked_sub(j).is_none());
+    }
+    assert!(saturated > 8, "the hashed lanes saturate often enough to check it");
+}
+
+#[test]
 fn the_reference_takes_16_bit_halves_and_keeps_the_other_half() {
     let case = cases().into_iter().find(|c| c.name == "int16-32").unwrap();
     for t in [0u32, 1, 5, 17, 31, 40, 63] {
@@ -253,11 +337,54 @@ fn the_reference_takes_packed_halves_by_opsel_and_opsel_hi() {
         let w = (y as i32 as f32) * 2f32.powi(t as i32 - 40);
         let mixhi = narrow(saturate(w.mul_add(h(hi(x)), -2.0).into()));
         assert_eq!(d[33], z & 0xFFFF | u32::from(mixhi) << 16, "v_fma_mixhi_f16 on an fp32 register, a half and an fp32 constant");
+        assert_eq!(d[34], h(lo(x)).mul_add(0.5, 1.0).to_bits(), "an inline float as a mix half is its f16 value, else its fp32 one");
+        let mixlo = narrow(f64::from((-2f32).mul_add(h(hi(y)), -4.0)));
+        assert_eq!(d[35], z & 0xFFFF_0000 | u32::from(mixlo), "v_fma_mixlo_f16 with negated and plain inline halves");
+        let inv_two_pi = widen(crate::isa::InlineFloat::InvTwoPi.half_bits());
+        let mixhi = narrow(f64::from(h(lo(x)).mul_add(inv_two_pi.abs(), h(lo(z)))));
+        assert_eq!(d[36], z & 0xFFFF | u32::from(mixhi) << 16, "v_fma_mixhi_f16 with 1/(2 pi) as a half");
         let fmac = |a: u32, b: u32, c: u32| u32::from(narrow(f64::from(h(a).mul_add(h(b), h(c)))));
-        assert_eq!(d[34], fmac(lo(x), lo(y), lo(z)) | fmac(hi(x), hi(y), hi(z)) << 16, "VOP2's v_pk_fmac_f16");
-        assert_eq!(h(hi(d[35])), h(hi(z)), "v_pk_fmac_f16's inline float is 0 in the high half");
+        assert_eq!(d[37], fmac(lo(x), lo(y), lo(z)) | fmac(hi(x), hi(y), hi(z)) << 16, "VOP2's v_pk_fmac_f16");
+        assert_eq!(h(hi(d[38])), h(hi(z)), "v_pk_fmac_f16's inline float is 0 in the high half");
         assert_eq!([d[10], d[11]], [0x8000_8000, 0], "-0 is below +0 in packed min and max");
-        assert_eq!([d[36] & 0xFFFF, d[37] & 0xFFFF, d[38] & 0xFFFF], [0x8000, 0, 0x8000], "and in min, max3 and med3");
+        assert_eq!([d[39] & 0xFFFF, d[40] & 0xFFFF, d[41] & 0xFFFF], [0x8000, 0, 0x8000], "and in min, max3 and med3");
+    }
+}
+
+/// Each f16 result rounds as its mode says: toward -infinity at most to nearest even at most toward +infinity, toward
+/// zero the one of those two nearer zero, an exact zero sum -0 only toward -infinity, a mix just below a half's
+/// boundary below it but to nearest and upward, and the result past the branch rounds toward zero as both paths left it.
+#[test]
+fn the_reference_rounds_halves_by_the_fp16_rounding() {
+    use crate::testing::half_float::widen;
+    for case in cases().into_iter().filter(|c| c.name.starts_with("rounding-")) {
+        let mut directed = 0;
+        for t in 0..64 {
+            let d = dump_of(&case, 0, t);
+            for k in 0..ROUNDED {
+                let [zero, up, down, even] = [0, 1, 2, 3].map(|m| d[m * ROUNDED + k]);
+                let halves = if (9..12).contains(&k) { 2 } else { 1 };
+                for h in 0..halves {
+                    let h = if k == 14 { 1 } else { h };
+                    let [zero, up, down, even] = [zero, up, down, even].map(|r| (r >> (16 * h)) as u16);
+                    let [fz, fu, fd, fe] = [zero, up, down, even].map(widen);
+                    directed += usize::from(up != down);
+                    let at = format!("{} thread {t} result {k} half {h}: {zero:#06x} {up:#06x} {down:#06x} {even:#06x}", case.name);
+                    assert!(fd <= fe && fe <= fu, "{at}");
+                    if fz != 0.0 {
+                        assert_eq!(zero, if fz > 0.0 { down } else { up }, "{at}");
+                    }
+                    if k == 2 || k == 11 {
+                        assert_eq!([zero, up, down, even], [0, 0, 0x8000, 0], "{at}");
+                    }
+                    if k == 12 || k == 13 {
+                        assert_eq!([zero, up, down, even], [0x77FF, 0x7800, 0x77FF, 0x7800], "{at}");
+                    }
+                }
+            }
+            assert_eq!(d[ROUNDINGS.len() * ROUNDED], d[0], "{} thread {t} past the branch", case.name);
+        }
+        assert!(directed > 400, "{}: {directed} results round differently up and down", case.name);
     }
 }
 
@@ -423,6 +550,11 @@ fn the_reference_reads_dpp_sources_as_rdna2_does() {
         );
         let sel = (0x05_39BE >> (3 * (l % 8))) & 7;
         assert_eq!(d[11], at(l / 8 * 8 + sel), "dpp8 fetch_inactive, lane {t}");
+        let lt = |src: u32| f32::from_bits(src) < f32::from_bits(at(l));
+        let written = (0b0101 >> (l / 16)) & 1 != 0 && (0b1010 >> (i / 4)) & 1 != 0 && on(quad);
+        assert_eq!(d[12], u32::from(written && lt(at(quad))), "v_cmp_lt_f32 quad_perm masked, lane {t}");
+        let shl3 = if i + 3 < 16 && on(l + 3) { at(l + 3) } else { 0 };
+        assert_eq!(d[13], if lt(shl3) { 1 } else { marker }, "v_cmpx_lt_f32 row_shl:3 bound_ctrl, lane {t}");
     }
 }
 
@@ -829,9 +961,185 @@ fn the_reference_wraps_a_cube_footprint_onto_the_faces_beside_its_edges_and_corn
         assert_eq!(got[0], (corner[0] + corner[1] + corner[2] + corner[3]).to_bits(), "{}: +y's corner by -x and +z", case.name);
         assert_eq!(got[1], r32(8, 0, 3).to_bits(), "{}: point clamped to the face", case.name);
         assert_eq!(got[27..29], [got[0], got[0]], "{}: from the quad's derivatives, on the one level", case.name);
+        for t in 0..case.threads {
+            let got = dump_of(&case, 0, t);
+            assert_eq!(got[33], got[27], "{} thread {t}: from given derivatives as from the quad's, on the one level", case.name);
+        }
         let pass = |t: f32| if 1.0 < t { 1.0f32 } else { 0.0 };
         let compared = [w * pass(r32(7, 3, 0)), 0.0, w * pass(r32(8, 0, 3)), w * pass(r32(10, 0, 0))];
         let compared = (compared[0] + compared[1] + compared[2] + compared[3]).to_bits();
         assert_eq!(got[29..32], [compared; 3], "{}: compared percentage-closer across the corner", case.name);
     }
+}
+
+#[test]
+fn the_reference_reads_a16_addresses_as_their_32_bit_forms() {
+    let pairs = [
+        ("image-samples-derived-", 24, 0, 12),
+        ("image-offsets-and-compares-", 31, 16, 4),
+        ("image-offsets-and-compares-", 35, 25, 1),
+        ("image-offsets-and-compares-", 36, 12, 4),
+        ("image-lod-queries-", 12, 0, 2),
+        ("image-lod-queries-", 14, 4, 2),
+        ("image-lod-queries-", 16, 7, 2),
+    ];
+    for (prefix, a16, full, n) in pairs {
+        let cases: Vec<Case> = suite().into_iter().filter(|c| c.name.starts_with(prefix)).collect();
+        assert!(!cases.is_empty(), "{prefix}");
+        for case in cases {
+            for t in 0..case.threads {
+                let got = dump_of(&case, 0, t);
+                assert_eq!(got[a16..a16 + n], got[full..full + n], "{} thread {t}: A16 at {a16}", case.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_reference_samples_given_derivatives_beside_a_store_as_the_quads_on_the_one_level() {
+    let cases: Vec<Case> = suite().into_iter().filter(|c| c.name.starts_with("image-samples-derived-")).collect();
+    assert!(!cases.is_empty());
+    for case in cases {
+        for t in 0..case.threads {
+            let got = dump_of(&case, 0, t);
+            assert_eq!(got[36..40], got[16..20], "{} thread {t}", case.name);
+        }
+    }
+}
+
+/// V#s loaded from a table translate for the words a bind read there: every access is traced to its place, and the
+/// typed decodes and range checks written for those words alone come out smaller than the generic ones.
+#[test]
+fn buffers_read_from_a_table_translate_for_the_words_a_bind_read() {
+    let case = suite().into_iter().find(|c| c.name == "formats-from-a-table-64").unwrap();
+    let native = case.native();
+    let known = case.known(&native);
+    assert_eq!(known.buffer_word3.len(), 5, "{known:?}");
+    assert_eq!(
+        known.buffer_runs.iter().map(|(_, k)| *k).collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4],
+        "every V#, the structured ones for their scalar loads: {known:?}"
+    );
+    let generic = crate::translate::translate_dumping(&native, &case.dump).unwrap();
+    let words = crate::translate::translate_dumping_known(&native, &case.dump, &words_known(&known)).unwrap();
+    let specialized = case.translate().unwrap();
+    let guarded = Known { buffer_guarded: known.buffer_word3.iter().map(|&(p, _)| p).collect(), ..words_known(&known) };
+    let guarded = crate::translate::translate_dumping_known(&native, &case.dump, &guarded).unwrap();
+    assert!(
+        guarded.container.len() * 10 < generic.container.len() * 9,
+        "guarded words stay specialized: {} bytes, {} generic",
+        guarded.container.len(),
+        generic.container.len()
+    );
+    eprintln!(
+        "{} bytes of DXIL specialized with known runs, {} with words alone, {} generic",
+        specialized.container.len(),
+        words.container.len(),
+        generic.container.len()
+    );
+    assert!(specialized.container.len() < words.container.len(), "known runs read no directory");
+    assert!(
+        specialized.container.len() * 10 < generic.container.len() * 9,
+        "{} bytes specialized, {} generic",
+        specialized.container.len(),
+        generic.container.len()
+    );
+}
+
+fn words_known(known: &Known) -> Known {
+    Known { buffer_runs: Vec::new(), ..known.clone() }
+}
+
+/// The per-operation tally counts each lowered operation and the instructions it became.
+#[test]
+fn the_op_cost_tally_counts_each_operation_and_its_instructions() {
+    let case = suite().into_iter().find(|c| c.name == "formats-from-a-table-64").unwrap();
+    set_op_costs(true);
+    take_op_costs();
+    case.translate().unwrap();
+    set_op_costs(false);
+    let costs = take_op_costs();
+    let loads = costs.iter().find(|c| c.op == "s_load_dwordx4").copied();
+    assert!(loads.is_some_and(|c| c.lowered >= 5), "the program's five, and any a test beside it lowered: {costs:?}");
+    assert!(costs.iter().all(|c| c.lowered > 0) && costs.iter().any(|c| c.made > 0), "{costs:?}");
+    assert!(costs.iter().all(|c| c.kept <= c.made) && costs.iter().any(|c| c.kept < c.made), "{costs:?}");
+}
+
+/// An image access whose T#'s number class a bind read translates for that class alone: smaller than the generic
+/// switch over all three, and a guarded one, which works the class out as it runs too, still smaller.
+#[test]
+fn images_of_a_known_class_translate_for_that_class() {
+    let case = suite().into_iter().find(|c| c.name == "image-samples-W32").unwrap();
+    let native = case.native();
+    let places = crate::translate::image_places(&native);
+    assert!(!places.is_empty());
+    let generic = crate::translate::translate_dumping_known(&native, &case.dump, &Known::default()).unwrap();
+    let classes: Vec<_> = places.iter().map(|&p| (p, 0)).collect();
+    let known = Known { image_classes: classes.clone(), ..Known::default() };
+    let classed = crate::translate::translate_dumping_known(&native, &case.dump, &known).unwrap();
+    let known = Known { image_classes: classes, image_guarded: places, ..Known::default() };
+    let guarded = crate::translate::translate_dumping_known(&native, &case.dump, &known).unwrap();
+    let (g, c, k) = (generic.container.len(), classed.container.len(), guarded.container.len());
+    for (name, t) in [("classed", &classed), ("guarded", &guarded)] {
+        if let Some(verdict) = dxv(name, &t.container) {
+            verdict.unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+    eprintln!("{c} bytes of DXIL for known classes, {k} guarded, {g} generic");
+    assert!(c < k && k < g, "{c} known, {k} guarded, {g} generic");
+}
+
+/// A traversal loop over rays that miss every node visits the root once and ends with a miss in every lane: the four
+/// results are invalid node pointers, one pass ran, and the miss flag is set.
+#[test]
+fn a_traversal_of_rays_that_miss_ends_after_the_root_with_a_miss() {
+    for name in ["rays-traversal-32", "rays-traversal-64"] {
+        let case = cases().into_iter().find(|c| c.name == name).unwrap();
+        for thread in [0, 31, 63] {
+            assert_eq!(dump_of(&case, 0, thread), [u32::MAX, u32::MAX, u32::MAX, u32::MAX, 1, 1], "{name} thread {thread}");
+        }
+    }
+}
+
+/// A ray's miss in the reference, by node type: a triangle node (pointer bits 0 to 3) gives +inf over 1.0, then 0s,
+/// a box node all ones; through a range test written as a rejection the triangle's miss takes no hit, where all ones
+/// (a NaN distance) would.
+#[test]
+fn the_reference_misses_a_triangle_at_infinity_and_a_box_with_no_children() {
+    let triangle = [f32::INFINITY.to_bits(), 1.0f32.to_bits(), 0, 0];
+    for lanes in [32, 64] {
+        let case = |name: &str| cases().into_iter().find(|c| c.name == format!("{name}-{lanes}")).unwrap();
+        let miss = case("rays-miss");
+        for t in 0..16 {
+            let d = dump_of(&miss, 0, t);
+            let want = if t % 8 < 4 { triangle } else { [u32::MAX; 4] };
+            if t % 2 == 0 {
+                assert_eq!(&d[..4], &want, "image_bvh_intersect_ray, thread {t}");
+                assert_eq!(&d[4..8], &want, "image_bvh64_intersect_ray, thread {t}");
+            } else {
+                assert_eq!(d[0], t, "thread {t} is off and keeps its registers");
+            }
+        }
+        let range = case("rays-range");
+        for t in 0..8 {
+            let d = dump_of(&range, 0, t);
+            assert_eq!(&d[..4], &triangle, "thread {t}");
+            assert_eq!(d[4], f32::INFINITY.to_bits(), "t = +inf * 1.0, thread {t}");
+            assert_eq!(d[5], 0, "no hit, thread {t}");
+        }
+    }
+}
+
+/// 16-bit interpolation in the reference at the barycentrics it starts with (0, 0, so each result is its P0 and then
+/// src2): the half each `p2` writes, with the other kept, each output modifier on `p1ll`'s fp32 result and again on
+/// `p2`'s before it narrows, and the clamp to [0, 1].
+#[test]
+fn the_reference_interpolates_halves_with_output_modifiers_clamp_and_the_high_half() {
+    let case = suite().into_iter().find(|c| c.name == "interpolation-f16-32").unwrap();
+    let d = dump_of(&case, 0, 0);
+    let f = |x: u32| f32::from_bits(x);
+    assert_eq!((f(d[6]), f(d[7]), f(d[8]), f(d[9]), f(d[10]), f(d[11])), (0.125, -2.0, -3.0, 1.0, 0.25, 1.0), "p1ll");
+    assert_eq!(d[3], 0xC000_3000, "-2.0 in the high half, 0.125 in the low");
+    assert_eq!(d[4], 0x3C00_C600, "1.0 clamped from 4.0 high, -6.0 (x2 twice) low");
+    assert_eq!(d[5], 0x3C00_3000, "1.0 clamped high, 0.125 (x0.5 twice) low");
 }

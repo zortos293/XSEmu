@@ -2,7 +2,9 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QJsonArray>
 #include <QList>
+#include <QMap>
 #include <QMetaType>
 #include <QObject>
 #include <QSettings>
@@ -77,6 +79,10 @@ public:
         static constexpr const char* DefaultDeviceType = "console/defaultDeviceType";
         static constexpr const char* Offline = "network/offline";
         static constexpr const char* OverlayDefault = "overlay/default";
+        static constexpr const char* LinuxTool = "linux/tool";
+        static constexpr const char* LinuxUmuRun = "linux/umuRun";
+        static constexpr const char* LinuxProton = "linux/proton";
+        static constexpr const char* LinuxWine = "linux/wine";
         static constexpr const char* SteamGridDbKey = "covers/steamGridDbKey";
         static constexpr const char* ArtLookups = "covers/lookups";
         static constexpr const char* WindowGameBarAutoHide = "ingame/windowBarAutoHide";
@@ -84,7 +90,11 @@ public:
         static constexpr const char* RunnersFolder = "runners/folder";
         static constexpr const char* RunnerLocations = "runners/locations";
         static constexpr const char* CustomRunners = "runners/custom";
+        static constexpr const char* FoundSaves = "saves/found";
         static constexpr const char* RunnerOptions = "runners/options";
+        static constexpr const char* RunnerSetup = "runners/setup";
+        static constexpr const char* RunnerTerms = "runners/terms";
+        static constexpr const char* CoreSettingsSchema = "core/settingsSchema";
         static constexpr const char* RunnerCatalogUrl = "runners/catalogUrl";
         static constexpr const char* StoreOfflineError = "network/storeOfflineError";
         static constexpr const char* CrashDumps = "logs/crashDumps";
@@ -98,8 +108,10 @@ public:
         static constexpr const char* WarmupInFlight = "warmup/inFlight";
         static constexpr const char* PlayStats = "games/play";
         static constexpr const char* LibrarySort = "library/sort";
+        static constexpr const char* RunnersExpanded = "runners/expanded";
         static constexpr const char* RunProfile = "emulator/runProfile";
         static constexpr const char* XsemuWarmup = "warmup/xsemu";
+        static constexpr const char* SaveSync = "saves/autoSync";
         static constexpr const char* CheckForUpdates = "update/automatic";
         static constexpr const char* PrereleaseUpdates = "update/prereleases";
         static constexpr const char* LastUpdateCheck = "update/lastChecked";
@@ -125,6 +137,10 @@ public:
 
     QStringList gameFolders() const;
     void setGameFolders(const QStringList& folders);
+    // Data folders of runner installs set up before the launcher (RunnerDetect::SaveHome): label ->
+    // folder. The save sync reads them as sources (SaveTransfer::retiredTargets) and never writes them.
+    QMap<QString, QString> foundSaves() const;
+    void addFoundSaves(const QMap<QString, QString>& byLabel);
 
     bool firstLaunchDone() const;
     void setFirstLaunchDone(bool done);
@@ -140,6 +156,18 @@ public:
 
     bool overlayDefault() const;
     void setOverlayDefault(bool on);
+
+    // Linux: what runs a runner's Windows program (WineLauncher). The tool is "auto" (the default:
+    // umu-run, else Proton, else Wine), "umu", "proton" or "wine"; each path empty means found on
+    // its own (umu-run and wine on PATH, the Proton build by WineLauncher::pickProton).
+    QString linuxTool() const;
+    void setLinuxTool(const QString& tool);
+    QString linuxUmuRun() const;
+    void setLinuxUmuRun(const QString& path);
+    QString linuxProton() const;
+    void setLinuxProton(const QString& folder);
+    QString linuxWine() const;
+    void setLinuxWine(const QString& path);
 
     // A personal SteamGridDB key (advanced, empty by default): art then comes from SteamGridDB
     // directly instead of through XSEmu's proxy.
@@ -191,6 +219,22 @@ public:
     // A runner's switches (RunnerSpec::options) the user turned on or off; one not set keeps its default.
     QHash<QString, bool> runnerOptions(const QString& id) const;
     void setRunnerOption(const QString& id, const QString& key, bool on);
+    // The switches one game's runs get: the runner's (above) with the game's own on top, which
+    // gameOverrides keeps under gameOptionKey and its details page sets.
+    QHash<QString, bool> runnerOptions(const QString& id, const QString& titleId) const;
+    static QString gameOptionKey(const QString& runnerId, const QString& key); // "option/larp/skipIntro"
+    // What a runner's setup steps (RunnerSpec::setup) last answered on this PC, by step key: RunnerSetup
+    // keeps {"outcome", "at", "line"} for each.
+    QVariantMap runnerSetup(const QString& id) const;
+    void setRunnerSetup(const QString& id, const QString& key, const QVariantMap& state);
+    // The terms the player accepted for a runner, as RunnerSpec::termsKey was then; empty: none yet.
+    QString acceptedRunnerTerms(const QString& id) const;
+    void setAcceptedRunnerTerms(const QString& id, const QString& key);
+
+    // The schema the protocol Core sent last (its v2 "settings" line), kept so Game details can offer
+    // its settings per game between runs; empty until a Core has sent one.
+    QJsonArray coreSettingsSchema() const;
+    void setCoreSettingsSchema(const QJsonArray& schema);
 
     // On by default: games start with XCL_STORE=offline-error (store context opens, every store
     // query fails with the store network error). Off: the store API is refused as unavailable.
@@ -241,11 +285,17 @@ public:
     void setGameOverride(const QString& titleId, const QString& key, const QVariant& value);
     void clearGameOverride(const QString& titleId, const QString& key);
 
-    // XSEmu's own warm-up (XSEmu.exe warm-up): off, with no control to turn it on, because the current
-    // XSEmu build exits from it without building anything. Off hides it everywhere: Warm-up page, Game
-    // details, the warm-up prompt before Play and the shader-state badges. Runner pre-caches are not affected.
+    // XSEmu Core's own warm-up (xsemu-core warm-up): on by default, turned off with Settings > Shaders >
+    // Offer a warm-up at Play. Off hides it everywhere: Warm-up page, Game details, the warm-up prompt
+    // before Play and the shader-state badges. Runner pre-caches are not affected.
     bool xsemuWarmup() const;
     void setXsemuWarmup(bool on);
+
+    // Automatic save conversion between runners (SaveSync): on by default, turned off with Settings >
+    // Saves > Bring saves over at Play. Off, Play and a new Runs with choice leave every save folder as
+    // it is; the Saves page's transfer, import and export still work.
+    bool saveSync() const;
+    void setSaveSync(bool on);
 
     QList<WarmupRun> recentWarmups() const; // newest first
     void addRecentWarmup(const WarmupRun& run);
@@ -281,6 +331,10 @@ public:
     // The library's sort: "recent" (default), "name" or "size".
     QString librarySort() const;
     void setLibrarySort(const QString& sort);
+    // The runners whose cards are open on the Runners page; every other card shows as its one-line row.
+    QStringList expandedRunners() const;
+    void setExpandedRunners(const QStringList& ids);
+    void setRunnerExpanded(const QString& id, bool expanded);
 
 signals:
     void changed(const QString& key);

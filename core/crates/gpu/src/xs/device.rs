@@ -2,8 +2,8 @@
 //! device; this file holds what a device is and the methods that only describe it. The creation
 //! methods arrive with the classes they make.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use windows::Win32::Foundation::HANDLE;
@@ -28,9 +28,11 @@ use super::heaps::{Bindless, HEAP_DESCRIPTORS};
 use super::list::{DmaList, GraphicsList};
 use super::pacing::{EVENTS, ORIGIN};
 use super::pageables::{CommandSignature, CommandSignatureDesc, Heap, QueryHeap};
-use super::queue::{Queue, QueueDesc, QueueDescX};
+use super::queue::{Queue, QueueDesc, QueueDescX, Submitted};
+use super::rawviews::{Desc, RawViews};
 use super::resource::{Chunks, Resource, console_desc, host_desc, register};
 use super::signature::RootSignature;
+use super::small::SmallHeaps;
 use super::states;
 use super::views::{self, CbvDesc, SamplerDesc, SamplerDesc2, SamplerDescX, SrvDesc, UavDesc, Viewed};
 use crate::device::Gpu;
@@ -64,6 +66,8 @@ pub struct Device {
     pub edition: Edition,
     pub lists: Pools,
     pub chunks: Chunks,
+    /// The host heaps small placed textures share.
+    pub small: SmallHeaps,
     pub views: HostViews,
     /// The bindless heap and the address directory translated shaders reach title memory through.
     pub bindless: Arc<Bindless>,
@@ -75,62 +79,192 @@ pub struct Device {
     syncing: Mutex<()>,
     /// Textures placed on title memory, filled from it at the next submit.
     pub fills: Fills,
-    /// The resources behind placed raw views, by address and description.
-    raw_views: Mutex<HashMap<RawView, ComPtr<Resource>>>,
+    /// The resources behind placed raw views.
+    raw_views: Mutex<RawViews<ComPtr<Resource>, Work>>,
+    /// When the raw-view pages were last counted for `gpu.activity`.
+    raw_census: Mutex<Option<std::time::Instant>>,
+    /// Every queue's submits, by which retired raw-view textures are released.
+    queues: Arc<Queues>,
     /// The device's DXGI view, made when the title first asks for it.
     dxgi: OnceLock<ComPtr<DxgiDevice>>,
+    /// The host pipelines its pipelines' builds compiled or are compiling, by their compiled-pipeline cache key, while
+    /// any pipeline holds them: a build of the same programs and host state takes the one there (`pipeline::compiled`).
+    pub host_pipelines: super::compile::Shared<Result<ID3D12PipelineState, (super::com::Hresult, String)>>,
     /// The binding contract's host root signature, made with the first pipeline (`pipeline::host_root`).
     pub compute_root: OnceLock<Result<ID3D12RootSignature, Hresult>>,
     /// Its graphics form, with a `b0` per stage (`pipeline::graphics_root`).
     pub graphics_root: OnceLock<Result<ID3D12RootSignature, Hresult>>,
+    /// The Core's own compute pass that flattens indirect mesh dispatches' group counts into one row
+    /// (`draw::Flatten`), made at the first.
+    pub flatten: OnceLock<Result<super::draw::Flatten, String>>,
+    /// The indirect guard's pass (`clamp::Pass`), made at the first guarded indirect dispatch.
+    pub clamp: OnceLock<Result<super::clamp::Pass, String>>,
     /// The copies of pipelines' program code translated programs read (`s_getpc_b64`).
     pub code: super::code::CodeArena,
     /// The page pools the title registered.
     pub page_pools: super::pages::Pools,
     /// The memory model's page remap; tests put their own.
     pub remap: Mutex<xsemu_memory::pages::Remapper>,
+    /// A queue's remap returns once it is queued, applied when the queue reaches it ([`super::pages::queued`]).
+    pub queued_remaps: AtomicBool,
+    /// Its queued remaps not yet applied.
+    pub unapplied_remaps: super::pages::Unapplied,
+    /// The host's result when a queued remap had to be dropped, which every later remap returns; 0 while none was.
+    pub dropped_remap: std::sync::atomic::AtomicI32,
+    /// The host buffer standing in as `host` for buffers placed on title memory not all mapped
+    /// (`resource::Unplaced`), whose bytes are their runs; made with the first.
+    unplaced: OnceLock<(ID3D12Resource, xsemu_telemetry::Charge)>,
     _null_constant_buffer: Region,
 }
 
 const _: () = assert!(size_of::<DeviceFields>() == 0x58 - 0x10);
 
-/// A placed raw view's address and its resource description's bytes.
-type RawView = (u64, [u64; 7]);
+/// A resource description's fields, packed without its padding, which holds whatever the title's memory had there.
+fn desc_key(d: &D3D12_RESOURCE_DESC) -> Desc {
+    [
+        d.Dimension.0 as u32 as u64 | u64::from(d.Layout.0 as u32) << 32,
+        d.Alignment,
+        d.Width,
+        u64::from(d.Height) | u64::from(d.DepthOrArraySize) << 32 | u64::from(d.MipLevels) << 48,
+        u64::from(d.Format.0 as u32) | u64::from(d.SampleDesc.Count) << 32,
+        u64::from(d.SampleDesc.Quality) | u64::from(d.Flags.0 as u32) << 32,
+    ]
+}
+
+/// Each queue's fence and the submit count it reaches once the work given to it by some moment is done.
+pub(super) type Work = Vec<(ID3D12Fence, u64)>;
+
+/// Every queue's submits, by which what the GPU may still use is released ([`RawViews`], `resource::Remains`).
+#[derive(Default)]
+pub(super) struct Queues(Mutex<Vec<Arc<Submitted>>>);
+
+impl Queues {
+    /// What every queue has been given so far: a queue the title released counts until the GPU is done with its work.
+    pub(super) fn now(&self) -> Work {
+        let mut queues = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        queues.retain(|q| Arc::strong_count(q) > 1 || !q.done());
+        queues.iter().map(|q| q.now()).collect()
+    }
+}
+
+/// Whether the GPU has finished `work`.
+pub(super) fn finished(work: &Work) -> bool {
+    // SAFETY: plain queries on live fences.
+    work.iter().all(|(fence, n)| unsafe { fence.GetCompletedValue() } >= *n)
+}
 
 impl Device {
+    /// The host buffer standing in as `host` for buffers placed on title memory not all mapped: 64 KiB of VRAM, made
+    /// the first time one is.
+    pub fn unplaced_host(&self) -> windows::core::Result<ID3D12Resource> {
+        if let Some((host, _)) = self.unplaced.get() {
+            return Ok(host.clone());
+        }
+        const BYTES: u64 = 0x1_0000;
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: BYTES,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let mut r: Option<ID3D12Resource> = None;
+        // SAFETY: valid descriptions and out pointer.
+        unsafe { self.gpu.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)? };
+        let host = r.ok_or_else(|| windows::core::Error::from(windows::core::HRESULT(super::com::E_OUTOFMEMORY)))?;
+        let charge = xsemu_telemetry::charge(Owner::GpuObjects, xsemu_telemetry::Domain::Vram, BYTES);
+        Ok(self.unplaced.get_or_init(|| (host, charge)).0.clone())
+    }
+
     /// The device's DXGI view; `me` is this device.
     pub fn dxgi(&self, me: &ComPtr<Device>) -> ComPtr<DxgiDevice> {
         self.dxgi.get_or_init(|| ComPtr::new(DxgiDevice::new(me.clone()))).clone()
     }
 
-    /// Makes sure a resource of the Core's holds `address` as `desc` describes it, for a placed
-    /// raw view of title memory the title made no resource for.
+    /// Makes sure what a placed raw view of title memory reads is there for the GPU. A buffer view's pages are kept in
+    /// the address directory, through which translated programs read buffers, with no resource
+    /// ([`Chunks::hold_raw`](super::resource::Chunks::hold_raw)), as on the console, where a raw view has no object. A
+    /// texture view needs a host texture: a resource of the Core's holds `address` as `desc` describes it.
     fn raw_backing(&self, device: ComPtr<Device>, desc: &D3D12_RESOURCE_DESC, address: u64) {
-        // SAFETY: the description is 56 plain bytes.
-        let key = (address, unsafe { std::mem::transmute_copy::<D3D12_RESOURCE_DESC, [u64; 7]>(desc) });
-        let mut views = self.raw_views.lock().unwrap_or_else(|e| e.into_inner());
-        if views.contains_key(&key) {
+        if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
+            let _placing = super::resource::placing();
+            self.chunks.hold_raw(&self.gpu.device, &self.bindless, address, desc.Width);
             return;
         }
-        let _scope = owner_scope(Owner::TitleGraphics);
-        let _placing = super::resource::placing();
-        match Resource::placed_at(device, address, *desc, 0, None) {
-            Ok(r) => {
-                let r = ComPtr::new(r);
-                if register(&r) {
-                    views.insert(key, r);
-                }
-            }
-            Err(e) => eprintln!("xsemu-core: d3d12_xs: no resource behind a placed raw view at {address:#x}: {e}"),
+        let key = desc_key(desc);
+        if self.raw_backed(address, &key, &self.raw_views.lock().unwrap_or_else(|e| e.into_inner())) {
+            return;
         }
+        let _scope = owner_scope(Owner::GpuObjects);
+        // The placement waits out any page remap and is made without the raw views held, so descriptor syncs don't
+        // wait behind either.
+        let _placing = super::resource::placing();
+        let r = match Resource::placed_at(device, address, *desc, 0, None) {
+            Ok(r) => ComPtr::new(r),
+            Err(e) => {
+                eprintln!("xsemu-core: d3d12_xs: no resource behind a placed raw view at {address:#x}: {e}");
+                return;
+            }
+        };
+        let mut views = self.raw_views.lock().unwrap_or_else(|e| e.into_inner());
+        // Another view backed the address meanwhile, or kept a texture made after `r` there: `r` is dropped once the
+        // views are let go, as lookups take the latest made.
+        if self.raw_backed(address, &key, &views) || views.superseded(address, r.inner.serial) {
+            return;
+        }
+        let order = r.inner.serial;
+        if register(&r) && views.keep(address, key, order, r) {
+            // Loose tables mirrored before view the retired texture: they are mirrored again.
+            self.bindless.resource_released();
+        }
+    }
+
+    /// Whether a texture view at `address` as `key` describes is backed already: by a texture made there as it
+    /// describes, the title's own or one made for a view before, which the view must see the writes of, so it's used
+    /// again, after any placed over it since.
+    fn raw_backed(&self, address: u64, key: &Desc, views: &RawViews<ComPtr<Resource>, Work>) -> bool {
+        if let Some(r) = super::resource::texture_at(address).filter(|r| desc_key(&r.inner.desc) == *key) {
+            self.fills.touch(&r.inner);
+            return true;
+        }
+        views.holds(address, key)
+    }
+
+    /// Notes a new queue's submits, which retired raw-view textures wait for.
+    pub fn add_queue(&self, submitted: &Arc<Submitted>) {
+        self.queues.0.lock().unwrap_or_else(|e| e.into_inner()).push(submitted.clone());
+    }
+
+    /// What every queue has been given so far.
+    fn submitted_now(&self) -> Work {
+        self.queues.now()
     }
 
     /// Brings every mirrored heap's host descriptors up to date with what the title wrote into
     /// it, however it wrote it (the device's view methods, descriptor copies or its own stores),
     /// and with the resources its descriptors name.
     pub fn sync_descriptors(&self) {
-        let _scope = owner_scope(Owner::TitleGraphics);
-        let _one = self.syncing.lock().unwrap_or_else(|e| e.into_inner());
+        let _scope = owner_scope(Owner::GpuObjects);
+        let started = std::time::Instant::now();
+        {
+            let _placing = super::resource::placing();
+            self.chunks.follow_raw_changes(&self.gpu.device, &self.bindless);
+        }
+        if super::activity::on() {
+            let mut last = self.raw_census.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_none_or(|t| t.elapsed() >= super::activity::PERIOD) {
+                *last = Some(started);
+                let (pages, alone) = self.chunks.raw_census();
+                super::activity::raw_pages(pages, alone);
+            }
+        }
+        self.small.sweep();
+        let _one = super::activity::timed(super::activity::Count::SyncWaitNs, || self.syncing.lock().unwrap_or_else(|e| e.into_inner()));
+        self.raw_views.lock().unwrap_or_else(|e| e.into_inner()).begin_sync();
         let heaps: Vec<_> = {
             let mut list = self.mirrored_heaps.lock().unwrap_or_else(|e| e.into_inner());
             list.retain(|h| h.strong_count() > 0);
@@ -141,17 +275,29 @@ impl Device {
         for heap in &heaps {
             heap.sync(&self.bindless, &stale, &mut pages);
         }
+        self.bindless.sync_dynamic(&stale);
         let starved = self.bindless.take_starved();
         if !starved.is_empty() {
             for heap in &heaps {
                 heap.sync(&self.bindless, &starved, &mut pages);
             }
+            self.bindless.sync_dynamic(&starved);
         }
+        self.bindless.take_dynamic();
+        let now = self.submitted_now();
+        let released = {
+            let mut views = self.raw_views.lock().unwrap_or_else(|e| e.into_inner());
+            views.stamp(now);
+            views.release(finished)
+        };
+        drop(released);
+        self.chunks.settle();
+        super::activity::add(super::activity::Count::SyncUs, started.elapsed().as_micros() as u64);
     }
 
     pub fn new(gpu: Arc<Gpu>, params: CreateDeviceParams, raytracing: bool, edition: Edition) -> Result<Device, Hresult> {
         let null_cb = (|| {
-            let mut r = Region::reserve(None, 0x10000, Owner::TitleGraphics)?;
+            let mut r = Region::reserve(None, 0x10000, Owner::GpuObjects)?;
             r.commit(0, 0x10000, Protect::ReadWrite)?;
             r.protect(0, 0x10000, Protect::Read)?;
             std::io::Result::Ok(r)
@@ -162,6 +308,7 @@ impl Device {
         let views = HostViews::new(&gpu.device);
         let bindless = Arc::new(Bindless::new(&gpu.device, HEAP_DESCRIPTORS).map_err(|e| e.code().0)?);
         let frames = Frames::new().map_err(|e| e.code().0)?;
+        let queues = Arc::new(Queues::default());
         Ok(Device {
             fields: DeviceFields { null_constant_buffer: null_cb.base(), reserved },
             gpu,
@@ -169,20 +316,30 @@ impl Device {
             raytracing,
             edition,
             lists: Pools::default(),
-            chunks: Chunks::default(),
+            chunks: Chunks::new(queues.clone()),
+            small: SmallHeaps::default(),
             views,
             bindless,
             frames,
             mirrored_heaps: Mutex::new(Vec::new()),
             syncing: Mutex::new(()),
             fills: Fills::default(),
-            raw_views: Mutex::new(HashMap::new()),
+            raw_views: Mutex::new(RawViews::default()),
+            raw_census: Mutex::new(None),
+            queues,
             dxgi: OnceLock::new(),
             compute_root: OnceLock::new(),
             graphics_root: OnceLock::new(),
+            flatten: OnceLock::new(),
+            clamp: OnceLock::new(),
             code: Default::default(),
+            host_pipelines: Default::default(),
             page_pools: Default::default(),
             remap: Mutex::new(xsemu_memory::pages::remap),
+            queued_remaps: AtomicBool::new(super::pages::queued()),
+            unapplied_remaps: Default::default(),
+            dropped_remap: Default::default(),
+            unplaced: OnceLock::new(),
             _null_constant_buffer: null_cb,
         })
     }
@@ -608,7 +765,12 @@ unsafe extern "system" fn create_committed(
         let (Some(heap), Some(desc)) = (unsafe { heap.as_ref() }, unsafe { desc.as_ref() }) else { return E_INVALIDARG };
         // SAFETY: as above.
         let clear = unsafe { clear.as_ref() };
-        hand_resource(Resource::committed(me(p), *heap, D3D12_HEAP_FLAGS(heap_flags as i32), *desc, state, clear), iid, out)
+        let in_title_memory = || allocation(p, desc);
+        hand_resource(
+            Resource::committed(me(p), *heap, D3D12_HEAP_FLAGS(heap_flags as i32), *desc, state, clear, in_title_memory),
+            iid,
+            out,
+        )
     })();
     // SAFETY: the title's inputs, read only to describe a failure.
     super::failures::failed(hr, "ID3D12Device::CreateCommittedResource/CreateCommittedResourceX", || {
@@ -681,12 +843,15 @@ unsafe extern "system" fn allocation_info(
 /// logged under `gpu.log_failures`. A multisampled texture outside the console layouts the Core
 /// models takes the host's by policy, noted rather than failed: the GPU alone reads and writes its
 /// samples (the Core never fills one from title memory), and the host's size is what the Core
-/// places there. A single-sample depth target, whose console layout isn't modelled either, stays a failure.
+/// places there. A depth-stencil texture outside those layouts takes its planes' size
+/// ([`states::depth_stencil_size`]): the host's packs depth and stencil into one wider format, and
+/// titles that size their pools by the console's answer overrun them on the host's.
 fn allocation(p: This, d: &D3D12_RESOURCE_DESC) -> (u64, u64) {
     if d.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER {
         let desc = console_desc(d);
         match states::texture_surface(desc) {
             Ok(surface) => return (surface.size(), surface.alignment()),
+            Err(_) if let Some(sized) = states::depth_stencil_size(desc) => return sized,
             Err(super::com::E_NOTIMPL) if d.SampleDesc.Count > 1 => {
                 super::failures::noted("ID3D12Device::GetResourceAllocationInfo (a GPU-only multisampled texture, host-sized)", || {
                     format!("{desc:?}")
@@ -747,8 +912,9 @@ unsafe extern "system" fn register_page_pool(p: This, base: u64, pages: u32, out
         if out.is_null() {
             return E_INVALIDARG;
         }
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         let Some(handle) = this(p).page_pools.register(base, pages) else { return E_INVALIDARG };
+        this(p).fills.forget_pool(handle);
         // SAFETY: the title's out pointer, checked above.
         unsafe { out.write_unaligned(handle) };
         S_OK
@@ -767,7 +933,13 @@ unsafe extern "system" fn register_page_pool2(p: This, base: u64, pages: u32, _f
 
 unsafe extern "system" fn unregister_page_pool(p: This, handle: u64) -> Hresult {
     #[allow(clippy::redundant_closure_call)]
-    let hr: Hresult = (move || -> Hresult { if this(p).page_pools.unregister(handle) { S_OK } else { E_INVALIDARG } })();
+    let hr: Hresult = (move || -> Hresult {
+        if !this(p).page_pools.unregister(handle) {
+            return E_INVALIDARG;
+        }
+        this(p).fills.forget_pool(handle);
+        S_OK
+    })();
     // SAFETY: the title's inputs, read only to describe a failure.
     super::failures::failed(hr, "ID3D12Device::UnregisterPagePoolX", || format!("p = {:?}, handle = {:#x}", p, handle))
 }
@@ -904,9 +1076,10 @@ pub struct PlacedRaw<T> {
 const _: () = assert!(std::mem::offset_of!(PlacedRaw<SrvDesc>, address) == 40);
 const _: () = assert!(std::mem::offset_of!(PlacedRaw<UavDesc>, address) == 40);
 
-/// The resource a placed raw view sees: the title's description at the title's address, backed by
-/// a resource of the Core's at that address (made once per address and description, kept for the
-/// device's life) so the descriptor mirror finds a host resource there as for any other view.
+/// The resource a placed raw view sees: the title's description at the title's address. A buffer's pages are kept in
+/// the address directory with no resource; a texture is backed by a texture of the Core's at that address (made once
+/// per address and description, retired once another is made at its address and released when the GPU is past it:
+/// `rawviews`) so the descriptor mirror finds a host texture there as for any other view.
 ///
 /// # Safety
 /// `desc` is null or points to a resource description.
@@ -1037,7 +1210,7 @@ unsafe extern "system" fn event_on_fences(
         // SAFETY: the title's arrays of `count` entries.
         let (raws, values) =
             unsafe { (std::slice::from_raw_parts(fences, count as usize), std::slice::from_raw_parts(values, count as usize)) };
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         let Some(host) = raws
             .iter()
             // SAFETY: the title's fences.
@@ -1127,7 +1300,7 @@ pub struct ResourceDesc1 {
 const _: () = assert!(size_of::<ResourceDesc1>() == 72);
 
 fn title_descs(count: u32, descs: *const u8, stride: usize) -> Vec<D3D12_RESOURCE_DESC> {
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _scope = owner_scope(Owner::GpuObjects);
     if descs.is_null() {
         return Vec::new();
     }
@@ -1147,7 +1320,7 @@ fn allocation_info_each(
     descs: &[D3D12_RESOURCE_DESC],
     each: *mut D3D12_RESOURCE_ALLOCATION_INFO1,
 ) -> *mut D3D12_RESOURCE_ALLOCATION_INFO {
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _scope = owner_scope(Owner::GpuObjects);
     let (laid, info) = lay_out(descs.iter().map(|d| allocation(p, d)));
     if !each.is_null() {
         // SAFETY: the title's array of one entry per description.
@@ -1202,7 +1375,7 @@ unsafe extern "system" fn allocation_info2(
 /// what the Core's copies between buffers and textures use; any out array may be null. A texture stored in a wider
 /// format than its own ([`super::resource::rendered_as`]) has its own format's footprints, the bytes the title lays
 /// out (worked out for a plain format of its element size, which every host takes), and copies of it to buffers are
-/// refused.
+/// refused; so does the console's `D16_UNORM_S8_UINT` ([`depth_and_stencil_footprints`]).
 #[allow(clippy::too_many_arguments)]
 unsafe extern "system" fn footprints(
     p: This,
@@ -1218,10 +1391,15 @@ unsafe extern "system" fn footprints(
     // SAFETY: the title's description, or null.
     let Some(desc) = (unsafe { desc.as_ref() }) else { return };
     let mut host = host_desc(desc, true, |f| this(p).bindless.typed_uav(f));
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc.Format.0 as u32 == crate::formats::dxgi::D16_UNORM_S8_UINT {
+        let out = Footprints { layouts, rows, row_bytes, total };
+        // SAFETY: the caller's out arrays of `count` entries, each optional.
+        return unsafe { depth_and_stencil_footprints(&this(p).gpu.device, &host, desc, first, count, base, out) };
+    }
     let stored = super::resource::rendered_as(desc).is_some();
     if stored {
         host = D3D12_RESOURCE_DESC {
-            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(STAND_IN as i32),
+            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(stand_in(desc.Format.0 as u32) as i32),
             Flags: D3D12_RESOURCE_FLAG_NONE,
             ..host
         };
@@ -1247,9 +1425,84 @@ unsafe extern "system" fn footprints(
     }
 }
 
-/// The plain format whose footprints a [`super::resource::rendered_as`] texture's own format has: one of its
-/// element's size (`R32_UINT`; every such format's elements are 4 bytes).
-const STAND_IN: u32 = 42;
+/// `GetCopyableFootprints`' out arrays, each optional.
+struct Footprints {
+    layouts: *mut D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+    rows: *mut u32,
+    row_bytes: *mut u64,
+    total: *mut u64,
+}
+
+/// The footprints of the console's `D16_UNORM_S8_UINT`, the bytes the title lays out: its depth plane's subresources
+/// with 2-byte elements, then its stencil plane's with 1-byte ones (worked out for `R16_UINT` and `R8_UINT`), each
+/// at the next placement boundary after the one before. `host` is the host's form of `desc`, for its layout.
+///
+/// # Safety
+/// `out`'s arrays hold `count` entries each, or are null.
+unsafe fn depth_and_stencil_footprints(
+    gpu: &ID3D12Device,
+    host: &D3D12_RESOURCE_DESC,
+    desc: &D3D12_RESOURCE_DESC,
+    first: u32,
+    count: u32,
+    base: u64,
+    out: Footprints,
+) {
+    let extent = desc.Width.max(u64::from(desc.Height)).max(1);
+    let mips = if desc.MipLevels == 0 { extent.ilog2() + 1 } else { u32::from(desc.MipLevels) };
+    let slices = if desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D { 1 } else { u32::from(desc.DepthOrArraySize).max(1) };
+    let per_plane = mips * slices;
+    let mut end = base;
+    for k in 0..count {
+        let i = first + k;
+        let format = if i < per_plane { 57 } else { 62 };
+        let plane = D3D12_RESOURCE_DESC {
+            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(format),
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+            ..*host
+        };
+        let mut layout = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+        let (mut rows, mut row_bytes, mut bytes) = (0u32, 0u64, 0u64);
+        let at = end.next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT));
+        // SAFETY: a valid device and description, and out values of one entry each.
+        unsafe {
+            gpu.GetCopyableFootprints(
+                &plane,
+                i % per_plane,
+                1,
+                at,
+                Some(&mut layout),
+                Some(&mut rows),
+                Some(&mut row_bytes),
+                Some(&mut bytes),
+            )
+        };
+        layout.Footprint.Format = desc.Format;
+        // SAFETY: the caller's arrays of `count` entries, each optional.
+        unsafe {
+            if !out.layouts.is_null() {
+                out.layouts.add(k as usize).write(layout);
+            }
+            if !out.rows.is_null() {
+                out.rows.add(k as usize).write(rows);
+            }
+            if !out.row_bytes.is_null() {
+                out.row_bytes.add(k as usize).write(row_bytes);
+            }
+        }
+        end = if bytes == u64::MAX { u64::MAX } else { at.saturating_add(bytes) };
+    }
+    if !out.total.is_null() {
+        // SAFETY: the caller's out value.
+        unsafe { out.total.write(if end == u64::MAX { u64::MAX } else { end - base }) };
+    }
+}
+
+/// The plain format whose footprints a [`super::resource::rendered_as`] texture's own format `dxgi` has: one of its
+/// element's size, `R16_UINT` or `R32_UINT`.
+fn stand_in(dxgi: u32) -> u32 {
+    if crate::formats::dxgi::format(dxgi).is_some_and(|f| f.bytes == 2) { 57 } else { 42 }
+}
 
 #[allow(clippy::too_many_arguments)]
 unsafe extern "system" fn footprints1(

@@ -108,6 +108,12 @@ fn mapping_for(dst_sel: DstSel, source: DstSel) -> u32 {
     0x1000 | (0..4).fold(0, |m, i| m | component(dst_sel[i]) << (3 * i))
 }
 
+/// Whether the 32-byte console slot `words` holds a T#: the only slots shaders read host views of, through the
+/// resource remap. A V# is read from title memory through the directory by address.
+pub fn holds_image(words: &[u32; 8]) -> bool {
+    TextureDescriptor::plausible(words).is_some()
+}
+
 /// The mirror of the 32-byte console slot `words`; `find(address, buffer)` gives the live buffer
 /// holding an address, or the texture starting at it.
 pub fn slot(words: &[u32; 8], find: impl Fn(u64, bool) -> Option<Target>) -> Twins {
@@ -119,6 +125,15 @@ pub fn slot(words: &[u32; 8], find: impl Fn(u64, bool) -> Option<Target>) -> Twi
         Some(b) => buffer(&b, find(b.address, true)),
         None => Twins::NULL,
     }
+}
+
+/// The bytes a V# in `words` names from its address on, as [`slot`] reads them; `None` for a T# or nothing plausible.
+pub fn buffer_bytes(words: &[u32; 8]) -> Option<u64> {
+    if TextureDescriptor::plausible(words).is_some() {
+        return None;
+    }
+    let v: [u32; 4] = words[..4].try_into().expect("four words");
+    BufferDescriptor::plausible(&v).map(|b| b.size())
 }
 
 fn buffer(b: &BufferDescriptor, target: Option<Target>) -> Twins {
@@ -151,7 +166,7 @@ fn texture(t: &TextureDescriptor, target: Option<Target>) -> Twins {
     let Some(r) = target else { return Twins::NULL };
     let v = &r.viewed;
     let Some(format) = dxgi::view_format(t.format, r.host_format) else { return Twins::NULL };
-    let source = dxgi::format(format).map_or([4, 5, 6, 7], |f| f.dst_sel);
+    let source = dxgi::view_source(t.format, format);
     let total_mips = v.mips().max(1);
     let first_mip = t.base_level.min(total_mips - 1);
     let mips = t.last_level.min(total_mips - 1).saturating_sub(first_mip) + 1;
@@ -404,6 +419,13 @@ mod tests {
         let t = slot(&views::srv(Some(&stored.viewed), None), one(stored));
         let xyz1 = 0x1000 | 5 << 9 | 2 << 6 | 1 << 3;
         assert!(matches!(t.read, View::Texture(Tex { format: 10, mapping, .. }) if mapping == xyz1), "{:?}", t.read);
+    }
+
+    #[test]
+    fn a_bgr5a1_texture_stored_as_rgba8_reads_red_green_blue_and_its_alpha() {
+        let stored = Target { host_format: 28, ..texture_at(DIMENSION_TEXTURE2D, 16, 16, 1, 1, 86) };
+        let t = slot(&views::srv(Some(&stored.viewed), None), one(stored));
+        assert!(matches!(t.read, View::Texture(Tex { format: 28, mapping: DEFAULT_MAPPING, .. })), "{:?}", t.read);
     }
 
     #[test]

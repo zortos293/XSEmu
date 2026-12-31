@@ -6,10 +6,11 @@ use std::fmt::{self, Write as _};
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read};
 
-use crate::container::{Dxbc, Shader, StageIo, Wave};
+use crate::container::{Dxbc, NativeProgram, Shader, Signature, StageIo, Wave};
 use crate::ir::halves::{self, cross_half};
 use crate::ir::{Program, effects::effects};
 use crate::isa::{DecodeError, Decoder, Fields, Op};
+use crate::translate::{APPEND_ALIGNED, LayoutElement};
 
 #[derive(Clone, Debug, Default)]
 pub struct Census {
@@ -23,6 +24,16 @@ pub struct Census {
     pub rejected: BTreeMap<&'static str, u64>,
     /// `DXBC` magics declaring more than [`MAX_CONTAINER`] bytes, which neither scan reads.
     pub oversized: u64,
+    /// Serialized pipeline files ([`Census::add_pipeline`]), counting each distinct one once; those found again with the
+    /// same bytes; and those that didn't parse, by reason with its numbers left out.
+    pub pipelines: u64,
+    pub pipeline_duplicates: u64,
+    pub pipeline_failed: BTreeMap<String, u64>,
+    /// Programs of serialized pipelines counted: those no container or pipeline before held.
+    pub pipeline_programs: u64,
+    /// Native programs found again, in a container or a pipeline, and not counted again: the same program with the same
+    /// inputs to the translator (the translation cache's key), as a pixel program many pipelines share.
+    pub program_duplicates: u64,
     pub forms: BTreeMap<&'static str, u64>,
     /// Native programs by hardware stage and wave size ("cs w64").
     pub programs: BTreeMap<String, u64>,
@@ -39,6 +50,7 @@ pub struct Census {
     pub undecoded: BTreeMap<String, (u64, u64)>,
     /// Native programs whose every word decoded.
     pub decoded_programs: u64,
+    /// Distinct native programs, from containers and pipelines alike ([`Census::program_duplicates`]).
     pub native_programs: u64,
     /// Native programs that didn't go into blocks, by reason.
     pub cfg_failed: BTreeMap<String, u64>,
@@ -52,6 +64,9 @@ pub struct Census {
     /// Sample instructions in translated programs, and those programs: each reads an integer-format image as its
     /// nearest texel, clamped.
     pub samples: (u64, u64),
+    /// Containers' vertex programs with inputs given a stand-in input layout ([`stand_in`]), as a container doesn't
+    /// carry its pipeline's; each is counted as translated or refused like any other.
+    pub stand_in_layouts: u64,
     pub refused: BTreeMap<String, u64>,
     pub refused_instructions: BTreeMap<String, u64>,
     /// The time translating took, in nanoseconds: in all and longest, for programs translated and refused; and for each
@@ -73,7 +88,11 @@ pub struct Census {
     /// origin, and what the translator refuses them for.
     pub flat_scratch: BTreeMap<String, u64>,
     seen: HashSet<u64>,
+    seen_programs: HashSet<[u8; 16]>,
 }
+
+/// A program of a serialized pipeline, with the parameters it links: `Some` for a graphics pipeline's vertex program.
+pub type PipelineProgram = (NativeProgram, Option<Vec<(u8, u8)>>);
 
 impl Census {
     /// Adds the one container at the start of `bytes`, and returns its size if it was one. A `DXBC` magic whose header
@@ -154,51 +173,102 @@ impl Census {
             *self.bitcode.entry(size_class(p.bitcode.len())).or_default() += 1;
         }
         for n in &shader.native {
-            *self.programs.entry(format!("{} w{}", n.stage.label(), n.wave.lanes())).or_default() += 1;
-            self.native_dwords += n.code.len() as u64;
-            self.native_programs += 1;
-            self.decode(&n.code);
-            let started = std::time::Instant::now();
-            let translated = crate::translate::translate(n);
-            let ns = started.elapsed().as_nanos() as u64;
-            let time = if translated.is_ok() { &mut self.translated_ns } else { &mut self.refused_ns };
-            *time = (time.0 + ns, time.1.max(ns));
-            match Program::build(&n.code, n.stage, n.wave) {
-                Ok(p) => {
-                    self.scratch(&p, n, &translated);
-                    self.in_blocks += 1;
-                    self.descriptors(&p, n);
-                    self.with_loops += u64::from(!p.loops().is_empty());
-                    self.indexed += u64::from(p.instructions().any(|i| effects(i, n.wave).indexed));
-                    if n.wave == Wave::W64 {
-                        let set = cross_half(&p);
-                        *self.cross_half.entry(format!("{}: {}", n.stage.label(), halves::label(&set))).or_default() += 1;
-                        for c in set {
-                            *self.cross_kinds.entry(format!("{} {c}", n.stage.label())).or_default() += 1;
-                        }
-                    }
-                }
-                Err(e) => *self.cfg_failed.entry(cfg_key(e, &n.code)).or_default() += 1,
-            }
-            match translated {
-                Ok(t) => {
-                    self.translated += 1;
-                    self.samples.0 += u64::from(t.samples);
-                    self.samples.1 += u64::from(t.samples > 0);
-                }
-                Err(e) => {
-                    for (r, n) in &e.0 {
-                        *self.refused.entry(r.to_string()).or_default() += 1;
-                        *self.refused_instructions.entry(r.to_string()).or_default() += u64::from(*n);
-                        let time = self.refused_time.entry(r.to_string()).or_default();
-                        *time = (time.0 + ns, time.1.max(ns));
-                    }
+            self.native(n, None, Some(&shader.inputs));
+        }
+    }
+
+    /// Counts a serialized pipeline's file that wasn't read, by why.
+    pub fn pipeline_unread(&mut self, why: &str) {
+        self.pipelines += 1;
+        *self.pipeline_failed.entry(without_numbers(why)).or_default() += 1;
+    }
+
+    /// Adds a serialized pipeline's file once per distinct file: `parse` gives its programs, or why it holds none, which
+    /// is counted in [`Census::pipeline_failed`]. Each program is counted and translated as a container's is, once per
+    /// distinct program across every pipeline.
+    pub fn add_pipeline(&mut self, file: &[u8], parse: impl FnOnce(&[u8]) -> Result<Vec<PipelineProgram>, String>) {
+        let mut h = DefaultHasher::new();
+        h.write(file);
+        if !self.seen.insert(h.finish()) {
+            self.pipeline_duplicates += 1;
+            return;
+        }
+        self.pipelines += 1;
+        match parse(file) {
+            Ok(programs) => {
+                for (n, params) in &programs {
+                    self.pipeline_programs += u64::from(self.native(n, params.as_deref(), None));
                 }
             }
-            if let StageIo::Ps { patches, .. } = &n.io {
-                *self.export_patches.entry(patches.len()).or_default() += 1;
+            Err(why) => *self.pipeline_failed.entry(without_numbers(&why)).or_default() += 1,
+        }
+    }
+
+    /// Counts, decodes and translates one native program, unless it was counted already, and returns whether it was new;
+    /// `params` as [`crate::translate::translate_vertex`] takes them. A container's vertex program with inputs is
+    /// translated with a stand-in for its pipeline's input layout from its container's input `signature` ([`stand_in`]).
+    fn native(&mut self, n: &NativeProgram, params: Option<&[(u8, u8)]>, signature: Option<&Signature>) -> bool {
+        let fetched = match (&n.io, params, signature) {
+            (StageIo::Vs { inputs, .. }, None, Some(signature)) if !inputs.is_empty() => {
+                crate::translate::attributes(signature, inputs, &stand_in(signature)).ok()
+            }
+            _ => None,
+        };
+        if !self.seen_programs.insert(crate::cache::key(n, params, fetched.as_deref().unwrap_or(&[]), &crate::translate::Known::default()))
+        {
+            self.program_duplicates += 1;
+            return false;
+        }
+        *self.programs.entry(format!("{} w{}", n.stage.label(), n.wave.lanes())).or_default() += 1;
+        self.native_dwords += n.code.len() as u64;
+        self.native_programs += 1;
+        self.decode(&n.code);
+        let started = std::time::Instant::now();
+        let translated = match (params, &fetched) {
+            (Some(params), _) => crate::translate::translate_vertex(n, params, &[]),
+            (None, Some(attributes)) => crate::translate::translate_fetching(n, attributes),
+            (None, None) => crate::translate::translate(n),
+        };
+        self.stand_in_layouts += u64::from(fetched.is_some());
+        let ns = started.elapsed().as_nanos() as u64;
+        let time = if translated.is_ok() { &mut self.translated_ns } else { &mut self.refused_ns };
+        *time = (time.0 + ns, time.1.max(ns));
+        match Program::build(&n.code, n.stage, n.wave) {
+            Ok(p) => {
+                self.scratch(&p, n, &translated);
+                self.in_blocks += 1;
+                self.descriptors(&p, n);
+                self.with_loops += u64::from(!p.loops().is_empty());
+                self.indexed += u64::from(p.instructions().any(|i| effects(i, n.wave).indexed));
+                if n.wave == Wave::W64 {
+                    let set = cross_half(&p);
+                    *self.cross_half.entry(format!("{}: {}", n.stage.label(), halves::label(&set))).or_default() += 1;
+                    for c in set {
+                        *self.cross_kinds.entry(format!("{} {c}", n.stage.label())).or_default() += 1;
+                    }
+                }
+            }
+            Err(e) => *self.cfg_failed.entry(cfg_key(e, &n.code)).or_default() += 1,
+        }
+        match translated {
+            Ok(t) => {
+                self.translated += 1;
+                self.samples.0 += u64::from(t.samples);
+                self.samples.1 += u64::from(t.samples > 0);
+            }
+            Err(e) => {
+                for (r, n) in &e.0 {
+                    *self.refused.entry(r.to_string()).or_default() += 1;
+                    *self.refused_instructions.entry(r.to_string()).or_default() += u64::from(*n);
+                    let time = self.refused_time.entry(r.to_string()).or_default();
+                    *time = (time.0 + ns, time.1.max(ns));
+                }
             }
         }
+        if let StageIo::Ps { patches, .. } = &n.io {
+            *self.export_patches.entry(patches.len()).or_default() += 1;
+        }
+        true
     }
 }
 
@@ -325,6 +395,50 @@ fn where_in(code: &[u32], at: usize) -> String {
     format!("{inside} {before}, quarter {}", 1 + 4 * at / code.len().max(1))
 }
 
+/// A parse failure's text with each number in it as `n`, so failures alike count together and no value is shown; a
+/// number that is part of a name (`VS_RSRC1`, `GFX10`) stays.
+/// An input layout standing in for a container's vertex program's pipeline's: each element of its input `signature`,
+/// appended in slot 0 per vertex, as four 32-bit channels of its component type (uint, sint, else float).
+fn stand_in(signature: &Signature) -> Vec<LayoutElement> {
+    signature
+        .elements
+        .iter()
+        .map(|e| LayoutElement {
+            name: e.name.clone(),
+            index: e.semantic_index,
+            format: match e.component_type {
+                1 => 3,
+                2 => 4,
+                _ => 2,
+            },
+            slot: 0,
+            offset: APPEND_ALIGNED,
+            per_instance: false,
+            step_rate: 0,
+        })
+        .collect()
+}
+
+fn without_numbers(why: &str) -> String {
+    let mut out = String::with_capacity(why.len());
+    let mut chars = why.chars().peekable();
+    let mut in_name = false;
+    while let Some(c) = chars.next() {
+        if !c.is_ascii_digit() || in_name {
+            in_name = c.is_ascii_alphanumeric() || c == '_';
+            out.push(c);
+            continue;
+        }
+        let hex = c == '0' && chars.peek() == Some(&'x');
+        if hex {
+            chars.next();
+        }
+        while chars.next_if(|d| if hex { d.is_ascii_hexdigit() } else { d.is_ascii_digit() }).is_some() {}
+        out.push('n');
+    }
+    out
+}
+
 fn undecoded_key(e: DecodeError) -> String {
     match e {
         DecodeError::Unknown(f, code) => format!("{} {code:#x}", f.label()),
@@ -377,6 +491,17 @@ impl fmt::Display for Census {
             }
             Ok(())
         };
+        let pipelines_failed: u64 = self.pipeline_failed.values().sum();
+        writeln!(
+            out,
+            "serialized pipelines {} ({} duplicates), parsed {}, failed {}; new programs in them {}",
+            self.pipelines,
+            self.pipeline_duplicates,
+            self.pipelines - pipelines_failed,
+            pipelines_failed,
+            self.pipeline_programs,
+        )?;
+        line(&mut out, "serialized pipelines failed", self.pipeline_failed.iter().map(|(k, n)| (k.clone(), *n)).collect())?;
         line(&mut out, "forms", self.forms.iter().map(|(k, n)| (k.to_string(), *n)).collect())?;
         line(&mut out, "native programs", self.programs.iter().map(|(k, n)| (k.clone(), *n)).collect())?;
         line(&mut out, "bitcode", self.bitcode.iter().map(|(k, n)| (k.to_string(), *n)).collect())?;
@@ -387,6 +512,7 @@ impl fmt::Display for Census {
         if self.oversized > 0 {
             writeln!(out, "containers declaring over 16 MiB, not read: {}", self.oversized)?;
         }
+        writeln!(out, "native programs found again with the same inputs to the translator, counted once: {}", self.program_duplicates)?;
         writeln!(out, "native code {} KiB", self.native_dwords * 4 / 1024)?;
         writeln!(out, "decoded: {} of {} native programs entirely", self.decoded_programs, self.native_programs)?;
         writeln!(out, "in blocks: {} ({} with loops, {} indexing registers)", self.in_blocks, self.with_loops, self.indexed)?;
@@ -394,6 +520,9 @@ impl fmt::Display for Census {
             writeln!(out, "  not in blocks, {k}: {n}")?;
         }
         writeln!(out, "translated: {} of {} native programs", self.translated, self.native_programs)?;
+        if self.stand_in_layouts > 0 {
+            writeln!(out, "  vertex programs with inputs given a stand-in input layout, translated or not: {}", self.stand_in_layouts)?;
+        }
         let mut refused: Vec<_> = self.refused.iter().collect();
         refused.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
         for (k, n) in refused {
@@ -513,6 +642,76 @@ mod tests {
         );
         assert!(text.contains("  s_endpgm 1 1 translated"), "{text}");
         assert!(text.starts_with("containers 3 (1 duplicates), parsed 3, failed 0"), "{text}");
+    }
+
+    #[test]
+    fn serialized_pipelines_count_each_distinct_program_once_and_failures_by_reason() {
+        let program = |code: &[u32]| Shader::parse(&native_container(code)).unwrap().native.remove(0);
+        let (a, b) = (program(&[0xBF81_0000]), program(&[0xBF80_0000, 0xBF81_0000]));
+        let mut census = Census::default();
+        census.add_pipeline(b"one", |_| Ok(vec![(a.clone(), None)]));
+        census.add_pipeline(b"one", |_| panic!("a file seen already isn't parsed again"));
+        census.add_pipeline(b"two", |_| Ok(vec![(a.clone(), None), (b.clone(), None)]));
+        census.add_pipeline(b"three", |_| Ok(vec![(a.clone(), Some(vec![(0, 0)]))]));
+        census.add_pipeline(b"four", |_| Err("registers of 0x20 bytes, not 0x1c".into()));
+        census.add_pipeline(b"five", |_| Err("registers of 0x24 bytes, not 0x1c".into()));
+        census.pipeline_unread("a file over 16 MiB");
+        assert_eq!((census.pipelines, census.pipeline_duplicates), (6, 1));
+        assert_eq!((census.pipeline_programs, census.program_duplicates), (3, 1), "a with other links is its own");
+        assert_eq!((census.native_programs, census.translated), (3, 3));
+        assert_eq!(census.programs.get("cs w64"), Some(&3));
+        census.scan(&native_container(&[0xBF81_0000]));
+        census.scan(&native_container(&[0xBF81_0000, 0]));
+        assert_eq!((census.containers, census.native_programs, census.program_duplicates), (2, 4, 2), "{census}");
+        let text = census.to_string();
+        assert!(text.contains("serialized pipelines 6 (1 duplicates), parsed 3, failed 3; new programs in them 3"), "{text}");
+        assert!(text.contains("serialized pipelines failed: a file over n MiB 1, registers of n bytes, not n 2"), "{text}");
+        assert!(text.contains("found again with the same inputs to the translator, counted once: 2"), "{text}");
+        assert_eq!(without_numbers("a thread group of [0, 8, 1] at 0x1fA, 12"), "a thread group of [n, n, n] at n, n");
+        assert_eq!(without_numbers("VS_RSRC1 = 0x3, GFX10 x2"), "VS_RSRC1 = n, GFX10 x2");
+    }
+
+    #[test]
+    fn a_containers_vertex_program_with_inputs_fetches_through_a_stand_in_layout() {
+        use crate::container::native::{Usage, VsInput, VsOutput};
+        use crate::container::signature::Element;
+        let inputs = (0..2).map(|k| VsInput { usage: Usage::Generic, row: k, mask: 0xF, vgpr: 4 + 4 * k }).collect();
+        let outputs = vec![VsOutput { usage: Usage::Generic, row: 0, param: 0, per_primitive: false, fp16: false, pack2: false }];
+        let n = NativeProgram {
+            stage: crate::container::HwStage::Vs,
+            wave: Wave::W64,
+            vgprs: 256,
+            sgprs: 106,
+            lds_bytes: 0,
+            layout: Vec::new(),
+            used: Vec::new(),
+            io: StageIo::Vs { inputs, outputs, clip_cntl: None },
+            code: crate::testing::draw::console_fetch(1),
+        };
+        let element = |name: &str, register: u32, component_type: u32| Element {
+            stream: 0,
+            name: name.into(),
+            semantic_index: 0,
+            system_value: 0,
+            component_type,
+            register,
+            mask: 0xF,
+            rw_mask: 0xF,
+            min_precision: 0,
+        };
+        let signature = Signature { elements: vec![element("POSITION", 0, 3), element("TEXCOORD", 1, 1)] };
+        assert_eq!(stand_in(&signature).iter().map(|e| e.format).collect::<Vec<_>>(), [2, 3]);
+        let mut census = Census::default();
+        census.native(&n, None, Some(&signature));
+        assert_eq!((census.translated, census.stand_in_layouts), (1, 1), "{census}");
+        assert!(census.to_string().contains("vertex programs with inputs given a stand-in input layout, translated or not: 1"));
+        let mut census = Census::default();
+        census.native(&n, None, Some(&Signature::default()));
+        assert_eq!((census.translated, census.stand_in_layouts), (0, 0), "{census}");
+        assert!(census.refused.keys().any(|r| r.contains("no input layout")), "{census}");
+        assert!(census.native(&n, None, Some(&signature)), "the same program with a layout is another translation");
+        assert!(!census.native(&n, None, Some(&signature)));
+        assert_eq!((census.translated, census.stand_in_layouts, census.program_duplicates), (1, 1, 1), "{census}");
     }
 
     #[test]

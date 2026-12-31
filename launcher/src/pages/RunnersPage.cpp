@@ -1,6 +1,7 @@
 #include "RunnersPage.h"
 
 #include "CustomRunnerDialog.h"
+#include "FoundInstalls.h"
 #include "PageScaffold.h"
 #include "RunnerUi.h"
 #include "app/Services.h"
@@ -18,6 +19,7 @@
 #include "widgets/Dialog.h"
 #include "widgets/Icon.h"
 #include "widgets/InfoNote.h"
+#include "widgets/Motion.h"
 #include "widgets/PageHeader.h"
 #include "widgets/PixelBar.h"
 #include "widgets/Shell.h"
@@ -29,6 +31,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QUrl>
 #include <algorithm>
 #include <QGridLayout>
@@ -72,7 +75,10 @@ StepRow makeStep(const QString& name)
 }
 
 // A runner as a shell: its name, author and state chips in the strip; what it is, its options and
-// its actions in the panel; the install steps under a hairline while it installs.
+// its actions in the panel; the install steps under a hairline while it installs. Closed, the card is
+// the strip alone, which then also carries the version and the main action, and a chip for what needs
+// the player (a setup step that did not take, a build tool that is missing). A click on the strip or its
+// chevron opens or closes it; which cards are open is kept in AppSettings::expandedRunners.
 class RunnerCard : public Shell {
 public:
     RunnerCard(Services& s, const RunnerSpec& spec)
@@ -83,10 +89,20 @@ public:
         setObjectName(QStringLiteral("runner-") + spec.id);
         // the strip: the runner, who makes it and its state
         addHeaderLeading(spec.shipsWithLauncher() ? static_cast<QWidget*>(new BrandMark(16)) : new IconView(QStringLiteral("runner-bold"), Theme::Role::Text2, 16));
+        m_chevron = new Button({}, Button::Variant::Ghost, Button::Size::Tiny, QStringLiteral("chevron-right"));
+        m_chevron->setObjectName(QStringLiteral("runnerToggle-") + spec.id);
+        addHeaderLeading(m_chevron);
+        connect(m_chevron, &Button::clicked, this, [this] { m_s.settings.setRunnerExpanded(m_spec.id, !m_expanded); });
+        header()->setCursor(Qt::PointingHandCursor);
+        header()->installEventFilter(this);
         addHeaderAfterTitle(new Label(RunnerUi::owner(spec), Label::Style::Small, Theme::Role::Text3));
+        m_attention = new Badge({}, Theme::Tone::Warning, Badge::Kind::Pill);
+        m_attention->setObjectName(QStringLiteral("runnerAttention-") + spec.id);
+        m_attention->setIcon(QStringLiteral("warning"));
         m_recommended = new Badge(QStringLiteral("Recommended for your GPU"), Theme::Tone::Accent, Badge::Kind::Chip);
         m_recommended->setIcon(QStringLiteral("tick-circle-bold"));
         m_status = new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip);
+        m_status->setObjectName(QStringLiteral("runnerStatus-") + spec.id);
         m_verify = new Badge({}, Theme::Tone::Neutral, Badge::Kind::Chip);
         m_verify->setObjectName(QStringLiteral("runnerUpdateVerify"));
         m_verify->setDotVisible(false);
@@ -94,8 +110,15 @@ public:
         m_default->setDotVisible(false);
         addHeaderWidget(m_recommended);
         addHeaderWidget(m_default);
+        addHeaderWidget(m_attention);
         addHeaderWidget(m_verify);
         addHeaderWidget(m_status);
+        m_version = new Label({}, Label::Style::Mono, Theme::Role::Text3);
+        m_version->setObjectName(QStringLiteral("runnerVersion-") + spec.id);
+        addHeaderWidget(m_version);
+        m_rowAction = new Button({}, Button::Variant::Secondary, Button::Size::Tiny);
+        m_rowAction->setObjectName(QStringLiteral("rowAction-") + spec.id);
+        addHeaderWidget(m_rowAction);
 
         // what it is and what it can do, with its actions on the right
         auto* top = new QWidget;
@@ -203,11 +226,22 @@ public:
             fg->addWidget(value, r, 1);
             return caption;
         };
-        // filled by refresh(): the pin, and the newest release when the check knows one
+        // where it comes from ("From GitHub", "From Fluxer", "From Discord"), a link to its page there when it has one;
+        // then, filled by refresh(), its repository, the pin, and the newest release when the check knows one
+        auto* source = new QWidget;
+        auto* sh = new QHBoxLayout(source);
+        sh->setContentsMargins(0, 0, 0, 0);
+        sh->setSpacing(12);
+        if (!spec.isLocal() && !spec.fromLabel().isEmpty()) {
+            QWidget* from = RunnerUi::sourceLink(spec, spec.fromLabel());
+            from->setObjectName(QStringLiteral("runnerFrom-") + spec.id);
+            sh->addWidget(from, 0, Qt::AlignVCenter);
+        }
         m_repo = new Label({}, Label::Style::Mono, Theme::Role::Text2);
         m_repo->setObjectName(QStringLiteral("runnerSource-") + spec.id);
         m_repo->setWordWrap(true);
-        fact(QStringLiteral("Source"), m_repo);
+        sh->addWidget(m_repo, 1, Qt::AlignVCenter);
+        fact(QStringLiteral("Source"), source);
         // filled by refresh(): the mirror the installed copy came from, when its own forge did not serve it
         m_mirror = new Label({}, Label::Style::Mono, Theme::Role::Text2);
         m_mirror->setObjectName(QStringLiteral("runnerMirror-") + spec.id);
@@ -219,6 +253,14 @@ public:
             auto* made = new Label(RunnerUi::provenance(spec), Label::Style::Small, Theme::Role::Text2);
             made->setWordWrap(true);
             fact(QStringLiteral("Build"), made);
+        }
+        // what its files come under: the runner's own licence and each third-party part, with where the
+        // player stands with them; filled by refresh()
+        if (!spec.terms.isEmpty()) {
+            m_terms = new RunnerUi::TermsRow(m_s, spec);
+            fact(QStringLiteral("Terms"), m_terms);
+        }
+        if (!spec.shipsWithLauncher()) {
             auto* where = new QWidget;
             auto* wh = new QHBoxLayout(where);
             wh->setContentsMargins(0, 0, 0, 0);
@@ -282,6 +324,90 @@ public:
             rh->addWidget(toggle, 0, Qt::AlignVCenter);
             body()->addWidget(row);
         }
+        if (!spec.options.isEmpty()) {
+            auto* perGame = new Label(QStringLiteral("Every game gets these switches as set here. A game's own Game settings, opened from its details page, can set them for that game alone."),
+                                      Label::Style::Caption, Theme::Role::Text3);
+            perGame->setWordWrap(true);
+            perGame->setContentsMargins(20, 0, 20, 14);
+            body()->addWidget(perGame);
+        }
+
+        // what it needs set on this PC, each with its action, its undo and what it last answered here
+        for (const RunnerSpec::SetupStep& step : spec.setup) {
+            body()->addWidget(Panel::rule());
+            auto* row = new QWidget;
+            row->setObjectName(QStringLiteral("setupRow-%1-%2").arg(spec.id, step.key));
+            auto* rh = new QHBoxLayout(row);
+            rh->setContentsMargins(20, 14, 20, 14);
+            rh->setSpacing(24);
+            auto* text = new QVBoxLayout;
+            text->setSpacing(3);
+            text->addWidget(new Label(step.label, Label::Style::BodyMedium, Theme::Role::Text));
+            auto* what = new Label(step.description, Label::Style::Small, Theme::Role::Text3);
+            what->setWordWrap(true);
+            text->addWidget(what);
+            SetupRow r;
+            r.key = step.key;
+            r.status = new Label({}, Label::Style::SmallMedium, Theme::Role::Text2);
+            r.status->setObjectName(QStringLiteral("setupStatus-%1-%2").arg(spec.id, step.key));
+            r.status->setWordWrap(true);
+            r.status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            text->addWidget(r.status);
+            rh->addLayout(text, 1);
+            auto* buttons = new QVBoxLayout;
+            buttons->setSpacing(6);
+            r.apply = new Button(step.action, Button::Variant::Secondary, Button::Size::Small, QStringLiteral("lock"));
+            r.apply->setObjectName(QStringLiteral("setup-%1-%2").arg(spec.id, step.key));
+            buttons->addWidget(r.apply, 0, Qt::AlignRight);
+            connect(r.apply, &Button::clicked, this, [this, step] { m_s.runnerSetup.run(m_spec, step, RunnerSetup::Mode::Apply, true); });
+            if (step.undo) {
+                r.undo = new Button(step.undoAction, Button::Variant::Ghost, Button::Size::Small);
+                r.undo->setObjectName(QStringLiteral("setupUndo-%1-%2").arg(spec.id, step.key));
+                buttons->addWidget(r.undo, 0, Qt::AlignRight);
+                connect(r.undo, &Button::clicked, this, [this, step] {
+                    // the undo may find nothing of its own to put back: its check says what is left. The card
+                    // may be gone by then (a refreshed list), so the answer holds only the service and a copy
+                    Services& services = m_s;
+                    const RunnerSpec runner = m_spec;
+                    services.runnerSetup.run(runner, step, RunnerSetup::Mode::Undo, true, [&services, runner, step](const RunnerSetup::Result&) {
+                        if (step.check)
+                            services.runnerSetup.run(runner, step, RunnerSetup::Mode::Quiet, false);
+                    });
+                });
+            }
+            buttons->addStretch(1);
+            rh->addLayout(buttons);
+            body()->addWidget(row);
+            m_setup << r;
+        }
+        connect(&m_s.runnerSetup, &RunnerSetup::changed, this, [this](const QString& id) {
+            if (id == m_spec.id)
+                refresh();
+        });
+
+        // what its keys do in the game
+        if (!spec.keys.isEmpty()) {
+            body()->addWidget(Panel::rule());
+            auto* keys = new QWidget;
+            keys->setObjectName(QStringLiteral("keys-") + spec.id);
+            auto* kv = new QVBoxLayout(keys);
+            kv->setContentsMargins(20, 14, 20, 14);
+            kv->setSpacing(6);
+            kv->addWidget(new Label(QStringLiteral("Keys in the game"), Label::Style::BodyMedium, Theme::Role::Text));
+            auto* grid = new QGridLayout;
+            grid->setHorizontalSpacing(16);
+            grid->setVerticalSpacing(4);
+            for (int i = 0; i < spec.keys.size(); ++i) {
+                auto* k = new Label(spec.keys.at(i).keys, Label::Style::SmallMedium, Theme::Role::Text);
+                auto* a = new Label(spec.keys.at(i).action, Label::Style::Small, Theme::Role::Text2);
+                a->setWordWrap(true);
+                grid->addWidget(k, i, 0, Qt::AlignTop);
+                grid->addWidget(a, i, 1);
+            }
+            grid->setColumnStretch(1, 1);
+            kv->addLayout(grid);
+            body()->addWidget(keys);
+        }
 
         // the install steps, shown while installing and after a failure
         m_stepsRule = Panel::rule();
@@ -325,12 +451,20 @@ public:
 
         connect(m_install, &Button::clicked, this, [this] { RunnerUi::confirmInstall(window(), m_s, m_spec.id); });
         connect(m_cancel, &Button::clicked, this, [this] { m_s.runners.cancel(); });
+        connect(m_rowAction, &Button::clicked, this, [this] {
+            if (m_s.runners.status(m_spec.id).state == RunnerManager::State::Installing)
+                m_s.runners.cancel();
+            else
+                RunnerUi::confirmInstall(window(), m_s, m_spec.id);
+        });
         connect(m_rebuild, &Button::clicked, this, [this] {
             // Play runs what is installed; this builds it again from the pinned source
             // (a local folder as it is now) without moving anything.
-            QString error;
-            if (!m_s.runners.install(m_spec.id, &error))
-                showNote(false, error);
+            RunnerUi::withTerms(window(), m_s, m_spec.id, QStringLiteral("rebuild"), [this] {
+                QString error;
+                if (!m_s.runners.install(m_spec.id, &error))
+                    showNote(false, error);
+            });
         });
         connect(m_editSummary, &Button::clicked, this, [this] {
             const RunnerSpec* live = m_s.runners.spec(m_spec.id);
@@ -410,15 +544,18 @@ public:
     }
 
     QString runnerId() const { return m_spec.id; }
+    bool expanded() const { return m_expanded; }
 
-    // Empty: its build can run here. Otherwise the sentence the card shows under its actions.
-    void setBlockedBy(const QString& why)
+    // Empty: its build can run here. Otherwise the tool it waits for ("Rust"), which the card names
+    // under its actions and, closed, in its strip.
+    void setBlockedBy(const QString& tool)
     {
-        if (why == m_blockedBy)
+        if (tool == m_blockedTool)
             return;
-        m_blockedBy = why;
-        m_blocked->setText(why);
-        m_blockedHolder->setVisible(!why.isEmpty());
+        m_blockedTool = tool;
+        m_blockedBy = tool.isEmpty() ? QString() : QStringLiteral("Its build needs %1.").arg(tool);
+        m_blocked->setText(m_blockedBy);
+        m_blockedHolder->setVisible(!tool.isEmpty());
         refresh();
     }
 
@@ -430,13 +567,15 @@ public:
         const bool newerRelease = known.kind == RunnerUpdate::Kind::Release && !m_spec.custom && !known.tag.isEmpty()
                                   && RunnerUpdate::isNewerTag(known.tag, m_spec.pinnedVersion());
         m_repo->setText(RunnerUi::repoLine(m_spec, newerRelease ? known.tag : QString()));
-        m_repo->setToolTip(m_spec.isLocal() ? QString() : m_spec.repo.isEmpty() ? m_spec.downloadUrl() : m_spec.repoUrl());
+        m_repo->setToolTip(m_spec.isLocal() ? QString() : m_spec.repo.isEmpty() ? m_spec.source.url : m_spec.repoUrl());
         const bool fromMirror = !st.installedVersion.isEmpty() && !st.installedFrom.isEmpty()
                                 && st.installedFrom.compare(m_spec.sourceLabel(), Qt::CaseInsensitive) != 0;
         m_mirror->setText(fromMirror ? QStringLiteral("%1 \u00B7 installed from this mirror").arg(st.installedFrom) : QString());
         m_mirror->setToolTip(fromMirror ? QStringLiteral("%1 did not serve this copy, so it came from a mirror of the same repository.").arg(m_spec.sourceLabel()) : QString());
         m_mirror->setVisible(fromMirror);
         m_mirrorCaption->setVisible(fromMirror);
+        if (m_terms)
+            m_terms->refresh();
         RunnerUi::updateStatusBadge(m_status, st);
         const bool update = st.state == S::UpdateAvailable;
         m_verify->setVisible(update);
@@ -449,6 +588,7 @@ public:
                                      : QStringLiteral("This release publishes no SHA-256, so the download cannot be checked against the publisher's hash."));
         }
         RunnerUi::updatePrecacheBadge(m_precache, m_spec, m_s.settings.xsemuWarmup());
+        refreshSetup();
         m_default->setVisible(m_s.runners.defaultRunner(m_s.settings) == m_spec.id);
         const Runners::Recommendation rec = RunnerUi::recommendation(m_s);
         m_recommended->setText(RunnerUi::recommendedBadge(rec));
@@ -482,7 +622,7 @@ public:
         m_remove->setEnabled(busy.isEmpty());
         m_remove->setToolTip(busy.isEmpty() ? QStringLiteral("Removes it from XSEmu Launcher only; its files stay on disk.") : busy);
         m_executable->setVisible(m_spec.custom && (st.state == S::Installed || st.state == S::UpdateAvailable));
-        m_versions->setVisible(!m_spec.custom && !st.installedVersion.isEmpty()
+        m_versions->setVisible(!m_spec.custom && RunnerUpdate::canAsk(m_spec) && !st.installedVersion.isEmpty()
                                && (st.state == S::Installed || st.state == S::UpdateAvailable || leftOver));
         m_versions->setEnabled(st.state != S::Installing);
         m_rollback->setVisible(!st.previousVersion.isEmpty()
@@ -511,7 +651,7 @@ public:
 
         const bool failed = st.state != S::Installing && !st.error.isEmpty();
         m_steps->setVisible(st.state == S::Installing || failed);
-        m_stepsRule->setVisible(m_steps->isVisibleTo(this));
+        m_stepsRule->setVisible(st.state == S::Installing || failed);
         m_error->setVisible(failed);
         m_error->setText(st.state == S::Failed ? st.error : QStringLiteral("The last update failed: %1").arg(st.error));
         m_log->setVisible((st.state == S::Installing || failed) && QFileInfo::exists(m_s.runners.installLogPath(m_spec.id)));
@@ -549,9 +689,138 @@ public:
             m_rows[i].detail->setText(text.left(110));
             m_bars[i]->setFraction(p.total > 0 && p.done >= 0 ? double(p.done) / double(p.total) : -1);
         }
+        m_status->setToolTip(st.state == S::Failed ? st.error : QString());
+        // an install that starts opens the card, so its steps, and a failure's reason, are in view
+        const bool started = st.state == S::Installing && m_lastState != S::Installing;
+        m_lastState = st.state;
+        if (started)
+            m_s.settings.setRunnerExpanded(m_spec.id, true);
+        refreshStrip(st);
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == header() && event->type() == QEvent::MouseButtonRelease) {
+            auto* e = static_cast<QMouseEvent*>(event);
+            if (e->button() == Qt::LeftButton && header()->rect().contains(e->position().toPoint())) {
+                m_s.settings.setRunnerExpanded(m_spec.id, !m_expanded);
+                return true;
+            }
+        }
+        return Shell::eventFilter(watched, event);
     }
 
 private:
+    // What the strip says beyond the chips the open card has too: closed, the version, the main action
+    // and what needs the player; open, the chevron turned down and the panel shown.
+    void refreshStrip(const RunnerManager::Status& st)
+    {
+        using S = RunnerManager::State;
+        const bool expanded = m_s.settings.expandedRunners().contains(m_spec.id);
+        if (expanded != m_expanded) {
+            m_expanded = expanded;
+            Motion::reveal(panel(), expanded);
+        }
+        m_chevron->setIconName(expanded ? QStringLiteral("chevron-down") : QStringLiteral("chevron-right"));
+        const QString what = expanded ? QStringLiteral("Hide %1's details") : QStringLiteral("Show %1's details");
+        m_chevron->setToolTip(what.arg(m_spec.name));
+        m_chevron->setAccessibleName(what.arg(m_spec.name));
+
+        const bool installed = st.state == S::Installed || st.state == S::UpdateAvailable || st.state == S::BuiltIn;
+        // installed: the copy it has; otherwise what Install takes, as its dialog names it (a repair of a
+        // left-over copy newer than the pin takes that copy's version)
+        const QString target = !st.updateVersion.isEmpty() ? st.updateVersion : !st.repairVersion.isEmpty() ? st.repairVersion : m_spec.pinnedVersion();
+        const QString version = installed && !st.installedVersion.isEmpty() ? st.installedVersion : target;
+        m_version->setText(version.isEmpty() || m_spec.shipsWithLauncher() ? QString() : RunnerUi::versionLabel(m_spec, version));
+        m_version->setToolTip(installed ? QStringLiteral("The installed version") : QStringLiteral("The version Install gets"));
+        m_version->setVisible(!expanded && !m_version->text().isEmpty());
+
+        // the main action: what Install says on the open card, or Cancel while it installs
+        const bool installing = st.state == S::Installing;
+        m_rowAction->setVisible(!expanded && (!m_install->isHidden() || installing));
+        if (installing) {
+            m_rowAction->setText(QStringLiteral("Cancel"));
+            m_rowAction->setIconName({});
+            m_rowAction->setVariant(Button::Variant::Secondary);
+            m_rowAction->setEnabled(true);
+            m_rowAction->setToolTip({});
+        } else {
+            m_rowAction->setText(m_install->text());
+            m_rowAction->setIconName(m_install->iconName());
+            m_rowAction->setVariant(st.state == S::UpdateAvailable ? Button::Variant::Soft : Button::Variant::Secondary);
+            m_rowAction->setEnabled(m_install->isEnabled());
+            m_rowAction->setToolTip(m_install->toolTip());
+        }
+
+        // what needs the player, named in the strip so a closed card still shows it
+        using O = RunnerSpec::SetupStep::Outcome;
+        QString attention;
+        QString attentionTip;
+        Theme::Tone tone = Theme::Tone::Warning;
+        if (m_s.runners.isRunnable(m_spec.id) && !m_s.runnerSetup.running(m_spec.id)) {
+            const quint32 vendor = m_s.hardware.info().gpuVendorId;
+            for (const RunnerSpec::SetupStep& step : m_spec.setup) {
+                const RunnerSetup::State state = m_s.runnerSetup.state(m_spec.id, step.key);
+                if (!RunnerSetup::applies(step, vendor) || !state.outcome || state.settled())
+                    continue;
+                attention = state.outcome == O::Failed ? QStringLiteral("Setup failed") : QStringLiteral("Setup needed");
+                attentionTip = QStringLiteral("%1: %2").arg(step.label, RunnerSetup::describe(step, state));
+                tone = state.outcome == O::Failed ? Theme::Tone::Danger : Theme::Tone::Warning;
+                break;
+            }
+        }
+        if (attention.isEmpty() && !m_blockedTool.isEmpty() && !m_install->isHidden()) {
+            attention = QStringLiteral("Needs %1").arg(m_blockedTool);
+            attentionTip = m_blockedBy;
+        }
+        m_attention->setText(attention);
+        m_attention->setTone(tone);
+        m_attention->setToolTip(attentionTip);
+        m_attention->setVisible(!attention.isEmpty());
+    }
+
+    // each setup step's status, and whether its buttons may run it now
+    void refreshSetup()
+    {
+        using O = RunnerSpec::SetupStep::Outcome;
+        const quint32 vendor = m_s.hardware.info().gpuVendorId;
+        const bool installed = m_s.runners.isRunnable(m_spec.id);
+        const bool busy = m_s.runnerSetup.running(m_spec.id);
+        const QString inUse = m_s.runners.busyReason(m_spec.id);
+        for (const SetupRow& r : std::as_const(m_setup)) {
+            const auto it = std::find_if(m_spec.setup.cbegin(), m_spec.setup.cend(), [&r](const RunnerSpec::SetupStep& st) { return st.key == r.key; });
+            if (it == m_spec.setup.cend())
+                continue;
+            const RunnerSpec::SetupStep& step = *it;
+            const bool applies = RunnerSetup::applies(step, vendor);
+            const RunnerSetup::State state = m_s.runnerSetup.state(m_spec.id, step.key);
+            QString text = !applies ? QStringLiteral("Not needed with this PC's GPU") : busy ? QStringLiteral("Running\u2026") : RunnerSetup::describe(step, state);
+            const bool problem = applies && !busy && state.outcome && !state.settled();
+            if (problem && !state.line.isEmpty())
+                text += QStringLiteral(" \u00B7 ") + state.line;
+            r.status->setText(text);
+            r.status->setRole(!applies || !state.outcome ? Theme::Role::Text3
+                              : state.settled()          ? Theme::Role::Success
+                              : state.outcome == O::Failed ? Theme::Role::Danger
+                                                           : Theme::Role::Warning);
+            const QString why = !installed ? QStringLiteral("Install %1 first.").arg(m_spec.name)
+                                : !inUse.isEmpty() ? inUse
+                                : busy ? QStringLiteral("It is running now.")
+                                : !applies ? QStringLiteral("This PC's GPU does not need it.")
+                                           : QString();
+            const QString admin = step.elevate == RunnerSpec::SetupStep::Elevate::Never
+                                      ? QString()
+                                      : QStringLiteral(" Windows asks for administrator rights when it needs them; nothing runs as administrator otherwise.");
+            r.apply->setEnabled(why.isEmpty());
+            r.apply->setToolTip(why.isEmpty() ? QStringLiteral("Runs %1's own command for it.%2").arg(m_spec.name, admin) : why);
+            if (r.undo) {
+                r.undo->setEnabled(why.isEmpty());
+                r.undo->setToolTip(why.isEmpty() ? QStringLiteral("Puts back what %1's own command changed.%2").arg(m_spec.name, admin) : why);
+            }
+        }
+    }
+
     // what the last move or uninstall left to say; an error in danger
     void showNote(bool ok, const QString& message)
     {
@@ -562,6 +831,11 @@ private:
 
     Services& m_s;
     RunnerSpec m_spec;
+    Button* m_chevron;
+    Badge* m_attention;
+    Label* m_version;
+    Button* m_rowAction;
+    bool m_expanded = true; // the panel as built; refresh() closes it unless the settings keep it open
     Badge* m_recommended;
     Badge* m_precache;
     Badge* m_verify;
@@ -570,6 +844,7 @@ private:
     Label* m_detail;
     Label* m_repo = nullptr;
     Label* m_mirror = nullptr;
+    RunnerUi::TermsRow* m_terms = nullptr; // where the player stands with the runner's terms; null when it has none
     Label* m_mirrorCaption = nullptr;
     Label* m_summary = nullptr;
     Button* m_editSummary = nullptr;
@@ -588,15 +863,24 @@ private:
     Label* m_note;
     InfoNote* m_blocked = nullptr;
     QWidget* m_blockedHolder = nullptr;
+    QString m_blockedTool;
     QString m_blockedBy;
     QWidget* m_steps;
     QWidget* m_stepsRule;
     QList<StepRow> m_rows;
+    struct SetupRow {
+        QString key;
+        Label* status = nullptr;
+        Button* apply = nullptr;
+        Button* undo = nullptr;
+    };
+    QList<SetupRow> m_setup;
     QList<PixelBar*> m_bars;
     QWidget* m_foot;
     Label* m_error;
     Button* m_log;
     int m_lastPhase = 0;
+    RunnerManager::State m_lastState = RunnerManager::State::NotInstalled;
 };
 
 RunnersPage::RunnersPage(Services& services, QWidget* parent)
@@ -605,6 +889,11 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
 {
     const PageScaffold page = makePageScaffold(this, QStringLiteral("Runners"));
     page.header->setSubtitle(QStringLiteral("Programs that can run your games"));
+    auto* find = new Button(QStringLiteral("Find existing installs"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("search"));
+    find->setObjectName(QStringLiteral("findExistingInstalls"));
+    find->setToolTip(QStringLiteral("Looks for runners you set up before XSEmu Launcher, and the games and saves that go with them."));
+    connect(find, &Button::clicked, this, [this] { openFoundInstalls(window(), m_s); });
+    page.header->addAction(find);
     auto* add = new Button(QStringLiteral("Add custom runner"), Button::Variant::Secondary, Button::Size::Small);
     add->setObjectName(QStringLiteral("addCustomRunner"));
     connect(add, &Button::clicked, this, [this] { openCustomRunnerDialog(window(), m_s); });
@@ -613,7 +902,8 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     // cached, and each card offers what is newer than the copy it has.
     auto* check = new Button(QStringLiteral("Check for updates"), Button::Variant::Secondary, Button::Size::Small, QStringLiteral("refresh"));
     check->setObjectName(QStringLiteral("checkRunnerUpdates"));
-    check->setToolTip(QStringLiteral("Asks each installed runner's GitHub repository for its newest release or commit. Nothing is installed without a click."));
+    check->setToolTip(QStringLiteral("Asks each installed runner's own repository, on GitHub or the forge it is on, for its newest release or commit. "
+                                     "A runner shared on Fluxer, Discord or a website gets its new versions with the runner list. Nothing is installed without a click."));
     page.header->addAction(check);
     auto* gpu = new Card(Card::Kind::Surface, Metrics::RadiusLg);
     gpu->setObjectName(QStringLiteral("detectedGpu"));
@@ -729,8 +1019,22 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     };
     m_installedHead = head(QStringLiteral("On this PC"), &m_installedCount);
     m_availableHead = head(QStringLiteral("Available to install"), &m_availableCount);
+    // every card open or every card shut, for both lists: open while any card is open, it shuts them
+    m_expandAll = new Button({}, Button::Variant::Ghost, Button::Size::Tiny);
+    m_expandAll->setObjectName(QStringLiteral("expandAllRunners"));
+    static_cast<QHBoxLayout*>(m_installedHead->layout())->addWidget(m_expandAll, 0, Qt::AlignVCenter);
+    connect(m_expandAll, &Button::clicked, this, [this] {
+        if (anyExpanded()) {
+            m_s.settings.setExpandedRunners({});
+            return;
+        }
+        QStringList ids;
+        for (const RunnerSpec* r : RunnerUi::displayOrder(m_s, m_busy))
+            ids << r->id;
+        m_s.settings.setExpandedRunners(ids);
+    });
     m_list = new QVBoxLayout;
-    m_list->setSpacing(16);
+    m_list->setSpacing(10);
     page.content->addLayout(m_list);
     for (const RunnerSpec* runner : m_s.runners.specs()) {
         auto* card = new RunnerCard(m_s, *runner);
@@ -750,6 +1054,7 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     page.content->addWidget(foot);
     page.content->addStretch(1);
     reorder();
+    refreshExpandAll();
 
     const auto refreshChecked = [this, check, checked] {
         RunnerUpdate& updates = m_s.runners.updates();
@@ -765,7 +1070,7 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
             checked->setText(ago.isEmpty() ? QStringLiteral("Couldn't check runner updates")
                                            : QStringLiteral("Couldn't check runner updates \u00B7 last check %1").arg(ago));
         } else if (checking) {
-            checked->setText(QStringLiteral("Asking GitHub for the newest runner releases and commits..."));
+            checked->setText(QStringLiteral("Asking the runners' repositories for their newest releases and commits..."));
         } else if (at.isValid()) {
             const QString ago = Format::ago(at);
             checked->setText(ago == QLatin1String("Just now") ? QStringLiteral("Runner updates checked just now")
@@ -822,6 +1127,7 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
     connect(&m_s.settings, &AppSettings::changed, this, [this] {
         for (RunnerCard* c : std::as_const(m_cards))
             c->refresh();
+        refreshExpandAll();
     });
     connect(&m_s.hardware, &HardwareMonitor::changed, this, [this, gpuName, why] {
         gpuName->setText(m_s.hardware.gpuLabel());
@@ -830,6 +1136,18 @@ RunnersPage::RunnersPage(Services& services, QWidget* parent)
         for (RunnerCard* c : std::as_const(m_cards))
             c->refresh();
     });
+}
+
+bool RunnersPage::anyExpanded() const
+{
+    return std::any_of(m_cards.cbegin(), m_cards.cend(), [](const RunnerCard* c) { return c->expanded(); });
+}
+
+void RunnersPage::refreshExpandAll()
+{
+    const bool open = anyExpanded();
+    m_expandAll->setText(open ? QStringLiteral("Collapse all") : QStringLiteral("Expand all"));
+    m_expandAll->setIconName(open ? QStringLiteral("chevron-up") : QStringLiteral("chevron-down"));
 }
 
 QStringList RunnersPage::toolsNeeded() const
@@ -899,7 +1217,7 @@ void RunnersPage::refreshToolchains()
                         const QString shortName = check->state == ToolCheck::State::MissingWindowsSdk
                                                       ? QStringLiteral("the Windows SDK")
                                                       : tool == QLatin1String("msvc") ? QStringLiteral("the C++ build tools") : check->name;
-                        why = QStringLiteral("Its build needs %1.").arg(shortName);
+                        why = shortName;
                         break;
                     }
                 }

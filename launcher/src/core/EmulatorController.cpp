@@ -7,10 +7,12 @@
 #include "ProcessGate.h"
 #include "ProcessTree.h"
 #include "LaunchConfig.h"
+#include "ModDeploy.h"
 #include "NativeWindow.h"
 #include "RunnerInstall.h"
 #include "RunnerManager.h"
 #include "TitleConfig.h"
+#include "WineLauncher.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -124,6 +126,10 @@ EmulatorController::LaunchCheck EmulatorController::checkLaunch(const Game& game
         c.problem = LaunchCheck::Problem::RunnerNotInstalled;
         c.reason = QStringLiteral("%1 runs with %2, which is not installed. Install it on the Runners page, or pick another runner for this game.").arg(game.title(), spec.name);
         return c;
+    } else if (const RunnerManager::Status st = m_runners->status(spec.id); st.mustUpdate) {
+        c.problem = LaunchCheck::Problem::RunnerMustUpdate;
+        c.reason = RunnerManager::mustUpdateReason(spec, st);
+        return c;
     } else if (const QString why = spec.runtimeProblem(); !why.isEmpty()) {
         // a runner that needs a Direct3D 12 runtime Windows 10 does not have beside it is refused here,
         // not started to fail in its first frame; first put back what the kept rollback copy still has
@@ -134,6 +140,19 @@ EmulatorController::LaunchCheck EmulatorController::checkLaunch(const Game& game
             return c;
         }
     }
+#ifdef Q_OS_LINUX
+    // a Windows program runs through Proton or Wine: without a tool for it, or the tools its prefix's
+    // first setup needs, Play says what to install instead of failing in a log
+    if (!spec.speaksCoreProtocol()) {
+        if (const QString program = m_runners->status(spec.id).executable; WineLauncher::isWindowsProgram(program)) {
+            if (const WineLauncher::Launch wine = WineLauncher::forRunner(spec, m_settings, QProcessEnvironment::systemEnvironment()); !wine.problem.isEmpty()) {
+                c.problem = LaunchCheck::Problem::RunnerRuntimeMissing;
+                c.reason = QStringLiteral("%1 Nothing was started.").arg(wine.problem);
+                return c;
+            }
+        }
+    }
+#endif
     if (!QFileInfo(game.folder).isDir() || GameManifestMissing(game)) {
         c.problem = LaunchCheck::Problem::GameFilesMissing;
         c.reason = QStringLiteral("The game folder %1 is missing or has no MicrosoftGame.config.").arg(QDir::toNativeSeparators(game.folder));
@@ -219,6 +238,9 @@ bool EmulatorController::start(const Game& game, quintptr hostWindow, QString* e
     if (!spec.speaksCoreProtocol())
         return startRunner(spec, game, error);
     LaunchConfig::prepareTitle(m_settings, game.titleId());
+    if (!LaunchConfig::prepareCoreSettings(m_settings, game.titleId(), spec))
+        note(QStringLiteral("Could not write the console to %1; XSEmu Core starts with the console that file already names, or Series S without it.")
+                 .arg(QDir::toNativeSeparators(Paths::coreSettingsToml(game.titleId()))));
 
     m_pipeName = QStringLiteral("xsemu-%1-%2").arg(QCoreApplication::applicationPid()).arg(++g_pipeCounter);
     delete m_server;
@@ -297,19 +319,57 @@ void EmulatorController::focusGame()
 bool EmulatorController::startRunner(const RunnerSpec& spec, const Game& game, QString* error)
 {
     const QString program = m_runners->status(spec.id).executable;
-    const QString exe = QDir(game.folder).filePath(game.exe);
-    const auto tokens = spec.tokens(game.folder, exe, game.titleId(), LaunchConfig::deviceType(m_settings, game.titleId(), spec), 0);
+    const QString device = LaunchConfig::deviceType(m_settings, game.titleId(), spec);
+    // the game's enabled mods, the way this runner loads them: a linked folder becomes the game's
+    const QString modsRoot = Paths::modsDir();
+    const ModDeploy::Applied mods = ModDeploy::apply(spec, ModDeploy::plan(ModLibrary(modsRoot), game.titleId()), modsRoot, game,
+                                                     spec.tokens(game.folder, QDir(game.folder).filePath(game.exe), game.titleId(), device, 0));
+    const QString folder = mods.gameFolder;
+    const auto tokens = spec.tokens(folder, QDir(folder).filePath(game.exe), game.titleId(), device, 0);
     const QVariantMap overrides = m_settings.gameOverrides(game.titleId());
-    if (const QString why = spec.writeConfig(tokens); !why.isEmpty()) {
+    QString why = mods.error;
+    if (why.isEmpty())
+        why = spec.clearCachesOfOtherVersions();
+    if (why.isEmpty())
+        why = spec.writeConfig(tokens, overrides);
+    if (!why.isEmpty()) {
+        ModDeploy::undo(modsRoot, game.titleId());
         if (error)
             *error = why;
         m_gate.release(ProcessGate::Owner::Game);
         return false;
     }
+    if (mods.files > 0 || mods.plugins > 0)
+        note(QStringLiteral("Mods: %1 file(s) from a linked copy of the game's folder, %2 plugin(s).").arg(mods.files).arg(mods.plugins));
+    for (const QString& line : mods.skipped)
+        note(line);
+    const QHash<QString, bool> choices = m_settings.runnerOptions(spec.id, game.titleId());
+    QProcessEnvironment environment = spec.processEnvironment(tokens, choices, true, overrides);
+    QString start = program;
+    QStringList arguments = spec.runArguments(tokens, choices, overrides);
+#ifdef Q_OS_LINUX
+    if (WineLauncher::isWindowsProgram(program)) {
+        const WineLauncher::Launch wine = WineLauncher::forRunner(spec, m_settings, environment);
+        if (!wine.problem.isEmpty()) {
+            ModDeploy::undo(modsRoot, game.titleId());
+            if (error)
+                *error = wine.problem;
+            m_gate.release(ProcessGate::Owner::Game);
+            return false;
+        }
+        note(QStringLiteral("%1 runs through %2, in the prefix %3.").arg(spec.name, wine.choice.why, wine.prefix));
+        // the runner is a Windows program: every path it is given is on Wine's Z: drive
+        const WineLauncher::RunnerCall call = WineLauncher::windowsCall(spec, tokens, choices, overrides);
+        const WineLauncher::Wrapped w = WineLauncher::wrap(wine.choice, spec, wine.prefix, program, call.arguments, call.environment, wine.gpuVendorId,
+                                                           WineLauncher::sharedFolders(spec, folder), tokens, wine.found);
+        environment = w.environment;
+        start = w.program;
+        arguments = w.arguments;
+    }
+#endif
     auto* p = new ProcessTree(this);
     m_process = p;
-    const QHash<QString, bool> choices = m_settings.runnerOptions(spec.id);
-    p->setProcessEnvironment(spec.processEnvironment(tokens, choices, true, overrides));
+    p->setProcessEnvironment(environment);
     p->setWorkingDirectory(QFileInfo(program).absolutePath());
     p->setProcessChannelMode(QProcess::MergedChannels);
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
@@ -324,7 +384,7 @@ bool EmulatorController::startRunner(const RunnerSpec& spec, const Game& game, Q
     m_windowReady = spec.windowReadyLine.isEmpty();
     m_killTimer.setInterval(spec.stopGraceMs);
     setState(State::Booting);
-    p->startTree(program, spec.runArguments(tokens, choices, overrides));
+    p->startTree(start, arguments);
     m_windowTimer.start();
     m_memoryTimer.start();
     pollMemory();
@@ -356,10 +416,13 @@ void EmulatorController::note(const QString& line)
 void EmulatorController::saveCoreSetting(const QString& id, const QJsonValue& value)
 {
     const QString path = Paths::coreSettingsToml(m_game.titleId());
-    if (id.isEmpty() || !(value.isBool() || value.isDouble() || value.isString()))
+    if (id.isEmpty() || !(value.isBool() || value.isDouble() || value.isString())) {
         note(QStringLiteral("XSEmu Core reported setting \"%1\" with a value that cannot be saved.").arg(id));
-    else if (!TitleConfig(path).set(id, value.toVariant()))
+        return;
+    }
+    if (!TitleConfig(path).set(id, value.toVariant()))
         note(QStringLiteral("Could not save the XSEmu Core setting %1 to %2.").arg(id, QDir::toNativeSeparators(path)));
+    LaunchConfig::followCoreSetting(m_settings, m_game.titleId(), id, value.toVariant());
 }
 
 void EmulatorController::pollGameWindow()
@@ -394,7 +457,7 @@ void EmulatorController::stop()
     else if (spec.stop == RunnerSpec::Stop::Kill)
         m_killTimer.setInterval(0);
     else
-        m_process->terminate();
+        m_process->terminateTree();
     m_killTimer.start();
 }
 
@@ -434,6 +497,11 @@ void EmulatorController::handle(const Protocol::Event& ev)
     if (const auto* h = std::get_if<Protocol::Hello>(&ev)) {
         m_hello = *h;
         m_helloAfterMs = m_launchClock.isValid() ? m_launchClock.elapsed() : 0;
+        const QString console = LaunchConfig::deviceType(m_settings, m_game.titleId(), runner());
+        if (h->proto >= 2 && !h->deviceType.isEmpty() && h->deviceType != console)
+            note(QStringLiteral("XSEmu Core started as %1, not the %2 this game's Console choice asks for: check console.profile in %3.")
+                     .arg(LaunchConfig::consoleLabel(h->deviceType), LaunchConfig::consoleLabel(console),
+                          QDir::toNativeSeparators(Paths::coreSettingsToml(m_game.titleId()))));
         emit helloReceived();
     } else if (const auto* s = std::get_if<Protocol::State>(&ev)) {
         if (m_stopRequested)
@@ -460,6 +528,7 @@ void EmulatorController::handle(const Protocol::Event& ev)
     } else if (const auto* all = std::get_if<Protocol::Settings>(&ev)) {
         m_coreSchema = all->schema;
         m_coreValues = all->values;
+        m_settings.setCoreSettingsSchema(all->schemaJson);
         emit coreSettingsChanged();
     } else if (const auto* changed = std::get_if<Protocol::Setting>(&ev)) {
         m_coreValues.insert(changed->id, changed->value);
@@ -504,6 +573,12 @@ void EmulatorController::onFinished(int exitCode, int exitStatus)
     if (m_gameWindow) {
         m_gameWindow = 0;
         emit gameWindowChanged();
+    }
+
+    if (!runner().speaksCoreProtocol()) {
+        QString why;
+        if (!ModDeploy::undo(Paths::modsDir(), m_game.titleId(), &why))
+            note(QStringLiteral("The mods could not all be taken out after the run (the next Play tries again): %1").arg(why));
     }
 
     ExitInfo info;

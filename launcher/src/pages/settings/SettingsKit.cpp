@@ -168,7 +168,8 @@ QString sectionIcon(const QString& title)
         {QStringLiteral("Overlay"), QStringLiteral("overlay")},     {QStringLiteral("Game folders"), QStringLiteral("folder")},
         {QStringLiteral("Input"), QStringLiteral("keyboard")},      {QStringLiteral("Graphics"), QStringLiteral("monitor")},
         {QStringLiteral("Logs & crash reports"), QStringLiteral("file")}, {QStringLiteral("Updates"), QStringLiteral("refresh")},
-        {QStringLiteral("About"), QStringLiteral("info")},
+        {QStringLiteral("About"), QStringLiteral("info")},          {QStringLiteral("Saves"), QStringLiteral("save")},
+        {QStringLiteral("Linux"), QStringLiteral("runner")},
     };
     return icons.value(title);
 }

@@ -235,6 +235,7 @@ Sidebar::Sidebar(Services& services, QWidget* parent)
     , m_warmup(new NavItem(QStringLiteral("Warm-up"), QStringLiteral("bolt")))
     , m_runners(new NavItem(QStringLiteral("Runners"), QStringLiteral("runner")))
     , m_saves(new NavItem(QStringLiteral("Saves"), QStringLiteral("save")))
+    , m_mods(new NavItem(QStringLiteral("Mods"), QStringLiteral("mods")))
     , m_settings(new NavItem(QStringLiteral("Settings"), QStringLiteral("gear")))
     , m_task(new TaskCard(this))
     , m_now(new NowPlayingCard(this))
@@ -269,12 +270,13 @@ Sidebar::Sidebar(Services& services, QWidget* parent)
     group->setExclusive(true);
     v->addWidget(m_library);
     v->addWidget(m_saves);
+    v->addWidget(m_mods);
     v->addWidget(groupLabel(QStringLiteral("Build")));
     v->addWidget(m_warmup);
     v->addWidget(m_runners);
     v->addWidget(groupLabel(QStringLiteral("App")));
     v->addWidget(m_settings);
-    for (NavItem* item : {m_library, m_saves, m_warmup, m_runners, m_settings})
+    for (NavItem* item : {m_library, m_saves, m_mods, m_warmup, m_runners, m_settings})
         group->addButton(item);
     new NavHighlight(group, this);
     connect(search, &QAbstractButton::clicked, this, &Sidebar::searchRequested);
@@ -282,6 +284,7 @@ Sidebar::Sidebar(Services& services, QWidget* parent)
     connect(m_warmup, &NavItem::clicked, this, [this] { emit navigate(Page::Warmup); });
     connect(m_runners, &NavItem::clicked, this, [this] { emit navigate(Page::Runners); });
     connect(m_saves, &NavItem::clicked, this, [this] { emit navigate(Page::Saves); });
+    connect(m_mods, &NavItem::clicked, this, [this] { emit navigate(Page::Mods); });
     connect(m_settings, &NavItem::clicked, this, [this] { emit navigate(Page::Settings); });
     connect(&m_s.runners, &RunnerManager::changed, this, &Sidebar::refresh);
     m_task->onClick = [this](Page page) { emit navigate(page); };
@@ -328,6 +331,7 @@ void Sidebar::setCurrent(Page page)
     switch (page) {
     case Page::Library:
     case Page::GameDetails:
+    case Page::GameSettings:
         m_library->setChecked(true);
         break;
     case Page::Runners:
@@ -338,6 +342,9 @@ void Sidebar::setCurrent(Page page)
         break;
     case Page::Saves:
         m_saves->setChecked(true);
+        break;
+    case Page::Mods:
+        m_mods->setChecked(true);
         break;
     case Page::Settings:
         m_settings->setChecked(true);

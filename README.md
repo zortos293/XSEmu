@@ -13,6 +13,8 @@
 
 </div>
 
+> **XSEmu Core is discontinued.** Development stopped on 7 December 2026 for lack of funding; the project is run by a student and funded only by donations. The last build rendered the in-game scene for the first time. XSEmu Launcher remains in active development, with support for multiple cores, per-core mod support, save transfer between cores and detection of existing installs.
+
 XSEmu Launcher is the desktop app. Add your game folders, browse your library, and pick which
 runner plays each game. The launcher installs community runners on request, each pinned to a
 release or commit and checked against its SHA-256, shows which ones offer a shader pre-cache, moves
@@ -29,8 +31,8 @@ held to the same SHA-256 or commit.
 
 </details>
 
-**XSEmu Core** is being rebuilt from scratch as a general Xbox Series → Windows translation layer.
-Until it lands, no Core ships and every game runs with a runner. The earlier Cores (the XCL-based one
+**XSEmu Core** was being rebuilt from scratch as a general Xbox Series → Windows translation layer;
+it is discontinued (see the notice above). No Core ships and every game runs with a runner. The earlier Cores (the XCL-based one
 in `crates/` and the VIctory-NVIDIA import in `core/`) were removed on 2026-12-02; git history keeps
 them (`987651c` is the last commit with both).
 
@@ -50,6 +52,13 @@ they were, and the old Cores' saves show on **Saves**, ready to transfer to a ru
 
 XSEmu is experimental software. Runners are third-party programs with their own compatibility and
 their own bugs; this repository makes no compatibility claims for any title.
+
+Runners and the parts they bring (NVIDIA DLSS, AMD FidelityFX, Intel XeSS, Microsoft's Agility SDK
+and others) come from their authors and vendors under their own licences and terms, not from XSEmu.
+Before the launcher installs, updates or adopts a runner from its list, it lists those terms with a
+link to each text (or says the licence is unknown, where nobody knows it), and you must accept them;
+it asks again only when they change. A runner you add yourself comes under its own repository's terms. Each runner's card on
+**Runners** lists them too.
 
 ## Requirements
 
@@ -76,9 +85,9 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 | Path | Contents |
 |---|---|
 | [`launcher/`](launcher/) | XSEmu Launcher, the Qt desktop app: library, runners, saves, settings, updates. |
-| `core/` | Reserved for the new XSEmu Core (being rebuilt from scratch). |
+| `core/` | The discontinued XSEmu Core's code, unmaintained. |
 | [`docs/`](docs/) | The launcher protocol and the save formats. |
-| [`scripts/`](scripts/) | Release packaging, runner pinning, the PR check, the Whiplash mirror. |
+| [`scripts/`](scripts/) | Release packaging, runner pinning, the PR check. |
 | [`tools/sgdb-proxy/`](tools/sgdb-proxy/) | The SteamGridDB proxy the launcher's cover art goes through. |
 | `assets/` | Logo and README images. |
 
@@ -88,7 +97,8 @@ XSEmu is licensed under [GPL-3.0-or-later](LICENSE). It started from
 [XCL](https://github.com/xcl-dev/xcl) and later carried an import of VIctory-NVIDIA; both are gone from
 the tree now, and [UPSTREAM.md](UPSTREAM.md) says where they live in the history. Third-party sources
 and the runners the launcher fetches are listed with their licences in
-[THIRD_PARTY.md](THIRD_PARTY.md). Code ported from another project carries a provenance note in the
+[THIRD_PARTY.md](THIRD_PARTY.md), and each runner's terms, the ones the launcher asks you to accept,
+are its `terms` in [runners/catalog.json](runners/catalog.json). Code ported from another project carries a provenance note in the
 file.
 
 ## Legal

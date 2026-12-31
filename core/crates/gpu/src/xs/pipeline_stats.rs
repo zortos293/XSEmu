@@ -47,32 +47,72 @@ impl Timed {
 }
 
 pub struct Stats {
-    /// Pipelines made, and creation calls that failed.
+    /// Pipelines made, creation calls that failed, and pipelines a draw or dispatch has bound.
     pub made: AtomicU64,
     pub refused: AtomicU64,
+    pub bound: AtomicU64,
     /// Each creation call, on the title's thread that made it.
     pub calls: Timed,
     /// Each program translated, from its container to signed DXIL.
     pub translations: Timed,
-    /// Each host pipeline's driver compile.
+    /// Each host pipeline's driver compile, and of them: those given a kept compiled form (taken or turned down), full
+    /// compiles the driver finished and those it refused; a compile a kept refusal answered makes no driver call.
     pub compiles: Timed,
-    /// Each draw or dispatch that waited for its pipeline's compile, and compiles the host refused after their
-    /// pipeline was handed out.
+    pub read_back: Timed,
+    pub compiled: Timed,
+    pub driver_refused: Timed,
+    /// Builds whose host pipeline the device already had, compiled or compiling, under the same key: identical
+    /// programs and host state, which compile once.
+    pub shared: AtomicU64,
+    /// Each draw or dispatch that waited for its pipeline's compile, and pipelines refused after they were handed out
+    /// (a compile the host refused, or a build at the first bind).
     pub waits: Timed,
+    /// Pipelines a draw or dispatch gave up waiting for (`gpu.wait_limit_ms`): skipped while they are made from then on.
+    pub gave_up: AtomicU64,
+    /// Frames whose wait budget ran out (`gpu.wait_budget_ms`): the rest of their waits were skipped.
+    pub budget_spent: AtomicU64,
     pub late_refused: AtomicU64,
     /// Draws and dispatches skipped because their pipeline was still compiling (`gpu.skip_compiling`).
     pub skipped: AtomicU64,
+    /// Builds a bind asked for, each pipeline's first for each shape it binds.
+    pub asked: AtomicU64,
+    /// Builds for the V# words a bind read (`gpu.specialize_buffers`), and binds of a shape past a pipeline's last,
+    /// which took its build that reads each V# as it runs.
+    pub shapes: AtomicU64,
+    pub past_shapes: AtomicU64,
+    /// Programs a build for a shape took no words for, being past their own shapes' cap (`pipeline::PROGRAM_SHAPES`).
+    pub capped: AtomicU64,
+    /// Compiles of a graphics pipeline's stages after their DXIL was let go, which translated them again.
+    pub dxil_again: AtomicU64,
+    /// Pipelines whose programs trace rays, built as nothing while `gpu.raytracing` is off, and the draws and
+    /// dispatches that bound one and were skipped.
+    pub rays_off: AtomicU64,
+    pub rays_skipped: AtomicU64,
 }
 
 pub static STATS: Stats = Stats {
     made: AtomicU64::new(0),
     refused: AtomicU64::new(0),
+    bound: AtomicU64::new(0),
     calls: Timed::new(),
     translations: Timed::new(),
     compiles: Timed::new(),
+    read_back: Timed::new(),
+    compiled: Timed::new(),
+    driver_refused: Timed::new(),
+    shared: AtomicU64::new(0),
     waits: Timed::new(),
+    gave_up: AtomicU64::new(0),
+    budget_spent: AtomicU64::new(0),
     late_refused: AtomicU64::new(0),
     skipped: AtomicU64::new(0),
+    asked: AtomicU64::new(0),
+    shapes: AtomicU64::new(0),
+    past_shapes: AtomicU64::new(0),
+    capped: AtomicU64::new(0),
+    dxil_again: AtomicU64::new(0),
+    rays_off: AtomicU64::new(0),
+    rays_skipped: AtomicU64::new(0),
 };
 
 /// One creation call, timed from `start` until it is dropped; counted as made once `made` is called, else refused.
@@ -107,20 +147,105 @@ pub fn time<T>(timed: &Timed, work: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Driver compiles at least this long are logged (`gpu.slow_compiles`), in milliseconds; 0 logs none.
+static SLOW_COMPILE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Logs each driver compile that takes at least `secs` seconds from now on, naming its programs; 0 logs none.
+pub fn set_slow_compiles(secs: u64) {
+    SLOW_COMPILE_MS.store(secs.saturating_mul(1000), Ordering::Relaxed);
+}
+
+/// A driver compile of `programs`: `work`'s result, its time added to the driver compiles and logged when slow.
+pub fn compile<T>(programs: &str, work: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let out = work();
+    let took = started.elapsed();
+    STATS.compiles.add(took);
+    if let Some(line) = slow_compile(took, programs) {
+        eprintln!("{line}");
+    }
+    out
+}
+
+/// The line logged for a driver compile of `programs` that took `took`, if `gpu.slow_compiles` asks for it.
+fn slow_compile(took: Duration, programs: &str) -> Option<String> {
+    let at_least = SLOW_COMPILE_MS.load(Ordering::Relaxed);
+    (at_least != 0 && took.as_millis() >= u128::from(at_least))
+        .then(|| format!("xsemu-core: d3d12_xs: a driver compile took {:.1} s: {programs}", took.as_secs_f64()))
+}
+
+/// How far the binds have got, for a line at each grab: pipelines bound, the builds they asked for and the draws and
+/// dispatches skipped while compiling, so far.
+pub fn progress() -> String {
+    let s = &STATS;
+    let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
+    format!(
+        "pipelines: {} bound, {} builds asked, {} driver compiles ({}), {} draws and dispatches skipped while compiling; compiles {}",
+        get(&s.bound),
+        get(&s.asked),
+        get(&s.compiles.count),
+        compile_kinds(),
+        get(&s.skipped),
+        compiles()
+    )
+}
+
+/// The driver compiles by what each came to, and the builds that took a host pipeline already made or being made.
+pub fn compile_kinds() -> String {
+    let s = &STATS;
+    let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
+    let secs = |t: &Timed| get(&t.ns) as f64 / 1e9;
+    format!(
+        "{} read back in {:.1} s, {} compiled in {:.1} s, {} refused by the driver after {:.1} s, {} answered by a kept refusal; {} shared with an identical pipeline",
+        get(&s.read_back.count),
+        secs(&s.read_back),
+        get(&s.compiled.count),
+        secs(&s.compiled),
+        get(&s.driver_refused.count),
+        secs(&s.driver_refused),
+        get(&super::pipeline_cache::STATS.refusals_taken),
+        get(&s.shared)
+    )
+}
+
 /// The stop notes' lines.
 pub fn status() -> Vec<String> {
     let s = &STATS;
     vec![
         format!(
-            "pipelines: {} made, {} refused; creation calls {}",
+            "pipelines: {} made, {} bound, {} refused; creation calls {}",
             s.made.load(Ordering::Relaxed),
+            s.bound.load(Ordering::Relaxed),
             s.refused.load(Ordering::Relaxed),
             s.calls.describe()
         ),
         format!("pipelines: translations {}", s.translations.describe()),
         format!("pipelines: driver compiles {}", s.compiles.describe()),
+        format!(
+            "pipelines: driver compiles read back {}; compiled {}; refused by the driver {}; answered by a kept refusal {}; builds shared with an identical pipeline {}",
+            s.read_back.describe(),
+            s.compiled.describe(),
+            s.driver_refused.describe(),
+            super::pipeline_cache::STATS.refusals_taken.load(Ordering::Relaxed),
+            s.shared.load(Ordering::Relaxed)
+        ),
         format!("pipelines: compiles {}", compiles()),
+        format!(
+            "pipelines: tracing rays with gpu.raytracing off {}, their draws and dispatches skipped {}",
+            s.rays_off.load(Ordering::Relaxed),
+            s.rays_skipped.load(Ordering::Relaxed)
+        ),
+        format!(
+            "pipelines: builds asked {}; for the V# words bound {}; binds past a pipeline's last shape {}; programs past their own last shape {}; stages translated again for a compile after their DXIL was let go {}",
+            s.asked.load(Ordering::Relaxed),
+            s.shapes.load(Ordering::Relaxed),
+            s.past_shapes.load(Ordering::Relaxed),
+            s.capped.load(Ordering::Relaxed),
+            s.dxil_again.load(Ordering::Relaxed)
+        ),
         format!("pipelines: translation cache {}", xsemu_shader::cache::describe()),
+        format!("pipelines: compiled-pipeline cache {}", super::pipeline_cache::describe()),
+        format!("pipelines: record {}", super::record::describe()),
     ]
 }
 
@@ -131,9 +256,11 @@ fn compiles() -> String {
     }
     let s = &STATS;
     format!(
-        "on {} threads; waited for {}; refused after creation {}",
-        super::compile::threads(),
+        "on {}; waited for {}, giving up on {}, the frame's wait budget spent {} times; refused after creation {}",
+        super::compile::describe(),
         s.waits.describe(),
+        s.gave_up.load(Ordering::Relaxed),
+        s.budget_spent.load(Ordering::Relaxed),
         s.late_refused.load(Ordering::Relaxed)
     )
 }
@@ -154,5 +281,21 @@ mod tests {
         let spread: Vec<u64> = t.spread.iter().map(|n| n.load(Ordering::Relaxed)).collect();
         assert_eq!(spread, [2, 1, 0, 1, 1]);
         assert_eq!(t.describe(), "5, 284.0 ms (longest 250.0 ms; <=1 ms 2, <=5 ms 1, <=20 ms 0, <=100 ms 1, more 1)");
+    }
+
+    #[test]
+    fn slow_compiles_are_logged_from_the_setting_on() {
+        let programs = "compute 0123456789abcdef/224 (3 KiB of DXIL, 12 VGPRs), built for any buffer, read as it runs";
+        assert_eq!(slow_compile(Duration::from_secs(600), programs), None);
+        set_slow_compiles(5);
+        assert_eq!(slow_compile(Duration::from_millis(4999), programs), None);
+        assert_eq!(
+            slow_compile(Duration::from_millis(12_340), programs).as_deref(),
+            Some(
+                "xsemu-core: d3d12_xs: a driver compile took 12.3 s: compute 0123456789abcdef/224 (3 KiB of DXIL, 12 VGPRs), built for any buffer, read as it runs"
+            )
+        );
+        set_slow_compiles(0);
+        assert_eq!(slow_compile(Duration::from_secs(600), programs), None);
     }
 }

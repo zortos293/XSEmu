@@ -12,21 +12,22 @@
 //! [`REMEMBERED_BYTES`] of DXIL with the oldest forgotten first, so a program that several pipelines share is translated
 //! or read once a launch. Plain Rust.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::binding::ConstantTable;
 use crate::container::NativeProgram;
 use crate::dxil::md5::md5;
 use crate::hash::FxMap;
-use crate::translate::{Attribute, PlaceSampler, Refusal, Refusals, Translated, translate_on_host};
+use crate::translate::{Attribute, Known, PlaceSampler, Refusal, Refusals, Translated, translate_on_host};
 
 /// The translator's build, which every key holds.
 pub const BUILD: &str = env!("XSEMU_SHADER_BUILD");
 
-const MAGIC: &[u8; 4] = b"XSL1";
+const MAGIC: &[u8; 4] = b"XSL3";
 const REFUSED_MAGIC: &[u8; 4] = b"XSR1";
 
 /// The longest refusal reason read back.
@@ -126,19 +127,6 @@ pub fn forget() {
     *REMEMBERED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// A refusal's text as a `'static` one, each distinct text kept once for the process.
-fn interned(text: &str) -> &'static str {
-    static TEXTS: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
-    let mut guard = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
-    let texts = guard.get_or_insert_with(HashSet::new);
-    if let Some(&t) = texts.get(text) {
-        return t;
-    }
-    let t: &'static str = Box::leak(text.to_owned().into_boxed_str());
-    texts.insert(t);
-    t
-}
-
 fn add_ns(counter: &AtomicU64, since: Instant) {
     counter.fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
 }
@@ -165,8 +153,9 @@ pub fn describe() -> String {
     let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
     let ms = |n: &AtomicU64| format!("{:.0} ms", get(n) as f64 / 1e6);
     let s = &STATS;
+    let remembered_mb = REMEMBERED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |r| r.bytes) as f64 / (1 << 20) as f64;
     let mut text = format!(
-        "{} from memory; {} translations and {} refusals read back in {}; {} new and {} stale: {} translated in {}, {} \
+        "{} from memory ({remembered_mb:.1} MB of DXIL remembered); {} translations and {} refusals read back in {}; {} new and {} stale: {} translated in {}, {} \
          refused in {} ({} of them may change)",
         get(&s.remembered),
         get(&s.hits),
@@ -194,8 +183,9 @@ pub fn translate(
     params: Option<&[(u8, u8)]>,
     attributes: &[Attribute],
     place: &mut PlaceSampler<'_>,
+    known: &Known,
 ) -> Result<Translated, Refusals> {
-    let key = key(native, params, attributes);
+    let key = key(native, params, attributes, known);
     let placed_alike =
         |place: &mut PlaceSampler<'_>, t: &Translated, placed: &[u32]| t.samplers.iter().zip(placed).all(|(w, &at)| place(w) == Some(at));
     if let Some(kept) = recall(&key) {
@@ -236,13 +226,19 @@ pub fn translate(
     }
     let mut placed = Vec::new();
     let started = Instant::now();
-    let made = translate_on_host(native, params, attributes, &mut |w| {
-        let at = place(w);
-        if let Some(at) = at {
-            placed.push((*w, at));
-        }
-        at
-    });
+    let made = translate_on_host(
+        native,
+        params,
+        attributes,
+        &mut |w| {
+            let at = place(w);
+            if let Some(at) = at {
+                placed.push((*w, at));
+            }
+            at
+        },
+        known,
+    );
     let kept = match &made {
         Ok(t) => {
             add_ns(&STATS.made_ns, started);
@@ -275,7 +271,12 @@ pub fn translate(
 
 /// The key of `native`'s translation: the build, the stage's parameter links and fetched attributes, every field of
 /// `native` but its code, and its code.
-fn key(native: &NativeProgram, params: Option<&[(u8, u8)]>, attributes: &[Attribute]) -> [u8; 16] {
+pub fn key(native: &NativeProgram, params: Option<&[(u8, u8)]>, attributes: &[Attribute], known: &Known) -> [u8; 16] {
+    key_built(BUILD, native, params, attributes, known)
+}
+
+/// [`key`] for the translator `build`: another build's key is another key.
+pub fn key_built(build: &str, native: &NativeProgram, params: Option<&[(u8, u8)]>, attributes: &[Attribute], known: &Known) -> [u8; 16] {
     let fields = NativeProgram {
         stage: native.stage,
         wave: native.wave,
@@ -288,7 +289,7 @@ fn key(native: &NativeProgram, params: Option<&[(u8, u8)]>, attributes: &[Attrib
         code: Vec::new(),
     };
     let mut data = Vec::with_capacity(4 * native.code.len() + 256);
-    data.extend_from_slice(BUILD.as_bytes());
+    data.extend_from_slice(build.as_bytes());
     match params {
         Some(params) => {
             data.push(1);
@@ -297,7 +298,7 @@ fn key(native: &NativeProgram, params: Option<&[(u8, u8)]>, attributes: &[Attrib
         }
         None => data.push(0),
     }
-    data.extend_from_slice(format!("{attributes:?}{fields:?}").as_bytes());
+    data.extend_from_slice(format!("{attributes:?}{fields:?}{known:?}").as_bytes());
     data.extend(native.code.iter().flat_map(|w| w.to_le_bytes()));
     md5(&data)
 }
@@ -331,6 +332,13 @@ fn encode(kept: &Kept) -> Vec<u8> {
     u32s(&mut out, t.heap_slots.len() as u32);
     for &s in &t.heap_slots {
         u32s(&mut out, s);
+    }
+    u32s(&mut out, t.constant_tables.len() as u32);
+    for c in &t.constant_tables {
+        u32s(&mut out, c.slot);
+        out.extend_from_slice(&[c.dword, u8::from(c.high.is_some())]);
+        u32s(&mut out, c.high.unwrap_or(0));
+        u32s(&mut out, c.entry);
     }
     u32s(&mut out, t.samplers.len() as u32);
     for (w, &at) in t.samplers.iter().zip(placed) {
@@ -387,7 +395,7 @@ fn decode(b: &[u8]) -> Option<Kept> {
                 return None;
             }
             let text = std::str::from_utf8(r.take(len)?).ok()?;
-            reasons.push((Refusal::Kept(interned(text)), r.u32()?));
+            reasons.push((Refusal::Kept(crate::translate::interned(text)), r.u32()?));
         }
         return (r.at == b.len() && !reasons.is_empty()).then_some(Kept::Refused(Refusals(reasons)));
     }
@@ -399,6 +407,16 @@ fn decode(b: &[u8]) -> Option<Kept> {
     let flags = r.take(3)?;
     let slots = r.count(4)?;
     let heap_slots = (0..slots).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
+    let tables = r.count(14)?;
+    let constant_tables = (0..tables)
+        .map(|_| {
+            let slot = r.u32()?;
+            let [dword, wide] = r.take(2)? else { return None };
+            let high = r.u32()?;
+            let entry = r.u32()?;
+            Some(ConstantTable { slot, dword: *dword, high: (*wide != 0).then_some(high), entry })
+        })
+        .collect::<Option<Vec<_>>>()?;
     let count = r.count(20)?;
     let mut samplers = Vec::with_capacity(count);
     let mut placed = Vec::with_capacity(count);
@@ -414,6 +432,7 @@ fn decode(b: &[u8]) -> Option<Kept> {
         container,
         user_sgprs: flags[0],
         heap_slots,
+        constant_tables,
         code_address: flags[1] != 0,
         uav_loads: flags[2] != 0,
         samplers,
@@ -434,6 +453,10 @@ mod tests {
             container: b"DXBC and the rest".to_vec(),
             user_sgprs: 3,
             heap_slots: vec![0, 2],
+            constant_tables: vec![
+                ConstantTable { slot: 1, dword: 2, high: Some(7), entry: 66 },
+                ConstantTable { slot: 3, dword: 0, high: None, entry: 3 },
+            ],
             code_address: true,
             uav_loads: false,
             samplers: vec![[1, 2, 3, 4], [5, 6, 7, 8]],
@@ -449,6 +472,7 @@ mod tests {
         assert_eq!(back.container, t.container);
         assert_eq!((back.user_sgprs, back.code_address, back.uav_loads, back.samples), (3, true, false, 9));
         assert_eq!((back.heap_slots, back.samplers, placed), (t.heap_slots, t.samplers, vec![10, 11]));
+        assert_eq!(back.constant_tables, t.constant_tables);
         for n in 0..bytes.len() {
             assert!(decode(&bytes[..n]).is_none(), "cut at {n}");
         }
@@ -463,6 +487,14 @@ mod tests {
 
     /// A wave32 compute program reading an image through a table at `s4` and sampling it with a static S# whose first
     /// word is `s0`.
+    #[test]
+    fn another_translator_build_keys_the_same_program_apart() {
+        let program = sampling(0);
+        let built = |build: &str| key_built(build, &program, None, &[], &Known::default());
+        assert_eq!(built(BUILD), key(&program, None, &[], &Known::default()));
+        assert_ne!(built("an older build"), built("a newer build"));
+    }
+
     fn sampling(s0: u32) -> NativeProgram {
         use crate::container::native::{ComputeIo, RootParam, RootType};
         use crate::container::{HwStage, StageIo, Wave};
@@ -497,7 +529,7 @@ mod tests {
         let program = sampling(0x0009_0000);
         let run = |p: &NativeProgram, params: Option<&[(u8, u8)]>, at: u32| {
             let before = counts();
-            let t = translate(p, params, &[], &mut |_| Some(at)).unwrap_or_else(|e| panic!("{e}"));
+            let t = translate(p, params, &[], &mut |_| Some(at), &Known::default()).unwrap_or_else(|e| panic!("{e}"));
             let after = counts();
             (t, [0, 1, 2, 3].map(|i| after[i] - before[i]))
         };
@@ -533,6 +565,16 @@ mod tests {
     }
 
     #[test]
+    fn an_untraced_descriptors_shape_reads_back_with_its_refusal() {
+        let why = crate::translate::interned("a T# not read from a table or a resource heap: user SGPRs (constants)");
+        let refused = Refusals(vec![(Refusal::Form(crate::isa::Op::ImageLoad, why), 2)]);
+        let text = refused.to_string();
+        let Some(Kept::Refused(back)) = decode(&encode(&Kept::Refused(refused))) else { panic!("not read back") };
+        assert_eq!(back.to_string(), text);
+        assert!(text.ends_with("heap: user SGPRs (constants) (2)"), "{text}");
+    }
+
+    #[test]
     fn a_refusal_is_kept_and_read_back_with_its_reasons_but_not_one_that_may_change() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let folder = std::env::temp_dir().join(format!("xsemu-shader-cache-refusals-{}", std::process::id()));
@@ -540,8 +582,11 @@ mod tests {
         set_folder(Some(folder.clone())).unwrap();
         let get = |n: &AtomicU64| n.load(Ordering::Relaxed);
         let mut program = sampling(0x0009_0002);
-        program.stage = crate::container::HwStage::Ms;
-        let refused = || translate(&program, None, &[], &mut |_| Some(1)).map(|_| ()).unwrap_err().to_string();
+        let mut a = crate::testing::Asm::new();
+        a.smem("s_load_dwordx8", 8, 4, 32, None);
+        a.image("image_load", 4, 0, 8, 0, 0xF, 3);
+        program.code = a.finish();
+        let refused = || translate(&program, None, &[], &mut |_| Some(1), &Known::default()).map(|_| ()).unwrap_err().to_string();
         let (made, kept) = (get(&STATS.refused), get(&STATS.kept));
         let first = refused();
         assert_eq!((get(&STATS.refused) - made, get(&STATS.kept) - kept), (1, 1), "refused and kept");
@@ -551,10 +596,10 @@ mod tests {
         assert_eq!((get(&STATS.refusals_read) - read, get(&STATS.refused) - made), (1, 1), "read back, not made again");
         let unplaced = sampling(0x0009_0003);
         let (passing, unwritten) = (get(&STATS.passing), get(&STATS.unwritten));
-        let why = translate(&unplaced, None, &[], &mut |_| None).map(|_| ()).unwrap_err().to_string();
+        let why = translate(&unplaced, None, &[], &mut |_| None, &Known::default()).map(|_| ()).unwrap_err().to_string();
         assert!(why.ends_with("a static sampler the host can't make"), "{why}");
         assert_eq!((get(&STATS.passing) - passing, get(&STATS.unwritten) - unwritten), (1, 0), "a refusal that may change isn't kept");
-        assert!(translate(&unplaced, None, &[], &mut |_| Some(2)).is_ok(), "placed later, it translates");
+        assert!(translate(&unplaced, None, &[], &mut |_| Some(2), &Known::default()).is_ok(), "placed later, it translates");
         set_folder(None).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
     }

@@ -1,10 +1,13 @@
 #include "Services.h"
 
 #include "core/LaunchConfig.h"
+#include "core/ModDeploy.h"
+#include "core/Paths.h"
 #include "theme/Theme.h"
 
 Services::Services(QObject* parent)
     : QObject(parent)
+    , runnerSetup(settings)
     , emulator(settings, gate)
     , warmup(settings, gate)
     , covers(settings)
@@ -28,6 +31,8 @@ Services::Services(QObject* parent)
     LaunchConfig::followShaderCacheDir(settings);
     library.setFolders(settings.gameFolders());
     gate.setBusyMarker(settings.busyMarker());
+    // mods a run left in place when the launcher stopped mid-run (ModDeploy): taken out before anything plays
+    ModDeploy::undoAll(Paths::modsDir());
     shaderCache.refresh();
     connect(&warmup, &WarmupController::finished, &shaderCache, &ShaderCacheMonitor::refresh);
     connect(&emulator, &EmulatorController::exited, &shaderCache, &ShaderCacheMonitor::refresh);

@@ -1,3 +1,5 @@
+> 2026-12-07: XSEmu Core is discontinued; its code stays in `core/`, unmaintained. The launcher continues.
+
 # XSEmu – handoff (2026-12-02)
 
 ## State

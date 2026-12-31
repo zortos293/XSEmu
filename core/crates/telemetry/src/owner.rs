@@ -13,6 +13,9 @@ pub enum Owner {
     GpuStaging,
     GpuDescriptors,
     GpuRaytracing,
+    /// The Core's own state behind the title's D3D12 objects: pipelines and their programs, lists,
+    /// views, fences and the rest of the GPU module's heap work.
+    GpuObjects,
     ShaderCache,
     Audio,
     Storage,
@@ -20,10 +23,15 @@ pub enum Owner {
     Telemetry,
     CoreHeap,
     Harness,
-    /// Measured, never charged: the process heaps that aren't the Core's, less its Rust heap.
+    /// Measured, never charged: plain private memory outside the Core's ranges, less the Rust heap:
+    /// the process heaps (the GPU driver's and the D3D12 runtime's small allocations among them),
+    /// thread stacks and the host DLLs' writable data.
     HostHeaps,
-    /// Measured, never charged: private memory outside the Core's ranges and the heaps, the GPU
-    /// driver's and the D3D12 runtime's, and the host DLLs' writable data.
+    /// Measured, never charged: write-combined and uncached private memory outside the Core's
+    /// ranges: the GPU driver's view of each VRAM allocation, as many bytes as the allocation. It is
+    /// commit, not RAM: measured on an RTX 3080, 2 GB of textures, buffers or targets added 2 GB of
+    /// it and no working set, and only what spilled past VRAM took RAM (10 GB of targets on a 10 GB
+    /// card: 3.3 GB). The private working set (`ProcessMemory::private_working_set`) says what holds RAM.
     HostDriver,
 }
 
@@ -45,7 +53,7 @@ impl Domain {
 }
 
 impl Owner {
-    pub const COUNT: usize = 18;
+    pub const COUNT: usize = 19;
 
     pub const ALL: [Owner; Owner::COUNT] = [
         Owner::TitleHeap,
@@ -57,6 +65,7 @@ impl Owner {
         Owner::GpuStaging,
         Owner::GpuDescriptors,
         Owner::GpuRaytracing,
+        Owner::GpuObjects,
         Owner::ShaderCache,
         Owner::Audio,
         Owner::Storage,
@@ -79,6 +88,7 @@ impl Owner {
             Owner::GpuStaging => "gpu.staging",
             Owner::GpuDescriptors => "gpu.descriptors",
             Owner::GpuRaytracing => "gpu.raytracing",
+            Owner::GpuObjects => "gpu.objects",
             Owner::ShaderCache => "shader.cache",
             Owner::Audio => "audio",
             Owner::Storage => "storage",

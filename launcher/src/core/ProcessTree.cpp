@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMutex>
+#include <QRegularExpression>
 #include <QSet>
 
 #ifdef Q_OS_WIN
@@ -12,6 +13,9 @@
 #include <tlhelp32.h>
 #include <vector>
 #else
+#include <QCoreApplication>
+#include <QHash>
+#include <atomic>
 #include <csignal>
 #include <unistd.h>
 #endif
@@ -31,6 +35,8 @@ ProcessTree::ProcessTree(QObject* parent)
         args->flags |= CREATE_SUSPENDED | CREATE_NO_WINDOW;
     });
 #else
+    static std::atomic<int> counter{0};
+    m_tag = QStringLiteral("XSEMU_TREE=%1-%2").arg(QCoreApplication::applicationPid()).arg(++counter).toUtf8();
     setChildProcessModifier([] { ::setpgid(0, 0); });
 #endif
     connect(this, &QProcess::started, this, &ProcessTree::onStarted);
@@ -50,7 +56,33 @@ ProcessTree::~ProcessTree()
 
 void ProcessTree::startTree(const QString& program, const QStringList& arguments)
 {
+#ifndef Q_OS_WIN
+    QProcessEnvironment env = processEnvironment();
+    if (env.isEmpty())
+        env = QProcessEnvironment::systemEnvironment();
+    const int eq = m_tag.indexOf('=');
+    env.insert(QString::fromUtf8(m_tag.left(eq)), QString::fromUtf8(m_tag.mid(eq + 1)));
+    setProcessEnvironment(env);
+#endif
     start(program, arguments);
+}
+
+QList<qint64> ProcessTree::treeMembers(const QList<Entry>& processes, qint64 root)
+{
+    QHash<qint64, QList<qint64>> children;
+    QList<qint64> out;
+    for (const Entry& e : processes) {
+        children[e.ppid] << e.pid;
+        if (e.pid == root || e.tagged)
+            out << e.pid;
+    }
+    for (qsizetype i = 0; i < out.size(); ++i) {
+        for (const qint64 child : children.value(out.at(i))) {
+            if (!out.contains(child))
+                out << child;
+        }
+    }
+    return out;
 }
 
 void ProcessTree::onStarted()
@@ -89,9 +121,25 @@ void ProcessTree::killTree()
     kill();
 #else
     const qint64 pid = processId();
+    for (const qint64 member : pids()) {
+        if (member != QCoreApplication::applicationPid())
+            ::kill(static_cast<pid_t>(member), SIGKILL);
+    }
     if (pid > 0)
         ::kill(-static_cast<pid_t>(pid), SIGKILL);
     kill();
+#endif
+}
+
+void ProcessTree::terminateTree()
+{
+#ifdef Q_OS_WIN
+    terminate();
+#else
+    for (const qint64 member : pids()) {
+        if (member != QCoreApplication::applicationPid())
+            ::kill(static_cast<pid_t>(member), SIGTERM);
+    }
 #endif
 }
 
@@ -110,16 +158,29 @@ QList<qint64> ProcessTree::pids() const
     for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i)
         out << static_cast<qint64>(list->ProcessIdList[i]);
 #else
-    const qint64 group = processId();
-    if (group <= 0)
+    const qint64 root = processId();
+    if (root <= 0)
         return out;
     const QDir proc(QStringLiteral("/proc"));
+    QList<Entry> all;
     for (const QString& entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         bool isPid = false;
-        const int pid = entry.toInt(&isPid);
-        if (isPid && ::getpgid(pid) == group)
-            out << pid;
+        const qint64 pid = entry.toLongLong(&isPid);
+        if (!isPid)
+            continue;
+        QFile stat(proc.filePath(entry + QStringLiteral("/stat")));
+        if (!stat.open(QIODevice::ReadOnly))
+            continue;
+        // "<pid> (<comm>) <state> <ppid> ...": comm may hold spaces and parentheses, so read after the last ')'
+        const QByteArray line = stat.readAll();
+        const QList<QByteArray> fields = line.mid(line.lastIndexOf(')') + 2).split(' ');
+        Entry e{pid, fields.value(1).toLongLong(), false};
+        QFile environ(proc.filePath(entry + QStringLiteral("/environ")));
+        if (environ.open(QIODevice::ReadOnly))
+            e.tagged = environ.readAll().split('\0').contains(m_tag);
+        all << e;
     }
+    out = treeMembers(all, root);
 #endif
     return out;
 }
@@ -243,7 +304,8 @@ QStringList runningEmulatorProcesses(qint64 excludePid, bool includeRunners)
         QFile cmdline(proc.filePath(entry + QStringLiteral("/cmdline")));
         if (!cmdline.open(QIODevice::ReadOnly))
             continue;
-        const QString name = QFileInfo(QString::fromLocal8Bit(cmdline.readAll().split('\0').value(0))).fileName();
+        // a Wine process's argv[0] is a Windows path ("Z:\\...\\name.exe"), which QFileInfo does not split here
+        const QString name = QString::fromLocal8Bit(cmdline.readAll().split('\0').value(0)).section(QRegularExpression(QStringLiteral("[/\\\\]")), -1);
         if (known.contains(name, Qt::CaseInsensitive))
             found.append({name, pid});
     }

@@ -33,6 +33,7 @@ public:
     void setVariant(Variant v);
     void setButtonSize(Size s);
     void setIconName(const QString& icon);
+    QString iconName() const { return m_icon; }
     // Icon only, without losing the text: a bar that has to stay on one line gives up its labels for
     // their icons and gets them back when there is room. The label becomes the tooltip while hidden.
     void setCompact(bool compact);

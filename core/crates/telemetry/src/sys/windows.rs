@@ -2,26 +2,40 @@
 //!
 //! - Per core: `NtQuerySystemInformation` processor performance information (idle and kernel+user
 //!   times in 100 ns; kernel time includes idle).
-//! - Per thread: every thread of the process from a Toolhelp snapshot, CPU time from
+//! - Per thread: every thread the Core's TLS callback or registry knows, and every thread of the
+//!   process from the last host pass's Toolhelp snapshot, CPU time from
 //!   `QueryThreadCycleTime` (TSC ticks), converted with the TSC rate measured over the same
-//!   interval. Names from `GetThreadDescription` for threads the registry doesn't know.
-//! - Memory: `GetProcessMemoryInfo` (private bytes, working set) and `GlobalMemoryStatusEx`; every
-//!   few seconds, a `VirtualQuery` pass for the private bytes outside the Core's ranges and
-//!   `HeapSummary` for the heaps among them.
+//!   interval. Names from `GetThreadDescription` for threads the registry doesn't know, start
+//!   addresses from `NtQueryInformationThread`. Once the process is confined, opening a thread by
+//!   its id is refused, so each thread is read through a handle taken on it as it started, by the
+//!   Core's TLS callback ([`ON_THREAD`]), or through its registration.
+//! - Memory: `GetProcessMemoryInfo` (private bytes, working set) and `GlobalMemoryStatusEx`.
+//! - The host pass, every [`HOST_EVERY`] on a thread of its own ([`start_host_pass`]): a
+//!   `VirtualQuery` walk for the private bytes outside the Core's ranges, split by protection into
+//!   the write-combined and uncached ones (the GPU driver's) and the plain rest (the process heaps
+//!   among them), and the Toolhelp thread snapshot. Both cost more as a run grows, and neither
+//!   takes a lock anything else waits on: `HeapSummary` was the heaps' figure, and it holds each
+//!   heap's lock while it counts, which stalled every allocation in the process, the Rust heap's
+//!   too, for seconds at a time late in a run.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
+use windows::Wdk::System::Threading::{NtQueryInformationThread, THREADINFOCLASS};
 use windows::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
-use windows::Win32::System::Memory::{
-    GetProcessHeaps, HEAP_SUMMARY, HeapSummary, MEM_COMMIT, MEM_FREE, MEM_IMAGE, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, VirtualQuery,
+use windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW,
 };
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::Memory::{
+    MEM_COMMIT, MEM_FREE, MEM_IMAGE, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_NOCACHE, PAGE_WRITECOMBINE, VirtualQuery,
+};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, GetThreadDescription, OpenThread,
@@ -32,8 +46,35 @@ use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 use super::{Raw, RawThread, core_load};
 use crate::sampler::{ProcessMemory, SystemMemory};
 
-/// How often the pass over the address space runs.
-const HOST_EVERY: Duration = Duration::from_secs(2);
+/// How often the host pass runs.
+const HOST_EVERY: Duration = Duration::from_secs(10);
+
+/// What the last host pass found: the private bytes outside the Core's ranges, the plain ones among
+/// them, and the process's threads.
+#[derive(Clone, Default)]
+struct HostPass {
+    outside: u64,
+    heaps: u64,
+    tids: Vec<u32>,
+}
+
+static HOST: Mutex<Option<HostPass>> = Mutex::new(None);
+
+/// Starts the host pass's thread, once for the process.
+fn start_host_pass() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let _ = crate::thread::spawn("telemetry/host", crate::thread::Role::Telemetry, || {
+            let _scope = crate::alloc::owner_scope(crate::Owner::Telemetry);
+            loop {
+                let (outside, heaps) = read_host();
+                let pass = HostPass { outside, heaps, tids: process_threads() };
+                *HOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(pass);
+                std::thread::sleep(HOST_EVERY);
+            }
+        });
+    });
+}
 
 const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(8);
 
@@ -52,6 +93,7 @@ struct Tracked {
     handle: HANDLE,
     cycles: u64,
     name: Option<String>,
+    start: u64,
 }
 
 pub(crate) struct Probe {
@@ -59,8 +101,8 @@ pub(crate) struct Probe {
     threads: HashMap<u32, Tracked>,
     at: Instant,
     tsc: u64,
-    /// The last pass over the address space: when, and its (outside, heaps).
-    host: Option<(Instant, (u64, u64))>,
+    /// The last host pass seen.
+    host: HostPass,
 }
 
 // SAFETY: the thread handles are owned by the probe, used only by the thread that holds it, and
@@ -69,7 +111,9 @@ unsafe impl Send for Probe {}
 
 impl Probe {
     pub fn new() -> Probe {
-        let mut p = Probe { cores: read_cores(), threads: HashMap::new(), at: Instant::now(), tsc: tsc(), host: None };
+        hook();
+        start_host_pass();
+        let mut p = Probe { cores: read_cores(), threads: HashMap::new(), at: Instant::now(), tsc: tsc(), host: HostPass::default() };
         p.refresh_threads();
         p
     }
@@ -82,29 +126,37 @@ impl Probe {
         let cores_now = read_cores();
         let cores = cores_now.iter().enumerate().map(|(i, c)| core_load(self.cores.get(i).copied().unwrap_or(*c), *c)).collect();
         let before: HashMap<u32, u64> = self.threads.iter().map(|(t, x)| (*t, x.cycles)).collect();
+        if let Some(pass) = HOST.try_lock().ok().and_then(|h| h.clone()) {
+            self.host = pass;
+        }
         self.refresh_threads();
         let threads = self
             .threads
             .iter()
             .map(|(tid, t)| {
                 let delta = before.get(tid).map_or(0, |b| t.cycles.saturating_sub(*b));
-                RawThread { tid: u64::from(*tid), os_name: t.name.clone(), load: (delta as f64 / (cycles_per_second * seconds)) as f32 }
+                RawThread {
+                    tid: u64::from(*tid),
+                    os_name: t.name.clone(),
+                    start: t.start,
+                    load: (delta as f64 / (cycles_per_second * seconds)) as f32,
+                }
             })
             .collect();
         self.cores = cores_now;
         self.at = now;
         self.tsc = tsc_now;
-        let (outside, heaps) = match self.host {
-            Some((at, host)) if now.duration_since(at) < HOST_EVERY => host,
-            _ => self.host.insert((now, read_host())).1,
-        };
+        let (outside, heaps) = (self.host.outside, self.host.heaps);
         Raw { cores, threads, process: ProcessMemory { outside, heaps, ..read_process() }, system: read_system() }
     }
 
     /// Opens threads that appeared since the last sample, closes the ones that ended, and reads
     /// every thread's cycle count.
     fn refresh_threads(&mut self) {
-        let alive = process_threads();
+        let mut alive = self.host.tids.clone();
+        alive.extend(crate::thread::known_tids().into_iter().map(|t| t as u32));
+        alive.sort_unstable();
+        alive.dedup();
         self.threads.retain(|tid, t| {
             let keep = alive.contains(tid);
             if !keep {
@@ -117,9 +169,15 @@ impl Probe {
             let entry = match self.threads.entry(tid) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::hash_map::Entry::Vacant(v) => {
-                    // SAFETY: plain query-rights open of a thread of this process.
-                    let Ok(handle) = (unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, tid) }) else { continue };
-                    v.insert(Tracked { handle, cycles: 0, name: description(handle) })
+                    let handle = match crate::thread::handle_of(u64::from(tid)) {
+                        0 => {
+                            // SAFETY: plain query-rights open of a thread of this process.
+                            let Ok(handle) = (unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, tid) }) else { continue };
+                            handle
+                        }
+                        held => HANDLE(held as *mut c_void),
+                    };
+                    v.insert(Tracked { handle, cycles: 0, name: description(handle), start: start_address(handle) })
                 }
             };
             let mut cycles = 0u64;
@@ -197,6 +255,66 @@ fn description(handle: HANDLE) -> Option<String> {
     }
 }
 
+/// The thread's Win32 start address, or 0 (the handle lacks query rights).
+fn start_address(handle: HANDLE) -> u64 {
+    const THREAD_QUERY_SET_WIN32_START_ADDRESS: THREADINFOCLASS = THREADINFOCLASS(9);
+    let mut start = 0u64;
+    // SAFETY: fills a pointer-sized value for the thread the handle names.
+    let status = unsafe {
+        NtQueryInformationThread(
+            handle,
+            THREAD_QUERY_SET_WIN32_START_ADDRESS,
+            (&raw mut start).cast(),
+            size_of::<u64>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if status.is_ok() { start } else { 0 }
+}
+
+/// The host module holding `at`, as `file+0xoffset`.
+pub(crate) fn module_at(at: u64) -> Option<String> {
+    let mut module = Default::default();
+    // SAFETY: looks up the module holding an address without changing its reference count; the
+    // name is read into a buffer of the length passed.
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            windows::core::PCWSTR(at as *const u16),
+            &mut module,
+        )
+        .ok()?;
+        let mut buf = [0u16; 260];
+        let n = GetModuleFileNameW(Some(module), &mut buf) as usize;
+        let path = String::from_utf16_lossy(&buf[..n]);
+        let file = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_owned();
+        Some(format!("{file}+{:#x}", at - module.0 as u64))
+    }
+}
+
+unsafe extern "system" fn thread_callback(_module: *mut c_void, reason: u32, _reserved: *mut c_void) {
+    const DLL_PROCESS_ATTACH: u32 = 1;
+    const DLL_THREAD_ATTACH: u32 = 2;
+    const DLL_THREAD_DETACH: u32 = 3;
+    match reason {
+        DLL_PROCESS_ATTACH | DLL_THREAD_ATTACH => crate::thread::thread_started(),
+        DLL_THREAD_DETACH => crate::thread::thread_ended(),
+        _ => {}
+    }
+}
+
+/// The telemetry's TLS callback: in the executable's TLS directory, so the host's loader calls it
+/// on every thread of the process as it starts and ends, whoever started it.
+#[used]
+#[unsafe(link_section = ".CRT$XLB")]
+static ON_THREAD: unsafe extern "system" fn(*mut c_void, u32, *mut c_void) = thread_callback;
+
+/// Keeps [`ON_THREAD`] in the link: the linker keeps an object file only for what is used from it.
+fn hook() {
+    // SAFETY: reads a static that is always initialised.
+    unsafe { std::ptr::from_ref(&ON_THREAD).read_volatile() };
+}
+
 fn process_threads() -> Vec<u32> {
     // SAFETY: a thread snapshot is walked with a correctly sized entry and closed after.
     unsafe {
@@ -236,13 +354,36 @@ fn read_cores() -> Vec<(u64, u64)> {
 }
 
 fn read_process() -> ProcessMemory {
-    let mut c = PROCESS_MEMORY_COUNTERS_EX { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
-    // SAFETY: the EX struct starts with the base struct and its size is passed.
+    let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
+    // SAFETY: the EX2 struct starts with the base struct and its size is passed.
     let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast::<PROCESS_MEMORY_COUNTERS>(), c.cb) }.is_ok();
     if !ok {
         return ProcessMemory::default();
     }
-    ProcessMemory { private_bytes: c.PrivateUsage as u64, working_set: c.WorkingSetSize as u64, ..Default::default() }
+    ProcessMemory {
+        private_bytes: c.PrivateUsage as u64,
+        working_set: c.WorkingSetSize as u64,
+        private_working_set: c.PrivateWorkingSetSize as u64,
+        ..Default::default()
+    }
+}
+
+/// The committed private bytes in `[base, base + len)`.
+pub(crate) fn private_in(base: u64, len: u64) -> u64 {
+    let (mut at, end, mut private) = (base, base + len, 0);
+    while at < end {
+        let mut m = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: queries this process's own address space into `m`.
+        if unsafe { VirtualQuery(Some(at as *const c_void), &mut m, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
+            break;
+        }
+        let next = (m.BaseAddress as u64 + m.RegionSize as u64).min(end);
+        if m.State == MEM_COMMIT && m.Type == MEM_PRIVATE {
+            private += next - at.max(m.BaseAddress as u64);
+        }
+        at = next;
+    }
+    private
 }
 
 /// Whether an image page with this protection is charged to the process's commit: a writable or
@@ -252,16 +393,18 @@ fn private_image(protect: u32) -> bool {
 }
 
 /// The private bytes of the allocations that meet none of the Core's ranges (host DLLs' writable
-/// data among them), and the committed bytes of the process heaps outside them.
+/// data among them), and the plain ones among those: all but the write-combined and uncached, which
+/// the GPU driver takes for the GPU. The process heaps are plain.
 fn read_host() -> (u64, u64) {
     let spans = crate::ranges::held();
-    let mut outside = 0;
-    let mut close = |(base, end, private): (u64, u64, u64)| {
-        if private > 0 && !spans.meet(base, end) {
-            outside += private;
+    let (mut outside, mut heaps) = (0, 0);
+    let mut close = |a: Allocation| {
+        if a.private > 0 && !spans.meet(a.base, a.end) {
+            outside += a.private;
+            heaps += a.plain;
         }
     };
-    let (mut at, mut allocation) = (0u64, (0u64, 0u64, 0u64));
+    let (mut at, mut allocation) = (0u64, Allocation::default());
     loop {
         // The Core's ranges hold most of the regions (the title's memory, view by view): skip them.
         if let Some(end) = spans.end_of(at) {
@@ -275,38 +418,31 @@ fn read_host() -> (u64, u64) {
         }
         let end = m.BaseAddress as u64 + m.RegionSize as u64;
         if m.State != MEM_FREE {
-            if m.AllocationBase as u64 != allocation.0 {
+            if m.AllocationBase as u64 != allocation.base {
                 close(allocation);
-                allocation = (m.AllocationBase as u64, end, 0);
+                allocation = Allocation { base: m.AllocationBase as u64, ..Allocation::default() };
             }
-            allocation.1 = end;
+            allocation.end = end;
             if m.State == MEM_COMMIT && (m.Type == MEM_PRIVATE || (m.Type == MEM_IMAGE && private_image(m.Protect.0))) {
-                allocation.2 += m.RegionSize as u64;
+                allocation.private += m.RegionSize as u64;
+                if m.Protect.0 & (PAGE_WRITECOMBINE.0 | PAGE_NOCACHE.0) == 0 {
+                    allocation.plain += m.RegionSize as u64;
+                }
             }
         }
         at = end;
     }
     close(allocation);
-    let mut handles = vec![HANDLE::default(); 64];
-    let count = loop {
-        // SAFETY: fills at most `handles.len()` handles and returns how many heaps there are.
-        let n = unsafe { GetProcessHeaps(&mut handles) } as usize;
-        if n <= handles.len() {
-            break n;
-        }
-        handles.resize(n, HANDLE::default());
-    };
-    let spans = crate::ranges::held();
-    let heaps = handles[..count]
-        .iter()
-        .filter(|h| !spans.meet(h.0 as u64, h.0 as u64 + 1))
-        .map(|&h| {
-            let mut s = HEAP_SUMMARY { cb: size_of::<HEAP_SUMMARY>() as u32, ..Default::default() };
-            // SAFETY: a heap of this process, summarised into `s`.
-            if unsafe { HeapSummary(h, 0, &mut s) }.as_bool() { s.cbCommitted as u64 } else { 0 }
-        })
-        .sum();
     (outside, heaps)
+}
+
+/// One allocation as the walk goes over it: where it starts and ends, and its private bytes, all and plain.
+#[derive(Clone, Copy, Default)]
+struct Allocation {
+    base: u64,
+    end: u64,
+    private: u64,
+    plain: u64,
 }
 
 fn read_system() -> SystemMemory {
@@ -332,6 +468,111 @@ mod tests {
     use super::*;
 
     const MB: u64 = 1 << 20;
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSidToSidW(sid: *const u16, out: *mut *mut c_void) -> i32;
+        fn OpenProcessToken(process: HANDLE, access: u32, token: *mut HANDLE) -> i32;
+        fn SetTokenInformation(token: HANDLE, class: i32, info: *const c_void, len: u32) -> i32;
+        fn GetLengthSid(sid: *mut c_void) -> u32;
+    }
+
+    /// Drops this process to low integrity, as the Core confines itself before a title runs.
+    fn lower_to_low_integrity() {
+        let low: Vec<u16> = "S-1-16-4096".encode_utf16().chain([0]).collect();
+        // SAFETY: the low integrity SID, this process's own token (adjust default) and a
+        // TOKEN_MANDATORY_LABEL pointing at the SID, which lives until it's freed.
+        unsafe {
+            let mut sid = std::ptr::null_mut();
+            assert_ne!(ConvertStringSidToSidW(low.as_ptr(), &mut sid), 0);
+            let mut token = HANDLE::default();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), 0x0080 | 0x0008, &mut token), 0);
+            let label: [usize; 2] = [sid as usize, 0x20];
+            assert_ne!(SetTokenInformation(token, 25, label.as_ptr().cast(), 16 + GetLengthSid(sid)), 0);
+            let _ = CloseHandle(token);
+            let _ = LocalFree(Some(HLOCAL(sid)));
+        }
+    }
+
+    /// Once the process is confined, opening a thread by its id is refused (and a Toolhelp
+    /// snapshot may list none), yet a thread started after is still sampled, busy as it is.
+    #[test]
+    fn a_confined_process_still_samples_threads_started_after() {
+        const CHILD: &str = "XSEMU_TELEMETRY_CONFINED_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "sys::windows::tests::a_confined_process_still_samples_threads_started_after",
+                    "--exact",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "the confined child: {status}");
+            return;
+        }
+        lower_to_low_integrity();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let h = std::thread::spawn(move || {
+            tx.send(current_tid()).unwrap();
+            let spin = Instant::now();
+            while done_rx.try_recv().is_err() {
+                std::hint::black_box(spin.elapsed());
+            }
+        });
+        let tid = rx.recv().unwrap();
+        // SAFETY: a query-rights open by id, closed if it succeeds.
+        let opened = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, tid as u32) };
+        eprintln!(
+            "confined: opening a thread by id {}; Toolhelp lists {} threads",
+            if opened.is_ok() { "works" } else { "is refused" },
+            process_threads().len()
+        );
+        if let Ok(h) = opened {
+            // SAFETY: opened just above.
+            let _ = unsafe { CloseHandle(h) };
+        }
+        let mut probe = Probe::new();
+        std::thread::sleep(Duration::from_millis(100));
+        let raw = probe.sample();
+        let seen = raw.threads.iter().find(|t| t.tid == tid).expect("the thread started after confinement is sampled");
+        assert!(seen.load > 0.3, "and busy: {}", seen.load);
+        assert_ne!(seen.start, 0, "with its start address");
+        done_tx.send(()).unwrap();
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn a_thread_nobody_registered_is_read_through_the_handle_taken_as_it_started() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let h = std::thread::spawn(move || {
+            tx.send(current_tid()).unwrap();
+            let spin = Instant::now();
+            while done_rx.try_recv().is_err() {
+                std::hint::black_box(spin.elapsed());
+            }
+        });
+        let tid = rx.recv().unwrap();
+        let handle = crate::thread::handle_of(tid);
+        assert_ne!(handle, 0, "the TLS callback kept a handle to the thread as it started");
+        let start = start_address(HANDLE(handle as *mut c_void));
+        close_thread(handle);
+        let place = crate::thread::place(start);
+        assert!(place.contains(".exe+0x"), "std's thread start, in this executable: {place}");
+        let mut probe = Probe::new();
+        std::thread::sleep(Duration::from_millis(100));
+        let raw = probe.sample();
+        let seen = raw.threads.iter().find(|t| t.tid == tid).expect("the thread is sampled");
+        assert_eq!(seen.start, start);
+        assert!(seen.load > 0.3, "a spinning thread is busy: {}", seen.load);
+        done_tx.send(()).unwrap();
+        h.join().unwrap();
+        assert_eq!(crate::thread::handle_of(tid), 0, "its handle is closed once it ends");
+    }
 
     #[test]
     fn host_memory_counts_the_heaps_and_leaves_out_the_cores_ranges() {
@@ -359,5 +600,31 @@ mod tests {
             drop(span);
             VirtualFree(at, 0, MEM_RELEASE).unwrap();
         }
+        // SAFETY: write-combined private memory of this test's, committed, written, then released.
+        unsafe {
+            let (outside, heaps) = read_host();
+            let at = VirtualAlloc(None, 32 * MB as usize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE | PAGE_WRITECOMBINE);
+            assert!(!at.is_null());
+            at.cast::<u8>().write_bytes(1, 32 * MB as usize);
+            let (outside_now, heaps_now) = read_host();
+            assert!(outside_now >= outside + 31 * MB, "write-combined memory is outside the Core's ranges: {outside} -> {outside_now}");
+            assert!(heaps_now < heaps + 16 * MB, "and not plain: {heaps} -> {heaps_now}");
+            VirtualFree(at, 0, MEM_RELEASE).unwrap();
+        }
+    }
+
+    /// The host pass runs on a thread of its own and hands the sampler its figures and thread list.
+    #[test]
+    fn the_host_pass_runs_on_its_own_thread() {
+        let mut probe = Probe::new();
+        let started = Instant::now();
+        while probe.host.tids.is_empty() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+            let _ = probe.sample();
+        }
+        let named = crate::thread::registered();
+        let host = named.iter().find(|n| n.name == "telemetry/host").expect("a registered telemetry thread");
+        assert!(probe.host.tids.contains(&(host.tid as u32)), "the snapshot lists the thread that took it");
+        assert!(probe.host.outside > 0, "and private memory outside the Core's ranges");
     }
 }

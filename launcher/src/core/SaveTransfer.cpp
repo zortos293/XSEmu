@@ -10,6 +10,7 @@
 #include <QDir>
 #include <algorithm>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QUuid>
 
 namespace {
@@ -49,19 +50,35 @@ bool fail(QString* error, const QString& reason)
 
 }
 
-const QString& SaveTransfer::titleId()
+QString SaveTransfer::Title::scid() const { return QStringLiteral("00000000-0000-0000-0000-0000") + id.toLower(); }
+
+std::optional<SaveTransfer::Title> SaveTransfer::titleOf(const Game& game)
 {
-    static const QString id = QStringLiteral("RockstarGamesInc.28872443D20A7");
-    return id;
+    QString id = game.xboxTitleId;
+    if (id.startsWith(QLatin1String("0x"), Qt::CaseInsensitive))
+        id.remove(0, 2);
+    static const QRegularExpression hex(QStringLiteral("^[0-9A-Fa-f]{1,8}$"));
+    if (game.identityName.isEmpty() || !hex.match(id).hasMatch())
+        return std::nullopt;
+    return Title{game.titleId(), id.rightJustified(8, QLatin1Char('0')).toUpper(), game.title()};
+}
+
+QList<SaveTransfer::Title> SaveTransfer::titles(const GameList& games)
+{
+    QList<Title> result;
+    for (const Game& game : games) {
+        const auto title = titleOf(game);
+        if (title && std::none_of(result.cbegin(), result.cend(), [&title](const Title& t) { return t.package == title->package; }))
+            result.append(*title);
+    }
+    return result;
 }
 
 namespace {
 
-const QString kScid = QStringLiteral("00000000-0000-0000-0000-00007952987a");
-
-QString coreDataRoot(const AppSettings& settings)
+QString coreDataRoot(const SaveTransfer::Title& title, const AppSettings& settings)
 {
-    const auto env = LaunchConfig::runEnvironment(QProcessEnvironment::systemEnvironment(), settings, SaveTransfer::titleId());
+    const auto env = LaunchConfig::runEnvironment(QProcessEnvironment::systemEnvironment(), settings, title.package);
     const QString configured = QDir::fromNativeSeparators(env.value(QStringLiteral("XCL_DATA_ROOT")));
     return configured.isEmpty() ? Paths::dataRoot() : QDir(QFileInfo(settings.emulatorPath()).absolutePath()).absoluteFilePath(configured);
 }
@@ -74,56 +91,82 @@ QString SaveTransfer::retiredName(const QString& runner)
         return QStringLiteral("XSEmu Core (removed)");
     if (runner == QLatin1String("xsemu"))
         return QStringLiteral("XSEmu Core legacy (removed)");
+    if (runner.startsWith(QLatin1String("removed:")))
+        return QStringLiteral("%1 (removed)").arg(runner.mid(8));
+    if (runner.startsWith(QLatin1String("found:")))
+        return runner.mid(6);
     return {};
 }
 
-QList<SaveTransfer::Target> SaveTransfer::retiredTargets(const AppSettings& settings, const QList<const RunnerSpec*>& runners)
+QList<SaveTransfer::Target> SaveTransfer::retiredTargets(const Title& title, const AppSettings& settings, const QList<const RunnerSpec*>& runners)
 {
     const QList<Target> candidates = {
-        Target{QStringLiteral("xsemu-core"), QDir(Paths::runnerDir(QStringLiteral("xsemu-core"))).filePath(QStringLiteral("data/7952987A/saves/0009000000000001/") + kScid),
+        Target{QStringLiteral("xsemu-core"),
+               QDir(Paths::runnerDir(QStringLiteral("xsemu-core"))).filePath(QStringLiteral("data/%1/saves/0009000000000001/%2").arg(title.id, title.scid())),
                SaveStore::Format::Victory},
-        Target{QStringLiteral("xsemu"), QDir(coreDataRoot(settings)).filePath(titleId() + QStringLiteral("/gamesave/") + kScid), SaveStore::Format::Core}};
+        Target{QStringLiteral("xsemu"), QDir(coreDataRoot(title, settings)).filePath(title.package + QStringLiteral("/gamesave/") + title.scid()), SaveStore::Format::Core}};
     QList<Target> result;
     for (const Target& t : candidates) {
         const bool known = std::any_of(runners.cbegin(), runners.cend(), [&t](const RunnerSpec* r) { return r && r->id == t.runner; });
         if (!known && QFileInfo(t.root).isDir())
             result.append(t);
     }
+    const QString profile = QStringLiteral("%1/saves/0009000000000001/%2").arg(title.id, title.scid());
+    // the folders of runners the catalog no longer lists, left in the Runners folder with their saves
+    for (const QFileInfo& dir : QDir(Paths::runnersDir()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name)) {
+        const QString id = dir.fileName();
+        const bool known = id.startsWith(QLatin1Char('_')) || id == QLatin1String("xsemu-core") || id == QLatin1String("xsemu")
+            || std::any_of(runners.cbegin(), runners.cend(), [&id](const RunnerSpec* r) { return r && r->id == id; });
+        const QString root = QDir(dir.filePath()).filePath(QStringLiteral("data/") + profile);
+        if (!known && QFileInfo::exists(QDir(dir.filePath()).filePath(QStringLiteral("runner.json"))) && QFileInfo(root).isDir())
+            result.append(Target{QStringLiteral("removed:") + id, root, SaveStore::Format::Victory});
+    }
+    // the homes of installs set up before the launcher (RunnerDetect)
+    const QMap<QString, QString> found = settings.foundSaves();
+    for (auto it = found.cbegin(); it != found.cend(); ++it) {
+        const QString root = QDir(it.value()).filePath(profile);
+        if (QFileInfo(root).isDir())
+            result.append(Target{QStringLiteral("found:") + it.key(), root, SaveStore::Format::Victory});
+    }
     return result;
 }
 
-QList<SaveTransfer::Target> SaveTransfer::targets(const AppSettings& settings, const QList<const RunnerSpec*>& runners)
+QList<SaveTransfer::Target> SaveTransfer::targets(const Title& title, const AppSettings& settings, const QList<const RunnerSpec*>& runners)
 {
-    const QString scid = kScid;
-    const QString coreData = coreDataRoot(settings);
+    const QString scid = title.scid();
+    const QString coreData = coreDataRoot(title, settings);
     QList<Target> result;
     for (const RunnerSpec* spec : runners) {
         if (!spec)
             continue;
         if (spec->speaksCoreProtocol()) {
-            result.append(Target{spec->id, QDir(coreData).filePath(titleId() + QStringLiteral("/gamesave/") + scid), SaveStore::Format::Core});
+            result.append(Target{spec->id, QDir(coreData).filePath(title.package + QStringLiteral("/gamesave/") + scid), SaveStore::Format::Core});
             continue;
         }
         // a runner's save layout is what its own spec declares: the VIctory lineage names
-        // VICTORY_DATA_DIR (DARNER_DATA_DIR since Darner's rename) for its profile and Leonida's
-        // runtime names LEONIDA_DATA_DIR. Only a
-        // declared entry counts — the same variable in the launcher's own environment (a standalone
-        // install on the machine) is not that runner's storage, so a runner that declares none has no
-        // layout to write into.
-        const auto declares = [spec](const QString& name) {
-            return std::any_of(spec->environment.cbegin(), spec->environment.cend(),
-                               [&name](const QPair<QString, QString>& entry) { return entry.first == name; });
-        };
-        const QString dataVariable = declares(QStringLiteral("VICTORY_DATA_DIR"))   ? QStringLiteral("VICTORY_DATA_DIR")
-                                     : declares(QStringLiteral("DARNER_DATA_DIR"))  ? QStringLiteral("DARNER_DATA_DIR")
-                                     : declares(QStringLiteral("LEONIDA_DATA_DIR")) ? QStringLiteral("LEONIDA_DATA_DIR")
-                                                                                    : QString();
-        const auto tokens = spec->tokens({}, {}, titleId(), QStringLiteral("lockhart"), 0);
+        // VICTORY_DATA_DIR (DARNER_DATA_DIR since Darner's rename) for its profile, Leonida's runtime
+        // LEONIDA_DATA_DIR, larp (and every build of it) LARP_DATA_DIR, and its descendants Clancy
+        // CLANCY_DATA_DIR, jaxe JAXE_DATA_DIR and Leila LEILA_DATA_DIR. All seven keep the same container layout under
+        // <data>/<title id>/saves/<XUID>/<SCID>. Only a declared entry counts —
+        // the same variable in the launcher's own environment (a standalone install on the machine)
+        // is not that runner's storage, so a runner that declares none has no layout to write into.
+        static const QStringList profileVariables = {QStringLiteral("VICTORY_DATA_DIR"), QStringLiteral("DARNER_DATA_DIR"),
+                                                     QStringLiteral("LEONIDA_DATA_DIR"), QStringLiteral("LARP_DATA_DIR"), QStringLiteral("CLANCY_DATA_DIR"),
+                                                     QStringLiteral("JAXE_DATA_DIR"), QStringLiteral("LEILA_DATA_DIR")};
+        QString dataVariable;
+        for (const QString& name : profileVariables) {
+            if (std::any_of(spec->environment.cbegin(), spec->environment.cend(),
+                            [&name](const QPair<QString, QString>& entry) { return entry.first == name; })) {
+                dataVariable = name;
+                break;
+            }
+        }
+        const auto tokens = spec->tokens({}, {}, title.package, QStringLiteral("lockhart"), 0);
         const QString victoryData = dataVariable.isEmpty()
             ? QString()
             : QDir::fromNativeSeparators(spec->processEnvironment(tokens, settings.runnerOptions(spec->id), false).value(dataVariable));
         if (!victoryData.isEmpty() && QDir::isAbsolutePath(victoryData))
-            result.append(Target{spec->id, QDir(victoryData).filePath(QStringLiteral("7952987A/saves/0009000000000001/") + scid), SaveStore::Format::Victory});
+            result.append(Target{spec->id, QDir(victoryData).filePath(QStringLiteral("%1/saves/0009000000000001/%2").arg(title.id, scid)), SaveStore::Format::Victory});
         else
             result.append(Target{spec->id, {}, std::nullopt});
     }

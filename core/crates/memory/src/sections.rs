@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use xsemu_telemetry::Owner;
 use xsemu_telemetry::alloc::owner_scope;
@@ -34,18 +35,101 @@ pub struct View {
 /// Mapped views by start address: their end, section and the section offset of their start.
 static VIEWS: Mutex<BTreeMap<u64, (u64, Section, u64)>> = Mutex::new(BTreeMap::new());
 
+/// Each follower's ranges whose views changed since it last took them ([`Changes`]).
+static CHANGED: Mutex<Vec<(u64, Ranges)>> = Mutex::new(Vec::new());
+
+/// Ranges as `(start, end)`.
+type Ranges = Vec<(u64, u64)>;
+static FOLLOWERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The ranges a follower holds before it holds one range from the lowest start to the highest end in their place.
+pub const CHANGES_HELD: usize = 4096;
+
+/// A follower of the ranges whose views change, mapped or unmapped, from its making on: for a module that keeps something
+/// for title addresses it must bring up to date with what is mapped there.
+pub struct Changes(u64);
+
+impl Changes {
+    pub fn follow() -> Changes {
+        let id = FOLLOWERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _scope = owner_scope(Owner::CoreHeap);
+        CHANGED.lock().unwrap_or_else(|e| e.into_inner()).push((id, Vec::new()));
+        Changes(id)
+    }
+
+    /// The ranges, as `(start, end)`, whose views changed since the last call, cleared.
+    pub fn take(&self) -> Vec<(u64, u64)> {
+        let mut all = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter_mut().find(|(id, _)| *id == self.0).map(|(_, c)| std::mem::take(c)).unwrap_or_default()
+    }
+}
+
+impl Drop for Changes {
+    fn drop(&mut self) {
+        CHANGED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| *id != self.0);
+    }
+}
+
+fn changed(start: u64, end: u64) {
+    let _scope = owner_scope(Owner::CoreHeap);
+    for (_, c) in CHANGED.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+        note(c, start, end);
+    }
+}
+
+/// Adds `[start, end)` to a follower's ranges, which past [`CHANGES_HELD`] become one range over them all.
+fn note(c: &mut Ranges, start: u64, end: u64) {
+    if c.len() < CHANGES_HELD {
+        c.push((start, end));
+    } else {
+        let lo = c.iter().map(|r| r.0).min().unwrap_or(start).min(start);
+        let hi = c.iter().map(|r| r.1).max().unwrap_or(end).max(end);
+        *c = vec![(lo, hi)];
+    }
+}
+
+/// The change counts of title addresses, a slot per 1 MiB unit (shared by the units that hash to it): each slot holds
+/// the count of the last change to a view in one of its units.
+static VIEW_COUNTS: [AtomicU64; CHANGE_SLOTS] = [const { AtomicU64::new(0) }; CHANGE_SLOTS];
+static VIEW_COUNT: AtomicU64 = AtomicU64::new(0);
+const CHANGE_SLOTS: usize = 4096;
+const CHANGE_UNIT: u64 = 1 << 20;
+
+/// Records a change to the views of `[address, end)`.
+fn counted(address: u64, end: u64) {
+    let n = VIEW_COUNT.fetch_add(1, Ordering::AcqRel) + 1;
+    for unit in (address / CHANGE_UNIT..end.div_ceil(CHANGE_UNIT)).take(CHANGE_SLOTS) {
+        VIEW_COUNTS[unit as usize % CHANGE_SLOTS].fetch_max(n, Ordering::AcqRel);
+    }
+}
+
+/// A count that differs from any earlier one for `[address, address + len)` once a view in it has been mapped or
+/// unmapped since (or one of the addresses sharing its count slots): read before reading its views, it says whether
+/// what they were found to be still holds.
+pub fn changes(address: u64, len: u64) -> u64 {
+    let end = address.saturating_add(len.max(1));
+    let units = address / CHANGE_UNIT..end.div_ceil(CHANGE_UNIT);
+    if units.end - units.start >= CHANGE_SLOTS as u64 {
+        return VIEW_COUNT.load(Ordering::Acquire);
+    }
+    units.map(|unit| VIEW_COUNTS[unit as usize % CHANGE_SLOTS].load(Ordering::Acquire)).max().unwrap_or(0)
+}
+
 /// `[address, address + len)` now maps `section` from `offset` on. False, with nothing registered,
 /// for a run past the section's end or over a registered view.
 pub fn insert(address: u64, len: u64, section: Section, offset: u64) -> bool {
     let end = address.checked_add(len);
     let inside = offset.checked_add(len).is_some_and(|e| len != 0 && e <= section.size);
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _scope = owner_scope(Owner::CoreHeap);
     let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
     let (Some(end), true) = (end, inside) else { return false };
     if views.range(..end).next_back().is_some_and(|(_, (e, _, _))| *e > address) {
         return false;
     }
     views.insert(address, (end, section, offset));
+    drop(views);
+    changed(address, end);
+    counted(address, end);
     true
 }
 
@@ -53,7 +137,7 @@ pub fn insert(address: u64, len: u64, section: Section, offset: u64) -> bool {
 /// keeps its part outside the range.
 pub fn remove(address: u64, len: u64) {
     let end = address.saturating_add(len);
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _scope = owner_scope(Owner::CoreHeap);
     let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
     let hit: Vec<_> = views.range(..end).rev().map(|(&s, &v)| (s, v)).take_while(|(_, (e, _, _))| *e > address).collect();
     for (start, (stop, section, offset)) in hit {
@@ -65,6 +149,9 @@ pub fn remove(address: u64, len: u64) {
             views.insert(end, (stop, section, offset + (end - start)));
         }
     }
+    drop(views);
+    changed(address, end);
+    counted(address, end);
 }
 
 /// The views covering every byte of `[address, address + len)` in address order, each cut to the
@@ -87,6 +174,19 @@ pub fn views(address: u64, len: u64) -> Option<Vec<View>> {
     (at >= end).then_some(out)
 }
 
+/// The parts of `[address, address + len)` views map, in address order, each cut to the range; none where no view is.
+pub fn within(address: u64, len: u64) -> Vec<View> {
+    let end = address.saturating_add(len);
+    let all = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    let first = all.range(..=address).next_back().filter(|(_, (e, _, _))| *e > address).map_or(address, |(&s, _)| s);
+    all.range(first..end)
+        .map(|(&start, &(stop, section, offset))| {
+            let from = address.max(start);
+            View { address: from, len: stop.min(end) - from, section, offset: offset + (from - start) }
+        })
+        .collect()
+}
+
 /// The one section under all of `[address, address + len)` and the section offset of `address`,
 /// when the range is that section's bytes in order (offsets growing with the address).
 pub fn backing(address: u64, len: u64) -> Option<(Section, u64)> {
@@ -101,10 +201,73 @@ pub fn backing(address: u64, len: u64) -> Option<(Section, u64)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_change_under_a_range_changes_its_count_and_one_elsewhere_does_not() {
+        let at = 0x7a_3450_0000;
+        let before = changes(at, 4 * M);
+        assert!(insert(at + M, 0x1_0000, section(91), 0));
+        let after = changes(at, 4 * M);
+        assert_ne!(after, before, "a view mapped in it");
+        assert!(insert(at + 64 * M, 0x1_0000, section(91), 0x1_0000));
+        assert_eq!(changes(at, 4 * M), after, "a view mapped 64 MiB on");
+        remove(at + M, 0x1_0000);
+        assert_ne!(changes(at, 4 * M), after, "a view unmapped in it");
+        remove(at + 64 * M, 0x1_0000);
+    }
+
     const M: u64 = 1 << 20;
+
+    #[test]
+    fn a_follower_takes_the_ranges_mapped_and_unmapped_since_it_last_did() {
+        let base = 0x7f00_0000_0000u64;
+        let s = section(0x7f00);
+        let changes = Changes::follow();
+        let mine = |c: &Changes| c.take().into_iter().filter(|&(start, _)| start >= base && start < base + 64 * M).collect::<Vec<_>>();
+        assert!(insert(base, M, s, 0));
+        remove(base, M);
+        assert_eq!(mine(&changes), [(base, base + M), (base, base + M)]);
+        assert!(mine(&changes).is_empty(), "taken once");
+        let later = Changes::follow();
+        assert!(insert(base + M, M, s, M));
+        assert_eq!(mine(&later), [(base + M, base + 2 * M)], "a follower sees what changed from its making on");
+        assert_eq!(mine(&changes), [(base + M, base + 2 * M)], "and each follower sees it");
+        remove(base + M, M);
+        drop(later);
+        assert_eq!(mine(&changes), [(base + M, base + 2 * M)]);
+    }
+
+    #[test]
+    fn past_the_ranges_a_follower_holds_it_holds_one_over_them_all() {
+        let base = 0x7e00_0000_0000u64;
+        let mut all = Vec::new();
+        for i in 0..CHANGES_HELD as u64 {
+            note(&mut all, base + i * M, base + i * M + 1);
+        }
+        assert_eq!(all.len(), CHANGES_HELD, "each range held");
+        note(&mut all, base + CHANGES_HELD as u64 * M, base + CHANGES_HELD as u64 * M + 1);
+        assert_eq!(all, [(base, base + CHANGES_HELD as u64 * M + 1)], "then one range over them all");
+    }
 
     fn section(id: u64) -> Section {
         Section { id, handle: id as isize, size: 256 * M }
+    }
+
+    #[test]
+    fn the_views_within_a_range_are_cut_to_it_and_gaps_are_left_out() {
+        let base = 0x7a00_0000_0000;
+        assert!(insert(base, 2 * M, section(91), 0));
+        assert!(insert(base + 4 * M, M, section(92), 8 * M));
+        let got = within(base + M, 4 * M);
+        assert_eq!(
+            got,
+            vec![
+                View { address: base + M, len: M, section: section(91), offset: M },
+                View { address: base + 4 * M, len: M, section: section(92), offset: 8 * M },
+            ]
+        );
+        assert!(within(base + 2 * M, 2 * M).is_empty(), "nothing between them");
+        remove(base, 8 * M);
+        assert!(within(base, 8 * M).is_empty());
     }
 
     #[test]

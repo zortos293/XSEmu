@@ -169,7 +169,7 @@ QJsonObject parseJsonObject(const QByteArray& bytes, QString* error)
     return doc.object();
 }
 
-ReleaseInfo parseRelease(const QJsonObject& release, const QJsonObject& manifest, QString* why)
+ReleaseInfo parseRelease(const QJsonObject& release, const QJsonObject& manifest, QString* why, const QString& entry)
 {
     ReleaseInfo r;
     if (why)
@@ -197,7 +197,7 @@ ReleaseInfo parseRelease(const QJsonObject& release, const QJsonObject& manifest
             *why = QStringLiteral("the manifest schema is %1, not 1").arg(schema);
         return r;
     }
-    r.launcher = partFrom(manifest.value(QLatin1String("launcher")).toObject(), release, why);
+    r.launcher = partFrom(manifest.value(entry).toObject(), release, why);
     return r;
 }
 

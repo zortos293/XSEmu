@@ -15,7 +15,7 @@ with `XSEMU_COVERAGE_UNBUILT=1` and `--nocapture` to list the trapped methods by
 |---|---|---|---|
 | `ID3D12Device` | 139 | 94 | 45 |
 | `ID3D12CommandQueue` | 38 | 28 | 10 |
-| `ID3D12GraphicsCommandList` | 150 | 84 | 66 |
+| `ID3D12GraphicsCommandList` | 150 | 92 | 58 |
 | `ID3D12XboxDmaCommandList` | 34 | 28 | 6 |
 | `ID3D12CommandAllocator` | 10 | 10 | 0 |
 | `ID3D12Fence` | 13 | 13 | 0 |
@@ -23,7 +23,7 @@ with `XSEMU_COVERAGE_UNBUILT=1` and `--nocapture` to list the trapped methods by
 | `ID3D12Heap` | 11 | 9 | 2 |
 | `ID3D12DescriptorHeap` | 12 | 12 | 0 |
 | `ID3D12RootSignature` | 9 | 8 | 1 |
-| `ID3D12PipelineState` | 14 | 9 | 5 |
+| `ID3D12PipelineState` | 14 | 14 | 0 |
 | `ID3D12QueryHeap` | 8 | 8 | 0 |
 | `ID3D12CommandSignature` | 8 | 8 | 0 |
 | `ID3D10Blob` | 5 | 5 | 0 |

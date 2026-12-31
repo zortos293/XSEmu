@@ -352,6 +352,7 @@ impl Presenter {
         // SAFETY: a valid swap chain; occluded and similar statuses aren't errors.
         let hr = unsafe { self.swapchain.Present(interval, flags) };
         if hr.is_err() {
+            crate::removed::check(&self.gpu.device);
             hr.ok()?;
         }
         self.fence_value += 1;

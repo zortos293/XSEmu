@@ -45,7 +45,7 @@ struct KeySpec {
 };
 const QList<KeySpec>& keys();
 const KeySpec* find(const QString& key);
-// "Series S", "1920×1080 · 120 Hz", "On", "1.5×", "Kelvaroq", "17 variables"; "Not set" for an invalid value.
+// "Series S", "1920×1080 · 120 Hz", "On", "1.5×", "Darner", "17 variables"; "Not set" for an invalid value.
 QString valueLabel(const QString& key, const QVariant& value);
 
 struct Profile {

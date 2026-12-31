@@ -56,6 +56,8 @@ pub struct Charge {
     domain: Domain,
     bytes: u64,
     section: bool,
+    /// Its call site's index under `telemetry.memory_sites` ([`crate::sites`]), 0 when not counted.
+    site: u8,
 }
 
 impl Charge {
@@ -75,6 +77,7 @@ impl Charge {
     pub fn resize(&mut self, bytes: u64) {
         let change = to_i64(bytes) - to_i64(self.bytes);
         LEDGER.add(self.owner, self.domain, change);
+        crate::sites::add(self.site, change, 0);
         if self.section {
             SECTIONS.fetch_add(change, Ordering::Relaxed);
         }
@@ -88,13 +91,17 @@ impl Drop for Charge {
     }
 }
 
+#[track_caller]
 pub fn charge(owner: Owner, domain: Domain, bytes: u64) -> Charge {
     LEDGER.add(owner, domain, to_i64(bytes));
-    Charge { owner, domain, bytes, section: false }
+    let site = crate::sites::site(std::panic::Location::caller(), owner, domain);
+    crate::sites::add(site, to_i64(bytes), 0);
+    Charge { owner, domain, bytes, section: false, site }
 }
 
 /// A RAM charge for a pagefile-backed section's committed bytes, which the process's private bytes
 /// leave out; the sampler adds them back to the process's total ([`section_bytes`]).
+#[track_caller]
 pub fn charge_section(owner: Owner, bytes: u64) -> Charge {
     SECTIONS.fetch_add(to_i64(bytes), Ordering::Relaxed);
     let mut c = charge(owner, Domain::Ram, bytes);

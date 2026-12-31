@@ -51,6 +51,8 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
     fn ReadFile(file: isize, buffer: *mut c_void, len: u32, read: *mut u32, overlapped: *mut c_void) -> i32;
     fn ReadFileEx(file: isize, buffer: *mut c_void, len: u32, overlapped: *mut c_void, routine: *const c_void) -> i32;
+    fn WriteFile(file: isize, buffer: *const c_void, len: u32, written: *mut u32, overlapped: *mut c_void) -> i32;
+    fn WriteFileEx(file: isize, buffer: *const c_void, len: u32, overlapped: *mut c_void, routine: *const c_void) -> i32;
     fn ReadProcessMemory(process: isize, from: *const c_void, into: *mut c_void, len: usize, read: *mut usize) -> i32;
     fn GetFullPathNameW(name: *const u16, len: u32, buffer: *mut u16, file_part: *mut *mut u16) -> u32;
     fn CreateFileW(name: *const u16, access: u32, share: u32, sa: *const c_void, disposition: u32, flags: u32, template: isize) -> isize;
@@ -121,7 +123,12 @@ pub fn exports() -> Vec<Export> {
         ("SetFileInformationByHandle", set_file_information_by_handle as *const () as u64),
     ];
     let io = [("DeviceIoControl", device_io_control as *const () as u64)];
-    let reads = [("ReadFile", read_file as *const () as u64), ("ReadFileEx", read_file_ex as *const () as u64)];
+    let reads = [
+        ("ReadFile", read_file as *const () as u64),
+        ("ReadFileEx", read_file_ex as *const () as u64),
+        ("WriteFile", write_file as *const () as u64),
+        ("WriteFileEx", write_file_ex as *const () as u64),
+    ];
     let ucrt: [(&'static str, u64); 4] = [
         ("fopen", fopen as *const () as u64),
         ("_wfopen", wfopen as *const () as u64),
@@ -155,9 +162,15 @@ pub fn set_sandbox(package: &Path, root: &Path) -> Result<&'static Sandbox, Stri
 
 /// Gives the sandbox folder a low mandatory label, inherited by everything made in it, then drops
 /// this process to low integrity: from here on the OS refuses its writes anywhere else. Fails if a
-/// write beside the sandbox still goes through.
+/// write beside the sandbox still goes through. At low integrity the process can't open the threads
+/// it made before, so they get their title TLS first ([`crate::start::adopt_threads`]).
 pub fn confine(root: &Path) -> Result<(), String> {
     let os = |what: &str| format!("{what}: {}", std::io::Error::last_os_error());
+    let adopted = crate::start::adopt_threads().map_err(|e| format!("the title's TLS for the threads already running: {e}"))?;
+    eprintln!(
+        "xsemu-core: title TLS: {} threads already running adopted before confining, {} out of reach",
+        adopted.threads, adopted.unreachable
+    );
     // A low mandatory label, inherited, no write up. Setting it takes the right to change the
     // owner, which a folder the PC made may not give even its owner: then the owner, who may
     // always change the permissions, gives itself full control first.
@@ -486,6 +499,21 @@ extern "system" fn read_file(file: isize, buffer: *mut c_void, len: u32, read: *
         held.until(overlapped as u64, finished(overlapped));
     }
     ok
+}
+
+/// `WriteFile`, the host's, with the buffer's pages committed first where they are committed on use
+/// (`xsemu_memory::commit`): the OS reads it from the kernel, which can't commit a page by touching it.
+extern "system" fn write_file(file: isize, buffer: *const c_void, len: u32, written: *mut u32, overlapped: *mut c_void) -> i32 {
+    xsemu_memory::commit::range(buffer as u64, u64::from(len));
+    // SAFETY: the host's WriteFile with the title's own arguments.
+    unsafe { WriteFile(file, buffer, len, written, overlapped) }
+}
+
+/// `WriteFileEx`, as [`write_file`].
+extern "system" fn write_file_ex(file: isize, buffer: *const c_void, len: u32, overlapped: *mut c_void, routine: *const c_void) -> i32 {
+    xsemu_memory::commit::range(buffer as u64, u64::from(len));
+    // SAFETY: the host's WriteFileEx with the title's own arguments.
+    unsafe { WriteFileEx(file, buffer, len, overlapped, routine) }
 }
 
 /// `ReadFileEx`, as [`read_file`]: a read it starts always finishes later.

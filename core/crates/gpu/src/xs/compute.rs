@@ -9,17 +9,26 @@
 //! (a compared sample at a level, `SampleCmpLevel`, in any stage); nothing checks the host for them before creation,
 //! which fails on a host without them.
 
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, Weak};
+
+use xsemu_shader::binding::ConstantTable;
 use xsemu_shader::container::native::{ExportFormat, RootParam};
 use xsemu_shader::container::{Form, HwStage, NativeProgram, Shader, StageIo};
 use xsemu_shader::dxil::container::sign;
-use xsemu_shader::translate::{PlaceSampler, Refusals, Translated};
+use xsemu_shader::translate::{Known, PlaceSampler, Refusals, Translated};
+use xsemu_telemetry::Owner;
+use xsemu_telemetry::alloc::owner_scope;
 
 use super::com::{E_INVALIDARG, E_NOTIMPL, Hresult};
 
 /// A program ready for the host: its DXIL, signed, and what binding it needs.
 #[derive(Clone, Debug)]
 pub struct Program {
-    pub dxil: Vec<u8>,
+    /// Shared by every pipeline running the same translation ([`shared`]).
+    pub dxil: Arc<Vec<u8>>,
     /// Where the root parameters arrive, in user-data dwords.
     pub layout: Vec<RootParam>,
     /// The program's GFX10 code as stored, which it may read (`s_getpc_b64`); a pixel program's with its exports
@@ -29,6 +38,8 @@ pub struct Program {
     pub heap_slots: Vec<u32>,
     /// Whether it loads images through their write views (`Translated::uav_loads`).
     pub uav_loads: bool,
+    /// The root constants it reads a table's address from (`Translated::constant_tables`).
+    pub constant_tables: Vec<ConstantTable>,
 }
 
 /// Why a pipeline wasn't made: the result its creation returns and the reason it logs.
@@ -60,7 +71,7 @@ pub fn prepare_stage(
 ) -> Result<(NativeProgram, Program), Refused> {
     let shader = parse(container)?;
     let native = program_of(&shader, stages, what)?;
-    Ok((native.clone(), finish(native, xsemu_shader::cache::translate(native, None, &[], place))?))
+    Ok((native.clone(), finish(native, xsemu_shader::cache::translate(native, None, &[], place, &Known::default()))?))
 }
 
 /// A container's shader, refused when it holds no GFX10 code the Core can take.
@@ -99,7 +110,58 @@ pub fn finish(native: &NativeProgram, translated: Result<Translated, Refusals>) 
     let mut dxil = translated.container;
     sign(&mut dxil);
     let code = native.code_with_exports(|_| ExportFormat::Abgr32).into_owned();
-    Ok(Program { dxil, layout: native.layout.clone(), code, heap_slots: translated.heap_slots, uav_loads: translated.uav_loads })
+    Ok(Program {
+        dxil: shared(dxil),
+        layout: native.layout.clone(),
+        code,
+        heap_slots: translated.heap_slots,
+        uav_loads: translated.uav_loads,
+        constant_tables: translated.constant_tables,
+    })
+}
+
+/// The one copy of `dxil`, a signed container, that every pipeline running it holds: the first one alive with the
+/// same digest and bytes, else `dxil` itself, kept for the next. Pipelines share most of their programs, so this
+/// keeps one copy of each program rather than one per pipeline.
+fn shared(dxil: Vec<u8>) -> Arc<Vec<u8>> {
+    static ALIVE: Shared<[u8; 16], Vec<u8>> = Shared::new();
+    match dxil.get(4..20).and_then(|d| <[u8; 16]>::try_from(d).ok()) {
+        Some(digest) => ALIVE.get(digest, Cow::Owned(dxil)),
+        None => Arc::new(dxil),
+    }
+}
+
+/// The one copy of `native` that every pipeline made from it keeps for its build, likewise.
+pub fn shared_native(native: &NativeProgram) -> Arc<NativeProgram> {
+    static ALIVE: Shared<(u64, usize), NativeProgram> = Shared::new();
+    let mut hash = std::hash::DefaultHasher::new();
+    native.code.hash(&mut hash);
+    ALIVE.get((hash.finish(), native.code.len()), Cow::Borrowed(native))
+}
+
+/// One copy of each value alive under its key: a value equal to one alive is dropped for it, and a borrowed one is
+/// copied only when none is.
+struct Shared<K, T>(Mutex<Option<HashMap<K, Weak<T>>>>);
+
+impl<K: Hash + Eq, T: PartialEq + Clone> Shared<K, T> {
+    const fn new() -> Self {
+        Shared(Mutex::new(None))
+    }
+
+    fn get(&self, key: K, value: Cow<'_, T>) -> Arc<T> {
+        let _scope = owner_scope(Owner::GpuObjects);
+        let mut alive = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let alive = alive.get_or_insert_with(HashMap::new);
+        if let Some(kept) = alive.get(&key).and_then(Weak::upgrade).filter(|k| **k == *value) {
+            return kept;
+        }
+        if alive.len() >= 1024 && alive.len().is_power_of_two() {
+            alive.retain(|_, w| w.strong_count() > 0);
+        }
+        let kept = Arc::new(value.into_owned());
+        alive.insert(key, Arc::downgrade(&kept));
+        kept
+    }
 }
 
 /// What a compute pipeline-state stream holds: the console root signature's pointer (0 for none) and the compute
@@ -140,6 +202,11 @@ pub mod subobject {
     pub const VIEW_INSTANCING: u32 = 22;
     pub const AS: u32 = 0x17;
     pub const MS: u32 = 0x18;
+    pub const PIXEL_SHADER_OPTIONS: u32 = 0x19;
+    pub const DEPTH_STENCIL_OPTIONS: u32 = 0x1a;
+    pub const GRAPHICS_SHADER_LIMITS: u32 = 0x1b;
+    pub const TESSELLATION_PARAMETERS: u32 = 0x1c;
+    pub const COMPUTE_SHADER_LIMITS: u32 = 0x1d;
     pub const DEPTH_STENCIL2: u32 = 0x64;
     pub const RASTERIZER1: u32 = 0x65;
     pub const RASTERIZER2: u32 = 0x66;
@@ -160,7 +227,7 @@ pub fn compute_stream(stream: &[u8]) -> Result<ComputeStream, Refused> {
                 (out.cs, out.cs_bytes) = (u64_at(0), u64_at(8));
                 seen_cs = true;
             }
-            NODE_MASK | FLAGS | CACHED_PSO => {}
+            NODE_MASK | FLAGS | CACHED_PSO | COMPUTE_SHADER_LIMITS => {}
             t => return refuse(E_NOTIMPL, format!("a graphics pipeline stream (subobject {t:#x})")),
         }
     }
@@ -203,9 +270,9 @@ mod tests {
         assert_eq!(threads, [case.threads, 1, 1]);
         assert!(Shader::parse(&p.dxil).is_ok());
         assert_ne!(p.dxil[4..20], [0; 16]);
-        let mut resigned = p.dxil.clone();
+        let mut resigned = p.dxil.to_vec();
         sign(&mut resigned);
-        assert_eq!(resigned, p.dxil, "signed over the final bytes");
+        assert_eq!(resigned[..], p.dxil[..], "signed over the final bytes");
     }
 
     #[test]
@@ -260,8 +327,12 @@ mod tests {
         sub(&mut graphics, 2, &[0x3000, 100]);
         assert_eq!(compute_stream(&graphics).unwrap_err().hr, E_NOTIMPL);
         let mut limits = s.clone();
-        sub(&mut limits, 0x1d, &[0]);
-        assert_eq!(compute_stream(&limits).unwrap_err().hr, E_NOTIMPL);
+        limits.extend_from_slice(&subobject::COMPUTE_SHADER_LIMITS.to_le_bytes());
+        limits.extend([0u32, 40, 4, 0, 8, 1, 0].iter().flat_map(|w| w.to_le_bytes()));
+        assert_eq!(compute_stream(&limits), compute_stream(&s), "the compute shader limits schedule work");
+        let mut graphics_limits = s.clone();
+        sub(&mut graphics_limits, subobject::TESSELLATION_PARAMETERS, &[0, 0]);
+        assert_eq!(compute_stream(&graphics_limits).unwrap_err().hr, E_NOTIMPL);
         let mut unknown = s;
         sub(&mut unknown, 0x40, &[0]);
         assert_eq!(compute_stream(&unknown).unwrap_err().hr, E_INVALIDARG);
@@ -272,5 +343,25 @@ mod tests {
         assert_eq!(dispatch_groups([5, 2, 1], 0, [64, 1, 1]), [5, 2, 1]);
         assert_eq!(dispatch_groups([65, 3, 1], DISPATCH_THREADS, [64, 2, 1]), [2, 2, 1]);
         assert_eq!(dispatch_groups([0, 1, 1], DISPATCH_THREADS | 1, [8, 8, 0]), [0, 1, 1]);
+    }
+
+    #[test]
+    fn programs_with_the_same_signed_bytes_share_one_copy_until_the_last_holder_goes() {
+        let signed = |body: u8| {
+            let mut c = vec![body; 64];
+            c[..4].copy_from_slice(b"DXBC");
+            sign(&mut c);
+            c
+        };
+        let (a, b) = (shared(signed(1)), shared(signed(1)));
+        assert!(Arc::ptr_eq(&a, &b), "one copy");
+        let mut twin = signed(2);
+        twin[4..20].copy_from_slice(&a[4..20]);
+        let other = shared(twin.clone());
+        assert!(!Arc::ptr_eq(&a, &other), "the same digest over other bytes is a copy of its own");
+        assert_eq!(other[..], twin[..]);
+        let weak = Arc::downgrade(&a);
+        drop((a, b, other));
+        assert!(weak.upgrade().is_none(), "freed with its last holder");
     }
 }

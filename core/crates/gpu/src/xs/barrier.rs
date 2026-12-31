@@ -18,7 +18,7 @@ use xsemu_telemetry::alloc::owner_scope;
 
 use super::allocator::Kind;
 use super::com::{Com, E_NOTIMPL};
-use super::commands::{Barrier, barriers, enhanced, filled_transitions, legacy_global, rec, resource};
+use super::commands::{Barrier, barriers, buffer_states, enhanced, filled_transitions, legacy_global, rec, resource};
 use super::failures;
 use super::list::GraphicsList;
 use super::resource::Resource;
@@ -193,7 +193,8 @@ fn buffer(b: &Buffer) -> Vec<Barrier> {
 
 /// `Barrier(group count, groups)`.
 unsafe extern "system" fn barrier(p: *mut Com<GraphicsList>, count: u32, groups: *const Group) {
-    let _scope = owner_scope(Owner::TitleGraphics);
+    let _cpu = crate::cpu_times::time(crate::cpu_times::Call::Barrier);
+    let _scope = owner_scope(Owner::GpuObjects);
     if count == 0 || groups.is_null() {
         return;
     }
@@ -225,11 +226,14 @@ unsafe extern "system" fn barrier(p: *mut Com<GraphicsList>, count: u32, groups:
             }
         }
     }
-    let compute = rec(p).kind != Kind::Direct;
+    let kind = rec(p).kind;
+    let compute = kind != Kind::Direct;
     let legacy: Vec<Barrier> = textures.iter().flat_map(|t| texture(t, compute)).chain(buffers.iter().flat_map(buffer)).collect();
     let filled = filled_transitions(legacy.len() as u32, legacy.as_ptr());
     let rec = rec(p);
-    rec.record(|l| {
+    let Some(mut host) = rec.record(|_| barriers(legacy.len() as u32, legacy.as_ptr())) else { return };
+    host.for_queue(kind);
+    let noted = rec.record_as(host.work(), |l| {
         if !globals.is_empty() {
             match enhanced(l) {
                 Some(l7) => {
@@ -245,13 +249,11 @@ unsafe extern "system" fn barrier(p: *mut Com<GraphicsList>, count: u32, groups:
                 None => legacy_global(l),
             }
         }
-        let host = barriers(legacy.len() as u32, legacy.as_ptr());
-        if !host.is_empty() {
-            // SAFETY: barriers on live host resources.
-            unsafe { l.ResourceBarrier(&host) };
-        }
+        host.record_for(l, rec);
+        buffer_states(kind, legacy.len() as u32, legacy.as_ptr())
     });
     rec.transitions(filled);
+    rec.note_buffer_states(noted.unwrap_or_default());
 }
 
 pub fn graphics() -> Vec<(&'static str, usize)> {

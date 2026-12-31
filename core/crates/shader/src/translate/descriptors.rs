@@ -1,13 +1,17 @@
 //! Where a descriptor in SGPRs came from, traced back through the program to the scalar loads that read it: through
 //! SGPR copies and the lanes of a VGPR the program spilled it to (`v_writelane_b32`, back with `v_readlane_b32`), over
 //! every path that reaches the instruction, a dword at a time. One load, or the same place on every path, is a table
-//! root parameter and a byte offset in its table (the heap-indexed form, `crate::binding`); loads that differ by path
+//! root parameter (or a table address in root constants, [`Address`]) and a byte offset in its table (the heap-indexed
+//! form, `crate::binding`); loads that differ by path
 //! are followed as the program runs, in a shadow register beside each SGPR and spill lane they pass through
 //! ([`Origin::Followed`], [`shadow`], `Ctx::follow`); anything else is named for the refusal and the census.
 //!
 //! Every other dword comes from the first dword's own loads, each the next dword of what it read, or, where the first
 //! dword is read from one place on every path with no SGPR offset, from loads of that place's next dwords (a descriptor
 //! split across loads); a descriptor split across loads is never followed.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use super::{Ctx, SHADOWS, Slot};
 use crate::binding::{RESOURCE_STRIDE, SAMPLER_STRIDE};
@@ -23,9 +27,18 @@ use crate::isa::{Fields, Inst, Operand};
 pub enum Origin {
     /// Read by the scalar load `load` (block and index) from the table or heap that root parameter `param` (an index
     /// into the program's layout) points at, `offset` bytes in plus the load's SGPR offset if it has one; `high` says
-    /// where the load's high address half came from. The load reaches the instruction on every path, or every path's
+    /// where the load's high address half came from, and `address` where in a root constants parameter its table's
+    /// address is. The load reaches the instruction on every path, or every path's
     /// load reads the same place.
-    Indexed { param: usize, root: RootType, load: (BlockId, usize), offset: i64, soffset: Option<Operand>, high: String },
+    Indexed {
+        param: usize,
+        root: RootType,
+        load: (BlockId, usize),
+        offset: i64,
+        soffset: Option<Operand>,
+        high: String,
+        address: Option<Address>,
+    },
     /// Read from tables or heaps by `loads`, a different one on different paths: which one put it there is known only
     /// as the program runs, so its place goes along in shadow registers from each load, through each of `moves`.
     Followed { loads: Vec<Load>, moves: Vec<Move> },
@@ -43,7 +56,8 @@ pub enum Holder {
 
 /// A scalar load of a descriptor from a table or heap: instruction `at` (block and index) reads it to `sdata + dword`
 /// on from the table or heap root parameter `param` points at, `offset` bytes in (the immediate and the dword's place)
-/// plus the load's SGPR offset if it has one.
+/// plus the load's SGPR offset if it has one. From a root constants parameter, `address` says which of its constants
+/// hold the table's address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Load {
     pub param: usize,
@@ -52,6 +66,16 @@ pub struct Load {
     pub dword: u8,
     pub offset: i64,
     pub soffset: Option<Operand>,
+    pub address: Option<Address>,
+}
+
+/// Where a load's table address is in a root constants parameter: constant `dword` is its low half, and its high half
+/// is the constant `high` the program puts beside it or, with `None`, the next constant
+/// ([`crate::binding::ConstantTable`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Address {
+    pub dword: u8,
+    pub high: Option<u32>,
 }
 
 /// A move of a descriptor's first dword on its way from a load: instruction `at` copies it from one holder to another.
@@ -81,7 +105,7 @@ pub fn trace(sources: &Sources, native: &NativeProgram, block: BlockId, index: u
         }
     }
     let own: Vec<(BlockId, usize, u8)> = loads.iter().map(|(l, _)| (l.at.0, l.at.1, l.dword)).collect();
-    let place = |l: &Load, dword: u8| l.soffset.is_none().then_some((l.param, l.offset - 4 * i64::from(dword)));
+    let place = |l: &Load, dword: u8| l.soffset.is_none().then_some((l.param, l.address, l.offset - 4 * i64::from(dword)));
     let lead_place = loads.first().and_then(|(l, _)| place(l, 0));
     let one_place = lead_place.is_some() && loads.iter().all(|(l, _)| place(l, 0) == lead_place);
     for k in 1..dwords {
@@ -108,7 +132,18 @@ pub fn trace(sources: &Sources, native: &NativeProgram, block: BlockId, index: u
     }
     if loads.len() == 1 || one_place {
         let (l, high) = loads.swap_remove(0);
-        return Origin::Indexed { param: l.param, root: l.root, load: l.at, offset: l.offset, soffset: l.soffset, high };
+        return Origin::Indexed {
+            param: l.param,
+            root: l.root,
+            load: l.at,
+            offset: l.offset,
+            soffset: l.soffset,
+            high,
+            address: l.address,
+        };
+    }
+    if lead.exchanged {
+        return Origin::Other("several definitions, through an exchange of registers by s_xor".into());
     }
     Origin::Followed { loads: loads.into_iter().map(|(l, _)| l).collect(), moves: lead.moves }
 }
@@ -121,10 +156,12 @@ enum Made {
     Entry(u8),
 }
 
-/// Every place the value of an SGPR comes from, over every path, seen through moves, and the moves on the way.
+/// Every place the value of an SGPR comes from, over every path, seen through moves, and the moves on the way; whether
+/// it went through an exchange of registers by `s_xor`s, which the moves don't describe.
 struct Walk {
     made: Vec<Made>,
     moves: Vec<Move>,
+    exchanged: bool,
 }
 
 /// How many holders a walk looks at before it gives up: untrusted code can give a register as many definitions as it
@@ -134,9 +171,34 @@ const MAX_WALK: usize = 64;
 /// Where SGPR `reg`'s value, as instruction `index` of block `block` reads it, was made on every path, seen through
 /// [`moved_from`]'s moves.
 fn walk(sources: &Sources, block: BlockId, index: usize, reg: u8) -> Result<Walk, String> {
-    let mut out = Walk { made: Vec::new(), moves: Vec::new() };
+    let mut out = Walk { made: Vec::new(), moves: Vec::new(), exchanged: false };
     let mut seen = Vec::new();
     let mut work = vec![(block, index, Holder::Sgpr(reg))];
+    let define = |out: &mut Walk, work: &mut Vec<(BlockId, usize, Holder)>, (b, i): (BlockId, usize), holder: Holder| {
+        let mut at = (b, i, holder);
+        for _ in 0..MAX_WALK {
+            let (b, i, holder) = at;
+            match moved_from(sources, (b, i), holder)? {
+                Step::Moved(from) => {
+                    push_new(&mut out.moves, Move { at: (b, i), from, to: holder });
+                    work.push((b, i, from));
+                }
+                Step::Past => work.push((b, i, holder)),
+                Step::Made(r) => push_new(&mut out.made, Made::At(b, i, r)),
+                Step::Exchanged(Term::Entry(r)) => {
+                    out.exchanged = true;
+                    push_new(&mut out.made, Made::Entry(r));
+                }
+                Step::Exchanged(Term::Def(db, di, r)) => {
+                    out.exchanged = true;
+                    at = (db, di, Holder::Sgpr(r));
+                    continue;
+                }
+            }
+            return Ok(());
+        }
+        Err("definitions past the walk's limit".to_string())
+    };
     while let Some(at) = work.pop() {
         if seen.contains(&at) {
             continue;
@@ -146,11 +208,13 @@ fn walk(sources: &Sources, block: BlockId, index: usize, reg: u8) -> Result<Walk
         }
         seen.push(at);
         let (block, index, holder) = at;
-        let reg = match holder {
-            Holder::Sgpr(r) => Reg::S(r),
-            Holder::Lane(v, _) => Reg::V(v),
+        let definitions = match holder {
+            Holder::Sgpr(r) => sources.definitions(block, index, Reg::S(r)),
+            Holder::Lane(v, l) => {
+                sources.part_definitions(block, index, Reg::V(v), l, |b, i| !matches!(moved_from(sources, (b, i), holder), Ok(Step::Past)))
+            }
         };
-        let Some(definitions) = sources.definitions(block, index, reg) else {
+        let Some(definitions) = definitions else {
             return Err("definitions past the walk's limit".into());
         };
         for s in definitions {
@@ -162,14 +226,7 @@ fn walk(sources: &Sources, block: BlockId, index: usize, reg: u8) -> Result<Walk
                 }
                 (_, Holder::Lane(..)) => return Err("a spill lane the program didn't write".into()),
             };
-            match moved_from(sources, (b, i), holder)? {
-                Step::Moved(from) => {
-                    push_new(&mut out.moves, Move { at: (b, i), from, to: holder });
-                    work.push((b, i, from));
-                }
-                Step::Past => work.push((b, i, holder)),
-                Step::Made(r) => push_new(&mut out.made, Made::At(b, i, r)),
-            }
+            define(&mut out, &mut work, (b, i), holder)?;
         }
     }
     Ok(out)
@@ -189,6 +246,53 @@ enum Step {
     Past,
     /// Made the value of the SGPR.
     Made(u8),
+    /// Wrote, by `s_xor`s that cancel out (an exchange of two registers), the value another definition made.
+    Exchanged(Term),
+}
+
+/// A value an `s_xor` reads, by where it was made: a definition (block, index and the SGPR it wrote) or a user SGPR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Term {
+    Def(BlockId, usize, u8),
+    Entry(u8),
+}
+
+/// The values `s_xor_b32` or `s_xor_b64` at `at` combines into `reg`, through the `s_xor`s that made its sources,
+/// each that appears twice cancelled; `None` past [`MAX_WALK`] `s_xor`s, for a constant or for a source with several
+/// definitions.
+fn xor_terms(sources: &Sources, (b, i): (BlockId, usize), reg: u8, terms: &mut Vec<Term>, steps: &mut usize) -> Option<()> {
+    *steps = steps.checked_sub(1)?;
+    let inst = &sources.program.blocks[b as usize].insts[i];
+    let Fields::Sop2 { sdst, src0, src1 } = &inst.fields else { return None };
+    let half = reg.wrapping_sub(sgpr(sdst)?);
+    let wide = match inst.op.name() {
+        "s_xor_b32" if half == 0 => false,
+        "s_xor_b64" if half < 2 => true,
+        _ => return None,
+    };
+    for src in [src0, src1] {
+        let r = sgpr(src)?.wrapping_add(if wide { half } else { 0 });
+        let term = match sources.source(b, i, Reg::S(r)) {
+            Source::At(db, di) if xors(sources, (db, di)) => {
+                xor_terms(sources, (db, di), r, terms, steps)?;
+                continue;
+            }
+            Source::At(db, di) => Term::Def(db, di, r),
+            Source::Entry => Term::Entry(r),
+            Source::Many => return None,
+        };
+        match terms.iter().position(|t| *t == term) {
+            Some(k) => {
+                terms.swap_remove(k);
+            }
+            None => terms.push(term),
+        }
+    }
+    Some(())
+}
+
+fn xors(sources: &Sources, (b, i): (BlockId, usize)) -> bool {
+    matches!(sources.program.blocks[b as usize].insts[i].op.name(), "s_xor_b32" | "s_xor_b64")
 }
 
 /// What instruction `at` did to `holder`, which it writes: `s_mov_b32` and `s_mov_b64` of SGPRs and `v_readlane_b32`
@@ -200,14 +304,24 @@ fn moved_from(sources: &Sources, at: (BlockId, usize), holder: Holder) -> Result
     let lane = |o: Option<Operand>| match o? {
         Operand::Int(n) => Some(n as u8 & mask),
         Operand::Literal(n) => Some(n as u8 & mask),
-        Operand::Sgpr(x) => folded(sources, at.0, at.1, x, 0).map(|n| n as u8 & mask),
-        _ => None,
+        o => folded(sources, at.0, at.1, sgpr(&o)?, &Fold::default()).map(|n| n as u8 & mask),
     };
-    Ok(match (holder, inst.op.name(), &inst.fields) {
-        (Holder::Sgpr(_), "s_mov_b32", Fields::Sop1 { src0: Operand::Sgpr(x), .. }) => Step::Moved(Holder::Sgpr(*x)),
-        (Holder::Sgpr(r), "s_mov_b64", Fields::Sop1 { sdst: Operand::Sgpr(d), src0: Operand::Sgpr(x) }) => {
-            Step::Moved(Holder::Sgpr(x.wrapping_add(r.wrapping_sub(*d))))
+    if let Holder::Sgpr(r) = holder
+        && let Some(from) = copied(inst, r)
+    {
+        return Ok(Step::Moved(Holder::Sgpr(from)));
+    }
+    if let Holder::Sgpr(r) = holder
+        && xors(sources, at)
+    {
+        let mut terms = Vec::new();
+        if xor_terms(sources, at, r, &mut terms, &mut { MAX_WALK }).is_some()
+            && let [term] = terms[..]
+        {
+            return Ok(Step::Exchanged(term));
         }
+    }
+    Ok(match (holder, inst.op.name(), &inst.fields) {
         (Holder::Sgpr(r), "v_readlane_b32", Fields::Valu(v)) => match (v.src[0], lane(v.src[1])) {
             (Some(Operand::Vgpr(x)), Some(l)) => Step::Moved(Holder::Lane(x, l)),
             _ => Step::Made(r),
@@ -215,7 +329,7 @@ fn moved_from(sources: &Sources, at: (BlockId, usize), holder: Holder) -> Result
         (Holder::Sgpr(r), ..) => Step::Made(r),
         (Holder::Lane(_, l), "v_writelane_b32", Fields::Valu(v)) => match (v.src[0], lane(v.src[1])) {
             (_, Some(k)) if k != l => Step::Past,
-            (Some(Operand::Sgpr(x)), Some(_)) => Step::Moved(Holder::Sgpr(x)),
+            (Some(o), Some(_)) if sgpr(&o).is_some() => Step::Moved(Holder::Sgpr(o.code() as u8)),
             (_, Some(_)) => return Err("a spill lane written with other than an SGPR".into()),
             (_, None) => return Err("a spill lane written at a lane the program computes".into()),
         },
@@ -275,7 +389,21 @@ fn load_of(sources: &Sources, native: &NativeProgram, made: Made) -> Result<(Loa
         (Source::Entry, r) => match param_of(native, r) {
             Some(param) if matches!(native.layout[param].root, RootType::Table | RootType::ResourceHeap | RootType::SamplerHeap) => {
                 let root = native.layout[param].root;
-                Ok((Load { param, root, at: (b, i), dword, offset, soffset: s.soffset }, high))
+                Ok((Load { param, root, at: (b, i), dword, offset, soffset: s.soffset, address: None }, high))
+            }
+            Some(param) if native.layout[param].root == RootType::Constants => {
+                let first = native.stage.user_sgpr(native.layout[param].user_data);
+                let low = r.wrapping_sub(first);
+                let high = match def(sources, b, i, s.sbase.wrapping_add(1)) {
+                    (Source::Entry, h) if h == r.wrapping_add(1) && param_of(native, h) == Some(param) => None,
+                    (Source::At(..), _) => match folded(sources, b, i, s.sbase.wrapping_add(1), &Fold::default()) {
+                        Some(h) => Some(h),
+                        None => return Err(format!("s_load{by} from a constants root parameter, {high}")),
+                    },
+                    _ => return Err(format!("s_load{by} from a constants root parameter, {high}")),
+                };
+                let address = Some(Address { dword: low, high });
+                Ok((Load { param, root: RootType::Constants, at: (b, i), dword, offset, soffset: s.soffset, address }, high_label(high)))
             }
             Some(param) => Err(format!("s_load{by} from a {} root parameter, {high}", root_label(native.layout[param].root))),
             None => Err(format!("s_load{by} from user SGPRs of no parameter, {high}")),
@@ -287,21 +415,35 @@ fn load_of(sources: &Sources, native: &NativeProgram, made: Made) -> Result<(Loa
     }
 }
 
-/// The definition of `reg` reaching instruction `index` of block `block`, seen through SGPR copies (`s_mov_b32` and
-/// `s_mov_b64` of SGPRs): where the value was made, and the register it was made in.
-fn def(sources: &Sources, mut block: BlockId, mut index: usize, mut reg: u8) -> (Source, u8) {
-    for _ in 0..64 {
-        let s = sources.source(block, index, Reg::S(reg));
-        let Source::At(b, i) = s else { return (s, reg) };
-        let inst = &sources.program.blocks[b as usize].insts[i];
-        let from = match (inst.op.name(), &inst.fields) {
-            ("s_mov_b32", Fields::Sop1 { src0: Operand::Sgpr(x), .. }) => *x,
-            ("s_mov_b64", Fields::Sop1 { sdst: Operand::Sgpr(d), src0: Operand::Sgpr(x) }) => x.wrapping_add(reg.wrapping_sub(*d)),
-            _ => return (s, reg),
-        };
-        (block, index, reg) = (b, i, from);
+/// The definition of `reg` reaching instruction `index` of block `block`, seen through SGPR copies and spill lanes
+/// ([`walk`]): where the value was made, and the register it was made in. Where several definitions reach it, the one
+/// they all come down to, a loop that copies the value round aside; [`Source::Many`] where they come down to more than
+/// one. Where [`walk`] gives up, the definition that reaches it directly.
+fn def(sources: &Sources, block: BlockId, index: usize, reg: u8) -> (Source, u8) {
+    match walk(sources, block, index, reg).map(|w| w.made) {
+        Ok(made) if made.len() == 1 => match made[0] {
+            Made::At(b, i, r) => (Source::At(b, i), r),
+            Made::Entry(r) => (Source::Entry, r),
+        },
+        Ok(_) => (Source::Many, reg),
+        Err(_) => (sources.source(block, index, Reg::S(reg)), reg),
     }
-    (Source::Many, reg)
+}
+
+/// The SGPR an operand names, VCC's halves (106 and 107) among them.
+fn sgpr(o: &Operand) -> Option<u8> {
+    matches!(o, Operand::Sgpr(_) | Operand::VccLo | Operand::VccHi).then(|| o.code() as u8)
+}
+
+/// The SGPR `inst` copies into `reg`, where it is an `s_mov_b32` or `s_mov_b64` of SGPRs that writes `reg`.
+fn copied(inst: &Inst, reg: u8) -> Option<u8> {
+    let Fields::Sop1 { sdst, src0 } = &inst.fields else { return None };
+    let (d, x) = (sgpr(sdst)?, sgpr(src0)?);
+    match inst.op.name() {
+        "s_mov_b32" if d == reg => Some(x),
+        "s_mov_b64" if reg.wrapping_sub(d) < 2 => Some(x.wrapping_add(reg.wrapping_sub(d))),
+        _ => None,
+    }
 }
 
 /// The user SGPR whose value `reg` holds as instruction `index` of block `block` reads it, seen through copies: `None`
@@ -317,34 +459,163 @@ pub fn entry(sources: &Sources, block: BlockId, index: usize, reg: u8) -> Option
 /// constant the program computes in scalar operations from constants ([`folded`]): the S# a static sampler compiles
 /// to, for one.
 pub fn constant(sources: &Sources, block: BlockId, index: usize, first: u8, dwords: u8) -> Option<Vec<u32>> {
-    (0..dwords).map(|k| folded(sources, block, index, first.wrapping_add(k), 0)).collect()
+    (0..dwords).map(|k| folded(sources, block, index, first.wrapping_add(k), &Fold::default())).collect()
+}
+
+/// The definitions [`folded`] looks through for one value at most.
+const FOLD_STEPS: u32 = 256;
+
+/// A definition: its instruction (block and index) and the register of its result.
+type Def = (BlockId, usize, u8);
+
+/// What a register or a definition folds to: a value; nothing yet, where the only way to a value leads back through
+/// copies to a definition still being folded (a loop carrying the value round unchanged); or no value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Folded {
+    Value(u32),
+    Cycle,
+    Unknown,
+}
+
+/// One [`folded`] query's work: what each definition it looked through folded to, so a definition several operands
+/// reach is folded once; the definitions being folded, each with how many non-copy instructions were being evaluated
+/// when it started; and the steps left. A definition that folds to none makes the whole query none, so what was folded
+/// while it was open, taking a loop's value for its own, is never read.
+struct Fold {
+    values: RefCell<HashMap<Def, Folded>>,
+    open: RefCell<Vec<(Def, u32)>>,
+    evaluating: Cell<u32>,
+    steps: Cell<u32>,
+}
+
+impl Default for Fold {
+    fn default() -> Self {
+        Fold { values: RefCell::default(), open: RefCell::default(), evaluating: Cell::new(0), steps: Cell::new(FOLD_STEPS) }
+    }
 }
 
 /// The value of `reg` as instruction `index` of block `block` reads it, where the program makes it from constants:
-/// moves (`s_mov_b32`, `s_mov_b64`, `s_movk_i32`), `s_not_b32`, `s_brev_b32`, `s_bfm_b32` and the 32-bit bitwise,
-/// shift and arithmetic operations, of constants or of SGPRs that are themselves such values.
-fn folded(sources: &Sources, block: BlockId, index: usize, reg: u8, depth: u32) -> Option<u32> {
-    if depth > 16 {
-        return None;
+/// moves (`s_mov_b32`, `s_mov_b64`, `s_movk_i32`), `s_not_b32`, `s_brev_b32`, `s_bfm_b32`, the 32-bit bitwise, shift
+/// and arithmetic operations, and their 64-bit forms (`s_not_b64`, `s_bfm_b64`, the 64-bit bitwise operations and
+/// shifts, a register their 64-bit result's low or high half), of constants or of SGPRs that are themselves such
+/// values. Where several definitions reach it, it is the value they all fold to, a loop that copies it round aside.
+/// Each definition it looks through is folded once and takes one of `fold`'s steps, so a value made through more than
+/// [`FOLD_STEPS`] definitions isn't one.
+fn folded(sources: &Sources, block: BlockId, index: usize, reg: u8, fold: &Fold) -> Option<u32> {
+    match fold_register(sources, block, index, reg, fold) {
+        Folded::Value(v) => Some(v),
+        _ => None,
     }
-    let (Source::At(b, i), at) = def(sources, block, index, reg) else { return None };
+}
+
+/// [`folded`]'s answer, or [`Folded::Cycle`] where it is still open.
+fn fold_register(sources: &Sources, block: BlockId, index: usize, reg: u8, fold: &Fold) -> Folded {
+    let definitions = match sources.source(block, index, Reg::S(reg)) {
+        Source::At(b, i) => return fold_definition(sources, (b, i, reg), fold),
+        Source::Entry => return Folded::Unknown,
+        Source::Many => match sources.definitions(block, index, Reg::S(reg)) {
+            Some(d) => d,
+            None => return Folded::Unknown,
+        },
+    };
+    let mut found = Folded::Cycle;
+    for d in definitions {
+        let Source::At(b, i) = d else { return Folded::Unknown };
+        match (fold_definition(sources, (b, i, reg), fold), found) {
+            (Folded::Unknown, _) => return Folded::Unknown,
+            (Folded::Cycle, _) => {}
+            (Folded::Value(v), Folded::Value(w)) if v != w => return Folded::Unknown,
+            (v, _) => found = v,
+        }
+    }
+    found
+}
+
+/// What definition `def` folds to: through a copy, what its source does; else what [`evaluate`] finds. Reaching a
+/// definition still being folded is [`Folded::Cycle`] only through copies alone; through any other instruction the
+/// value may change on each trip round the loop, so it is none.
+fn fold_definition(sources: &Sources, def: Def, fold: &Fold) -> Folded {
+    if let Some(&v) = fold.values.borrow().get(&def) {
+        if v != Folded::Cycle {
+            return v;
+        }
+        let open = fold.open.borrow().iter().find(|(d, _)| *d == def).map(|&(_, evaluating)| evaluating);
+        return match open {
+            Some(e) if e == fold.evaluating.get() => Folded::Cycle,
+            _ => Folded::Unknown,
+        };
+    }
+    let Some(left) = fold.steps.get().checked_sub(1) else { return Folded::Unknown };
+    fold.steps.set(left);
+    fold.values.borrow_mut().insert(def, Folded::Cycle);
+    fold.open.borrow_mut().push((def, fold.evaluating.get()));
+    let (b, i, at) = def;
+    let inst = &sources.program.blocks[b as usize].insts[i];
+    let v = match copied(inst, at) {
+        Some(from) => fold_register(sources, b, i, from, fold),
+        None => {
+            fold.evaluating.set(fold.evaluating.get() + 1);
+            let v = evaluate(sources, b, i, at, fold);
+            fold.evaluating.set(fold.evaluating.get() - 1);
+            v.map_or(Folded::Unknown, Folded::Value)
+        }
+    };
+    fold.open.borrow_mut().pop();
+    if v == Folded::Cycle {
+        fold.values.borrow_mut().remove(&def);
+        return if fold.open.borrow().is_empty() { Folded::Unknown } else { v };
+    }
+    fold.values.borrow_mut().insert(def, v);
+    v
+}
+
+/// The value register `at` holds after instruction `i` of block `b` writes it, for [`folded`].
+fn evaluate(sources: &Sources, b: BlockId, i: usize, at: u8, fold: &Fold) -> Option<u32> {
     let inst = &sources.program.blocks[b as usize].insts[i];
     let wide = |o: &Operand| match *o {
         Operand::Literal(x) => Some(u64::from(x)),
         Operand::Int(n) => Some(i64::from(n) as u64),
         _ => None,
     };
-    let value = |o: &Operand| match *o {
-        Operand::Sgpr(x) => folded(sources, b, i, x, depth + 1),
-        _ => wide(o).map(|v| v as u32),
+    let value = |o: &Operand| match sgpr(o) {
+        Some(x) => folded(sources, b, i, x, fold),
+        None => wide(o).map(|v| v as u32),
+    };
+    let pair = |o: &Operand| match sgpr(o) {
+        Some(x) => Some(u64::from(folded(sources, b, i, x, fold)?) | u64::from(folded(sources, b, i, x.wrapping_add(1), fold)?) << 32),
+        None => wide(o),
+    };
+    let half = |d: &Operand, v: u64| match sgpr(d) {
+        Some(d) if at == d => Some(v as u32),
+        Some(d) if at == d.wrapping_add(1) => Some((v >> 32) as u32),
+        _ => None,
     };
     match (inst.op.name(), &inst.fields) {
+        ("s_bfm_b64", Fields::Sop2 { sdst, src0, src1 }) => {
+            let (x, y) = (value(src0)?, value(src1)?);
+            half(sdst, ((1u64 << (x & 63)) - 1) << (y & 63))
+        }
+        ("s_not_b64", Fields::Sop1 { sdst, src0 }) => half(sdst, !pair(src0)?),
+        (name @ ("s_and_b64" | "s_or_b64" | "s_xor_b64" | "s_andn2_b64" | "s_orn2_b64"), Fields::Sop2 { sdst, src0, src1 }) => {
+            let (x, y) = (pair(src0)?, pair(src1)?);
+            half(
+                sdst,
+                match name {
+                    "s_and_b64" => x & y,
+                    "s_or_b64" => x | y,
+                    "s_xor_b64" => x ^ y,
+                    "s_andn2_b64" => x & !y,
+                    _ => x | !y,
+                },
+            )
+        }
+        (name @ ("s_lshl_b64" | "s_lshr_b64"), Fields::Sop2 { sdst, src0, src1 }) => {
+            let (x, y) = (pair(src0)?, value(src1)? & 63);
+            half(sdst, if name == "s_lshl_b64" { x << y } else { x >> y })
+        }
         ("s_mov_b32", Fields::Sop1 { src0, .. }) => value(src0),
         ("s_movk_i32", Fields::Sopk { simm16, .. }) => Some(i32::from(*simm16 as i16) as u32),
-        ("s_mov_b64", Fields::Sop1 { sdst: Operand::Sgpr(d), src0 }) => {
-            let v = wide(src0)?;
-            Some(if at == *d { v as u32 } else { (v >> 32) as u32 })
-        }
+        ("s_mov_b64", Fields::Sop1 { sdst, src0 }) => half(sdst, wide(src0)?),
         ("s_not_b32", Fields::Sop1 { src0, .. }) => Some(!value(src0)?),
         ("s_brev_b32", Fields::Sop1 { src0, .. }) => Some(value(src0)?.reverse_bits()),
         (name, Fields::Sop2 { src0, src1, .. }) => {
@@ -479,6 +750,11 @@ impl Origin {
     }
 }
 
+/// How a load from a root constants parameter came by its address's high half, as a load's shape names it.
+fn high_label(high: Option<u32>) -> String {
+    if high.is_some() { "high half a constant".into() } else { "high half the next constant".into() }
+}
+
 /// The root parameter whose user SGPRs hold `sgpr`.
 fn param_of(native: &NativeProgram, sgpr: u8) -> Option<usize> {
     native.layout.iter().position(|p| {
@@ -552,13 +828,21 @@ mod tests {
         let high = "high half a constant".to_string();
         assert_eq!(
             traced(a, 8, 8),
-            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x40, soffset: None, high: high.clone() }
+            Origin::Indexed {
+                param: 1,
+                root: RootType::Table,
+                load: (0, 1),
+                offset: 0x40,
+                soffset: None,
+                high: high.clone(),
+                address: None
+            }
         );
         let mut a = Asm::new();
         table_load(&mut a, Some(Sgpr(1)));
         assert_eq!(
             traced(a, 12, 4),
-            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x50, soffset: Some(Sgpr(1)), high }
+            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x50, soffset: Some(Sgpr(1)), high, address: None }
         );
     }
 
@@ -589,6 +873,71 @@ mod tests {
     }
 
     #[test]
+    fn constants_in_vcc_and_carried_round_loops_by_copies_are_folded() {
+        let mut a = Asm::new();
+        a.sopk("s_movk_i32", Sgpr(104), 0x3092);
+        a.sop2("s_bfm_b32", Sgpr(105), Int(2), Int(22));
+        a.sop1("s_mov_b64", VccLo, Literal(0x1850_0000));
+        a.sopk("s_movk_i32", Sgpr(76), 0x92);
+        a.sop2("s_bfm_b32", Sgpr(77), Int(2), Int(22));
+        a.sop2("s_bfm_b64", Sgpr(78), Int(2), Int(54));
+        a.sop1("s_mov_b32", Sgpr(30), Int(0));
+        a.sop1("s_mov_b32", Sgpr(50), Int(1));
+        a.sop1("s_mov_b32", Sgpr(60), Int(0));
+        let top = a.label();
+        a.place(top);
+        a.sop1("s_mov_b64", Sgpr(88), Sgpr(76));
+        a.sop1("s_mov_b64", Sgpr(90), Sgpr(78));
+        a.sop1("s_mov_b64", Sgpr(76), Sgpr(88));
+        a.sop1("s_mov_b64", Sgpr(78), Sgpr(90));
+        a.sop2("s_add_u32", Sgpr(30), Sgpr(30), Int(1));
+        a.sop1("s_mov_b32", Sgpr(52), Int(2));
+        a.sop1("s_mov_b32", Sgpr(50), Sgpr(52));
+        a.sop2("s_add_u32", Sgpr(61), Sgpr(60), Int(1));
+        a.sop1("s_mov_b32", Sgpr(60), Sgpr(61));
+        a.branch("s_cbranch_scc0", top);
+        a.sop1("s_mov_b32", Sgpr(0), Sgpr(0));
+        let n = native(a.finish());
+        let p = Program::build(&n.code, n.stage, n.wave).unwrap();
+        let p = Sources::new(&p);
+        let last = p.program.blocks.len() as BlockId - 1;
+        let end = p.program.blocks[last as usize].insts.len();
+        assert_eq!(constant(&p, last, end, 104, 4), Some(vec![0x3092, 0xC0_0000, 0x1850_0000, 0]), "dwords in VCC");
+        assert_eq!(constant(&p, last, end, 88, 4), Some(vec![0x92, 0xC0_0000, 0, 0xC0_0000]), "copied round the loop");
+        assert_eq!(constant(&p, last, end, 76, 4), Some(vec![0x92, 0xC0_0000, 0, 0xC0_0000]), "copied back");
+        assert_eq!(constant(&p, last, end, 30, 1), None, "a counter");
+        assert_eq!(constant(&p, last, end, 60, 1), None, "a counter copied back");
+        assert_eq!(constant(&p, last, end, 50, 1), Some(vec![2]), "set in the loop, read after it");
+        assert_eq!(constant(&p, last - 1, 0, 50, 1), None, "1 on entry, 2 round the loop");
+        assert_eq!(constant(&p, last - 1, 0, 76, 2), Some(vec![0x92, 0xC0_0000]), "at the loop's top");
+        assert_eq!(constant(&p, last - 1, 0, 88, 1), None, "unset on the first trip");
+    }
+
+    #[test]
+    fn a_loop_of_copies_that_also_takes_a_loaded_value_folds_to_none() {
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(70), Int(7));
+        let (top, skip) = (a.label(), a.label());
+        a.place(top);
+        a.sop1("s_mov_b32", Sgpr(71), Sgpr(70));
+        a.sop2("s_add_u32", Sgpr(72), Sgpr(71), Sgpr(70));
+        a.branch("s_cbranch_scc0", skip);
+        a.smem("s_load_dword", 71, 4, 0, None);
+        a.place(skip);
+        a.sop1("s_mov_b32", Sgpr(70), Sgpr(71));
+        a.branch("s_cbranch_scc1", top);
+        a.sop1("s_mov_b32", Sgpr(0), Sgpr(0));
+        let n = native(a.finish());
+        let p = Program::build(&n.code, n.stage, n.wave).unwrap();
+        let p = Sources::new(&p);
+        let last = p.program.blocks.len() as BlockId - 1;
+        let end = p.program.blocks[last as usize].insts.len();
+        assert_eq!(constant(&p, last, end, 70, 1), None);
+        assert_eq!(constant(&p, last, end, 72, 1), None);
+        assert_eq!(constant(&p, 1, 1, 71, 1), None);
+    }
+
+    #[test]
     fn copies_of_the_base_and_of_the_descriptor_are_seen_through() {
         let mut a = Asm::new();
         a.sop1("s_mov_b32", Sgpr(20), Sgpr(4));
@@ -597,7 +946,64 @@ mod tests {
         a.sop1("s_mov_b64", Sgpr(30), Sgpr(12));
         a.sop1("s_mov_b64", Sgpr(32), Sgpr(14));
         let high = "high half a constant".into();
-        assert_eq!(traced(a, 30, 4), Origin::Indexed { param: 1, root: RootType::Table, load: (0, 2), offset: 0x70, soffset: None, high });
+        assert_eq!(
+            traced(a, 30, 4),
+            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 2), offset: 0x70, soffset: None, high, address: None }
+        );
+    }
+
+    #[test]
+    fn a_base_copied_round_a_loop_or_on_one_path_is_one_definition() {
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(68), Sgpr(4));
+        a.sopk("s_movk_i32", Sgpr(69), 0);
+        let top = a.label();
+        a.place(top);
+        a.sop1("s_mov_b64", Sgpr(58), Sgpr(68));
+        a.smem("s_load_dwordx8", 96, 68, 0x40, None);
+        a.sop1("s_mov_b64", Sgpr(68), Sgpr(58));
+        a.branch("s_cbranch_scc0", top);
+        let high = "high half a constant".to_string();
+        assert_eq!(
+            traced(a, 96, 8),
+            Origin::Indexed { param: 1, root: RootType::Table, load: (1, 1), offset: 0x40, soffset: None, high, address: None }
+        );
+        let paths = |other: Operand| {
+            let mut a = Asm::new();
+            a.sop1("s_mov_b32", Sgpr(20), Sgpr(4));
+            a.sopk("s_movk_i32", Sgpr(21), 0);
+            let (skip, join) = (a.label(), a.label());
+            a.branch("s_cbranch_scc1", skip);
+            a.sop1("s_mov_b32", Sgpr(20), other);
+            a.branch("s_branch", join);
+            a.place(skip);
+            a.place(join);
+            a.smem("s_load_dwordx8", 8, 20, 0x60, None);
+            a
+        };
+        assert!(matches!(traced(paths(Sgpr(4)), 8, 8), Origin::Indexed { param: 1, .. }), "copied from the same user SGPR on both");
+        assert_eq!(
+            traced(paths(Sgpr(0)), 8, 8),
+            Origin::Other("s_load from an address with several definitions, high half a constant".into()),
+            "from another user SGPR on one path"
+        );
+    }
+
+    #[test]
+    fn a_loop_that_swaps_two_bases_is_several_definitions() {
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(20), Sgpr(4));
+        a.sop1("s_mov_b32", Sgpr(21), Sgpr(0));
+        a.sopk("s_movk_i32", Sgpr(31), 0);
+        let top = a.label();
+        a.place(top);
+        a.sop1("s_mov_b64", Sgpr(22), Sgpr(20));
+        a.sop1("s_mov_b32", Sgpr(20), Sgpr(23));
+        a.sop1("s_mov_b32", Sgpr(21), Sgpr(22));
+        a.sop1("s_mov_b32", Sgpr(30), Sgpr(20));
+        a.smem("s_load_dwordx8", 8, 30, 0x40, None);
+        a.branch("s_cbranch_scc0", top);
+        assert_eq!(traced(a, 8, 8), Origin::Other("s_load from an address with several definitions, high half a constant".into()));
     }
 
     /// Block 1 loads `s[8:15]` from `offsets[0]` and block 2 from `offsets[1]`, as `s0` picks; block 3 joins them.
@@ -616,7 +1022,7 @@ mod tests {
     }
 
     fn load(at: (BlockId, usize), offset: i64, soffset: Option<Operand>) -> Load {
-        Load { param: 1, root: RootType::Table, at, dword: 0, offset, soffset }
+        Load { param: 1, root: RootType::Table, at, dword: 0, offset, soffset, address: None }
     }
 
     #[test]
@@ -624,7 +1030,7 @@ mod tests {
         let high = "high half a constant".to_string();
         assert_eq!(
             traced(two_paths([0x40, 0x40], None), 8, 8),
-            Origin::Indexed { param: 1, root: RootType::Table, load: (1, 0), offset: 0x40, soffset: None, high }
+            Origin::Indexed { param: 1, root: RootType::Table, load: (1, 0), offset: 0x40, soffset: None, high, address: None }
         );
         let loads = vec![load((1, 0), 0x40, None), load((2, 0), 0x60, None)];
         assert_eq!(traced(two_paths([0x40, 0x60], None), 8, 8), Origin::Followed { loads, moves: Vec::new() });
@@ -649,7 +1055,10 @@ mod tests {
         a.smem("s_load_dwordx4", 8, 4, 0x40, None);
         a.smem("s_load_dwordx4", 12, 4, 0x50, None);
         let high = "high half a constant".to_string();
-        assert_eq!(traced(a, 8, 8), Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x40, soffset: None, high });
+        assert_eq!(
+            traced(a, 8, 8),
+            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x40, soffset: None, high, address: None }
+        );
         let mut a = Asm::new();
         a.sop1("s_mov_b32", Sgpr(5), Literal(0x1234));
         a.smem("s_load_dwordx4", 8, 4, 0x40, None);
@@ -705,13 +1114,89 @@ mod tests {
         let high = "high half a constant".to_string();
         assert_eq!(
             traced(a.clone(), 20, 8),
-            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x40, soffset: None, high }
+            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x40, soffset: None, high, address: None }
         );
         a.v("v_mov_b32", 40, &[Int(0)]);
         a.v("v_readlane_b32", 30, &[Vgpr(40), Int(3)]);
         assert_eq!(traced(a.clone(), 30, 1), Origin::Other("a spill lane written by v_mov_b32".into()));
         a.v("v_readlane_b32", 31, &[Vgpr(41), Int(3)]);
         assert_eq!(traced(a, 31, 1), Origin::Other("a spill lane the program didn't write".into()));
+    }
+
+    #[test]
+    fn a_descriptor_loaded_up_to_vcc_and_spilled_from_it_is_traced_through_the_lanes() {
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(5), Literal(0x1234));
+        a.smem("s_load_dwordx8", 100, 4, 0x40, None);
+        for k in 0..8u8 {
+            let from = match 100 + k {
+                106 => VccLo,
+                107 => VccHi,
+                r => Sgpr(r),
+            };
+            a.v("v_writelane_b32", 40, &[from, Int(k as i8 + 21)]);
+        }
+        a.sop1("s_mov_b64", VccLo, Int(0));
+        for k in 0..8u8 {
+            a.v("v_readlane_b32", 20 + k, &[Vgpr(40), Int(k as i8 + 21)]);
+        }
+        let high = "high half a constant".to_string();
+        assert_eq!(
+            traced(a, 20, 8),
+            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 1), offset: 0x40, soffset: None, high, address: None }
+        );
+    }
+
+    #[test]
+    fn a_table_address_spilled_to_vgpr_lanes_is_traced_through_them() {
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(20), Sgpr(4));
+        a.sopk("s_movk_i32", Sgpr(21), 0);
+        a.v("v_writelane_b32", 40, &[Sgpr(20), Int(3)]);
+        a.v("v_writelane_b32", 40, &[Sgpr(21), Int(4)]);
+        a.sop1("s_mov_b64", Sgpr(20), Int(0));
+        a.v("v_readlane_b32", 30, &[Vgpr(40), Int(3)]);
+        a.v("v_readlane_b32", 31, &[Vgpr(40), Int(4)]);
+        a.smem("s_load_dwordx8", 8, 30, 0x40, None);
+        let high = "high half a constant".to_string();
+        assert_eq!(
+            traced(a.clone(), 8, 8),
+            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 7), offset: 0x40, soffset: None, high, address: None }
+        );
+        let mut b = Asm::new();
+        b.v("v_mov_b32", 40, &[Int(0)]);
+        b.v("v_readlane_b32", 30, &[Vgpr(40), Int(3)]);
+        b.sopk("s_movk_i32", Sgpr(31), 0);
+        b.smem("s_load_dwordx8", 8, 30, 0x40, None);
+        assert_eq!(
+            traced(b, 8, 8),
+            Origin::Other("s_load from an address by v_readlane_b32, high half a constant".into()),
+            "a lane the program didn't spill an SGPR to"
+        );
+    }
+
+    #[test]
+    fn registers_exchanged_by_s_xor_keep_their_values() {
+        let mut swapped = Asm::new();
+        swapped.sop1("s_mov_b32", Sgpr(40), Sgpr(4));
+        swapped.sopk("s_movk_i32", Sgpr(41), 0);
+        swapped.sop1("s_mov_b64", Sgpr(24), Sgpr(40));
+        swapped.sop1("s_mov_b64", Sgpr(40), Int(0));
+        swapped.sop2("s_xor_b64", Sgpr(24), Sgpr(24), Sgpr(40));
+        swapped.sop2("s_xor_b64", Sgpr(40), Sgpr(24), Sgpr(40));
+        swapped.sop2("s_xor_b64", Sgpr(24), Sgpr(24), Sgpr(40));
+        swapped.smem("s_load_dwordx8", 8, 40, 0x40, None);
+        let high = "high half a constant".to_string();
+        assert_eq!(
+            traced(swapped, 8, 8),
+            Origin::Indexed { param: 1, root: RootType::Table, load: (0, 7), offset: 0x40, soffset: None, high, address: None }
+        );
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(40), Sgpr(4));
+        a.sopk("s_movk_i32", Sgpr(41), 0);
+        a.sop2("s_xor_b64", Sgpr(40), Sgpr(40), Sgpr(0));
+        a.smem("s_load_dwordx8", 8, 40, 0x40, None);
+        assert_eq!(traced(a, 8, 8), Origin::Other("s_load from an address by s_xor_b64, high half by s_xor_b64".into()), "one s_xor");
     }
 
     #[test]
@@ -739,7 +1224,21 @@ mod tests {
 
         let mut a = Asm::new();
         a.smem("s_load_dwordx4", 8, 0, 0, None);
-        assert_eq!(traced(a, 8, 4), Origin::Other("s_load from a constants root parameter, high half from user SGPRs (constants)".into()));
+        let Origin::Indexed { root: RootType::Constants, address, high, .. } = traced(a, 8, 4) else { panic!("indexed") };
+        assert_eq!((address, high.as_str()), (Some(Address { dword: 0, high: None }), "high half the next constant"));
+
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(1), Sgpr(4));
+        a.smem("s_load_dwordx4", 8, 0, 0, None);
+        assert_eq!(traced(a, 8, 4), Origin::Other("s_load from a constants root parameter, high half from user SGPRs (table)".into()));
+
+        let mut a = Asm::new();
+        a.sop1("s_mov_b32", Sgpr(1), Sgpr(9));
+        a.smem("s_load_dwordx4", 8, 0, 0, None);
+        assert_eq!(
+            traced(a, 8, 4),
+            Origin::Other("s_load from a constants root parameter, high half from user SGPRs (no parameter)".into())
+        );
 
         let mut a = Asm::new();
         a.sop1("s_mov_b32", Sgpr(8), Int(0));

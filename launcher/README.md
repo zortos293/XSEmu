@@ -36,10 +36,35 @@ rebuilt in `core/`. The launcher still speaks its protocol (`docs/launcher-proto
 "XSEmu Core (development)", embedded in the launcher's window. That is how the launcher's tests run
 `fake-xsemu`, and how a Core in development is tried; players never see it.
 
-Linux (Ubuntu 24.04, development only):
+Each runner on the Runners page is one line until opened: its name, chips, version and main action
+(Install, Update, Try again, or Cancel while it installs), plus a chip for a setup step that did not
+take or a build tool that is missing. A click on the line or its chevron (Space on the chevron) opens
+the full card, and an install that starts opens its card. **Expand all** / **Collapse all** opens or
+shuts every card; the open ones are kept in the settings (`runners/expanded`).
+
+Runners set up before the launcher are found and taken as they are: **Find existing installs** on the
+Runners page (and Quick Start's Runner step, on its own) looks in Downloads, Desktop, Documents, the
+`Games` folders and the top two levels of each fixed drive, in the background and cancellable, never a
+whole disk; **Scan a folder…** looks deeper in one folder. It knows a runner by its program's name and
+layout, by the marks its package carries (`BUILD.txt`, `XSEMU-PACKAGE.txt`, GIMZZY's `COPYRIGHT-GIMZZY.txt`,
+larp (Community)'s `controls.example.ini`, its AMD build's `BUILD.txt` naming Windows AMD, SandBar's `SOURCE.txt`) and, for its version, by the program's
+SHA-256 against the catalog's `fileSha256` (or `assetSha256` when the asset is the program); a program
+that matches neither is a "Custom version", which is offered the pin as an update. An earlier XSEmu
+copy's runner folder says what it is in its `runner.json`. **Use in place** registers it as installed
+where it is (`<runner folder>\adopted.json` names its folders): it runs with its own saves, settings
+and shader cache, the launcher never moves or deletes its folder (Uninstall removes only the
+launcher's records), and an update installs the launcher's own copy while keeping those saves,
+settings and caches. **Copy into XSEmu** copies the program, its `data\` and its cache into the
+Runners folder and leaves the original alone. Game folders found with them (a `MicrosoftGame.config`,
+or the `game_dir` an `options.ini` or `victory.toml` names) join the library, and their saves join the
+save sync as sources (docs/launcher-saves.md). On Linux the scan also looks inside Wine prefixes and
+larp's own Linux folders (docs/launcher-linux.md).
+
+Linux (Ubuntu 24.04). Windows runners start through umu-run, Proton or Wine in a prefix per runner;
+[docs/launcher-linux.md](../docs/launcher-linux.md) says how, and what is untested:
 
 ```sh
-sudo apt install cmake ninja-build g++ qt6-base-dev qt6-svg-dev
+sudo apt install cmake ninja-build g++ qt6-base-dev qt6-svg-dev libvulkan-dev
 cmake -S launcher -B build -G Ninja
 cmake --build build
 cd build && ctest --output-on-failure
@@ -70,6 +95,23 @@ switches it runs with are the run profile in Settings. A Core that speaks protoc
 settings and every change to them (from its F3 overlay or the launcher); the launcher keeps each
 changed value per game in `%LOCALAPPDATA%\XCL\<title>\core-settings.toml` and starts the next run with
 `--settings` pointing at it.
+
+Game details' **Game settings** card sums up what the game changed ("3 changed · Runs with larp
+(GIMZZY)") and opens the **Game settings** page (`src/pages/GameSettingsPage`), which shows what the
+game's runner takes (`src/core/GameOverrides`). Its rail groups the rows by category (each switch and
+choice's `category` in the catalog; the console is Console), the search matches a row's name and its
+launch variable or switch (Ctrl+F), and **Modified only** lists the game's changes as a table with
+**Reset all**, which asks first. Each row says where its default comes from: the runner's own value,
+the switch on the Runners page, or the launcher's Settings page. Reset takes the game's choice away.
+After **Runs with** changes, a note says which changed settings carried over (a choice the new runner
+takes under the same key, with that value) and which stay saved for the other runner. Every runner
+gets the console. A runner from the catalog adds its switches (`options`; the default is the switch as
+set on the Runners page, which stays the default for every game; a game's own choice is kept in its
+overrides under `option/<runner>/<key>`) and its per-game `settings`. The protocol Core adds the
+overlay at start, the quality preset, and the settings it declared in the last schema it sent (kept in
+the launcher's settings; until a Core has sent one, Ray tracing, `gpu.raytracing`), written to the
+game's `core-settings.toml`, where F3 changes land too. The console setting and the synthetic title's
+`harness.*` settings are left out.
 
 `fake-xsemu` (`tools/fake-xsemu`) stands in for a protocol Core in tests and the screenshot lever.
 Choose its
@@ -120,17 +162,22 @@ A release is packaged by `scripts/package_release.py` from `.github/workflows/re
 | Asset | What it is |
 | --- | --- |
 | `XSEmuLauncher-windows.zip` | `XSEmuLauncher/bin/`: the launcher and Qt |
-| `xsemu-manifest.json` | schema 1: the tag, and the launcher's version, asset, size and SHA-256 |
+| `XSEmuLauncher-linux-x86_64.AppImage` | the Linux launcher and its Qt, built by the workflow's `linux` job with `scripts/build-linux-appimage.sh`; a release goes out without it when that job fails |
+| `xsemu-manifest.json` | schema 1: the tag, the launcher's version, asset, size and SHA-256 (`launcher`), and the same for the AppImage (`launcherLinux`) |
+
+A launcher started from the AppImage (its runtime sets `APPIMAGE`) updates from `launcherLinux`: the
+new AppImage is checked against its SHA-256, renamed over the running one, and started once the old
+launcher has quit. Built from source on Linux, it does not update itself.
 
 ## The runner catalog
 
 The runners the launcher offers are listed in [`runners/catalog.json`](../runners/catalog.json) on
 `main`, against the schema [`runners/catalog.schema.json`](../runners/catalog.schema.json)
-(`schemaVersion` 1). Each entry carries everything the launcher needs: id, name, where it comes from
-(`repo`, `forge`, and `mirrors`, below), how it installs (`install`: `release` or `source`), the pin (`releaseTag`,
+(`schemaVersion` 1). Each entry carries everything the launcher needs: id, name, where people get it
+(`source`, below), its repository (`repo`, `forge`, and `mirrors`, below), how it installs (`install`: `release` or `source`), the pin (`releaseTag`,
 `assetName`, `assetSha256`, `assetUrl`, `fileSha256`, or `commit` and `tree`), the build, the launch
 arguments and environment (`"NAME=value"`, in order), the card's switches and per-game settings, the
-pre-cache steps, and how a run stops and embeds. `comments` holds notes for maintainers; the launcher
+pre-cache steps, how it loads mods (`mods`, below), and how a run stops and embeds. `comments` holds notes for maintainers; the launcher
 ignores it.
 
 How the launcher gets it (`src/core/RunnerCatalog.cpp`):
@@ -155,11 +202,25 @@ How the launcher gets it (`src/core/RunnerCatalog.cpp`):
   document with no usable entry is refused, so a broken list never takes every runner away. A runner
   is downloaded and run, so every download and clone URL must be https, every pin a full lowercase
   SHA-256 or commit id, every path inside an install relative, and every path the launcher writes
-  for a runner (`configFile`, `cacheDir`, a made `configPaths` folder) inside `{runnerDir}/` or
-  `{installDir}/`. A game that is running keeps the runner entry it started with. The download is checked against its SHA-256 before it is unpacked, as before.
+  for a runner (`configFile`, `cacheDir`, a made `configPaths` folder, a `clearOnVersionChange` folder) inside `{runnerDir}/` or
+  `{installDir}/`. `{installDir}` is the folder the entry's `executable` and fetches are relative to: the install folder, or the one folder a release zip wraps everything in, as the install record's executable names it (`RunnerSpec::packageDir`). A game that is running keeps the runner entry it started with. The download is checked against its SHA-256 before it is unpacked, as before.
 - Only https is fetched, redirects included, and a fetch has 15 seconds in all. For testing a catalog before it lands, the settings file's
   `runners/catalogUrl` (`AppSettings::runnerCatalogUrls`) names one other address, used alone; no page
   sets it, and it must be https too, or plain http to this PC.
+
+**Source.** `source` says where people get a runner, and the launcher shows it as "From GitHub",
+"From Fluxer", "From Discord" or "From <site>" on the runner's card and in its install and version dialogs, as a
+link to `url` when the entry has one. `kind` is `github` (its `repo` is on GitHub, and `url` is that
+repository or a page of it), `fluxer` or `discord` (its author shares it on a Fluxer or Discord server: `url`, when known,
+is the server, channel or post) or `website` (any other site, such as a Gitea or Forgejo forge);
+`label` is the place as people read it after "From" (`GitHub`, `Fluxer`, `Discord`, or the site's name). A file
+XSEmu's own download mirror keeps a copy of (an `assetUrl` on the R2 bucket) is named by where it was
+shared, never by the mirror, and no text the launcher shows names the mirror's host
+(`scripts/wording_sweep.py` and `scripts/check_runner_catalog.py` refuse it). Leave `url` out when the
+page is not known. The update check and the **Versions...** list ask a runner's repository and say
+so in its forge's name ("Asked GitHub"), so only a runner with a repository gets them; a runner shared
+on Fluxer, Discord or a website gets its new versions with the runner list. An entry without `source` (an older list) is from its
+repository.
 
 **Mirrors.** A runner's `mirrors` lists other homes of the same repository, in the order they are
 tried: a copy kept in sync elsewhere, such as the runner's copy on [the community mirror](https://gtahub.st),
@@ -175,19 +236,61 @@ home, since a copy may lag behind the pin. The install record (`runner.json`, `s
 served the copy, and a card whose copy came from a mirror says which one. List a mirror only after checking that it serves the pin; launchers from before this
 field ignore it.
 
-**Adding or changing a runner** is a pull request against `runners/catalog.json` on `main`. Never remove or rename an id: a launcher that drops a runner from its list loses the card that uninstalls it. Retire a runner with `replacedBy` instead. Once it
+**Broken versions and stale caches.** `brokenVersions` lists versions of a runner that cannot run games as meant, such as a package that shipped without its files; it never names the pin. A copy at one is offered the pin as its update, even from a newer version; a repair never puts it back; its card says **Update required**, and Play and Warm-up refuse it with an Update button. `supersededVersions` lists versions older than the pin whose tags sort above it, as when a repository changes its tag scheme (larp (AMD)'s `v2026.12.06-amd-4.5.1`, then `amd-4.6.1`): a copy at one is offered the pin as its update, and still plays; it never names the pin. `pinHeld` says why `scripts/pin_runners.py` leaves a runner's pin, and its Linux pin, where it is though a newer release passes the job's rules, as when newer releases need a launcher release first; the launcher ignores it. `clearOnVersionChange` lists folders inside `{runnerDir}/` or `{installDir}/`, each name letters, digits, `_`, `-` and inner dots, that hold what one installed version made (translated shaders, pipeline blobs). Before a run or pre-cache, when the version in `runner.json` is not the one in `<runnerDir>/caches-version`, the launcher empties them and writes that version there. A folder that is a link loses the link, never what it points at; a folder reached through a link (the install folder included) is left whole, and the runner's folder, its install, the rollback copy and the install record are never cleared. Launchers from before these fields ignore them.
+
+**Setup steps, keys and runner arguments.** `setup` lists what a runner needs on the PC before a game plays as meant, done by its own program or script (`program`, inside the install; absent: its executable; a `.ps1` runs through Windows PowerShell), such as larp's NVIDIA driver profile. Each step has an `apply` command and may have a `check` (read-only) and an `undo` (with `undoAction`), each its `args` and what its `exitCodes` mean (`done`, `notDone`, `needsAdmin`, `failed`, `notApplicable`; a code not listed is `failed`), plus `gpu` (the vendor it is for), `elevate`, `checkEveryPlay` and `state`: files inside the install the step writes and its undo reads back, such as a backup of the value its apply replaced. An update or a rebuild copies them into the new copy and a rollback into the copy it restores (`RunnerInstall::carrySetupState`), so an undo after either still finds them. Before Play (`LaunchErrors::setupThenPlay`, `src/core/RunnerSetup`), each step that is due runs as the player, its check or else its apply, and Play goes on without a word when it is set or not needed here; otherwise a dialog says what is missing and offers its action, **Play without it**, or **Cancel**. A step is due until it answered `done` or `notApplicable`, and every time with `checkEveryPlay`; one with `elevate: "always"` and no check runs nothing before Play, so it is asked for until its apply has said `done` once. The action runs as administrator only after the player chose it and only through Windows' own prompt (`ShellExecuteEx` `runas`): from the start with `elevate: "always"`, after it answered `needsAdmin` with `"needsAdmin"`, never with `"never"`. The runner's card lists each step with what it last answered, its action and its undo, and a run that ends badly says when a step is not set. `keys` lists what keys do in the game, shown on the card. A setting's `runnerArguments` go in before a switch's `--` (what follows is the game's) whatever the order. Launchers from before these fields ignore them, so a `runnerArguments` choice passes nothing there.
+
+**Choices in the runner's own file.** A setting with `file` (its TOML settings file, inside `{runnerDir}/` or `{installDir}/`) and `fileKey` (`graphics.motion_blur`: the key `motion_blur` under `[graphics]`) sets no variable and passes no arguments: before every run and pre-cache, after `carrySettings`, the launcher sets that key to the choice's value, written as it is (`true`, `0.5`, `"high"`), in place (`RunnerSpec::writeConfig`, `withTomlValue`): the line defining the key is replaced (in its table, or a dotted key at any level), else the key is added to its table (or beside the dotted keys that make it), else the table to the end of the file, and every other line, table and comment stays. A key the file holds in a form it does not edit (an inline table, a value over several lines, an array of tables) is left as it is, with a warning in the log, and the run goes on; a missing file is made with just that key, and a file that already holds the value is not written. At the default the file is left alone, so what the runner's own menu saved stays. Launchers from before these fields ignore them, so such a choice does nothing there.
+
+**Fetched files.** `fetches` lists pinned files a runner needs beside its own download, each an https `url`, the `sha256` of the file put in place and where it goes (`to`). A source build gets them in its checkout before it builds; a release gets them in its unpacked package before it is put in place (`RunnerInstall::fetchReleaseFiles`), `to` relative to the folder its `executable` is relative to. With `member`, the `url` is a zip archive (a `.nupkg` is one) held to `archiveSha256` and downloaded once however many of its members are taken. A file the package already carries at `to` is the author's and is kept; one the installed copy has at the pinned SHA-256 is copied rather than downloaded again, so an update fetches only what changed; a file that does not match its pin fails the install. Clancy uses it for the third-party DLLs its author's package leaves to its own launcher (Microsoft's Agility SDK, AMD's FSR, NVIDIA's DLSS, Intel's XeSS), and VODKA for the same kind (the Agility SDK, SDL3, NVIDIA's DLSS and Streamline, the DLSS INT8 accelerator, MFG Unlocker, AMD's FSR), each with its licence beside it. vodka-rdna takes those and Intel's XeSS, and VODKA's replacement shaders out of VODKA's own release zip. Launchers from before release fetches install such a package without them.
+
+**Terms.** `terms` lists every licence or set of terms what installing and running the runner puts on the PC comes under: its own first (`from: "runner"`), then each third-party part, by `name` (with its version when known), `licence` (an SPDX id or the terms' own name; `"unknown"` when nobody knows them), `url` (the full text: the copy its publisher keeps at the version used where there is one, else the publisher's official page; none for an unknown licence), `from` (`package`: in the download; `fetch`: fetched by the launcher, a `fetches` file or a Linux prefix file; `build`: what a source build downloads or installs; `runtime`: what the runner downloads itself) and an optional one-sentence `note`. Before the launcher installs, updates, rebuilds elsewhere or adopts a runner (`RunnerUi::withTerms`, and `RunnerManager`, which refuses until then whatever asks it), a dialog lists them grouped by `from`, each with a link to its text, says the files come from their authors and vendors under their own terms and not from XSEmu, and offers Cancel (nothing is installed) or **Accept and ...**. The acceptance is kept per runner in the settings (`runners/terms`) as `RunnerSpec::termsKey`, a SHA-256 of every part's name and licence: a new part or other terms ask again, while a moved link, another note or another order do not. Play never asks, so a copy installed before (or under terms the catalog has since changed) keeps playing; its next install, update, repair or adopt asks once. The runner's card lists them under **Terms** with where the player stands with them. A runner with no `terms` (a user-added one, or a stand-in a test feed re-pins) asks nothing. Launchers from before this field ignore it.
+
+**Adding or changing a runner** is a pull request against `runners/catalog.json` on `main`. Never remove or rename an id: a launcher that drops a runner from its list loses the card that uninstalls it. Retire a runner with `replacedBy` (the id of the one that took its place) or, when nothing did and its download is gone, `withdrawn` (why, as a sentence on its card), instead: either way a copy already installed keeps playing and keeps its saves, nothing installs, updates or repairs it, the recommendation passes it over and the daily pin job leaves it alone. Once it
 merges, every launcher picks it up at its next start or Refresh, without a launcher release. The
 `Launcher` check runs `scripts/check_runner_catalog.py`: the schema, unique ids, references between
-entries, a repository for every release runner, and the file written the canonical way
+entries, a repository for every release runner, a `source` that matches the repository and never names
+the download mirror, `terms` that name the runner's own licence first and list what the launcher fetches, and the file written the canonical way
 (`scripts/runner_catalog.py`, two-space indents). Run it yourself with `jsonschema` installed
 (`python3 -m venv .venv && .venv/bin/pip install jsonschema==4.23.0 && .venv/bin/python scripts/check_runner_catalog.py`).
 Never rename an `id`: settings, install folders and each game's **Runs with** choice name it.
+
+Every switch (`options`) and per-game choice (`settings`) names its `category` on Game settings:
+`graphics`, `performance`, `display`, `controls`, `gameplay`, `console` or `other`. The check refuses a
+row without one or with another word. A launcher from before the field ignores it, and one that meets a
+category it does not know shows the row under Other.
 
 The pins move by themselves: `.github/workflows/pin-runners.yml` runs `scripts/pin_runners.py` daily,
 which moves a release runner's `releaseTag`, `assetName`, `assetSha256` and `fileSha256` to the
 newest release its repository publishes with a digest (asking the runner's mirrors in order when its
 own forge refuses, under the same rules), and merges the change only when nothing else in the file
-moved. A source build's commit moves by hand.
+moved. A Gitea or Forgejo forge publishes no digest: there the release's checksum file
+(`<asset stem>.sha256`) is the digest, and without one the asset as the runner's own forge serves it is
+downloaded and hashed; a mirror's release without a checksum file is left to a person. A runner whose
+`fetchLists` names files in its asset that say what its `fetches` are (vodka-rdna's shader list and
+download script) moves only to a release in which they hash the same; a release that changes them is left
+to a person, who moves the fetches with the pin (a runner pinned from a mirror's `index.json` has no asset to
+read them from, so its pin then moves by hand). A runner with no Git home, whose release asset or source archive comes from an `assetUrl`
+holding `{tag}`, moves the same way, from the `index.json` beside its `{tag}` folders. A source
+build's commit moves by hand.
+
+**Linux.** `linux` says how a runner fares on Linux ([docs/launcher-linux.md](../docs/launcher-linux.md)):
+`support` (`none`, `experimental` with a `note` its card opens with, or `supported`), an optional pin of
+its own Linux package (`releaseTag`, `assetName`, `assetSha256` together, plus `assetUrl`, `executable`,
+`fileSha256`) that replaces the Windows pin there, `recommendFor` (vendors, supported runners only) and
+`wine`: `winetricks` verbs and `prefixFiles` its prefix gets once, `environment`, `nvidiaEnvironment`
+and `amdEnvironment` for its Wine runs, and `skipSetup` (setup steps that mean nothing under Wine). A
+runner without the block is not offered on Linux. The Windows launcher ignores it. The daily pin bump
+moves the block's own pin with the Windows one when the same newest release publishes its Linux asset
+(the name with the version moved along), under the same rules; a block with its own `assetUrl` moves
+by hand. Neither pin ever moves to a pre-release, whether the forge flags it or its tag reads as one
+(`v1.3.1-rc.1`).
+
+**Mods.** `mods` says how a runner plays a game's mods ([docs/launcher-mods.md](../docs/launcher-mods.md)): `gameFiles: "linkedFolder"` when it reads the game only from the folder it is given, so a run gets a folder of hard links to the game's files with the mods' files in their place as `{gameDir}`; `plugins` with `into` (inside `{runnerDir}/` or `{installDir}/`) and `extensions` (lowercase, no dot) when it loads DLLs into its own process from a folder, where each plugin is copied for the run and taken out after it. Without `mods` the runner loads no mods, Game details says so, and Play starts without them. Launchers from before this field ignore it.
+
+## Mods
+
+The **Mods** page (`src/pages/ModsPage`) keeps mods for each game: added from a ZIP or a folder with a name and version, stored in `<launcher data>\mods` (`src/core/ModLibrary`), each mapped onto the game's own paths, with a per-game load order and on/off switch that the page and the **Mods** card on Game details (`src/pages/ModsCard`) show, conflicts included. At Play, `EmulatorController::startRunner` puts the enabled mods in place the way the runner's `mods` entry says and takes them away when the run ends (`src/core/ModDeploy`); the game's own folder is never written. The full behaviour and what each runner does is in [docs/launcher-mods.md](../docs/launcher-mods.md).
 
 ## Screenshot lever
 
@@ -216,6 +319,7 @@ variables come from `LaunchConfig::runEnvironment`.
 | Console | Device type | `device_type` (`lockhart` or `anaconda`), from `defaultDeviceType` |
 | Network | Offline mode | `XCL_NETWORK=0` when on |
 | Network | Store behaviour | `XCL_STORE=offline-error` (Offline error), unset (Not available) |
+| Shaders | Offer a warm-up at Play | `xsemuWarmup` (`warmup/xsemu`), on by default: Play asks to warm up while XSEmu Core's `warm-up --check` finds pipelines no warm-up has tried; off, it never asks, and the Warm-up page and Game details offer no XSEmu Core warm-up |
 | Shaders | Warm up when the translator changes | Disabled: XSEmu Core doesn't report its translator version yet |
 | Shaders | RAM floor | Read only, 1 GB (`EmulatorController::kRamFloorMb`), with the admission rule |
 | Shaders | Cache folder | `XCL_DXIL_CACHE`; a value already in the environment wins |
@@ -227,6 +331,7 @@ variables come from `LaunchConfig::runEnvironment`.
 | Game folders | Folders, rescan | `gameFolders` |
 | Game folders | Download game art (on by default), clear downloaded art, personal SteamGridDB key | `artLookups`, `CoverArtService::clearCache`, `steamGridDbKey` |
 | Game details | Artwork: SteamGridDB match (Change...), Choose image... / Reset per kind, Refresh artwork | the cover cache's `pinned` and `custom` entries (`CoverArtService::setMatch`, `setCustomImage`) |
+| Saves | Bring saves over at Play | `saveSync` (`saves/autoSync`), on by default: before Play and when a game's Runs with changes, `LaunchErrors::syncSaves` brings newer saves from the other runners' folders into the playing runner (`SaveSync`, [docs/launcher-saves.md](../docs/launcher-saves.md#automatic-sync)); off, no folder is touched |
 | Game folders | Runners folder (free space, warning under 20 GB; `XSEMU_RUNNERS_DIR` wins) | `runnersFolder` (`RunnerManager::setRunnersFolder`) |
 | Runners page | Change location on a runner's card (Move or Rebuild there) | `runnerLocations` (`RunnerManager::relocate`) |
 | Input | Keyboard and mouse as gamepad | `keyboard_mouse` |
@@ -241,6 +346,7 @@ variables come from `LaunchConfig::runEnvironment`.
 | Logs | Crash reports | `XCL_FULL_DUMP=<data root>/<title>/logs/dumps` when on |
 | About | XSEmu.exe version | `XSEmu.exe --version` |
 | About | Emulator, Choose | `emulator/path`; `XSEMU_EMULATOR` wins |
+| Linux (Linux builds only) | Runs Windows runners with, Proton build, umu-run, Wine | `linux/tool` (`auto`, `umu`, `proton`, `wine`), `linux/proton`, `linux/umuRun`, `linux/wine` (`WineLauncher`) |
 
 ## Layout
 
@@ -250,7 +356,7 @@ variables come from `LaunchConfig::runEnvironment`.
 | `src/theme` | Design tokens, light and dark palettes, the global style sheet. |
 | `src/widgets` | The component kit: Label, Button, Badge, Toggle, SegmentedControl, SearchBox, CoverTile, ProgressBlock, Card, Dialog, InfoNote, ChoiceCard, NavItem, PageHeader, Spinner, icons and the app mark. |
 | `src/shell` | The frameless main window, title bar, sidebar, in-game view and error dialogs. |
-| `src/pages` | Library, Warm-up, Settings, Game details and First launch. Each Settings section is a file in `src/pages/settings`. |
+| `src/pages` | Library, Saves, Mods, Warm-up, Runners, Settings, Game details and First launch. Each Settings section is a file in `src/pages/settings`. |
 | `src/app` | Service wiring and the screenshot lever. |
 | `cmake` | `EmbedFile.cmake`, which builds `runners/catalog.json` into the launcher. |
 | `resources` | Line icons as SVG, the Qt resource file and the Windows `.rc`. The app logo comes from `assets/logo` at the repository root. |
@@ -274,8 +380,11 @@ with a `.fixture` suffix. `DevFixtures::materialize` copies them to their real n
   `settings.ini`), so Continue is offered after a restart too.
 - Settings for console model, network, giant-compile cap, overlay, game folders and theme
   (light, dark or system, switched live).
-- First launch guides you through console, network, game folders and runner choice. It recommends
-  VIctory-NVIDIA on NVIDIA systems where it's available. You can choose another runner, install it
+- First launch guides you through console, network, game folders and runner choice, and shows the
+  runners it found already on the PC with Use in place and Copy into XSEmu. It recommends
+  larp on NVIDIA systems and larp (Community, AMD) on AMD systems, with larp (AMD) where that cannot be
+  installed (the first runner in the catalog for the GPU's vendor that the PC can install; a low-VRAM card
+  gets VIctory-LITE; on Linux, larp (Community) for both). You can choose another runner, install it
   with confirmation, or skip. The choice applies only to the selected game and doesn't start it.
 - Cover, banner, logo and icon art from SteamGridDB for every game, through XSEmu's proxy
   (`tools/sgdb-proxy`, no key needed; hosted on Unkey Compute at

@@ -6,7 +6,9 @@
 //! title's records against the pool and turns them into its [`Remap`]s.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 pub use xsemu_memory::pages::{PAGE, Remap, Source};
 
@@ -30,6 +32,54 @@ pub struct Batch {
 }
 
 const _: () = assert!(size_of::<Range>() == 12 && size_of::<Batch>() == 24);
+
+static QUEUED: AtomicBool = AtomicBool::new(false);
+
+/// Devices made from now on return from a queue's remap once it is queued (`gpu.queued_remaps`), or once it is done.
+pub fn set_queued(on: bool) {
+    QUEUED.store(on, Ordering::Relaxed);
+}
+
+pub fn queued() -> bool {
+    QUEUED.load(Ordering::Relaxed)
+}
+
+/// A device's remaps queued and not yet applied: a list whose recorded draws and dispatches name known runs of the
+/// directory checks them once these are applied.
+#[derive(Default)]
+pub struct Unapplied {
+    count: Mutex<usize>,
+    applied: Condvar,
+}
+
+impl Unapplied {
+    pub fn add(&self) {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    }
+
+    /// One queued remap applied, or dropped.
+    pub fn done(&self) {
+        let mut n = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            self.applied.notify_all();
+        }
+    }
+
+    /// Waits until none is left, for at most `limit`; false if some still are.
+    pub fn wait(&self, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        let mut n = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        while *n != 0 {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            n = self.applied.wait_timeout(n, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        true
+    }
+}
 
 /// Why a title's records were refused.
 #[derive(Debug, PartialEq, Eq)]
@@ -88,7 +138,7 @@ pub fn plan<'a>(batches: impl IntoIterator<Item = (u64, &'a [Range])>, pool: u64
 
 /// The pools a device's title registered, by base; a pool's handle is its base.
 #[derive(Default)]
-pub struct Pools(Mutex<BTreeMap<u64, u64>>);
+pub struct Pools(Mutex<BTreeMap<u64, u64>>, std::sync::atomic::AtomicU64);
 
 impl Pools {
     /// `RegisterPagePoolX`: the handle, or none for an empty or misaligned pool.
@@ -97,18 +147,51 @@ impl Pools {
             return None;
         }
         self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(base, u64::from(pages));
+        self.1.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Some(base)
+    }
+
+    /// The pools registered: each one's base and pages.
+    pub fn list(&self) -> BTreeMap<u64, u64> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// `UnregisterPagePoolX`: whether `handle` named a pool.
     pub fn unregister(&self, handle: u64) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&handle).is_some()
+        let removed = self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&handle).is_some();
+        self.1.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        removed
+    }
+
+    /// How many times pools were registered or unregistered.
+    pub fn changes(&self) -> u64 {
+        self.1.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_for_queued_remaps_ends_when_the_last_is_applied() {
+        let u = std::sync::Arc::new(Unapplied::default());
+        assert!(u.wait(Duration::ZERO));
+        u.add();
+        u.add();
+        assert!(!u.wait(Duration::from_millis(20)));
+        u.done();
+        assert!(!u.wait(Duration::from_millis(20)));
+        let applier = u.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            applier.done();
+        });
+        assert!(u.wait(Duration::from_secs(10)));
+        t.join().unwrap();
+        u.done();
+        assert!(u.wait(Duration::ZERO), "a remap dropped more than once leaves none");
+    }
 
     const POOL: u64 = 0x10_0000_0000;
     const AT: u64 = 0x20_0000_0000;

@@ -15,7 +15,7 @@ struct HardwareInfo {
     quint64 availableRamBytes = 0;
     QString gpuName;            // empty: unknown
     quint64 dedicatedVramBytes = 0;
-    quint32 gpuVendorId = 0;    // PCI vendor of that GPU (DXGI VendorId, /sys .../vendor); 0: unknown
+    quint32 gpuVendorId = 0;    // PCI vendor of that GPU (DXGI VendorId, Vulkan vendorID, /sys .../vendor); 0: unknown
     // asked of an NVIDIA GPU only; %XSEMU_GPU_UPLOAD_HEAPS% (1 or 0) stands in for the answer
     GpuUploadHeaps gpuUploadHeaps = GpuUploadHeaps::Unknown;
 
@@ -24,6 +24,29 @@ struct HardwareInfo {
 
     QString gpuNameOrUnknown() const { return gpuName.isEmpty() ? QStringLiteral("Unknown GPU") : gpuName; }
 };
+
+#ifdef Q_OS_LINUX
+#include <QList>
+#include <optional>
+
+// The GPUs a Vulkan loader lists (docs/launcher-linux.md): sysfs names an NVIDIA card only by its PCI
+// ids and gives no VRAM for it, so the name, vendor and VRAM come from the Vulkan driver.
+namespace VulkanGpus {
+enum class Type { Other, Integrated, Discrete, Virtual, Cpu };
+struct Gpu {
+    QString name;
+    quint32 vendorId = 0;
+    Type type = Type::Other;
+    quint64 deviceLocalBytes = 0; // its largest device-local memory heap
+};
+// Every physical device the loader at library (a file name dlopen finds, or a path) lists; empty when
+// it is missing or no instance can be made.
+QList<Gpu> list(const QString& library);
+// The GPU games run on: a discrete one before an integrated one before any other, the most
+// device-local memory first among equals; a CPU renderer (llvmpipe, lavapipe) never.
+std::optional<Gpu> pick(const QList<Gpu>& gpus);
+}
+#endif
 
 // HardwareInfo::read() once, on a worker thread when the launcher starts; DXGI adapter enumeration
 // can take a noticeable moment. Until it lands info() holds the unknown values.

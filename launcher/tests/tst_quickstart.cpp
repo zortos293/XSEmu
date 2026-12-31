@@ -87,14 +87,15 @@ void TestQuickStart::initTestCase()
     QVERIFY(feed.open(QIODevice::WriteOnly));
     feed.write(QJsonDocument(QJsonObject{
         {QStringLiteral("darner"), pin(QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex()))},
-        {QStringLiteral("percyscarlett"), pin(QString(64, QLatin1Char('0')))},
-        {QStringLiteral("xvalkyrie"), pin({})},
-        {QStringLiteral("kelvaroq"), QJsonObject{{QStringLiteral("tag"), QStringLiteral("v-fixture")},
+        {QStringLiteral("sandbar"), pin(QString(64, QLatin1Char('0')))},
+        {QStringLiteral("larp-gimzzy"), pin({})},
+        {QStringLiteral("larp-amd"), QJsonObject{{QStringLiteral("tag"), QStringLiteral("v-fixture")},
                                                 {QStringLiteral("asset"), QStringLiteral("fixture.zip")},
                                                 {QStringLiteral("sha256"), QString(64, QLatin1Char('0'))},
                                                 {QStringLiteral("url"), QUrl::fromLocalFile(asset.fileName()).toString()},
                                                 {QStringLiteral("executable"), QStringLiteral("fixture.exe")}}},
-        {QStringLiteral("victory-dexnom"), QJsonObject{{QStringLiteral("keep"), true}}}
+        {QStringLiteral("victory-lite"), QJsonObject{{QStringLiteral("keep"), true}}},
+        {QStringLiteral("larp"), QJsonObject{{QStringLiteral("keep"), true}}}
     }).toJson());
     feed.close();
     qputenv("XSEMU_RUNNER_FEED", feed.fileName().toUtf8());
@@ -104,9 +105,9 @@ void TestQuickStart::installOnlyAfterConfirmationAndSaveOnlyToChosenGame()
 {
     using State = RunnerManager::State;
     const QString nvidia = QStringLiteral("darner");
-    const QString percy = QStringLiteral("percyscarlett");
-    const QString other = QStringLiteral("openscarlett");
-    const QString global = QStringLiteral("kelvaroq");
+    const QString badHash = QStringLiteral("sandbar");
+    const QString other = QStringLiteral("victory-lite");
+    const QString global = QStringLiteral("larp-amd");
     Services s;
     s.settings.setArtLookups(false);
     s.settings.setDefaultRunner(global);
@@ -121,15 +122,20 @@ void TestQuickStart::installOnlyAfterConfirmationAndSaveOnlyToChosenGame()
     // runners only: no XSEmu Core row, and the recommended runner is picked once the GPU is known
     QVERIFY(!runner(page, QStringLiteral("xsemu")));
     QVERIFY(!runner(page, QStringLiteral("xsemu-core")));
-    QTRY_VERIFY(runner(page, nvidia)->isChecked());
-    const auto badges = runner(page, nvidia)->parentWidget()->findChildren<Badge*>();
-    for (const QString& text : {QStringLiteral("Recommended for your GPU"), QStringLiteral("NVIDIA RTX"),
-                               QStringLiteral("Precaching supported · darner.exe preload"), QStringLiteral("Not installed")}) {
-        QVERIFY2(std::any_of(badges.begin(), badges.end(), [&](Badge* badge) { return badge->isVisible() && badge->text() == text; }),
-                 qPrintable(text));
-    }
+    // larp leads the catalog's NVIDIA runners, so it is the pick; the feed pins it on every OS here
+    const auto visible = [](QRadioButton* row, const QString& text) {
+        const auto badges = row->parentWidget()->findChildren<Badge*>();
+        return std::any_of(badges.begin(), badges.end(), [&](Badge* badge) { return badge->isVisible() && badge->text() == text; });
+    };
+    QTRY_VERIFY(runner(page, QStringLiteral("larp"))->isChecked());
+    for (const QString& text : {QStringLiteral("Recommended for your GPU"), QStringLiteral("NVIDIA"), QStringLiteral("Not installed")})
+        QVERIFY2(visible(runner(page, QStringLiteral("larp")), text), qPrintable(text));
+    QVERIFY(!runner(page, nvidia)->isChecked());
+    QVERIFY(!visible(runner(page, nvidia), QStringLiteral("Recommended for your GPU")));
+    for (const QString& text : {QStringLiteral("NVIDIA RTX"), QStringLiteral("Precaching supported · darner.exe preload"), QStringLiteral("Not installed")})
+        QVERIFY2(visible(runner(page, nvidia), text), qPrintable(text));
     QCOMPARE(page.findChildren<QRadioButton*>().size(), Runners::curated().size());
-    QVERIFY(!runner(page, QStringLiteral("xvalkyrie"))->isEnabled());
+    QVERIFY(!runner(page, QStringLiteral("larp-gimzzy"))->isEnabled());
     auto* select = page.findChild<QComboBox*>(QStringLiteral("quickStartGame"));
     QVERIFY(select);
     const QString untouched = select->currentData().toString();
@@ -139,15 +145,15 @@ void TestQuickStart::installOnlyAfterConfirmationAndSaveOnlyToChosenGame()
     s.settings.setGameOverride(untouched, QStringLiteral("runner"), other);
     QCOMPARE(s.runners.status(nvidia).state, State::NotInstalled);
 
-    runner(page, QStringLiteral("victory-dexnom"))->click();
+    runner(page, QStringLiteral("victory-lite"))->click();
     QVERIFY(action(page, QStringLiteral("Build runner…")));
-    runner(page, percy)->click();
+    runner(page, badHash)->click();
     QVERIFY(click(page, QStringLiteral("Install runner…")));
     QVERIFY(click(page, QStringLiteral("Cancel")));
-    QCOMPARE(s.runners.status(percy).state, State::NotInstalled);
+    QCOMPARE(s.runners.status(badHash).state, State::NotInstalled);
     QVERIFY(click(page, QStringLiteral("Install runner…")));
     QVERIFY(click(page, QStringLiteral("Download and install")));
-    QTRY_COMPARE(s.runners.status(percy).state, State::Failed);
+    QTRY_COMPARE(s.runners.status(badHash).state, State::Failed);
     QVERIFY(action(page, QStringLiteral("Try install again…")));
     QVERIFY(!s.settings.firstLaunchDone());
     QCOMPARE(s.settings.runnerFor(chosen), global);
@@ -170,7 +176,7 @@ void TestQuickStart::installOnlyAfterConfirmationAndSaveOnlyToChosenGame()
 
 void TestQuickStart::aFailureInsideTheStartDoesNotStrandTheRunnerStep()
 {
-    const QString id = QStringLiteral("kelvaroq");
+    const QString id = QStringLiteral("larp-amd");
     // a folder where the download's .part file goes makes the first step fail inside install(), before
     // it returns: the wizard must already know the install exists, or it stays "Installing" for good
     const QString part = QDir(Paths::runnerDir(id)).filePath(QStringLiteral("download/fixture.zip.part"));
@@ -197,7 +203,7 @@ void TestQuickStart::aFailureInsideTheStartDoesNotStrandTheRunnerStep()
 void TestQuickStart::canFinishWithoutAGame()
 {
     Services s;
-    s.settings.setDefaultRunner(QStringLiteral("kelvaroq"));
+    s.settings.setDefaultRunner(QStringLiteral("larp-amd"));
     s.settings.setGameFolders({});
     s.settings.setFirstLaunchDone(false);
     s.library.rescanNow();
@@ -208,7 +214,7 @@ void TestQuickStart::canFinishWithoutAGame()
     QVERIFY(!runner(page, QStringLiteral("darner"))->isEnabled());
     QVERIFY(click(page, QStringLiteral("Open library")));
     QVERIFY(s.settings.firstLaunchDone());
-    QCOMPARE(s.settings.defaultRunner(), QStringLiteral("kelvaroq"));
+    QCOMPARE(s.settings.defaultRunner(), QStringLiteral("larp-amd"));
 }
 
 void TestQuickStart::keepsSetupRowsWhenCustomRunnerIsAddedAfterSetup()

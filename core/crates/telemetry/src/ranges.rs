@@ -6,9 +6,12 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-static SPANS: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
+use crate::owner::Owner;
 
-fn spans() -> MutexGuard<'static, BTreeMap<u64, u64>> {
+/// Each held range's base, to its length and the owner its memory is charged to, where one is named.
+static SPANS: Mutex<BTreeMap<u64, (u64, Option<Owner>)>> = Mutex::new(BTreeMap::new());
+
+fn spans() -> MutexGuard<'static, BTreeMap<u64, (u64, Option<Owner>)>> {
     SPANS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -20,7 +23,13 @@ pub struct Span {
 }
 
 pub fn span(base: u64, len: u64) -> Span {
-    spans().insert(base, len.max(1));
+    spans().insert(base, (len.max(1), None));
+    Span { base }
+}
+
+/// As [`span`], naming the owner its memory is charged to, for `telemetry.memory_spans`.
+pub fn span_of(base: u64, len: u64, owner: Owner) -> Span {
+    spans().insert(base, (len.max(1), Some(owner)));
     Span { base }
 }
 
@@ -35,17 +44,22 @@ pub fn held() -> Spans {
     Spans(spans().clone())
 }
 
-pub struct Spans(BTreeMap<u64, u64>);
+pub struct Spans(BTreeMap<u64, (u64, Option<Owner>)>);
 
 impl Spans {
     /// Whether [start, end) meets a held range. Held ranges don't overlap.
     pub fn meet(&self, start: u64, end: u64) -> bool {
-        self.0.range(..end).next_back().is_some_and(|(&base, &len)| base + len > start)
+        self.0.range(..end).next_back().is_some_and(|(&base, &(len, _))| base + len > start)
     }
 
     /// The end of the held range `at` is in, if it is in one.
     pub fn end_of(&self, at: u64) -> Option<u64> {
-        self.0.range(..=at).next_back().map(|(&base, &len)| base + len).filter(|&end| end > at)
+        self.0.range(..=at).next_back().map(|(&base, &(len, _))| base + len).filter(|&end| end > at)
+    }
+
+    /// Each held range: its base, length and owner, if named.
+    pub fn iter(&self) -> impl Iterator<Item = (u64, u64, Option<Owner>)> + '_ {
+        self.0.iter().map(|(&base, &(len, owner))| (base, len, owner))
     }
 }
 
@@ -65,5 +79,8 @@ mod tests {
         assert_eq!(now.end_of(0x7f00_0002_0000), None);
         drop(s);
         assert!(!held().meet(0x7f00_0001_0000, 0x7f00_0001_1000));
+        let named = span_of(0x7f10_0000_0000, 0x1_0000, Owner::Audio);
+        assert!(held().iter().any(|r| r == (0x7f10_0000_0000, 0x1_0000, Some(Owner::Audio))));
+        drop(named);
     }
 }

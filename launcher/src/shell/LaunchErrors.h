@@ -16,7 +16,8 @@ namespace LaunchErrors {
 
 // The Play path of every Play button: when the gate is free and the title's shaders are cold, the
 // cold-cache prompt (Warm up first / Play anyway); otherwise play() at once. A busy gate goes
-// straight to play(), whose launch check shows the stop-first dialog.
+// straight to play(), whose launch check shows the stop-first dialog. A game that runs with XSEmu
+// Core and has no count yet is checked first, and decided on the answer (or after 5 s without one).
 void confirmPlay(QWidget* window, Services& services, const Game& game, std::function<void()> play,
                  std::function<void()> warmUp);
 // True when Play would ask about the shader cache first: never warmed up on this PC, the last
@@ -25,9 +26,24 @@ void confirmPlay(QWidget* window, Services& services, const Game& game, std::fun
 // and nothing asks while the XSEmu warm-up is turned off (AppSettings::xsemuWarmup).
 bool shadersCold(Services& services, const Game& game);
 
+// Automatic save sync (SaveSync) for the runner the game runs with, before Play and when its Runs
+// with choice changes: with Settings > Saves > Bring saves over at Play on, newer saves the launcher
+// reads in any other runner's folder are converted into this runner's and put in place, each replaced
+// slot backed up. When this runner's copy and another changed since their last sync, a dialog asks
+// which to keep; next() runs once the sync is done, and not at all when the person backs out.
+void syncSaves(QWidget* window, Services& services, const Game& game, std::function<void()> next);
+
 // The emulator picker (Settings, About and the missing or too old emulator dialogs): stores the file
 // chosen as AppSettings::emulatorPathOverride. False when the user cancelled.
 bool chooseEmulator(QWidget* parent, AppSettings& settings);
+
+// The runner's setup steps (RunnerSpec::setup) Play runs first: each that is due is checked as the player,
+// without a word when it is set or not needed here; otherwise a dialog says what is missing and offers its
+// action (which runs as administrator only through Windows' own prompt), Play without it, or Cancel. play()
+// runs once every step is through; Cancel never calls it.
+void setupThenPlay(QWidget* window, Services& services, const Game& game, std::function<void()> play);
+// A sentence for a run that ended badly with a runner whose setup step is not set on this PC; empty when none.
+QString setupHint(Services& services, const RunnerSpec& runner);
 
 // Why a launch was refused (EmulatorController::checkLaunch). retry() launches again.
 void showLaunchProblem(QWidget* window, Services& services, const Game& game,

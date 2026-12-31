@@ -49,6 +49,9 @@ constexpr const char* kTag = "^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$";
 constexpr const char* kAsset = "^[0-9A-Za-z][0-9A-Za-z._+-]{0,127}$";
 constexpr const char* kVariable = "^[A-Za-z_][A-Za-z0-9_]*$";
 constexpr const char* kConfigKey = "^[A-Za-z0-9_.-]+$";
+constexpr const char* kFileKey = "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$";
+constexpr const char* kPluginExtension = "^[a-z0-9]{1,8}$";
+constexpr const char* kWinetricksVerb = "^[a-z0-9_]{1,64}$";
 const QStringList kToolchains = {QStringLiteral("git"), QStringLiteral("msvc"), QStringLiteral("rust"), QStringLiteral("cmake"), QStringLiteral("ninja")};
 
 bool isHttps(const QString& url)
@@ -243,6 +246,125 @@ bool isRunnerPath(const QString& path)
 
 quint64 gib(qint64 n) { return quint64(n) * 1024ULL * 1024ULL * 1024ULL; }
 
+// A path under a prefix's drive_c: relative, plain names, never out of it.
+bool isUnderDriveC(const QString& path) { return isInside(path) && !path.contains(QLatin1Char('{')) && !path.contains(QLatin1Char(':')); }
+
+// The entry's "linux" block (RunnerSpec::LinuxBuild); without one the runner is not available on Linux.
+// "terms": each part's name, licence, link and where it comes from
+QList<RunnerSpec::Term> readTerms(Reader& r)
+{
+    using From = RunnerSpec::Term::From;
+    QList<RunnerSpec::Term> out;
+    for (const QJsonValue& v : r.array("terms")) {
+        Reader t(v.toObject(), QStringLiteral("terms[]."));
+        RunnerSpec::Term term{t.str("name", true), t.str("licence", true), t.str("url"),
+                              t.choice("from", {{"runner", From::Runner}, {"package", From::Package}, {"fetch", From::Fetch}, {"build", From::Build}, {"runtime", From::Runtime}},
+                                       From::Package, true),
+                              t.str("note")};
+        if (!term.url.isEmpty() && !isHttps(term.url))
+            t.failField(QStringLiteral("url"), QStringLiteral("is not an https URL"));
+        else if (term.unknown() != term.url.isEmpty())
+            t.failField(QStringLiteral("url"), term.unknown() ? QStringLiteral("is set for an unknown licence") : QStringLiteral("is missing"));
+        r.fail(t.problem());
+        out << term;
+    }
+    return out;
+}
+
+void readLinux(Reader& r, RunnerSpec* s)
+{
+    RunnerSpec::LinuxBuild& l = s->linuxBuild;
+    if (!r.has("linux")) {
+        l.support = RunnerSpec::LinuxSupport::None;
+        return;
+    }
+    Reader x(r.object("linux"), QStringLiteral("linux."));
+    l.support = x.choice("support", {{"none", RunnerSpec::LinuxSupport::None}, {"experimental", RunnerSpec::LinuxSupport::Experimental},
+                                     {"supported", RunnerSpec::LinuxSupport::Supported}},
+                         RunnerSpec::LinuxSupport::None, true);
+    l.note = x.str("note");
+    if (l.support != RunnerSpec::LinuxSupport::Supported && l.note.isEmpty())
+        x.failField(QStringLiteral("note"), QStringLiteral("must say why when support is not \"supported\""));
+    l.releaseTag = x.str("releaseTag", kTag, QStringLiteral("is not a plain version tag"));
+    l.assetName = x.str("assetName", kAsset, QStringLiteral("is not a plain file name"));
+    l.assetSha256 = x.str("assetSha256", kSha256, QStringLiteral("is not a lowercase SHA-256"));
+    l.assetUrl = x.str("assetUrl");
+    if (!l.assetUrl.isEmpty() && !isHttps(QString(l.assetUrl).replace(QLatin1String("{tag}"), QStringLiteral("t"))))
+        x.failField(QStringLiteral("assetUrl"), QStringLiteral("is not an https URL"));
+    const int pinned = int(!l.releaseTag.isEmpty()) + int(!l.assetName.isEmpty()) + int(!l.assetSha256.isEmpty());
+    if (pinned != 0 && pinned != 3)
+        x.fail(QStringLiteral("linux names releaseTag, assetName and assetSha256 together, or none of them"));
+    if (pinned == 3 && s->install != RunnerSpec::Install::ReleaseAsset)
+        x.fail(QStringLiteral("linux pins a release asset for a runner that is not installed from one"));
+    if (pinned == 3 && l.assetUrl.isEmpty() && s->repo.isEmpty()
+        && std::none_of(s->mirrors.cbegin(), s->mirrors.cend(), [](const RunnerSpec::Mirror& m) { return !m.repo.isEmpty(); }))
+        x.fail(QStringLiteral("linux pins an asset with no repo or assetUrl to download it from"));
+    if (!l.assetUrl.isEmpty() && pinned == 0)
+        x.failField(QStringLiteral("assetUrl"), QStringLiteral("is set without a Linux pin"));
+    l.executable = x.str("executable");
+    if (!l.executable.isEmpty() && !isInside(l.executable))
+        x.failField(QStringLiteral("executable"), QStringLiteral("is outside the install"));
+    l.fileSha256 = x.map("fileSha256");
+    for (const auto& [file, sha] : std::as_const(l.fileSha256)) {
+        if (!isInside(file) || !matches(kSha256, sha))
+            x.failField(QStringLiteral("fileSha256"), QStringLiteral("must map paths inside the asset to lowercase SHA-256s"));
+    }
+    for (const QString& vendor : x.list("recommendFor")) {
+        if (vendor == QLatin1String("nvidia"))
+            l.recommendFor << RunnerSpec::Vendor::Nvidia;
+        else if (vendor == QLatin1String("amd"))
+            l.recommendFor << RunnerSpec::Vendor::Amd;
+        else
+            x.failField(QStringLiteral("recommendFor"), QStringLiteral("holds \"%1\", which is not amd or nvidia").arg(vendor));
+    }
+    if (!l.recommendFor.isEmpty() && l.support != RunnerSpec::LinuxSupport::Supported)
+        x.failField(QStringLiteral("recommendFor"), QStringLiteral("is set on a runner that is not supported on Linux"));
+    if (x.has("wine")) {
+        Reader w(x.object("wine"), QStringLiteral("linux.wine."));
+        l.winetricks = w.list("winetricks");
+        for (const QString& verb : std::as_const(l.winetricks)) {
+            if (!matches(kWinetricksVerb, verb))
+                w.failField(QStringLiteral("winetricks"), QStringLiteral("holds \"%1\", which is not a winetricks verb").arg(verb));
+        }
+        for (const QJsonValue& v : w.array("prefixFiles")) {
+            Reader f(v.toObject(), QStringLiteral("linux.wine.prefixFiles[]."));
+            RunnerSpec::LinuxBuild::PrefixFile file{f.str("url", true), f.str("sha256", kSha256, QStringLiteral("is not a lowercase SHA-256")),
+                                                    f.str("cabMember", kAsset, QStringLiteral("is not a plain file name")), f.str("to", true), f.list("replaces")};
+            if (file.sha256.isEmpty())
+                f.failField(QStringLiteral("sha256"), QStringLiteral("is missing"));
+            if (!file.url.isEmpty() && !isHttps(file.url))
+                f.failField(QStringLiteral("url"), QStringLiteral("is not an https URL"));
+            if (!file.to.isEmpty() && !isUnderDriveC(file.to))
+                f.failField(QStringLiteral("to"), QStringLiteral("is not a path under the prefix's drive_c"));
+            for (const QString& sha : std::as_const(file.replaces)) {
+                if (!matches(kSha256, sha))
+                    f.failField(QStringLiteral("replaces"), QStringLiteral("holds \"%1\", which is not a lowercase SHA-256").arg(sha));
+            }
+            w.fail(f.problem());
+            l.prefixFiles << file;
+        }
+        l.environment = w.environment("environment");
+        l.nvidiaEnvironment = w.environment("nvidiaEnvironment");
+        l.amdEnvironment = w.environment("amdEnvironment");
+        static const QStringList own{QStringLiteral("WINEPREFIX"), QStringLiteral("STEAM_COMPAT_DATA_PATH"), QStringLiteral("STEAM_COMPAT_CLIENT_INSTALL_PATH"),
+                                     QStringLiteral("PROTONPATH"), QStringLiteral("GAMEID"), QStringLiteral("XSEMU_TREE")};
+        for (const auto& [field, entries] : {std::pair{"environment", &l.environment}, std::pair{"nvidiaEnvironment", &l.nvidiaEnvironment},
+                                             std::pair{"amdEnvironment", &l.amdEnvironment}}) {
+            for (const auto& entry : std::as_const(*entries)) {
+                if (own.contains(entry.first))
+                    w.failField(QLatin1String(field), QStringLiteral("sets %1, which the launcher sets for the runner's prefix").arg(entry.first));
+            }
+        }
+        l.skipSetup = w.list("skipSetup");
+        for (const QString& key : std::as_const(l.skipSetup)) {
+            if (std::none_of(s->setup.cbegin(), s->setup.cend(), [&key](const RunnerSpec::SetupStep& st) { return st.key == key; }))
+                w.failField(QStringLiteral("skipSetup"), QStringLiteral("names %1, which is not one of its setup steps").arg(key));
+        }
+        x.fail(w.problem());
+    }
+    r.fail(x.problem());
+}
+
 // One entry as a RunnerSpec, or why it cannot be used.
 QString readRunner(const QJsonObject& o, RunnerSpec* out)
 {
@@ -259,14 +381,39 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
     s.repo = r.str("repo", kRepo, QStringLiteral("is not owner/name"));
     if (!s.forge.isEmpty() && s.repo.isEmpty())
         r.fail(QStringLiteral("forge names no repo on it"));
+    {
+        // a kind this launcher does not know yet is a website: its label still says where it is from
+        Reader src(r.object("source"), QStringLiteral("source."));
+        const QString kind = src.str("kind");
+        s.source.kind = kind == QLatin1String("github")    ? RunnerSpec::Source::Kind::GitHub
+                        : kind == QLatin1String("fluxer")  ? RunnerSpec::Source::Kind::Fluxer
+                        : kind == QLatin1String("discord") ? RunnerSpec::Source::Kind::Discord
+                        : kind.isEmpty()                   ? RunnerSpec::Source::Kind::None
+                                                           : RunnerSpec::Source::Kind::Website;
+        s.source.label = src.str("label");
+        s.source.url = src.str("url");
+        if (!s.source.url.isEmpty() && !isHttps(s.source.url))
+            src.failField(QStringLiteral("url"), QStringLiteral("is not an https URL"));
+        if (s.source.kind != RunnerSpec::Source::Kind::None && s.source.label.isEmpty())
+            src.fail(QStringLiteral("source names no label"));
+        r.fail(src.problem());
+        // an entry from before "source" said where its repository is, and that is where it is from
+        if (s.source.kind == RunnerSpec::Source::Kind::None && !s.repo.isEmpty()) {
+            s.source = s.forge.isEmpty() ? RunnerSpec::Source{RunnerSpec::Source::Kind::GitHub, QStringLiteral("GitHub"), s.repoUrl()}
+                                         : RunnerSpec::Source{RunnerSpec::Source::Kind::Website, s.forgeName(), s.repoUrl()};
+        }
+    }
     s.summary = r.str("summary", true);
     s.badge = r.str("badge");
     s.licence = r.str("licence", true);
+    s.terms = readTerms(r);
     s.note = r.str("note");
     s.disclaimer = r.str("disclaimer");
     s.replacedBy = r.str("replacedBy");
+    s.withdrawn = r.str("withdrawn");
+    if (!s.withdrawn.isEmpty() && !s.replacedBy.isEmpty())
+        r.failField(QStringLiteral("withdrawn"), QStringLiteral("is set on a replaced runner, whose replacement says where it went"));
     s.consoleOnly = r.choice<QString>("consoleOnly", {{"anaconda", QStringLiteral("anaconda")}, {"lockhart", QStringLiteral("lockhart")}}, {});
-    s.windowsOnly = r.flag("windowsOnly");
     s.recommendFor = r.choice("recommendFor", {{"amd", RunnerSpec::Vendor::Amd}, {"nvidia", RunnerSpec::Vendor::Nvidia}}, RunnerSpec::Vendor::Any);
     s.recommendWhy = r.str("recommendWhy");
     s.recommendMinRamBytes = gib(r.integer("recommendMinRamGiB", 0, 4096));
@@ -322,9 +469,14 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
     }
     for (const QJsonValue& v : r.array("fetches")) {
         Reader f(v.toObject(), QStringLiteral("fetches[]."));
-        RunnerSpec::Fetch fetch{f.str("url", true), f.str("sha256", kSha256, QStringLiteral("is not a lowercase SHA-256")), f.str("to", true)};
+        RunnerSpec::Fetch fetch{f.str("url", true), f.str("sha256", kSha256, QStringLiteral("is not a lowercase SHA-256")), f.str("to", true), f.str("member"),
+                                f.str("archiveSha256", kSha256, QStringLiteral("is not a lowercase SHA-256"))};
         if (fetch.sha256.isEmpty())
             f.failField(QStringLiteral("sha256"), QStringLiteral("is missing"));
+        if (!fetch.member.isEmpty() && !isInside(fetch.member))
+            f.failField(QStringLiteral("member"), QStringLiteral("is not a path inside the archive"));
+        if (fetch.member.isEmpty() != fetch.archiveSha256.isEmpty())
+            f.failField(QStringLiteral("archiveSha256"), fetch.member.isEmpty() ? QStringLiteral("is set without a member") : QStringLiteral("is missing for the member"));
         if (!fetch.url.isEmpty() && !isHttps(fetch.url))
             f.failField(QStringLiteral("url"), QStringLiteral("is not an https URL"));
         if (!fetch.to.isEmpty() && !isInside(fetch.to))
@@ -358,6 +510,7 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
         option.key = op.str("key", true);
         option.label = op.str("label", true);
         option.description = op.str("description");
+        option.category = SettingCategories::fromName(op.str("category"));
         if (!op.has("on"))
             op.failField(QStringLiteral("on"), QStringLiteral("is missing"));
         option.on = op.flag("on");
@@ -373,8 +526,20 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
         setting.key = st.str("key", true);
         setting.label = st.str("label", true);
         setting.description = st.str("description");
+        setting.category = SettingCategories::fromName(st.str("category"));
         setting.variable = st.str("variable");
         setting.arguments = st.list("arguments");
+        setting.runnerArguments = st.list("runnerArguments");
+        setting.file = st.str("file");
+        setting.fileKey = st.str("fileKey");
+        if (setting.file.isEmpty() != setting.fileKey.isEmpty())
+            st.fail(QStringLiteral("settings[] names file and fileKey together, or neither"));
+        if (!setting.file.isEmpty() && !isRunnerPath(setting.file))
+            st.failField(QStringLiteral("file"), QStringLiteral("is not inside {runnerDir}/ or {installDir}/"));
+        if (!setting.fileKey.isEmpty() && !matches(kFileKey, setting.fileKey))
+            st.failField(QStringLiteral("fileKey"), QStringLiteral("is not a table and a key, each of letters, digits, _ and -"));
+        if (!setting.file.isEmpty() && (!setting.variable.isEmpty() || !setting.arguments.isEmpty() || !setting.runnerArguments.isEmpty()))
+            st.fail(QStringLiteral("settings[] sets a file key and also a variable or arguments"));
         const QJsonArray choices = st.array("choices");
         if (choices.size() < 2)
             st.failField(QStringLiteral("choices"), QStringLiteral("needs the default and at least one more"));
@@ -384,10 +549,80 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
             if (!ch.has("value"))
                 ch.failField(QStringLiteral("value"), QStringLiteral("is missing"));
             setting.values << ch.str("value");
+            if (!setting.file.isEmpty() && (setting.values.last().contains(QLatin1Char('\n')) || setting.values.last().contains(QLatin1Char('\r'))))
+                ch.failField(QStringLiteral("value"), QStringLiteral("is more than one line, which a file key cannot hold"));
             st.fail(ch.problem());
         }
         r.fail(st.problem());
         s.settings << setting;
+    }
+    for (const QJsonValue& v : r.array("setup")) {
+        Reader st(v.toObject(), QStringLiteral("setup[]."));
+        RunnerSpec::SetupStep step;
+        step.key = st.str("key", true);
+        step.label = st.str("label", true);
+        step.description = st.str("description");
+        step.action = st.str("action", true);
+        step.gpu = st.choice("gpu", {{"amd", RunnerSpec::Vendor::Amd}, {"nvidia", RunnerSpec::Vendor::Nvidia}}, RunnerSpec::Vendor::Any);
+        step.program = st.str("program");
+        if (!step.program.isEmpty() && !isInside(step.program))
+            st.failField(QStringLiteral("program"), QStringLiteral("is outside the install"));
+        const auto command = [&st](const char* key, bool required) -> std::optional<RunnerSpec::SetupStep::Command> {
+            if (!st.has(key)) {
+                if (required)
+                    st.failField(QLatin1String(key), QStringLiteral("is missing"));
+                return std::nullopt;
+            }
+            Reader c(st.object(key), QStringLiteral("setup[].%1.").arg(QLatin1String(key)));
+            RunnerSpec::SetupStep::Command cmd;
+            cmd.args = c.list("args");
+            const QJsonObject codes = c.object("exitCodes");
+            if (codes.isEmpty())
+                c.failField(QStringLiteral("exitCodes"), QStringLiteral("is missing"));
+            for (auto it = codes.begin(); it != codes.end(); ++it) {
+                bool number = false;
+                const int code = it.key().toInt(&number);
+                const QString meaning = it.value().toString();
+                static const QHash<QString, RunnerSpec::SetupStep::Outcome> outcomes = {
+                    {QStringLiteral("done"), RunnerSpec::SetupStep::Outcome::Done},
+                    {QStringLiteral("notDone"), RunnerSpec::SetupStep::Outcome::NotDone},
+                    {QStringLiteral("needsAdmin"), RunnerSpec::SetupStep::Outcome::NeedsAdmin},
+                    {QStringLiteral("failed"), RunnerSpec::SetupStep::Outcome::Failed},
+                    {QStringLiteral("notApplicable"), RunnerSpec::SetupStep::Outcome::NotApplicable}};
+                if (!number || !outcomes.contains(meaning))
+                    c.failField(QStringLiteral("exitCodes"), QStringLiteral("holds \"%1\": \"%2\", which is not an exit code and an outcome this launcher knows").arg(it.key(), meaning));
+                else
+                    cmd.exitCodes.insert(code, outcomes.value(meaning));
+            }
+            st.fail(c.problem());
+            return cmd;
+        };
+        step.check = command("check", false);
+        step.apply = command("apply", true).value_or(RunnerSpec::SetupStep::Command{});
+        step.undo = command("undo", false);
+        step.undoAction = st.str("undoAction");
+        if (step.undo.has_value() != !step.undoAction.isEmpty())
+            st.fail(QStringLiteral("setup[] names undo and undoAction together, or neither"));
+        step.elevate = st.choice("elevate", {{"never", RunnerSpec::SetupStep::Elevate::Never}, {"needsAdmin", RunnerSpec::SetupStep::Elevate::NeedsAdmin},
+                                             {"always", RunnerSpec::SetupStep::Elevate::Always}},
+                                 RunnerSpec::SetupStep::Elevate::Never);
+        step.checkEveryPlay = st.flag("checkEveryPlay");
+        step.state = st.list("state");
+        for (const QString& file : std::as_const(step.state)) {
+            if (!isInside(file))
+                st.failField(QStringLiteral("state"), QStringLiteral("names %1, which is outside the install").arg(file));
+        }
+        for (const RunnerSpec::SetupStep& other : std::as_const(s.setup)) {
+            if (other.key == step.key)
+                st.failField(QStringLiteral("key"), QStringLiteral("is used by another step"));
+        }
+        r.fail(st.problem());
+        s.setup << step;
+    }
+    for (const QJsonValue& v : r.array("keys")) {
+        Reader k(v.toObject(), QStringLiteral("keys[]."));
+        s.keys << RunnerSpec::GameKey{k.str("keys", true), k.str("action", true)};
+        r.fail(k.problem());
     }
     for (const QJsonValue& v : r.array("precache")) {
         Reader p(v.toObject(), QStringLiteral("precache[]."));
@@ -411,6 +646,25 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
     s.cacheDir = r.str("cacheDir");
     if (!s.cacheDir.isEmpty() && !isRunnerPath(s.cacheDir))
         r.failField(QStringLiteral("cacheDir"), QStringLiteral("is not inside {runnerDir}/ or {installDir}/"));
+    s.brokenVersions = r.list("brokenVersions");
+    if (s.brokenVersions.contains(QString()))
+        r.failField(QStringLiteral("brokenVersions"), QStringLiteral("has an empty version"));
+    else if (s.isBrokenVersion(s.pinnedVersion()))
+        r.failField(QStringLiteral("brokenVersions"), QStringLiteral("names the pinned version"));
+    else if (!s.brokenVersions.isEmpty() && !s.replacedBy.isEmpty())
+        r.failField(QStringLiteral("brokenVersions"), QStringLiteral("is set on a replaced runner, which has no update to offer"));
+    s.supersededVersions = r.list("supersededVersions");
+    if (s.supersededVersions.contains(QString()))
+        r.failField(QStringLiteral("supersededVersions"), QStringLiteral("has an empty version"));
+    else if (s.isSupersededVersion(s.pinnedVersion()))
+        r.failField(QStringLiteral("supersededVersions"), QStringLiteral("names the pinned version"));
+    s.clearOnVersionChange = r.list("clearOnVersionChange");
+    for (const QString& folder : s.clearOnVersionChange) {
+        // a folder below the runner's own or its install, every name plain (RunnerSpec::isPlainFolder):
+        // no short name, stream, trailing dot or "." that could name the install another way
+        if (!RunnerSpec::isPlainFolder(folder))
+            r.failField(QStringLiteral("clearOnVersionChange"), QStringLiteral("names %1, which is not a folder inside {runnerDir}/ or {installDir}/").arg(folder));
+    }
     s.configFile = r.str("configFile");
     if (!s.configFile.isEmpty() && !isRunnerPath(s.configFile))
         r.failField(QStringLiteral("configFile"), QStringLiteral("is not inside {runnerDir}/ or {installDir}/"));
@@ -437,6 +691,29 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
         r.fail(c.problem());
         s.carrySettings << carry;
     }
+    if (r.has("mods")) {
+        Reader m(r.object("mods"), QStringLiteral("mods."));
+        s.mods.gameFiles = m.choice("gameFiles", {{"linkedFolder", true}}, false);
+        s.mods.note = m.str("note");
+        if (m.has("plugins")) {
+            Reader p(m.object("plugins"), QStringLiteral("mods.plugins."));
+            s.mods.pluginsInto = p.str("into", true);
+            // a folder the runner owns: every plugin copied there is taken out after the run
+            if (!s.mods.pluginsInto.isEmpty() && !isRunnerPath(s.mods.pluginsInto))
+                p.failField(QStringLiteral("into"), QStringLiteral("is not inside {runnerDir}/ or {installDir}/"));
+            s.mods.pluginExtensions = p.list("extensions");
+            if (s.mods.pluginExtensions.isEmpty())
+                p.failField(QStringLiteral("extensions"), QStringLiteral("is missing or empty"));
+            for (const QString& ext : std::as_const(s.mods.pluginExtensions)) {
+                if (!matches(kPluginExtension, ext))
+                    p.failField(QStringLiteral("extensions"), QStringLiteral("holds \"%1\", which is not a lowercase extension without its dot").arg(ext));
+            }
+            m.fail(p.problem());
+        }
+        if (!s.mods.loadsMods())
+            m.fail(QStringLiteral("mods names neither gameFiles nor plugins"));
+        r.fail(m.problem());
+    }
     s.windowReadyLine = r.str("windowReadyLine");
     s.stop = r.choice("stop", {{"controlPipe", RunnerSpec::Stop::ControlPipe}, {"closeWindow", RunnerSpec::Stop::CloseWindow},
                                {"sysCommandClose", RunnerSpec::Stop::SysCommandClose}, {"kill", RunnerSpec::Stop::Kill}},
@@ -446,6 +723,7 @@ QString readRunner(const QJsonObject& o, RunnerSpec* out)
                        RunnerSpec::Embed::Docked);
     s.canPause = r.flag("canPause");
     s.canOverlay = r.flag("canOverlay");
+    readLinux(r, &s);
 
     // what it installs from, pinned: a release asset by its SHA-256, a commit by its id, a mirrored
     // source archive by its SHA-256
@@ -498,21 +776,25 @@ RunnerSpec protocolCore()
 }
 
 // %XSEMU_RUNNER_FEED% names a JSON file that re-pins runners, for tests and the screenshot lever:
-// {"kelvaroq": {"tag": "...", "asset": "...", "sha256": "...", "url": "file:///...", "executable": "...",
+// {"darner": {"tag": "...", "asset": "...", "sha256": "...", "url": "file:///...", "executable": "...",
 //   "launchArgs": [...], "precache": [{"args": [...], "parser": "...", "check": true, "closeStdin": true}],
-//   "cacheDir": "..."}, "victory-dexnom": {"commit": "...", "repo": "file:///...", "buildSteps": [[...]],
+//   "cacheDir": "..."}, "victory-lite": {"commit": "...", "repo": "file:///...", "buildSteps": [[...]],
 //   "artifacts": {"built": "in-bin"}}}
 // A "repo" is on GitHub unless the entry names its "forge" too. A re-pinned runner keeps none of the
 // curated mirrors; "mirrors": [{"forge": "...", "repo": "...", "url": "file:///..."}] names its own.
-// {"keep": true} keeps the curated pin and only lifts the Windows-only limit.
-void applyFeed(QList<RunnerSpec>& list)
+// Nor does it keep the curated terms, which are the real package's: "terms": [...] as the catalog
+// writes them names its own.
+// A re-pinned runner the catalog withdrew installs again. {"keep": true} keeps the curated pin and only lifts the Linux limit. On Linux a runner the feed names
+// keeps its catalog entry as Windows has it (RunnerSpec::forLinux is not applied): a stand-in plays it.
+QStringList applyFeed(QList<RunnerSpec>& list)
 {
     const QString path = qEnvironmentVariable("XSEMU_RUNNER_FEED");
     if (path.isEmpty())
-        return;
+        return {};
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
-        return;
+        return {};
+    QStringList fed;
     const QJsonObject feed = QJsonDocument::fromJson(f.readAll()).object();
     auto strings = [](const QJsonValue& v) {
         QStringList out;
@@ -524,7 +806,8 @@ void applyFeed(QList<RunnerSpec>& list)
         const QJsonObject o = feed.value(r.id).toObject();
         if (o.isEmpty() || r.shipsWithLauncher())
             continue;
-        r.windowsOnly = false;
+        fed << r.id;
+        r.linuxBuild.support = RunnerSpec::LinuxSupport::Supported;
         // The pre-cache is a capability, not part of the pin: a feed may correct it on a platform
         // where it differs ("precache": [] says the runner has none) even while it keeps the pin.
         if (o.contains(QLatin1String("precache"))) {
@@ -538,6 +821,8 @@ void applyFeed(QList<RunnerSpec>& list)
         }
         if (o.value(QLatin1String("keep")).toBool())
             continue; // the curated pin as it is, on any OS: a stand-in program plays the runner
+        // a re-pinned runner installs from the feed's pin, even one the catalog withdrew
+        r.withdrawn.clear();
         // the curated mirrors serve the curated pin, not this one: only the feed's own are tried
         r.mirrors.clear();
         for (const QJsonValue& m : o.value(QLatin1String("mirrors")).toArray()) {
@@ -568,10 +853,18 @@ void applyFeed(QList<RunnerSpec>& list)
         r.fileSha256.clear();
         r.copyFiles.clear();
         r.fetches.clear();
+        // what the curated package comes under is not what a stand-in program does: a feed names its own
+        if (o.contains(QLatin1String("terms"))) {
+            Reader terms(o);
+            r.terms = readTerms(terms);
+        } else {
+            r.terms.clear();
+        }
         r.toolchains.clear();
         r.environment.clear();
         r.options.clear();
         r.settings.clear();
+        r.setup.clear();
         r.configFile.clear();
         r.configPaths.clear();
         if (o.contains(QLatin1String("buildSteps"))) {
@@ -586,6 +879,7 @@ void applyFeed(QList<RunnerSpec>& list)
                 r.artifacts << qMakePair(it.key(), it.value().toString());
         }
     }
+    return fed;
 }
 
 QList<RunnerSpec> assemble(const QList<RunnerSpec>& catalog)
@@ -594,7 +888,16 @@ QList<RunnerSpec> assemble(const QList<RunnerSpec>& catalog)
     if (!qEnvironmentVariable("XSEMU_EMULATOR").trimmed().isEmpty())
         list << protocolCore();
     list << catalog;
-    applyFeed(list);
+    const QStringList fed = applyFeed(list);
+#ifdef Q_OS_LINUX
+    // a runner the feed names is played by a stand-in program as its catalog entry is, on any OS
+    for (RunnerSpec& r : list) {
+        if (!r.shipsWithLauncher() && !fed.contains(r.id))
+            r = r.forLinux();
+    }
+#else
+    Q_UNUSED(fed);
+#endif
     return list;
 }
 

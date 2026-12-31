@@ -42,7 +42,7 @@ unsafe impl Sync for Chunk {}
 
 impl Drop for Chunk {
     fn drop(&mut self) {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         if let Some(bound) = self.bound.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.bindless.unmap(bound);
         }
@@ -54,6 +54,8 @@ pub struct Code {
     chunk: Arc<Chunk>,
     first: u32,
     units: u32,
+    /// The program the code is, named for `gpu.time_calls` and the indirect guard's and `gpu.binds_diag`'s logs (hashed only while one of them is on).
+    pub program: super::call_times::Program,
 }
 
 impl Code {
@@ -65,7 +67,7 @@ impl Code {
 
 impl Drop for Code {
     fn drop(&mut self) {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         self.chunk.free.lock().unwrap_or_else(|e| e.into_inner()).free(self.first, self.units);
     }
 }
@@ -73,7 +75,7 @@ impl Drop for Code {
 impl CodeArena {
     /// A copy of `code` the GPU can read at [`Code::address`].
     pub fn place(&self, device: &ID3D12Device, bindless: &Arc<Bindless>, code: &[u32]) -> windows::core::Result<Code> {
-        let _scope = owner_scope(Owner::TitleGraphics);
+        let _scope = owner_scope(Owner::GpuObjects);
         let bytes = (code.len() as u64 * 4).max(4);
         let units = bytes.div_ceil(ALIGN) as u32;
         let mut chunks = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
@@ -93,7 +95,12 @@ impl CodeArena {
         unsafe {
             std::ptr::copy_nonoverlapping(code.as_ptr().cast::<u8>(), chunk.upload.at.add(first as usize * ALIGN as usize), code.len() * 4)
         };
-        Ok(Code { chunk, first, units })
+        let program = if super::call_times::on() || super::clamp::budget().is_some() || super::binds::on() {
+            super::call_times::Program::of(code)
+        } else {
+            super::call_times::Program { id: 0, dwords: code.len() as u32 }
+        };
+        Ok(Code { chunk, first, units, program })
     }
 }
 
@@ -101,7 +108,7 @@ impl Chunk {
     fn new(device: &ID3D12Device, bindless: &Arc<Bindless>, bytes: u64) -> windows::core::Result<Chunk> {
         let bytes = bytes.next_multiple_of(PAGE);
         let upload = Upload::new(device, bytes)?;
-        let range = Region::reserve(None, bytes as usize, Owner::TitleGraphics).map_err(|e| {
+        let range = Region::reserve(None, bytes as usize, Owner::GpuObjects).map_err(|e| {
             eprintln!("xsemu-core: d3d12_xs: no address range for {bytes:#x} bytes of program code: {e}");
             windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY)
         })?;
@@ -114,7 +121,7 @@ impl Chunk {
             bound: Mutex::new(Some(bound)),
             bindless: bindless.clone(),
             free: Mutex::new(Ranges::new((bytes / ALIGN) as u32)),
-            _charge: charge(Owner::TitleGraphics, Domain::Ram, bytes),
+            _charge: charge(Owner::GpuObjects, Domain::Ram, bytes),
         })
     }
 }

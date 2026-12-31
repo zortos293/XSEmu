@@ -73,9 +73,13 @@ struct SettingDef {
     QStringList options; // choice: a value is one of these names
 };
 
+// One entry of a settings schema, as the Core writes it.
+SettingDef settingDef(const QJsonObject& o);
+
 // The schema and every value by id, after hello and on {"cmd":"settings"}.
 struct Settings {
     QList<SettingDef> schema;
+    QJsonArray schemaJson; // the schema as sent, for AppSettings::coreSettingsSchema
     QJsonObject values;
 };
 
@@ -132,6 +136,12 @@ struct WarmupDone {
     int code = 0;
 };
 
+// warm-up --check: the game's recorded pipelines, and those no warm-up has built for this PC's GPU and driver
+struct WarmupCheck {
+    qint64 pipelines = 0;
+    qint64 unwarmed = 0;
+};
+
 struct Error {
     QString message;
 };
@@ -144,7 +154,7 @@ struct Invalid {
     QString reason;
 };
 
-using Event = std::variant<Invalid, Unknown, Hello, State, Stats, Key, Exit, Settings, Setting, SettingError, WarmupStart, WarmupProgress, WarmupDone, Error>;
+using Event = std::variant<Invalid, Unknown, Hello, State, Stats, Key, Exit, Settings, Setting, SettingError, WarmupStart, WarmupProgress, WarmupDone, WarmupCheck, Error>;
 
 Event parse(const QByteArray& line);
 

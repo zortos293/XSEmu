@@ -1,9 +1,12 @@
 // fake-xsemu: the XSEmu.exe command line of docs/launcher-protocol.md for launcher development.
 //   fake-xsemu run [--host-hwnd <hex>] [--control-pipe <name>] [--settings <file.toml>] <game folder> [-- args]
-//   fake-xsemu warm-up [--full] [--progress-json]
+//   fake-xsemu warm-up [--full | --check] [--progress-json]
+// FAKE_XSEMU_UNWARMED = what warm-up --check says no warm-up has built (unset: it says nothing, as an old Core)
+// FAKE_XSEMU_CHECK_DELAY_MS = how long warm-up --check takes before it answers
 // FAKE_XSEMU_SCENARIO = ok | crash | device_removed | files_missing | slow_boot | settings | warmup_fail |
 //                       warmup_partial | warmup_ram_floor | warmup_refuse
-//   settings: protocol v2, a small settings schema that --settings seeds, set/settings answered
+//   settings: protocol v2, a small settings schema that --settings seeds, set/settings answered;
+//             its console.profile names the hello's device_type, as the Core's does
 // FAKE_XSEMU_VERSION_DELAY_MS = how long --version takes to answer (default 0)
 // FAKE_XSEMU_ENV_DUMP = a folder: run and warm-up write their XCL_* environment, sorted, to <folder>/<run|warm-up>.env
 #include "FakeRun.h"
@@ -60,6 +63,15 @@ int main(int argc, char** argv)
     if (args.first() == QLatin1String("--help"))
         return usage(stdout);
 
+    if (args.first() == QLatin1String("warm-up") && args.contains(QStringLiteral("--check"))) {
+        if (const int delay = qEnvironmentVariableIntValue("FAKE_XSEMU_CHECK_DELAY_MS"); delay > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        if (qEnvironmentVariableIsSet("FAKE_XSEMU_UNWARMED")) {
+            const int unwarmed = qEnvironmentVariableIntValue("FAKE_XSEMU_UNWARMED");
+            std::printf("{\"ev\":\"warmup_check\",\"pipelines\":%d,\"unwarmed\":%d}\n", unwarmed + 10, unwarmed);
+        }
+        return 0;
+    }
     if (args.first() == QLatin1String("warm-up")) {
         dumpEnvironment(args.first());
         QCoreApplication app(argc, argv);

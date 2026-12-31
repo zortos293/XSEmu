@@ -5,7 +5,10 @@
 //! (`Bindings::null_view`), which read 0 and drop writes, so no access waits behind a branch: branches in every load
 //! and store made programs the host's compiler took tens of seconds over. A page with a write view is read through
 //! it, never its read view: the dispatch may write it, so it stays in UNORDERED_ACCESS, where a read through an SRV
-//! is invalid. A read loads through both views, the one it doesn't use being the null one, and ORs them.
+//! is invalid. A read loads through both views, the one it doesn't use being the null one, and ORs them. The dwords of
+//! one access span at most two pages, and each dword takes its own page's: the first page's views are loaded four
+//! dwords at a time, the last page's (where the access runs over into it) a dword at a time; a dword the access
+//! doesn't read is 0.
 //!
 //! Scalar loads: `s_load_dword*` from an address in an SGPR pair, `s_buffer_load_dword*` from a V#'s range, each dword
 //! checked against it (bytes `num_records`, times the stride when it has one); a dword out of range, unmapped, or past
@@ -78,6 +81,8 @@ struct Page {
     srv: Value,
     uav: Value,
     offset: Value,
+    /// A known run's ([`Ctx::known_run`]): every address in it is at `offset` plus its low 32 bits, whatever its page.
+    whole: bool,
 }
 
 /// Whether a program reaches title memory, so its prologue binds `b1` and the directory.
@@ -245,7 +250,17 @@ fn part(rest: &str) -> Option<Access> {
 }
 
 /// The dwords a scalar load reads.
-fn dwords(op: Op) -> Option<u32> {
+/// The dwords an `s_load_dword*` (not an `s_buffer_load`) reads.
+pub(super) fn scalar_load_dwords(op: Op) -> Option<u32> {
+    dwords(op).filter(|_| op.format() == crate::isa::Format::Smem && !op.name().starts_with("s_buffer_"))
+}
+
+/// The dwords an `s_buffer_load_*` reads.
+pub(super) fn buffer_load_dwords(op: Op) -> Option<u32> {
+    dwords(op).filter(|_| op.format() == crate::isa::Format::Smem && op.name().starts_with("s_buffer_"))
+}
+
+pub(super) fn dwords(op: Op) -> Option<u32> {
     match access(op) {
         Some(Access::Load(n)) => Some(n),
         _ => None,
@@ -295,7 +310,7 @@ impl Ctx<'_, '_> {
             let row = self.i32((dword / 4).into());
             let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[b1, row]);
             let remap = self.b.extract_value(row, dword % 4);
-            self.heap_view(remap, shape::STRUCTURED_BUFFER, false, 4, false)
+            self.heap_view(remap, shape::STRUCTURED_BUFFER, false, 8, false)
         });
         let samplers = self.program.blocks.iter().flat_map(|b| &b.insts).any(|i| super::images::reads_sampler(i.op)).then(|| {
             let remap = self.b.extract_value(row, 2);
@@ -307,8 +322,7 @@ impl Ctx<'_, '_> {
             let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[b1, row]);
             self.b.extract_value(row, dword % 4)
         };
-        let uav_offset = self.b.extract_value(row, 3);
-        let null_uav = self.b.bin(BinOp::Add, null_srv, uav_offset);
+        let null_uav = self.b.extract_value(row, 3);
         self.memory = Some(Memory { top, blocks, bindings: b1, remap, samplers, null_srv, null_uav });
     }
 
@@ -358,18 +372,27 @@ impl Ctx<'_, '_> {
         self.op_call("dx.op.annotateHandle", 216, self.t.handle, &[self.t.handle, props_ty], RN, &[h, props])
     }
 
-    /// The `ResourceDescriptorHeap` index of the write view whose read view is at `read`.
-    pub(super) fn write_view(&mut self, read: Value) -> Value {
-        let Memory { bindings, .. } = self.memory.expect("the prologue binds b1 in a program with images");
-        let ret = self.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![self.t.i32; 4]));
-        let row = self.i32(0);
-        let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[bindings, row]);
-        let offset = self.b.extract_value(row, 3);
-        self.b.bin(BinOp::Add, read, offset)
+    /// The `ResourceDescriptorHeap` index of the null raw write view ([`Bindings::null_write_view`]).
+    pub(super) fn null_write_index(&self) -> Value {
+        self.memory.expect("the prologue binds b1 in a program with images").null_uav
+    }
+
+    /// The `ResourceDescriptorHeap` index of the write view at remap position `at` (the entry's `.y`), read once per
+    /// wave.
+    pub(super) fn write_view(&mut self, at: Value) -> Value {
+        let Memory { remap, .. } = self.memory.expect("the prologue binds b1 in a program with images");
+        let remap = remap.expect("the prologue binds the resource remap in a program with images");
+        let four = self.i32(4);
+        let entry = self.raw_load(remap, at, Some(four), 1);
+        let entry = self.b.extract_value(entry, 0);
+        self.op_call("dx.op.waveReadLaneFirst.i32", 118, self.t.i32, &[self.t.i32], NU, &[entry])
     }
 
     /// The directory entry of the page holding `address` (i64).
     fn page(&mut self, address: Value) -> Page {
+        if let Some(k) = self.known_run {
+            return self.known_run_page(k);
+        }
         let Memory { top, blocks, .. } = self.memory.expect("the prologue binds the directory of a program that reads memory");
         let limit = self.i64(1 << 47);
         let inside = self.b.cmp(Pred::IUlt, address, limit);
@@ -396,7 +419,29 @@ impl Ctx<'_, '_> {
         let has_view = self.b.cmp(Pred::INe, srv, none);
         let mapped = self.b.bin(BinOp::And, inside, has_block);
         let mapped = self.b.bin(BinOp::And, mapped, has_view);
-        Page { mapped, srv, uav, offset }
+        Page { mapped, srv, uav, offset, whole: false }
+    }
+
+    /// `Bindings::known_runs` entry `k` as the page every address of the current access is in; with
+    /// [`Ctx::run_words`], mapped only where the V# holds the words of `Bindings::known_words` entry `k`.
+    fn known_run_page(&mut self, k: u8) -> Page {
+        let Memory { bindings, .. } = self.memory.expect("the prologue binds b1 in a program that reads memory");
+        let ret = self.b.module.ty(Type::Struct(Some("dx.types.CBufRet.i32".into()), vec![self.t.i32; 4]));
+        let row = self.i32((Bindings::KNOWN_RUNS_DWORD / 4 + u32::from(k)).into());
+        let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[bindings, row]);
+        let (srv, uav, offset) = (self.b.extract_value(row, 0), self.b.extract_value(row, 1), self.b.extract_value(row, 2));
+        let mut mapped = self.b.module.i1(true);
+        if let Some(vsharp) = self.run_words {
+            let row = self.i32((Bindings::KNOWN_WORDS_DWORD / 4 + u32::from(k)).into());
+            let row = self.op_call("dx.op.cbufferLoadLegacy.i32", 59, ret, &[self.t.handle, self.t.i32], RO, &[bindings, row]);
+            for i in 0..4 {
+                let found = self.b.extract_value(row, i);
+                let held = self.read(vsharp + i as Slot, self.cur);
+                let same = self.b.cmp(Pred::IEq, found, held);
+                mapped = self.b.bin(BinOp::And, mapped, same);
+            }
+        }
+        Page { mapped, srv, uav, offset, whole: true }
     }
 
     /// Runs `f` where `ok` holds (an i1), and gives its value there and 0 elsewhere.
@@ -416,6 +461,9 @@ impl Ctx<'_, '_> {
     /// Where `address` (i64) is in its page's views.
     fn in_page(&mut self, page: &Page, address: Value) -> Value {
         let low = self.b.cast(CastOp::Trunc, address, self.t.i32);
+        if page.whole {
+            return self.b.bin(BinOp::Add, page.offset, low);
+        }
         let m = self.i32((directory::PAGE_BYTES - 1) as i64);
         let low = self.b.bin(BinOp::And, low, m);
         self.b.bin(BinOp::Add, page.offset, low)
@@ -426,26 +474,33 @@ impl Ctx<'_, '_> {
         self.b.cmp(Pred::INe, page.uav, none)
     }
 
-    /// The dword at `address` (i64, dword-aligned) of title memory in `page`, or 0 where `read` is false or the page
-    /// is unmapped.
-    fn read_dword(&mut self, page: &Page, address: Value, read: Value, non_uniform: bool) -> Value {
+    /// `n` dwords of title memory through `page`'s views from `at` (its place in them) on, four to a load, each read
+    /// through the write view where the page has one and else through the read view; 0 where the page is unmapped. A
+    /// dword past the views reads 0, as D3D's raw buffers read out of range.
+    fn page_dwords(&mut self, page: &Page, at: Value, n: u32, width: u32, non_uniform: bool) -> Vec<Value> {
         let Memory { null_srv, null_uav, .. } = self.memory.expect("the prologue binds the directory of a program that reads memory");
-        let ok = self.b.bin(BinOp::And, read, page.mapped);
         let writable = self.writable(page);
-        let through_uav = self.b.bin(BinOp::And, ok, writable);
+        let through_uav = self.b.bin(BinOp::And, page.mapped, writable);
         let yes = self.b.module.i1(true);
         let read_only = self.b.bin(BinOp::Xor, writable, yes);
-        let through_srv = self.b.bin(BinOp::And, ok, read_only);
-        let at = self.in_page(page, address);
-        let mut value = None;
+        let through_srv = self.b.bin(BinOp::And, page.mapped, read_only);
+        let mut values: Vec<Option<Value>> = vec![None; n as usize];
         for (through, index, null, uav) in [(through_uav, page.uav, null_uav, true), (through_srv, page.srv, null_srv, false)] {
             let index = self.b.select(through, index, null);
             let view = self.heap_view(index, shape::RAW_BUFFER, uav, 0, non_uniform);
-            let v = self.raw_load(view, at, None, 1);
-            let v = self.b.extract_value(v, 0);
-            value = Some(value.map_or(v, |other| self.b.bin(BinOp::Or, other, v)));
+            for first in (0..n).step_by(width as usize) {
+                let count = (n - first).min(width);
+                let k = self.i32(i64::from(4 * first));
+                let place = self.b.bin(BinOp::Add, at, k);
+                let loaded = self.raw_load(view, place, None, (1u8 << count) - 1);
+                for c in 0..count {
+                    let v = self.b.extract_value(loaded, c);
+                    let slot = &mut values[(first + c) as usize];
+                    *slot = Some(slot.map_or(v, |other| self.b.bin(BinOp::Or, other, v)));
+                }
+            }
         }
-        value.expect("two views")
+        values.into_iter().map(|v| v.expect("two views")).collect()
     }
 
     /// The write view of `page` where `enable` holds and the page has one, for `f` to write through at `address`'s place;
@@ -475,6 +530,15 @@ impl Ctx<'_, '_> {
         let m = self.i64(!3);
         let address = self.b.bin(BinOp::And, address, m);
         let first = self.page(address);
+        if first.whole {
+            return (0..n)
+                .map(|i| {
+                    let k = self.i64(i64::from(4 * i));
+                    let a = self.b.bin(BinOp::Add, address, k);
+                    (Page { ..first }, a)
+                })
+                .collect();
+        }
         let last = if n > 1 {
             let k = self.i64(i64::from(4 * (n - 1)));
             let a = self.b.bin(BinOp::Add, address, k);
@@ -498,24 +562,51 @@ impl Ctx<'_, '_> {
                             srv: self.b.select(same, first.srv, last.srv),
                             uav: self.b.select(same, first.uav, last.uav),
                             offset: self.b.select(same, first.offset, last.offset),
+                            whole: false,
                         }
                     }
-                    _ => Page { mapped: first.mapped, srv: first.srv, uav: first.uav, offset: first.offset },
+                    _ => Page { ..first },
                 };
                 (page, a)
             })
             .collect()
     }
 
-    /// `n` dwords from `address` (i64) on, dword `i` read where `read(i)` holds (an i1).
+    /// `n` dwords from `address` (i64) on, aligned down to a dword, dword `i` read where `read(i)` holds (an i1). They
+    /// span at most two pages, the first dword's and the last's, and each dword takes its own page's: the first page's
+    /// views are read four dwords to a load from the access's place, past the page's end where it runs over; the last
+    /// page's a dword to a load, each at its own place, since the access starts before the page and so, in its views,
+    /// before their start.
     fn read_dwords(&mut self, address: Value, n: u32, non_uniform: bool, mut read: impl FnMut(&mut Self, u32) -> Value) -> Vec<Value> {
-        let pages = self.dword_pages(address, n);
-        pages
+        let m = self.i64(!3);
+        let address = self.b.bin(BinOp::And, address, m);
+        let first = self.page(address);
+        let at = self.in_page(&first, address);
+        let mut values = self.page_dwords(&first, at, n, 4, non_uniform);
+        if !first.whole && n > 1 {
+            let k = self.i64(i64::from(4 * (n - 1)));
+            let end = self.b.bin(BinOp::Add, address, k);
+            let last = self.page(end);
+            let at = self.in_page(&last, address);
+            let page = self.i32(directory::PAGE_BYTES as i64);
+            let at = self.b.bin(BinOp::Sub, at, page);
+            let later = self.page_dwords(&last, at, n, 1, non_uniform);
+            let k = self.i32((directory::PAGE_BYTES - 1) as i64);
+            let low = self.b.cast(CastOp::Trunc, address, self.t.i32);
+            let low = self.b.bin(BinOp::And, low, k);
+            for (i, (v, later)) in values.iter_mut().zip(later).enumerate().skip(1) {
+                let k = self.i32(directory::PAGE_BYTES as i64 - 4 * i as i64);
+                let same = self.b.cmp(Pred::IUlt, low, k);
+                *v = self.b.select(same, *v, later);
+            }
+        }
+        let zero = self.i32(0);
+        values
             .into_iter()
             .enumerate()
-            .map(|(i, (page, a))| {
+            .map(|(i, v)| {
                 let r = read(self, i as u32);
-                self.read_dword(&page, a, r, non_uniform)
+                self.b.select(r, v, zero)
             })
             .collect()
     }
@@ -682,8 +773,14 @@ struct BufferAt {
 
 impl BufferAt {
     fn new(cx: &mut Ctx<'_, '_>, b: &Buf) -> Result<BufferAt> {
-        let w: Vec<Value> = (0..4).map(|i| cx.get(Slot::from(b.srsrc) + i)).collect();
+        let mut w: Vec<Value> = (0..4).map(|i| cx.get(Slot::from(b.srsrc) + i)).collect();
         let zero = cx.i32(0);
+        if cx.guard {
+            let word3 = Slot::from(b.srsrc) + 3;
+            let running = cx.read(word3, cx.cur);
+            let same = cx.b.cmp(Pred::IEq, running, w[3]);
+            w[2] = cx.b.select(same, w[2], zero);
+        }
         let index = if b.idxen { cx.get(cx.vgpr(b.vaddr)) } else { zero };
         let voffset = if b.offen { cx.get(cx.vgpr(b.vaddr + u8::from(b.idxen))) } else { zero };
         let soffset = cx.src(b.soffset)?;
@@ -763,9 +860,11 @@ pub(super) fn buffer(cx: &mut Ctx<'_, '_>, op: Op, b: &Buf) -> Result<()> {
     }
     vgprs(op, b.vaddr, u32::from(b.idxen) + u32::from(b.offen))?;
     vgprs(op, b.vdata, access.data().max(access.results(b.glc)))?;
+    cx.part("address");
     let at = BufferAt::new(cx, b)?;
     let active = cx.active();
     if let Access::Format(n, place) | Access::StoreFormat(n, place) = access {
+        cx.part("format decode");
         let format = match b.format {
             Some(f) => cx.i32(f.into()),
             None => {
@@ -778,7 +877,8 @@ pub(super) fn buffer(cx: &mut Ctx<'_, '_>, op: Op, b: &Buf) -> Result<()> {
         if let Access::Format(..) = access {
             format_load(cx, &at, format, active, n, place, b.vdata);
         } else {
-            format_store(cx, &at, format, b.format, active, n, place, b.vdata);
+            let known = cx.known.filter(|&(slot, _)| slot == Slot::from(b.srsrc) + 3).map(|(_, w)| (w >> 12 & 0x7F) as u8);
+            format_store(cx, &at, format, b.format.or(known), active, n, place, b.vdata);
         }
         return Ok(());
     }
@@ -827,11 +927,14 @@ pub(super) fn fetch_element(cx: &mut Ctx<'_, '_>, a: &super::fetch::Attribute, i
 /// range, every channel is 0 but a selected one. A D16 channel is a float format's value narrowed to the nearest even
 /// half, or an integer format's low 16 bits.
 fn format_load(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, active: Value, n: u32, place: Place, vdata: u8) {
+    cx.part("format decode");
     let element = super::formats::element(cx, format);
+    cx.part("bounds");
     let i64_ty = cx.i64_ty();
     let bytes = cx.zext(element.bytes, i64_ty);
     let inside = at.holds(cx, bytes);
     let inside = cx.b.bin(BinOp::And, inside, active);
+    cx.part("directory");
     let low = cx.b.cast(CastOp::Trunc, at.address, cx.t.i32);
     let k = cx.i32(3);
     let shift = cx.b.bin(BinOp::And, low, k);
@@ -841,6 +944,7 @@ fn format_load(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, active: Value
         let needed = cx.b.cmp(Pred::IUlt, k, end);
         cx.b.bin(BinOp::And, inside, needed)
     });
+    cx.part("unaligned element");
     let k = cx.i32(3);
     let bits = cx.b.bin(BinOp::Shl, shift, k);
     let k = cx.i32(32);
@@ -858,11 +962,13 @@ fn format_load(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, active: Value
         let high = cx.b.select(aligned, zero, high);
         cx.b.bin(BinOp::Or, low, high)
     });
+    cx.part("format decode");
     let channels = element.unpack(cx, &element_dwords);
     let zero = cx.i32(0);
     let channels = channels.map(|c| cx.b.select(inside, c, zero));
     let one = element.one(cx);
     let integer = (place != Place::Whole).then(|| element.integer(cx));
+    cx.part("swizzle");
     let mut picked = Vec::new();
     for k in 0..n {
         let shift = cx.i32(i64::from(3 * k));
@@ -879,11 +985,12 @@ fn format_load(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, active: Value
             let k = cx.i32(0xFFFF);
             let low = cx.b.bin(BinOp::And, v, k);
             let f = cx.bitcast(v, cx.t.f32);
-            let half = super::f16::narrow(cx, f);
+            let half = super::f16::narrow(cx, f, super::hwreg::Round::NearestEven);
             v = cx.b.select(integer, low, half);
         }
         picked.push(v);
     }
+    cx.part("result");
     let (keep, k16) = (cx.i32(0xFFFF), cx.i32(16));
     match place {
         Place::Whole => {
@@ -921,11 +1028,12 @@ fn format_load(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, active: Value
 /// element is in the V#'s range, all or nothing. A D16 channel is an f16 widened for a float format, the 16 bits zero-
 /// or sign-extended for an integer one. The element sits at its components' alignment, so it spans at most four dwords;
 /// a dword it fills is stored whole, one it covers part of has its bytes cleared with an atomic AND and set with an
-/// atomic OR, since other lanes may write the rest of the dword. With the format fixed, the dwords and the ways of
-/// writing them the element can't take are left out.
+/// atomic OR, since other lanes may write the rest of the dword. With the format fixed (by the instruction, or by the
+/// V#'s word 3 the build knows), the dwords and the ways of writing them the element can't take are left out.
 #[allow(clippy::too_many_arguments)]
 fn format_store(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, fixed: Option<u8>, active: Value, n: u32, place: Place, vdata: u8) {
     use super::formats::{self, SINT, UINT};
+    cx.part("format decode");
     let element = formats::element(cx, format);
     let (k16, k_half) = (cx.i32(16), cx.i32(0xFFFF));
     let (uint, sint) = (cx.i32(UINT.into()), cx.i32(SINT.into()));
@@ -951,6 +1059,7 @@ fn format_store(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, fixed: Optio
             cx.b.select(is_sint, sext, v)
         })
         .collect();
+    cx.part("swizzle");
     let zero = cx.i32(0);
     let channels: [Value; 4] = std::array::from_fn(|c| {
         let mut v = zero;
@@ -965,11 +1074,14 @@ fn format_store(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, fixed: Optio
         }
         v
     });
+    cx.part("format encode");
     let packed = element.pack(cx, &channels);
+    cx.part("bounds");
     let i64_ty = cx.i64_ty();
     let bytes = cx.zext(element.bytes, i64_ty);
     let inside = at.holds(cx, bytes);
     let inside = cx.b.bin(BinOp::And, inside, active);
+    cx.part("unaligned element");
     let (ones, k4, k8) = (cx.i32(-1), cx.i32(4), cx.i32(8));
     let masks: [Value; 4] = std::array::from_fn(|i| {
         let start = cx.i32(4 * i as i64);
@@ -1015,7 +1127,9 @@ fn format_store(cx: &mut Ctx<'_, '_>, at: &BufferAt, format: Value, fixed: Optio
         }
         None => (4, true, true),
     };
+    cx.part("directory");
     let pages = cx.dword_pages(at.address, dwords);
+    cx.part("write");
     for (i, (page, a)) in pages.into_iter().enumerate() {
         let value = shifted(cx, &packed, i);
         let mask = shifted(cx, &masks, i);

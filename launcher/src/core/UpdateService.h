@@ -34,6 +34,8 @@ public:
     static constexpr const char* kApiReleases = "https://api.github.com/repos/zortos293/XSEmu/releases?per_page=20";
     static constexpr const char* kManifestAsset = "xsemu-manifest.json";
     static constexpr const char* kUpdateDir = "update";
+    // The manifest's entry for the Linux AppImage; the Windows zip's is "launcher".
+    static constexpr const char* kLinuxEntry = "launcherLinux";
 
     enum class State {
         Idle,        // nothing asked yet
@@ -69,6 +71,9 @@ public:
 
     // The folder it works in: the launcher's own. Defaults to Paths.
     void setAppDir(const QString& appDir);
+    // The AppImage this launcher runs from (%APPIMAGE%, which its runtime sets): updates come from the
+    // manifest's Linux entry, replace this file and start it again. Its folder becomes the app dir.
+    void setAppImage(const QString& path);
     QString appDir() const { return m_appDir; }
     void setTransport(Fetch fetch, Download download);
     // How the updater script starts once the new launcher is staged. The default runs it with
@@ -119,6 +124,7 @@ private:
     struct CheckInputs {
         QString launcher;
         bool prereleases = false;
+        QString entry;
     };
 
     void startWorker(std::function<void()> job);
@@ -129,12 +135,16 @@ private:
 
     void runCheck(const CheckInputs& in);
     void runInstall(const ReleasePart& releasePart);
+    void replaceAppImage(const QString& asset, const ReleasePart& releasePart);
+    QString stagingDir() const; // where a download waits: <app dir>/update, or a hidden folder beside the AppImage
+    void restarting();
     void stepTestInstall();
     void noteTestLever(const QString& line);
     QString writeUpdaterScript(QString* error) const;
 
     AppSettings& m_settings;
     ProcessGate& m_gate;
+    QString m_appImage;
     QString m_appDir;
     Fetch m_fetch;
     Download m_download;

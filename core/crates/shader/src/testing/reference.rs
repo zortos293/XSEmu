@@ -479,7 +479,7 @@ fn float_result(name: &str) -> bool {
 
 /// A sample's or gather's form, from its name: whether it gathers, compares (`_c`) and has texel offsets (`_o`), and how
 /// it picks its level: "" from derivatives, "b" with a bias, "d" from given derivatives, "l" at a given level, "lz" at
-/// level 0.
+/// level 0. A level clamp (`_cl`) changes nothing on the one level the reference's images have.
 struct SampleForm {
     gather: bool,
     compare: bool,
@@ -496,6 +496,11 @@ fn sample_form(name: &'static str) -> Option<SampleForm> {
     let (rest, offset) = match rest.strip_suffix("_o").or(rest.strip_suffix('o').filter(|r| r.is_empty())) {
         Some(r) => (r, true),
         None => (rest, false),
+    };
+    let rest = match rest.strip_suffix("_cl") {
+        Some(r) => r,
+        None if rest == "cl" => "",
+        None => rest,
     };
     let (lod, compare) = match rest.strip_prefix('c') {
         Some(r) if r.is_empty() || r.starts_with('_') => (r.trim_start_matches('_'), true),
@@ -823,6 +828,24 @@ impl State {
         if matches!(n, "swizzle_b32" | "permute_b32" | "bpermute_b32") {
             return self.lane_permute(n, d, offset);
         }
+        if matches!(n, "append" | "consume") {
+            let exec = self.exec();
+            let a = (self.sread(Operand::M0)?.wrapping_add(offset) & !3) as usize;
+            let old = match lds.get_mut(a..a + 4) {
+                Some(b) if exec != 0 => {
+                    let old = u32::from_le_bytes((&*b).try_into().unwrap());
+                    let count = exec.count_ones();
+                    let new = if n == "append" { old.wrapping_add(count) } else { old.wrapping_sub(count) };
+                    b.copy_from_slice(&new.to_le_bytes());
+                    old
+                }
+                _ => 0,
+            };
+            for l in (0..self.lanes).filter(|l| exec >> l & 1 != 0) {
+                self.v[l][usize::from(d.vdst)] = old;
+            }
+            return Ok(());
+        }
         let get = |lds: &[u8], a: u32| {
             let a = (a & !3) as usize;
             lds.get(a..a + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()))
@@ -1030,6 +1053,53 @@ impl State {
         Ok(())
     }
 
+    /// `v_interp_p1ll_f16` and `v_interp_p2_f16`: the half of channel `chan` of attribute `attr` that src0's field picks
+    /// (bits 0-5, 6-7 and 8), at the three vertices as the parameter cache holds the pair, widened: `p1ll` gives fp32
+    /// `P0 + P10 * i`, `p2` fp32 `src2 + P20 * j` (an exact zero signed as the fp16 rounding mode has it); then the output modifier and the clamp to [0, 1], and for `p2` the
+    /// result rounded to a half into the destination's half `opsel` bit 3 names, the other kept.
+    fn interp16(&mut self, name: &str, v: &Valu) -> Result<(), String> {
+        let p2 = name == "v_interp_p2_f16";
+        if v.abs | v.neg != 0 || v.opsel & !if p2 { 8 } else { 0 } != 0 || v.dpp.is_some() || v.sdwa.is_some() {
+            return err(format!("{name} with a modifier the reference doesn't take"));
+        }
+        let field = v.src[0].ok_or_else(|| format!("{name} without source 0"))?.code();
+        let (attr, chan, high) = (usize::from(field & 0x3F), usize::from(field >> 6 & 3), field & 0x100 != 0);
+        let a = *self.attributes.get(attr).ok_or_else(|| format!("{name} of attribute {attr}, which isn't there"))?;
+        let half = |k: usize| hf::widen((a[k][chan].to_bits() >> if high { 16 } else { 0 }) as u16);
+        let p0 = half(0);
+        let delta = match self.flat >> attr & 1 {
+            0 => half(if p2 { 2 } else { 1 }) - p0,
+            _ => 0.0,
+        };
+        let vgpr = |i: usize| match v.src[i] {
+            Some(Operand::Vgpr(r)) => Ok(usize::from(r)),
+            _ => err(format!("{name} whose source {i} isn't a VGPR")),
+        };
+        let (s, base) = (vgpr(1)?, if p2 { Some(vgpr(2)?) } else { None });
+        let (exec, d, round) = (self.exec(), usize::from(v.vdst), self.round16());
+        for l in (0..self.lanes).filter(|l| exec >> l & 1 != 0) {
+            let i = self.input(self.v[l][s]);
+            let b = base.map_or(p0, |b| self.input(self.v[l][b]));
+            let mut r = delta.mul_add(i, b);
+            if p2 {
+                r = hf::zero_sign(f64::from(r), f64::from(delta * i), f64::from(b), round) as f32;
+            }
+            r *= [1.0, 2.0, 4.0, 0.5][usize::from(v.omod & 3)];
+            if v.clamp {
+                r = hf::saturate(f64::from(r)) as f32;
+            }
+            self.v[l][d] = if p2 {
+                let h = u32::from(hf::round(f64::from(r), round));
+                let old = self.v[l][d];
+                if v.opsel & 8 != 0 { old & 0xFFFF | h << 16 } else { old & 0xFFFF_0000 | h }
+            } else {
+                r.to_bits()
+            };
+            self.vdef[l][d] = true;
+        }
+        Ok(())
+    }
+
     /// `exp` to a colour target, depth or null, of a pixel program's one lane: the enabled components where it's in
     /// EXEC, and with the valid-mask bit, whether it's kept.
     fn export(&mut self, e: &Exp) -> Result<(), String> {
@@ -1159,10 +1229,23 @@ impl State {
     /// border colour is picked by DST_SEL as a texel is.
     fn image(&mut self, op: Op, m: &Mimg, memory: &mut [(u64, Vec<u8>)]) -> Result<(), String> {
         let name = op.name();
+        if name.starts_with("image_bvh") {
+            let exec = self.exec();
+            for l in (0..self.lanes).filter(|l| exec >> l & 1 != 0) {
+                let node = self.v[l][usize::from(m.vaddr[0])];
+                let miss = if node & 7 < 4 { [f32::INFINITY.to_bits(), 1.0f32.to_bits(), 0, 0] } else { [u32::MAX; 4] };
+                for (k, word) in (0..4).zip(miss) {
+                    self.vload(l, m.vdata + k, word);
+                }
+            }
+            return Ok(());
+        }
         let form = sample_form(name);
         let sampling = form.is_some();
         let atomic = name.strip_prefix("image_atomic_");
-        if !(sampling || atomic.is_some() || matches!(name, "image_load" | "image_load_mip" | "image_store" | "image_get_resinfo"))
+        if !(sampling
+            || atomic.is_some()
+            || matches!(name, "image_load" | "image_load_mip" | "image_store" | "image_get_resinfo" | "image_get_lod"))
             || m.nsa
             || m.tfe
             || m.lwe
@@ -1173,6 +1256,9 @@ impl State {
         let t: Vec<u32> = (0..8).map(|k| self.s.get(r + k).copied().ok_or("a T# past the SGPRs")).collect::<Result<_, _>>()?;
         if name == "image_get_resinfo" {
             return self.resinfo(m, &t);
+        }
+        if name == "image_get_lod" {
+            return self.lod_query(m, &t);
         }
         let dst_sel: [u32; 4] = std::array::from_fn(|c| t[3] >> (3 * c) & 7);
         if dst_sel.iter().any(|&s| matches!(s, 2 | 3)) || t[3] >> 12 & 0xFF != 0 || t[3] >> 20 & 0x1F != 0 {
@@ -1234,7 +1320,6 @@ impl State {
                 || m.unorm
                 || (compare != 0 && !form.compare)
                 || s[0] >> 15 & 1 != 0
-                || ((form.gather || form.compare || form.offset) && m.a16)
                 || (form.gather && (m.d16 || m.dmask.count_ones() != 1 || !matches!(m.dim, 1 | 5)))
                 || s[0] >> 29 & 3 != 0
                 || clamp.iter().any(|c| !matches!(c, 0 | 1 | 2 | 6))
@@ -1255,7 +1340,7 @@ impl State {
             // alike. The address holds the offsets, the bias, the reference and the derivatives before the
             // coordinates.
             let derived = matches!(form.lod, "" | "b" | "d");
-            if derived && (filters[0] != filters[1] || m.a16) {
+            if derived && filters[0] != filters[1] {
                 return err("a sample with derivatives the reference can't place on the image's one level");
             }
             let (offset, bias, compared) = (usize::from(form.offset), usize::from(form.lod == "b"), usize::from(form.compare));
@@ -1303,9 +1388,6 @@ impl State {
                     })
                 };
                 if form.gather {
-                    if form.lod == "l" && f(coords) != 0.0 {
-                        return err("a gather at a level other than 0, which the host doesn't gather from");
-                    }
                     let layer_at = layer.map(|k| (f(k).round_ties_even().max(0.0) as u32).min(depth - 1));
                     let corner: Vec<[Option<u32>; 2]> = (0..2)
                         .map(|d| {
@@ -1562,6 +1644,71 @@ impl State {
             for (k, v) in picked.into_iter().enumerate() {
                 self.vload(l, m.vdata + k as u8, v);
             }
+        }
+        Ok(())
+    }
+
+    /// `image_get_lod` of the T# `t` and the S# in SGPRs from `ssamp`, in a compute program's quads (lanes 4k to 4k + 3,
+    /// two by two), as the translation works it out: each spatial coordinate's coarse differences across the quad (lanes
+    /// 1 and 2 less lane 0) scaled by the T#'s size (not with unnormalized coordinates), the level half the log2 of the
+    /// larger squared length less the log2 of the anisotropic ratio (the major length over the minor rounded up, at most
+    /// MAX_ANISO_RATIO's, where the S# filters anisotropically and ANISO_OVERRIDE with one level doesn't stop it), plus
+    /// the S#'s LOD_BIAS, less BASE_LEVEL (-FLT_MAX at zero derivatives); x that clamped to the S#'s MIN_LOD and MAX_LOD,
+    /// the T#'s MIN_LOD less BASE_LEVEL and the levels from BASE_LEVEL to LAST_LEVEL (0 with MIP_FILTER none), y the
+    /// level, z and w 0.
+    fn lod_query(&mut self, m: &Mimg, t: &[u32]) -> Result<(), String> {
+        let r = usize::from(m.ssamp);
+        let s: Vec<u32> = (0..4).map(|k| self.s.get(r + k).copied().ok_or("an S# past the SGPRs")).collect::<Result<_, _>>()?;
+        let spatial = match m.dim {
+            0 | 4 => 1,
+            1 | 3 | 5 => 2,
+            2 => 3,
+            _ => return err("image_get_lod of a multisampled image"),
+        };
+        if m.d16 {
+            return err("image_get_lod in this form isn't in the reference");
+        }
+        let width = (t[1] >> 30 | (t[2] & 0xFFF) << 2) + 1;
+        let height = (t[2] >> 14 & 0x3FFF) + 1;
+        let depth = if m.r128 { 1 } else { (t[4] & 0x1FFF) + 1 };
+        let unnormalized = m.unorm || s[0] >> 15 & 1 != 0;
+        let size = [width, height, depth].map(|x| if unnormalized { 1.0 } else { x as f32 });
+        let fixed = |w: u32, at: u32| (w >> at & 0xFFF) as f32 * (1.0 / 256.0);
+        let (base, last) = (t[3] >> 12 & 0xF, t[3] >> 16 & 0xF);
+        let overridden = s[2] >> 29 & 1 != 0 && base == last;
+        let aniso = (s[2] >> 20 & 3 >= 2 || s[2] >> 22 & 3 >= 2) && !overridden;
+        let ratio = if aniso { (1u32 << (s[0] >> 9 & 7).min(4)) as f32 } else { 1.0 };
+        let bias = ((s[2] << 18) as i32 >> 18) as f32 * (1.0 / 256.0);
+        let unmipped = s[2] >> 26 & 3 == 0;
+        let (base, last) = (base as f32, last as f32);
+        let low = fixed(s[1], 0).max(fixed(t[1], 8) - base).max(0.0);
+        let high = fixed(s[1], 12).min(last - base);
+        let exec = self.exec();
+        let mut results = Vec::new();
+        for l in (0..self.lanes).filter(|l| exec >> l & 1 != 0) {
+            let quad = l & !3;
+            if (0..4).any(|k| exec >> (quad + k) & 1 == 0) {
+                return err("image_get_lod without its whole quad");
+            }
+            let at = |lane: usize, c: usize| match m.a16 {
+                true => hf::widen((self.v[lane][usize::from(m.vaddr[0]) + c / 2] >> (16 * (c % 2))) as u16),
+                false => f32::from_bits(self.v[lane][usize::from(m.vaddr[0]) + c]),
+            };
+            let length = |other: usize| {
+                (0..spatial).fold(0.0f32, |sum, c| {
+                    let d = (at(other, c) - at(quad, c)) * size[c];
+                    sum + d * d
+                })
+            };
+            let (x, y) = (length(quad + 1), length(quad + 2));
+            let (major, minor) = (x.max(y), x.min(y));
+            let n = ((major / minor).sqrt() - 1.0 / 65536.0).ceil().min(ratio);
+            let unclamped = if major == 0.0 { -f32::MAX } else { major.log2() * 0.5 - n.log2() + bias - base };
+            let clamped = if unmipped { 0.0 } else { unclamped.max(low).min(high) };
+            results.push((l, [clamped.to_bits(), unclamped.to_bits(), 0, 0]));
+        }
+        for (l, channels) in results {
+            self.image_result(l, m, channels, true);
         }
         Ok(())
     }
@@ -2070,12 +2217,13 @@ impl State {
         }
     }
 
-    /// Sets the float mode's `bits` to `value`: rounding to nearest even, and fp32 denormals kept or flushed both ways.
+    /// Sets the float mode's `bits` to `value`: fp32 rounding to nearest even, fp16 rounding of any kind, and fp32
+    /// denormals kept or flushed both ways.
     fn set_mode(&mut self, name: &str, bits: u32, value: u32) -> Result<bool, String> {
         self.mode = (self.mode & !bits) | value;
         self.mode_known |= bits;
         let (mode, known) = (self.mode, self.mode_known);
-        if known & !0xFF != 0 || mode & 0xF != 0 || (known & 0x30 != 0 && known & 0x30 != 0x30) || !matches!(mode & 0x30, 0 | 0x30) {
+        if known & !0xFF != 0 || mode & 0x3 != 0 || (known & 0x30 != 0 && known & 0x30 != 0x30) || !matches!(mode & 0x30, 0 | 0x30) {
             return err(format!("{name} sets a float mode the reference doesn't take ({mode:#x})"));
         }
         Ok(false)
@@ -2085,6 +2233,11 @@ impl State {
     fn input(&self, bits: u32) -> f32 {
         let x = f32::from_bits(bits);
         if self.flushes() && x.is_subnormal() { 0.0f32.copysign(x) } else { x }
+    }
+
+    /// How fp16 results round: the float mode's bits 2-3.
+    fn round16(&self) -> u32 {
+        self.mode >> 2 & 3
     }
 
     /// Whether fp32 denormals flush to zero.
@@ -2128,11 +2281,26 @@ impl State {
         if matches!(name, "v_nop" | "v_pipeflush" | "v_clrexcp") {
             return Ok(());
         }
+        if matches!(name, "v_interp_p1ll_f16" | "v_interp_p2_f16") {
+            return self.interp16(name, v);
+        }
         let permlane = matches!(name, "v_permlane16_b32" | "v_permlanex16_b32");
         let dot = name.starts_with("v_dot") && !name.contains("f16");
         let packed = name.starts_with("v_pk_") || name.starts_with("v_fma_mix");
         let sixteen = integer16(name) || float16(name) || packed || (name.starts_with("v_cmp") && name.ends_with("_f16"));
-        let saturates = matches!(name, "v_add_nc_u16" | "v_add_nc_i16" | "v_sub_nc_u16" | "v_sub_nc_i16") || float16(name) || packed;
+        let saturates = matches!(
+            name,
+            "v_add_nc_u16"
+                | "v_add_nc_i16"
+                | "v_sub_nc_u16"
+                | "v_sub_nc_i16"
+                | "v_add_nc_u32"
+                | "v_add_nc_i32"
+                | "v_sub_nc_u32"
+                | "v_sub_nc_i32"
+                | "v_subrev_nc_u32"
+        ) || float16(name)
+            || packed;
         if (v.opsel != 0 && !permlane && !dot && !sixteen) || (v.clamp && !saturates) || v.omod != 0 {
             return err(format!("{name} with a modifier the reference doesn't take"));
         }
@@ -2142,8 +2310,8 @@ impl State {
             return err(format!("{name} with SDWA isn't in the reference"));
         }
         if let Some(dpp) = &v.dpp {
-            let vop = matches!(v.enc, Some(ValuEnc::Vop1 | ValuEnc::Vop2));
-            if !vop || name.contains("_co_") || name.contains("lane") || name.contains("f64") {
+            let vop = matches!(v.enc, Some(ValuEnc::Vop1 | ValuEnc::Vop2 | ValuEnc::Vopc));
+            if !vop || name.contains("_co_") || name.contains("lane") || name.contains("f64") || name.ends_with("64") {
                 return err(format!("{name} with DPP isn't in the reference"));
             }
             self.dpp = Some(self.dpp_source(dpp, v.src[0].ok_or("DPP without source 0")?)?);
@@ -2408,7 +2576,7 @@ impl State {
             }
             let r = if float {
                 let d = hf::widen((self.v[l][usize::from(v.vdst)] >> (16 * part)) as u16);
-                hf::op(&format!("v_{stem}"), &h.map(hf::widen), d, 0.0, v.clamp).ok_or_else(|| missing(name))?
+                hf::op(&format!("v_{stem}"), &h.map(hf::widen), d, 0.0, v.clamp, self.round16()).ok_or_else(|| missing(name))?
             } else {
                 let signed = stem.ends_with("i16");
                 let [a, b, c] = h.map(|x| if signed { i64::from(x as i16) } else { i64::from(x) });
@@ -2437,15 +2605,18 @@ impl State {
     }
 
     /// `v_fma_mix_f32` and its f16 forms: each source an fp32 register, or where `opsel_hi` sets its bit the f16 half
-    /// `opsel` picks, with `neg_hi` its `abs`; one fused multiply-add in fp32, then for mixlo and mixhi narrowed into the
+    /// `opsel` picks (an inline float's half in the low half and 0 in the high one), with `neg_hi` its `abs`; one fused multiply-add in fp32, then for mixlo and mixhi narrowed into the
     /// destination's low or high half.
     fn mix(&self, name: &str, v: &Valu, l: usize) -> Result<u32, String> {
         let mut s = [0.0f32; 3];
         for (i, x) in s.iter_mut().enumerate() {
             let half = (v.opsel_hi >> i) & 1 != 0;
+            let word = |l| match v.src[i] {
+                Some(Operand::Float(f)) => Ok(u32::from(f.half_bits())),
+                _ => self.u(v, i, l),
+            };
             *x = match v.src[i] {
-                Some(Operand::Float(_)) if half => return err(format!("{name} with an inline float half")),
-                _ if half => hf::widen((self.u(v, i, l)? >> if (v.opsel >> i) & 1 != 0 { 16 } else { 0 }) as u16),
+                _ if half => hf::widen((word(l)? >> if (v.opsel >> i) & 1 != 0 { 16 } else { 0 }) as u16),
                 _ => self.input(self.u(v, i, l)?),
             };
             if (v.neg_hi >> i) & 1 != 0 {
@@ -2455,10 +2626,13 @@ impl State {
                 *x = -*x;
             }
         }
-        let r = s[0].mul_add(s[1], s[2]);
-        let r = if v.clamp { hf::saturate(r.into()) as f32 } else { r };
+        let mode = if name == "v_fma_mix_f32" { 0 } else { self.round16() };
+        let (p, c) = (f64::from(s[0]) * f64::from(s[1]), f64::from(s[2]));
+        let exact = if mode == 0 { s[0].mul_add(s[1], s[2]).into() } else { hf::zero_sign(hf::odd_sum(p, c), p, c, mode) };
+        let exact = if v.clamp { hf::saturate(exact) } else { exact };
+        let r = exact as f32;
         let old = self.v[l][usize::from(v.vdst)];
-        let h = u32::from(hf::narrow(r.into()));
+        let h = u32::from(hf::round(exact, mode));
         Ok(match name {
             "v_fma_mix_f32" => r.to_bits(),
             "v_fma_mixlo_f16" => old & 0xFFFF_0000 | h,
@@ -2474,14 +2648,14 @@ impl State {
         let saturate = |x: f64| if v.clamp { hf::saturate(x) } else { x };
         let signed = name.contains("i16");
         Ok(match name {
-            "v_ldexp_f16" => hf::narrow(saturate(hf::ldexp(w(0)?, self.h16(v, 1, l, false)? as i16))).into(),
+            "v_ldexp_f16" => hf::round(saturate(hf::ldexp(w(0)?, self.h16(v, 1, l, false)? as i16)), self.round16()).into(),
             "v_frexp_exp_i16_f16" => int(hf::frexp_exp(w(0)?))?,
-            "v_cvt_f16_u16" | "v_cvt_f16_i16" => hf::narrow(saturate(self.half16(v, 0, l, signed)? as f64)).into(),
+            "v_cvt_f16_u16" | "v_cvt_f16_i16" => hf::round(saturate(self.half16(v, 0, l, signed)? as f64), self.round16()).into(),
             "v_cvt_u16_f16" | "v_cvt_i16_f16" => int(hf::to_int16(w(0)?, signed))?,
             "v_cvt_norm_i16_f16" | "v_cvt_norm_u16_f16" => int(hf::norm(w(0)?, signed))?,
             "v_cvt_pknorm_i16_f16" | "v_cvt_pknorm_u16_f16" => pack(hf::norm(w(0)?, signed), hf::norm(w(1)?, signed)),
             "v_pack_b32_f16" => u32::from(self.h16(v, 0, l, true)?) | u32::from(self.h16(v, 1, l, true)?) << 16,
-            "v_cvt_f16_f32" => hf::narrow(saturate(self.f(v, 0, l)?.into())).into(),
+            "v_cvt_f16_f32" => hf::round(saturate(self.f(v, 0, l)?.into()), self.round16()).into(),
             "v_cvt_f32_f16" => (saturate(w(0)?.into()) as f32).to_bits(),
             "v_fmac_f16" if v.opsel & 0b1100 != 0 => return err(format!("{name} with a half-selected accumulator")),
             _ => {
@@ -2491,7 +2665,7 @@ impl State {
                 }
                 let d = hf::widen(self.v[l][usize::from(v.vdst)] as u16);
                 let k = hf::widen(v.k.unwrap_or(0) as u16);
-                hf::op(name, &s, d, k, v.clamp).ok_or_else(|| missing(name))?.into()
+                hf::op(name, &s, d, k, v.clamp, self.round16()).ok_or_else(|| missing(name))?.into()
             }
         })
     }
@@ -2606,6 +2780,11 @@ impl State {
             "v_ffbl_b32" => first_set(u(0)?),
             "v_ffbh_u32" => last_set(u(0)?),
             "v_ffbh_i32" => sign_bits(u(0)?),
+            "v_add_nc_u32" if v.clamp => u(0)?.saturating_add(u(1)?),
+            "v_add_nc_i32" if v.clamp => (u(0)? as i32).saturating_add(u(1)? as i32) as u32,
+            "v_sub_nc_u32" if v.clamp => u(0)?.saturating_sub(u(1)?),
+            "v_sub_nc_i32" if v.clamp => (u(0)? as i32).saturating_sub(u(1)? as i32) as u32,
+            "v_subrev_nc_u32" if v.clamp => u(1)?.saturating_sub(u(0)?),
             "v_add_nc_u32" | "v_add_nc_i32" => u(0)?.wrapping_add(u(1)?),
             "v_sub_nc_u32" | "v_sub_nc_i32" => u(0)?.wrapping_sub(u(1)?),
             "v_subrev_nc_u32" => u(1)?.wrapping_sub(u(0)?),
@@ -2741,6 +2920,15 @@ impl State {
             "v_cvt_f32_u32" => (u(0)? as f32).to_bits(),
             "v_cvt_i32_f32" => f(0)? as i32 as u32,
             "v_cvt_u32_f32" => f(0)? as u32,
+            "v_cvt_pknorm_i16_f32" | "v_cvt_pknorm_u16_f32" => {
+                let signed = name == "v_cvt_pknorm_i16_f32";
+                (hf::norm(f(0)?, signed) as u32 & 0xFFFF) | (hf::norm(f(1)?, signed) as u32 & 0xFFFF) << 16
+            }
+            "v_cvt_pk_u16_u32" => u(0)?.min(0xFFFF) | u(1)?.min(0xFFFF) << 16,
+            "v_cvt_pk_i16_i32" => {
+                let s = |x: u32| (x as i32).clamp(-0x8000, 0x7FFF) as u32 & 0xFFFF;
+                s(u(0)?) | s(u(1)?) << 16
+            }
             "v_cvt_flr_i32_f32" => f(0)?.floor() as i32 as u32,
             "v_cvt_rpi_i32_f32" => (f(0)? + 0.5).floor() as i32 as u32,
             "v_cvt_f32_ubyte0" | "v_cvt_f32_ubyte1" | "v_cvt_f32_ubyte2" | "v_cvt_f32_ubyte3" => {

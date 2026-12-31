@@ -9,6 +9,7 @@ on:
       - scripts/package_release.py
       - scripts/test_package_release.py
       - scripts/configure-launcher-release.ps1
+      - scripts/build-linux-appimage.sh
       - runners/**
       - scripts/runner_catalog.py
       - scripts/check_runner_catalog.py
@@ -16,6 +17,7 @@ on:
       - scripts/pin_runners.py
       - scripts/test_pin_runners.py
       - .github/workflows/launcher.yml
+      - .github/workflows/release.yml
   push:
     branches: [main]
     paths:
@@ -25,6 +27,7 @@ on:
       - scripts/package_release.py
       - scripts/test_package_release.py
       - scripts/configure-launcher-release.ps1
+      - scripts/build-linux-appimage.sh
       - runners/**
       - scripts/runner_catalog.py
       - scripts/check_runner_catalog.py
@@ -32,6 +35,7 @@ on:
       - scripts/pin_runners.py
       - scripts/test_pin_runners.py
       - .github/workflows/launcher.yml
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
@@ -188,9 +192,46 @@ jobs:
           Get-Content redirected-update.log
           exit $code
 
+  # The release's Linux AppImage, built the way release.yml's linux job builds it (ubuntu-22.04 and its
+  # GCC 11, Qt 6.8.3 from install-qt-action, the release configuration), so a change that only that
+  # compiler or the packaging rejects fails here and not at a tag. Keep its steps in step with release.yml.
+  linux-release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Qt 6.8 (GCC, x86_64)
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: "6.8.3"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+      - name: Install the build tools and the libraries Qt's xcb plugin needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libvulkan-dev libgl-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 xvfb xauth
+      - name: Configure the launcher as a release
+        shell: pwsh
+        run: ./scripts/configure-launcher-release.ps1 -Version 0.0.0-ci
+      - name: Build the launcher
+        run: cmake --build build --target XSEmuLauncher
+      - name: Package the AppImage
+        run: QMAKE="$QT_ROOT_DIR/bin/qmake" scripts/build-linux-appimage.sh build out/XSEmuLauncher-linux-x86_64.AppImage
+      - name: Check the AppImage starts
+        run: |
+          set +e
+          XSEMU_LAUNCHER_DATA="$RUNNER_TEMP/launcher-data" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 20 out/XSEmuLauncher-linux-x86_64.AppImage
+          code=$?
+          [ "$code" -eq 124 ] || { echo "the AppImage exited with $code before 20 s" >&2; exit 1; }
+
   ubuntu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -199,7 +240,7 @@ jobs:
         run: |
           sudo apt-get update
           # unzip: tst_update unpacks a launcher update's archive the way the launcher does
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins libgl-dev libxcb1-dev pkg-config xvfb xauth unzip
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins libvulkan-dev libgl-dev libxcb1-dev pkg-config xvfb xauth unzip
       - name: Install jsonschema for the runner catalog checks
         run: |
           python3 -m venv .venv

@@ -15,10 +15,28 @@
     "runners": {"type": "array", "items": {"$ref": "#/$defs/runner"}}
   },
   "$defs": {
+    "category": {
+      "enum": ["graphics", "performance", "display", "controls", "gameplay", "console", "other"],
+      "description": "Where a switch or a choice shows on Game settings: its category in the rail. Launchers older than this field ignore it, and a launcher shows a category it does not know under Other."
+    },
+    "setupCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exitCodes"],
+      "properties": {
+        "args": {"type": "array", "items": {"type": "string"}},
+        "exitCodes": {
+          "type": "object",
+          "propertyNames": {"pattern": "^-?[0-9]{1,10}$"},
+          "additionalProperties": {"enum": ["done", "notDone", "needsAdmin", "failed", "notApplicable"]},
+          "description": "What each exit code means; a code not listed is failed."
+        }
+      }
+    },
     "runner": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "summary", "licence", "install", "executable"],
+      "required": ["id", "name", "source", "summary", "licence", "terms", "install", "executable"],
       "properties": {
         "id": {
           "type": "string",
@@ -27,6 +45,24 @@
           "not": {"anyOf": [{"const": "xsemu"}, {"pattern": "^custom-"}]}
         },
         "name": {"type": "string", "minLength": 1},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "label"],
+          "description": "Where people get the runner from, which the launcher shows as \"From <label>\" with a link to url. Where XSEmu's own download mirror hosts a copy of a file shared elsewhere, this names where it was shared, never the mirror. Launchers older than this field ignore it.",
+          "properties": {
+            "kind": {
+              "enum": ["github", "fluxer", "discord", "website"],
+              "description": "github: its repo on GitHub, which the launcher's update check asks (a repo with no forge is always github). fluxer: its author shares it in a Fluxer community. discord: its author shares it on a Discord server. website: any other site, such as a Gitea or Forgejo forge."
+            },
+            "label": {"type": "string", "minLength": 1, "description": "The place as people read it after \"From\": GitHub, Fluxer, Discord, or the site's name."},
+            "url": {
+              "type": "string",
+              "pattern": "^https://[^\\s]+$",
+              "description": "A public page there: the repository or its releases, the Fluxer or Discord server, channel or post, or the site's page for it. Absent when none is known: the launcher then names the place without a link."
+            }
+          }
+        },
         "comments": {
           "type": "array",
           "items": {"type": "string"},
@@ -68,11 +104,82 @@
         "summary": {"type": "string", "minLength": 1},
         "badge": {"type": "string"},
         "licence": {"type": "string", "minLength": 1},
+        "terms": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Every licence or set of terms that applies to what installing and running the runner puts on the PC: the runner's own first, then each third-party part its package carries, the launcher fetches for it, its build downloads, or the runner downloads itself. The launcher lists them before it installs, updates or adopts the runner, and asks the player to accept them again whenever the set of names and licences changes.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "licence", "from"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "description": "The part as people read it, with its version when known: \"NVIDIA DLSS 310.9.16\"."},
+              "licence": {"type": "string", "minLength": 1, "description": "The licence or terms by name (an SPDX id where there is one); \"unknown\" when nobody knows them, and then there is no url."},
+              "url": {"type": "string", "pattern": "^https://[^\\s]+$", "description": "The full text: the copy its publisher keeps at the version used where there is one, else the publisher's official page."},
+              "from": {
+                "enum": ["runner", "package", "fetch", "build", "runtime"],
+                "description": "runner: the runner's own licence. package: in the download the launcher installs. fetch: a file the launcher fetches for it (fetches, a Linux prefix file). build: what its build on this PC downloads or installs. runtime: what the runner downloads itself when it runs."
+              },
+              "note": {"type": "string", "minLength": 1, "description": "One sentence on what it is or when it applies."}
+            },
+            "if": {"properties": {"licence": {"const": "unknown"}}},
+            "then": {"not": {"required": ["url"]}},
+            "else": {"required": ["url"]}
+          }
+        },
         "note": {"type": "string"},
         "disclaimer": {"type": "string"},
         "replacedBy": {"type": "string", "description": "Id of the runner that took this one's place."},
+        "withdrawn": {"type": "string", "minLength": 1, "description": "Why the runner can no longer be installed though nothing took its place, as a sentence people read. A copy already installed keeps playing; nothing installs, updates or repairs it and the recommendation passes it over."},
         "consoleOnly": {"enum": ["anaconda", "lockhart"]},
-        "windowsOnly": {"type": "boolean"},
+        "linux": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["support"],
+          "description": "How the runner fares on Linux, where the launcher runs its Windows program through Proton (umu-run) or Wine in a prefix of the runner's own (docs/launcher-linux.md). Without this block the runner is not available on Linux. The Windows launcher ignores it.",
+          "properties": {
+            "support": {
+              "enum": ["none", "experimental", "supported"],
+              "description": "none: not installable on Linux. experimental: installable, its card warns with the note. supported: installable and recommended for recommendFor."
+            },
+            "note": {"type": "string", "description": "Shown on the runner's card on Linux: why it is experimental or not available. Required unless supported."},
+            "releaseTag": {"type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$", "description": "A Linux package of the runner, pinned in place of the Windows one: releaseTag, assetName and assetSha256 together."},
+            "assetName": {"type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z._+-]{0,127}$"},
+            "assetSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "assetUrl": {"type": "string", "pattern": "^https://[^\\s]+$"},
+            "executable": {"type": "string", "description": "The program inside the Linux package; absent: the Windows one's path."},
+            "fileSha256": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+            "recommendFor": {"type": "array", "items": {"enum": ["amd", "nvidia"]}, "description": "The GPU vendors the recommendation picks it for on Linux; absent: none. Supported runners only."},
+            "wine": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The runner's prefix and the environment of its Wine runs.",
+              "properties": {
+                "winetricks": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}, "description": "winetricks verbs run once in its prefix, in order."},
+                "prefixFiles": {
+                  "type": "array",
+                  "description": "Files put into the prefix once after the verbs, from a pinned download.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["url", "sha256", "to"],
+                    "properties": {
+                      "url": {"type": "string", "pattern": "^https://[^\\s]+$"},
+                      "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Of the file put in place (the member, for a cabinet)."},
+                      "cabMember": {"type": "string", "description": "The member of the downloaded cabinet to take (needs cabextract)."},
+                      "to": {"type": "string", "description": "Its path under the prefix's drive_c."},
+                      "replaces": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "description": "Put in place only over a file with one of these SHA-256s; absent: only where there is none."}
+                    }
+                  }
+                },
+                "environment": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*="}},
+                "nvidiaEnvironment": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*="}},
+                "amdEnvironment": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*="}},
+                "skipSetup": {"type": "array", "items": {"type": "string"}, "description": "Keys of its setup steps that do not apply under Wine (a Windows driver profile)."}
+              }
+            }
+          }
+        },
         "recommendFor": {"enum": ["amd", "nvidia"]},
         "recommendWhy": {"type": "string"},
         "recommendMinRamGiB": {"type": "integer", "minimum": 0, "maximum": 4096},
@@ -102,6 +209,13 @@
           "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "description": "Files inside the unpacked asset that must hash to these."
         },
+        "fetchLists": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[0-9A-Za-z._+/-]+$"},
+          "description": "fileSha256 paths of files in the asset that list what fetches brings in (the runner's own download script, its list of files to download). scripts/pin_runners.py moves the pin only to a release in which each hashes the same; a release that changes one is left for a person, who moves fetches with the pin. The launcher ignores it."
+        },
         "copyFiles": {
           "type": "array",
           "items": {
@@ -128,19 +242,29 @@
         "toolchains": {"type": "array", "items": {"enum": ["git", "msvc", "rust", "cmake", "ninja"]}},
         "fetches": {
           "type": "array",
+          "description": "Pinned files fetched beside what the runner's own download carries: into the checkout before a source build, or into the unpacked package of a release before it is put in place (a file the package already has at to is kept, and one the installed copy has with the same SHA-256 is copied instead of fetched again). Launchers older than this field's release use fetch only for source builds.",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["url", "sha256", "to"],
             "properties": {
               "url": {"type": "string", "pattern": "^https://[^\\s]+$"},
-              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Of the file put at to (the member, when one is named)."},
               "to": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$)).+$"
-              }
-            }
+                "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$)).+$",
+                "description": "Relative to the checkout, or for a release to the unpacked package's root (the folder its executable path is relative to)."
+              },
+              "member": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$)).+$",
+                "description": "A path inside the zip archive (a .nupkg is one) at url: that member is the file put at to."
+              },
+              "archiveSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Of the archive at url; required with member, and only with it."}
+            },
+            "dependentRequired": {"member": ["archiveSha256"], "archiveSha256": ["member"]}
           }
         },
         "buildSteps": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
@@ -190,10 +314,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["key", "label", "on"],
+            "required": ["key", "label", "category", "on"],
             "properties": {
               "key": {"type": "string", "minLength": 1},
               "label": {"type": "string", "minLength": 1},
+              "category": {"$ref": "#/$defs/category"},
               "description": {"type": "string"},
               "on": {"type": "boolean"},
               "environment": {
@@ -211,13 +336,30 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["key", "label", "choices"],
+            "required": ["key", "label", "category", "choices"],
+            "dependentRequired": {"file": ["fileKey"], "fileKey": ["file"]},
             "properties": {
               "key": {"type": "string", "minLength": 1},
               "label": {"type": "string", "minLength": 1},
+              "category": {"$ref": "#/$defs/category"},
               "description": {"type": "string"},
               "variable": {"type": "string"},
               "arguments": {"type": "array", "items": {"type": "string"}},
+              "runnerArguments": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Arguments for the runner itself, {value} for the choice: the launcher puts them before a switch's \"--\" (what follows it is the game's) whatever the order. Launchers older than this field ignore it, so the choice does nothing there and never reaches the game."
+              },
+              "file": {
+                "type": "string",
+                "pattern": "^\\{(runnerDir|installDir)\\}/(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))[^{]+$",
+                "description": "The runner's own TOML settings file, inside {runnerDir}/ or {installDir}/, with fileKey: before every run and pre-cache the launcher sets that key to the choice's value, written as it is as the TOML value (true, 0.5, \"high\"), and leaves every other line, table and comment of the file as it was; a missing file is made with just that key. At the default (\"\") the file is not touched, so what the runner's own menu saved there stays. Never with variable, arguments or runnerArguments. Launchers older than this field ignore it, so the choice does nothing there."
+              },
+              "fileKey": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$",
+                "description": "With file: the table and the key, dotted (\"graphics.motion_blur\" is motion_blur under [graphics]). The key's line in its table is replaced, else the key is added to the table, else the table to the end of the file."
+              },
               "choices": {
                 "type": "array",
                 "minItems": 2,
@@ -229,6 +371,57 @@
                 }
               }
             }
+          }
+        },
+        "setup": {
+          "type": "array",
+          "description": "What the runner needs on this PC before a game plays as meant, done by its own program or script (a driver setting it writes once). Before Play the launcher runs each step that is due as the player (its check, else its apply) and says nothing when it is set or not needed; otherwise it asks, and runs the apply on the player's word, as administrator only where elevate allows and only through Windows' own prompt. The runner's card shows each step's status with its action and undo. Launchers older than this field ignore it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "label", "action", "apply"],
+            "properties": {
+              "key": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$", "description": "Names the step's kept answer; never rename one."},
+              "label": {"type": "string", "minLength": 1, "description": "What it sets: \"NVIDIA driver profile\"."},
+              "description": {"type": "string", "description": "What it does and why the runner needs it."},
+              "action": {"type": "string", "minLength": 1, "description": "Its button: \"Set NVIDIA driver profile\"."},
+              "undoAction": {"type": "string", "minLength": 1, "description": "The undo's button; set with undo and only with it."},
+              "gpu": {"enum": ["nvidia", "amd"], "description": "Only a PC with this GPU vendor (or one not known yet) runs it."},
+              "program": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$)).+$",
+                "description": "Inside the install; absent: the executable. A .ps1 runs through Windows PowerShell (-NoProfile -ExecutionPolicy Bypass -File)."
+              },
+              "check": {"$ref": "#/$defs/setupCommand", "description": "A check that changes nothing, run as the player; absent: the apply run as the player is the check."},
+              "apply": {"$ref": "#/$defs/setupCommand"},
+              "undo": {"$ref": "#/$defs/setupCommand"},
+              "elevate": {
+                "enum": ["never", "needsAdmin", "always"],
+                "description": "When the apply or undo may run as administrator, always after the player chose it and through Windows' prompt: never (the default), once it answered needsAdmin as the player, or from the start (a script that only works as administrator)."
+              },
+              "checkEveryPlay": {"type": "boolean", "description": "Checked again before every Play once set (for a check that takes a moment); otherwise a step that is set is not run again before Play."},
+              "state": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$)).+$"
+                },
+                "description": "Files inside the install that the step writes and its undo reads back (a backup of what the apply changed). An update or a rebuild carries them into the new copy, and a rollback into the copy it restores, so the undo still finds them. Launchers older than this field ignore it."
+              }
+            },
+            "dependentRequired": {"undo": ["undoAction"], "undoAction": ["undo"]}
+          }
+        },
+        "keys": {
+          "type": "array",
+          "description": "What keys do in the game, listed on the runner's card.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["keys", "action"],
+            "properties": {"keys": {"type": "string", "minLength": 1}, "action": {"type": "string", "minLength": 1}}
           }
         },
         "precache": {
@@ -252,6 +445,10 @@
         "precacheMethod": {"type": "string"},
         "precacheNote": {"type": "string"},
         "cacheDir": {"type": "string", "pattern": "^\\{(runnerDir|installDir)\\}/(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))[^{]+$", "description": "Inside {runnerDir}/ or {installDir}/."},
+        "brokenVersions": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "description": "Versions that cannot run games as meant: a copy at one is offered the pin, and Play and Warm-up refuse it until it is updated. Never the pin."},
+        "pinHeld": {"type": "string", "minLength": 1, "description": "Why scripts/pin_runners.py leaves the pin where it is though a newer release passes its rules: that release needs a change only a person can make, such as a launcher release. The launcher ignores it."},
+        "supersededVersions": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "description": "Versions older than the pin whose tags sort above it by version order, as when a repository changes its tag scheme: a copy at one is offered the pin as its update, and still plays. Never the pin."},
+        "clearOnVersionChange": {"type": "array", "items": {"type": "string", "pattern": "^\\{(runnerDir|installDir)\\}(/[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*)+$"}, "uniqueItems": true, "description": "Folders inside {runnerDir}/ or {installDir}/, each name letters, digits, _ - and inner dots, holding what one installed version made: emptied before a run or pre-cache when the installed version is not the one that last ran."},
         "configFile": {"type": "string", "pattern": "^\\{(runnerDir|installDir)\\}/(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))[^{]+$", "description": "Inside {runnerDir}/ or {installDir}/."},
         "configPaths": {
           "type": "array",
@@ -293,6 +490,25 @@
               "oldPrefix": {"type": "string"},
               "newPrefix": {"type": "string"}
             }
+          }
+        },
+        "mods": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How it plays a game's mods (docs/launcher-mods.md). gameFiles linkedFolder: the run gets a folder of hard links to the game's files with the mods' files in their place as the game's folder. plugins: DLLs it loads into its own process, copied by file name into a folder it loads them from for the run. Without this field the runner loads no mods.",
+          "anyOf": [{"required": ["gameFiles"]}, {"required": ["plugins"]}],
+          "properties": {
+            "gameFiles": {"enum": ["linkedFolder"]},
+            "plugins": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["into", "extensions"],
+              "properties": {
+                "into": {"type": "string", "pattern": "^\\{(runnerDir|installDir)\\}/(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))[^{]+$", "description": "Inside {runnerDir}/ or {installDir}/."},
+                "extensions": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9]{1,8}$"}}
+              }
+            },
+            "note": {"type": "string"}
           }
         },
         "windowReadyLine": {"type": "string"},

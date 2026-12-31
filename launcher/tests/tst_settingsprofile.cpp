@@ -44,7 +44,7 @@ void tuneGame(AppSettings& s)
     s.setGameOverride(kTitle, QStringLiteral("overlay"), true);
     s.setGameOverride(kTitle, QStringLiteral("mouse_sensitivity"), 1.5);
     s.setGameOverride(kTitle, QStringLiteral("log_level"), QStringLiteral("debug"));
-    s.setGameOverride(kTitle, QStringLiteral("runner"), QStringLiteral("kelvaroq"));
+    s.setGameOverride(kTitle, QStringLiteral("runner"), QStringLiteral("sandbar"));
 }
 
 Profile typicalProfile(const AppSettings& s)
@@ -105,8 +105,8 @@ void TestSettingsProfile::roundTripThroughFileAndCode()
     tuneGame(from);
     const Profile p = typicalProfile(from);
     QCOMPARE(p.values.value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
-    QCOMPARE(p.values.value(QStringLiteral("runner")).toString(), QStringLiteral("kelvaroq"));
-    QCOMPARE(p.runnerVersion, Runners::find(QStringLiteral("kelvaroq"))->pinnedVersion());
+    QCOMPARE(p.values.value(QStringLiteral("runner")).toString(), QStringLiteral("sandbar"));
+    QCOMPARE(p.runnerVersion, Runners::find(QStringLiteral("sandbar"))->pinnedVersion());
 
     for (const QByteArray& input : {toJson(p), toCode(p).toUtf8()}) {
         const Parsed in = parse(input);
@@ -143,7 +143,7 @@ void TestSettingsProfile::defaultsRoundTrip()
     from.setDefaultDeviceType(QStringLiteral("anaconda"));
     from.setOverlayDefault(true);
     from.setCrashDumps(false);
-    from.setDefaultRunner(QStringLiteral("victory-dexnom"));
+    from.setDefaultRunner(QStringLiteral("victory-lite"));
     from.setXclDefault(QStringLiteral("display_mode"), QStringLiteral("2560x1440@120"));
     from.setXclDefault(QStringLiteral("keyboard_mouse"), false);
     from.setXclDefault(QStringLiteral("mouse_sensitivity"), 0.75);
@@ -162,7 +162,7 @@ void TestSettingsProfile::defaultsRoundTrip()
     AppSettings to(dir.filePath(QStringLiteral("b.ini")));
     QVERIFY(apply(in, to, Target::Defaults) > 0);
     QCOMPARE(fromDefaults(to).values, p.values);
-    QCOMPARE(to.defaultRunner(), QStringLiteral("victory-dexnom"));
+    QCOMPARE(to.defaultRunner(), QStringLiteral("victory-lite"));
     QCOMPARE(to.xclDefault(QStringLiteral("display_mode")).toString(), QStringLiteral("2560x1440@120"));
 }
 
@@ -376,7 +376,7 @@ void TestSettingsProfile::applyToGameWritesTheGameOnly()
     const Parsed in = parse(profileJson({{QStringLiteral("device_type"), QStringLiteral("anaconda")}, {QStringLiteral("overlay"), true},
                                          {QStringLiteral("display_mode"), QStringLiteral("host")}, {QStringLiteral("crash_dumps"), false},
                                          {QStringLiteral("alwaysWarmUp"), true}},
-                                        {{QStringLiteral("runner"), QJsonObject{{QStringLiteral("id"), QStringLiteral("kelvaroq")}, {QStringLiteral("version"), QStringLiteral("v0.0.1")}}}}));
+                                        {{QStringLiteral("runner"), QJsonObject{{QStringLiteral("id"), QStringLiteral("sandbar")}, {QStringLiteral("version"), QStringLiteral("v0.0.1")}}}}));
     QVERIFY(in.ok());
     const QList<Line> lines = preview(in, s, Target::Game, kTitle);
     QCOMPARE(lines.size(), 6);
@@ -391,7 +391,7 @@ void TestSettingsProfile::applyToGameWritesTheGameOnly()
     QCOMPARE(apply(in, s, Target::Game, kTitle), 5);
     const QVariantMap own = s.gameOverrides(kTitle);
     QCOMPARE(own.value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
-    QCOMPARE(own.value(QStringLiteral("runner")).toString(), QStringLiteral("kelvaroq"));
+    QCOMPARE(own.value(QStringLiteral("runner")).toString(), QStringLiteral("sandbar"));
     QCOMPARE(own.value(QStringLiteral("alwaysWarmUp")), QVariant(true));
     QCOMPARE(LaunchConfig::deviceType(s, kTitle), QStringLiteral("anaconda"));
     QCOMPARE(LaunchConfig::titleValues(s, kTitle).value(QStringLiteral("display_mode")).toString(), QStringLiteral("host"));
@@ -412,13 +412,13 @@ void TestSettingsProfile::applyAsDefaultsWritesTheDefaultsOnly()
     const Parsed in = parse(profileJson({{QStringLiteral("device_type"), QStringLiteral("anaconda")}, {QStringLiteral("overlay"), true},
                                          {QStringLiteral("display_mode"), QStringLiteral("host")}, {QStringLiteral("crash_dumps"), false},
                                          {QStringLiteral("alwaysWarmUp"), true}, {QStringLiteral("mouse_sensitivity"), 2}},
-                                        {{QStringLiteral("runner"), QJsonObject{{QStringLiteral("id"), QStringLiteral("kelvaroq")}}}}));
+                                        {{QStringLiteral("runner"), QJsonObject{{QStringLiteral("id"), QStringLiteral("sandbar")}}}}));
     QVERIFY(in.ok());
     QCOMPARE(apply(in, s, Target::Defaults), 6);
     QCOMPARE(s.defaultDeviceType(), QStringLiteral("anaconda"));
     QVERIFY(s.overlayDefault());
     QVERIFY(!s.crashDumps());
-    QCOMPARE(s.defaultRunner(), QStringLiteral("kelvaroq"));
+    QCOMPARE(s.defaultRunner(), QStringLiteral("sandbar"));
     QCOMPARE(s.xclDefault(QStringLiteral("display_mode")).toString(), QStringLiteral("host"));
     QCOMPARE(LaunchConfig::typed(QStringLiteral("mouse_sensitivity"), s.xclDefault(QStringLiteral("mouse_sensitivity"))).toDouble(), 2.0);
     QVERIFY(s.gameOverrides(kTitle).isEmpty());

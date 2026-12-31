@@ -1,7 +1,8 @@
 //! The Rust heap, charged to the owner of the current thread's scope.
 //!
 //! Each block carries its owner in a header in front of it, so a free credits the owner that
-//! allocated it, on any thread. The header is max(16, align) bytes. The binary opts in with
+//! allocated it, on any thread, and the index of the place it was allocated under while
+//! `telemetry.memory_sites` counts them ([`crate::sites`]). The header is max(16, align) bytes. The binary opts in with
 //! `#[global_allocator] static A: TaggedAlloc<System> = TaggedAlloc::new(System);`.
 
 use std::alloc::{GlobalAlloc, Layout};
@@ -12,12 +13,15 @@ use crate::ledger::LEDGER;
 use crate::owner::{Domain, Owner};
 
 thread_local! {
-    static SCOPE: Cell<u8> = const { Cell::new(Owner::CoreHeap as u8) };
+    /// The scope's owner in the low byte and its site's index in the high one.
+    static SCOPE: Cell<u16> = const { Cell::new(Owner::CoreHeap as u16) };
 }
 
 /// The owner charged for heap allocations on this thread until the guard drops.
+#[track_caller]
 pub fn owner_scope(owner: Owner) -> ScopeGuard {
-    let previous = SCOPE.with(|s| s.replace(owner as u8));
+    let site = crate::sites::site(std::panic::Location::caller(), owner, Domain::Ram);
+    let previous = SCOPE.with(|s| s.replace(owner as u16 | (site as u16) << 8));
     ScopeGuard { previous, _not_send: std::marker::PhantomData }
 }
 
@@ -26,11 +30,15 @@ pub fn current_owner() -> Owner {
 }
 
 fn current_index() -> u8 {
-    SCOPE.try_with(Cell::get).unwrap_or(Owner::CoreHeap as u8)
+    current_scope() as u8
+}
+
+fn current_scope() -> u16 {
+    SCOPE.try_with(Cell::get).unwrap_or(Owner::CoreHeap as u16)
 }
 
 pub struct ScopeGuard {
-    previous: u8,
+    previous: u16,
     _not_send: std::marker::PhantomData<*const ()>,
 }
 
@@ -93,10 +101,11 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TaggedAlloc<A> {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         let Some(full) = outer(layout) else { return };
         let head = header(layout);
-        // SAFETY: `ptr` came from `alloc`, so the owner byte sits right before it and the inner block
-        // starts `head` bytes earlier.
+        // SAFETY: `ptr` came from `alloc`, so the owner byte sits right before it, the site byte before that,
+        // and the inner block starts `head` bytes earlier.
         unsafe {
             let owner = Owner::from_index(*ptr.sub(1));
+            crate::sites::add(*ptr.sub(2), -bytes(layout.size()), -1);
             LEDGER.add(owner, Domain::Ram, -bytes(layout.size()));
             LIVE.fetch_sub(bytes(layout.size()), Ordering::Relaxed);
             self.inner.dealloc(ptr.sub(head), full);
@@ -115,6 +124,7 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TaggedAlloc<A> {
             if base.is_null() {
                 return base;
             }
+            crate::sites::add(*base.add(head - 2), bytes(new_size) - bytes(layout.size()), 0);
             LEDGER.add(owner, Domain::Ram, bytes(new_size) - bytes(layout.size()));
             LIVE.fetch_add(bytes(new_size) - bytes(layout.size()), Ordering::Relaxed);
             base.add(head)
@@ -130,12 +140,16 @@ impl<A: GlobalAlloc> TaggedAlloc<A> {
         if base.is_null() {
             return base;
         }
-        let owner = current_index();
+        let scope = current_scope();
+        let (owner, site) = (scope as u8, (scope >> 8) as u8);
         let head = header(layout);
-        // SAFETY: the block is `head + size` bytes, so `base + head - 1` is inside it.
+        // SAFETY: the block is `head + size` bytes and `head` is at least 16, so `base + head - 2` and
+        // `base + head - 1` are inside it.
         unsafe {
+            *base.add(head - 2) = site;
             *base.add(head - 1) = owner;
         }
+        crate::sites::add(site, bytes(layout.size()), 1);
         LEDGER.add(Owner::from_index(owner), Domain::Ram, bytes(layout.size()));
         LIVE.fetch_add(bytes(layout.size()), Ordering::Relaxed);
         // SAFETY: `head` is a multiple of the alignment and inside the block.

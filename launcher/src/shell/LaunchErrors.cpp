@@ -5,7 +5,10 @@
 #include "core/Format.h"
 #include "core/HardwareInfo.h"
 #include "core/Paths.h"
+#include "core/ProcessGate.h"
+#include "core/SaveSync.h"
 #include "core/ShaderCacheInfo.h"
+#include "pages/RunnerUi.h"
 #include "widgets/Button.h"
 #include "widgets/Card.h"
 #include "widgets/CoverThumb.h"
@@ -23,6 +26,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QHBoxLayout>
+#include <QLocale>
 #include <QPainter>
 #include <QLabel>
 #include <QPointer>
@@ -386,6 +390,11 @@ bool LaunchErrors::shadersCold(Services& s, const Game& game)
     const RunnerSpec* runner = s.emulator.runnerFor(game);
     if (!runner || !runner->speaksCoreProtocol())
         return false; // a runner keeps its own cache; its pre-cache is optional
+    if (!s.settings.xsemuWarmup())
+        return false;
+    // XSEmu Core builds what the game's runs recorded: cold while its last check found some no warm-up built
+    if (const std::optional<qint64> unwarmed = s.warmup.unwarmed(game.titleId()))
+        return *unwarmed > 0;
     switch (shownShaderState(s.settings, game.titleId(), s.settings.recentWarmups(), s.shaderCache.snapshot())) {
     case TitleShaderState::NeverWarmed:
     case TitleShaderState::LastRunIncomplete:
@@ -399,9 +408,46 @@ bool LaunchErrors::shadersCold(Services& s, const Game& game)
     return false;
 }
 
+namespace {
+
+void offerWarmup(QWidget* window, Services& s, const Game& game, std::function<void()> play, std::function<void()> warmUp);
+
+}
+
 void LaunchErrors::confirmPlay(QWidget* window, Services& s, const Game& game, std::function<void()> play, std::function<void()> warmUp)
 {
-    if (!s.gate.isFree() || !shadersCold(s, game)) {
+    // XSEmu Core with no count yet (the warm-up switch just turned on, or a check was stopped): ask it
+    // first, which takes under a second, and decide on its answer
+    const RunnerSpec* runner = s.emulator.runnerFor(game);
+    if (s.gate.isFree() && runner && runner->speaksCoreProtocol() && s.settings.xsemuWarmup() && !s.warmup.unwarmed(game.titleId())) {
+        s.warmup.check(game);
+        if (s.warmup.checking(game.titleId())) {
+            auto* waiting = new QObject(&s.warmup);
+            const auto decide = [waiting, window = QPointer<QWidget>(window), &s, game, play, warmUp](bool act) {
+                if (waiting->property("decided").toBool())
+                    return;
+                waiting->setProperty("decided", true);
+                waiting->deleteLater();
+                if (act)
+                    offerWarmup(window, s, game, play, warmUp);
+            };
+            // a check stopped for another game or a warm-up leaves this Play to that action
+            QObject::connect(&s.warmup, &WarmupController::checkEnded, waiting, [decide, id = game.titleId()](const QString& titleId, bool stopped) {
+                if (titleId == id)
+                    decide(!stopped);
+            });
+            QTimer::singleShot(5000, waiting, [decide] { decide(true); });
+            return;
+        }
+    }
+    offerWarmup(window, s, game, std::move(play), std::move(warmUp));
+}
+
+namespace {
+
+void offerWarmup(QWidget* window, Services& s, const Game& game, std::function<void()> play, std::function<void()> warmUp)
+{
+    if (!s.gate.isFree() || !LaunchErrors::shadersCold(s, game)) {
         play();
         return;
     }
@@ -415,7 +461,8 @@ void LaunchErrors::confirmPlay(QWidget* window, Services& s, const Game& game, s
     auto* d = new Dialog(window, 460);
     begin(d, QStringLiteral("bolt"), Theme::Tone::Warning, QStringLiteral("Warm up %1 first?").arg(game.title()));
     QString why;
-    switch (state) {
+    const std::optional<qint64> unwarmed = s.warmup.unwarmed(game.titleId());
+    switch (unwarmed ? TitleShaderState::Unknown : state) {
     case TitleShaderState::LastRunIncomplete:
         why = last && last->left > 0   ? QStringLiteral("The last warm-up for %1 stopped part way, with %2 pipelines left.").arg(game.title(), Format::count(last->left))
             : last && last->total > 0  ? QStringLiteral("The last warm-up for %1 stopped part way, at %2 of %3 pipelines.").arg(game.title(), Format::count(last->done), Format::count(last->total))
@@ -428,7 +475,8 @@ void LaunchErrors::confirmPlay(QWidget* window, Services& s, const Game& game, s
         why = QStringLiteral("The last warm-up for %1 failed%2.").arg(game.title(), last ? QStringLiteral(" (exit code %1)").arg(Format::exitCode(last->exitCode)) : QString());
         break;
     default:
-        why = QStringLiteral("%1 has no shaders on this PC yet.").arg(game.title());
+        why = unwarmed ? QStringLiteral("%1 pipelines %2 built in its earlier runs aren't warmed up on this PC yet.").arg(Format::count(*unwarmed), game.title())
+                       : QStringLiteral("%1 has no shaders on this PC yet.").arg(game.title());
         break;
     }
     why += QStringLiteral(" You can play now, but expect stutter and long stalls while each shader compiles the first time the game needs it.");
@@ -436,14 +484,14 @@ void LaunchErrors::confirmPlay(QWidget* window, Services& s, const Game& game, s
 
     if (last && last->total > 0 && last->done > 0 && last->tookS > 0) {
         // what is left of that pass, at the rate it built the rest
-        const qint64 rest = last->left > 0 ? last->left : last->total;
+        const qint64 rest = unwarmed ? *unwarmed : last->left > 0 ? last->left : last->total;
         const double estimate = last->tookS / double(last->done) * double(rest);
         auto* row = new QHBoxLayout;
         row->setSpacing(8);
         row->addWidget(new IconView(QStringLiteral("clock"), Theme::Role::Text3, 14));
         const qint64 secs = qint64(estimate + 0.5);
         const QString about = secs < 90 ? QStringLiteral("%1 seconds").arg(secs) : QStringLiteral("%1 minutes").arg((secs + 30) / 60);
-        row->addWidget(new Label(QStringLiteral("About %1 on this PC · %2%3").arg(about, Format::count(rest), last->left > 0 ? QStringLiteral(" left") : QStringLiteral(" pipelines")),
+        row->addWidget(new Label(QStringLiteral("About %1 on this PC · %2%3").arg(about, Format::count(rest), !unwarmed && last->left > 0 ? QStringLiteral(" left") : QStringLiteral(" pipelines")),
                                  Label::Style::Small, Theme::Role::Text2), 1);
         d->body()->addSpacing(16);
         d->body()->addLayout(row);
@@ -465,6 +513,125 @@ void LaunchErrors::confirmPlay(QWidget* window, Services& s, const Game& game, s
         remember();
         warmUp();
     }, Button::Variant::Primary, QStringLiteral("bolt")));
+    d->open();
+}
+
+}
+
+namespace {
+
+// A sync plan applied the way a transfer on the Saves page runs: holding the saves gate, and never
+// while a game, a warm-up, another save job or a runner outside the launcher is running.
+SaveSync::Result applySync(Services& s, const SaveSync::Plan& plan, SaveSync::Resolve resolve, const QString& data)
+{
+    QString why = s.gate.blockedReason(ProcessGate::Action::LaunchGame);
+    if (why.isEmpty())
+        why = ProcessGate::externalFor(s.gate.busyMarker(), true).reason();
+    if (why.isEmpty() && !s.gate.acquire(ProcessGate::Owner::Saves, plan.title.name, {}))
+        why = QStringLiteral("Another save job is running.");
+    if (!why.isEmpty()) {
+        SaveSync::Result refused;
+        refused.errors << why;
+        return refused;
+    }
+    SaveSync::Result result = SaveSync::apply(plan, resolve, data);
+    s.gate.release(ProcessGate::Owner::Saves);
+    return result;
+}
+
+// next() at once after a clean sync; after one that couldn't bring something over, a dialog says what
+// and Play goes on only when the person says so.
+void afterSync(QWidget* window, const SaveSync::Result& result, std::function<void()> next)
+{
+    if (result.errors.isEmpty()) {
+        if (next)
+            next();
+        return;
+    }
+    auto* d = new Dialog(window, 500);
+    begin(d, QStringLiteral("warning"), Theme::Tone::Warning, QStringLiteral("Some saves weren't brought over"));
+    d->setObjectName(QStringLiteral("saveSyncFailed"));
+    d->body()->addWidget(paragraph(next ? QStringLiteral("The runner still has its own copy of these saves, and nothing was replaced without a backup. "
+                                                         "You can play with them as they are or cancel and try again.")
+                                        : QStringLiteral("The runner still has its own copy of these saves, and nothing was replaced without a backup. "
+                                                         "They're tried again at Play.")));
+    for (const QString& error : result.errors) {
+        d->body()->addSpacing(8);
+        d->body()->addWidget(paragraph(error, Theme::Role::Text, Label::Style::Small));
+    }
+    if (next) {
+        d->addButton(closeButton(d, QStringLiteral("Cancel")), true);
+        d->addButton(actionButton(d, QStringLiteral("Play anyway"), next));
+    } else {
+        d->addButton(closeButton(d, QStringLiteral("Close"), Button::Variant::Primary));
+    }
+    d->open();
+}
+
+}
+
+void LaunchErrors::syncSaves(QWidget* window, Services& s, const Game& game, std::function<void()> next)
+{
+    const auto proceed = [next] {
+        if (next)
+            next();
+    };
+    const RunnerSpec* runner = s.emulator.runnerFor(game);
+    const auto title = SaveTransfer::titleOf(game);
+    // a save job on the Saves page holds the gate: leave the sync to the next Play
+    if (!s.settings.saveSync() || !runner || !title || !s.gate.isFree()) {
+        proceed();
+        return;
+    }
+    const QList<const RunnerSpec*> specs = s.runners.specs();
+    QList<SaveTransfer::Target> others = SaveTransfer::targets(*title, s.settings, specs) + SaveTransfer::retiredTargets(*title, s.settings, specs);
+    const auto own = std::find_if(others.cbegin(), others.cend(), [runner](const SaveTransfer::Target& t) { return t.runner == runner->id; });
+    if (own == others.cend() || !own->format) {
+        proceed();
+        return;
+    }
+    const SaveTransfer::Target target = *own;
+    others.removeIf([&target](const SaveTransfer::Target& t) { return t.runner == target.runner; });
+    const QString data = Paths::launcherDataDir();
+    const SaveSync::Plan plan = SaveSync::plan(*title, target, others, data);
+    if (!plan.hasConflicts()) {
+        // a sync with nothing to copy still records what every runner holds, so later progress in
+        // one of them counts as a change and not as a divergence
+        afterSync(window, applySync(s, plan, SaveSync::Resolve::Newest, data), next);
+        return;
+    }
+    const auto name = [&s, &specs](const QString& id) {
+        if (const RunnerSpec* spec = s.runners.spec(id))
+            return RunnerUi::displayName(*spec, specs);
+        const QString retired = SaveTransfer::retiredName(id);
+        return retired.isEmpty() ? id : retired;
+    };
+    const auto when = [](const QDateTime& at) {
+        return at.isValid() ? QLocale().toString(at.toLocalTime(), QLocale::ShortFormat) : QStringLiteral("at an unknown time");
+    };
+    auto* d = new Dialog(window, 520);
+    begin(d, QStringLiteral("save"), Theme::Tone::Warning, QStringLiteral("Which saves should %1 use?").arg(name(target.runner)));
+    d->setObjectName(QStringLiteral("saveSyncConflict"));
+    d->body()->addWidget(paragraph(QStringLiteral("These saves of %1 changed in %2 and in another runner since they were last brought together, "
+                                                  "so the launcher doesn't guess. The copy you don't pick stays where it is: another runner's in its "
+                                                  "own folder, and a replaced %2 slot in the backups on the Saves page.")
+                                       .arg(game.title(), name(target.runner))));
+    for (const SaveSync::Step& step : plan.steps) {
+        if (step.kind != SaveSync::Step::Kind::Conflict)
+            continue;
+        d->body()->addSpacing(10);
+        const QString slot = step.display.isEmpty() ? step.container : QStringLiteral("%1 (%2)").arg(step.display, step.container);
+        d->body()->addWidget(paragraph(QStringLiteral("%1 — %2: saved %3 · %4: saved %5")
+                                           .arg(slot, name(target.runner), when(step.target->modified), name(step.source.runner), when(step.source.modified)),
+                                       Theme::Role::Text, Label::Style::Small));
+    }
+    const auto settle = [window = QPointer<QWidget>(window), &s, plan, data, next](SaveSync::Resolve resolve) {
+        afterSync(window, applySync(s, plan, resolve, data), next);
+    };
+    d->addButton(closeButton(d, QStringLiteral("Cancel")), true);
+    d->addButton(actionButton(d, QStringLiteral("Keep %1's").arg(name(target.runner)), [settle] { settle(SaveSync::Resolve::KeepTarget); },
+                              Button::Variant::Secondary));
+    d->addButton(actionButton(d, QStringLiteral("Use the newest"), [settle] { settle(SaveSync::Resolve::Newest); }));
     d->open();
 }
 
@@ -546,7 +713,32 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
             if (auto* main = qobject_cast<MainWindow*>(window))
                 main->showPage(Page::Runners);
         }, Button::Variant::Secondary));
-        d->addButton(actionButton(d, QStringLiteral("Install %1").arg(runner.name), [&s, id = runner.id] { s.runners.install(id); }, Button::Variant::Primary, QStringLiteral("download")));
+        d->addButton(actionButton(d, QStringLiteral("Install %1").arg(runner.name), [&s, window, id = runner.id] {
+            RunnerUi::withTerms(window, s, id, QStringLiteral("install"), [&s, id] { s.runners.install(id); });
+        }, Button::Variant::Primary, QStringLiteral("download")));
+        d->open();
+        return;
+    }
+    case P::RunnerMustUpdate: {
+        const RunnerSpec& runner = *s.emulator.runnerFor(game);
+        const RunnerManager::Status st = s.runners.status(runner.id);
+        auto* d = new Dialog(window, 500);
+        begin(d, QStringLiteral("warning"), Theme::Tone::Warning, QStringLiteral("%1 must be updated").arg(runner.name));
+        d->body()->addWidget(paragraph(check.reason));
+        d->addButton(actionButton(d, QStringLiteral("Open Runners"), [window] {
+            if (auto* main = qobject_cast<MainWindow*>(window))
+                main->showPage(Page::Runners);
+        }, Button::Variant::Secondary));
+        d->addButton(actionButton(d, QStringLiteral("Update to %1").arg(st.updateVersion.isEmpty() ? runner.pinnedVersion() : st.updateVersion),
+                                  [&s, window, id = runner.id, st] {
+                                      RunnerUi::withTerms(window, s, id, QStringLiteral("update"), [&s, window, id, st] {
+                                          // exactly the update shown; if the list moved meanwhile, the Runners page shows what it is now
+                                          if (!s.runners.installConfirmed(id, st))
+                                              if (auto* main = qobject_cast<MainWindow*>(window))
+                                                  main->showPage(Page::Runners);
+                                      });
+                                  },
+                                  Button::Variant::Primary, QStringLiteral("refresh")));
         d->open();
         return;
     }
@@ -584,6 +776,101 @@ void LaunchErrors::showLaunchProblem(QWidget* window, Services& s, const Game& g
         return;
     }
     }
+}
+
+namespace {
+
+using SetupStep = RunnerSpec::SetupStep;
+
+void setupSteps(QPointer<QWidget> window, Services& s, const RunnerSpec& spec, const QList<SetupStep>& due, int i, std::function<void()> play);
+
+// The dialog for one step that is not set: what it is, what its last run said, and its action.
+void askSetup(QPointer<QWidget> window, Services& s, const RunnerSpec& spec, const SetupStep& step, const RunnerSetup::Result& last,
+              std::function<void()> next)
+{
+    if (!window)
+        return;
+    using O = SetupStep::Outcome;
+    auto* d = new Dialog(window, 520);
+    d->setObjectName(QStringLiteral("runnerSetupDialog"));
+    const bool failed = last.outcome == O::Failed;
+    begin(d, QStringLiteral("warning"), failed ? Theme::Tone::Danger : Theme::Tone::Warning,
+          failed ? QStringLiteral("%1: the %2 could not be set").arg(spec.name, step.label) : QStringLiteral("%1 needs the %2").arg(spec.name, step.label));
+    if (!step.description.isEmpty())
+        d->body()->addWidget(paragraph(step.description));
+    QString now;
+    if (failed)
+        now = last.line.isEmpty() ? QStringLiteral("It ended with exit code %1.").arg(last.exitCode) : last.line;
+    else if (last.outcome == O::NeedsAdmin || step.elevate == SetupStep::Elevate::Always)
+        now = QStringLiteral("It is not set on this PC, and only an administrator can set it: Windows asks for administrator rights once when you choose %1.").arg(step.action);
+    else
+        now = QStringLiteral("It is not set on this PC.");
+    d->body()->addSpacing(12);
+    auto* status = paragraph(now, failed ? Theme::Role::Danger : Theme::Role::Text2, Label::Style::Small);
+    status->setObjectName(QStringLiteral("runnerSetupStatus"));
+    d->body()->addWidget(status);
+    d->addButton(closeButton(d, QStringLiteral("Cancel"), Button::Variant::Ghost));
+    d->addButton(actionButton(d, QStringLiteral("Play without it"), next, Button::Variant::Secondary));
+    const RunnerSpec copy = spec;
+    d->addButton(actionButton(d, step.action, [window, &s, copy, step, next] {
+        const bool started = s.runnerSetup.run(copy, step, RunnerSetup::Mode::Apply, true, [window, &s, copy, step, next](const RunnerSetup::Result& r) {
+            if (r.outcome == SetupStep::Outcome::Done || r.outcome == SetupStep::Outcome::NotApplicable)
+                next();
+            else
+                askSetup(window, s, copy, step, r, next);
+        });
+        if (!started)
+            askSetup(window, s, copy, step, {SetupStep::Outcome::Failed, -1, false, QStringLiteral("It is already running; try again once it has finished.")}, next);
+    }, Button::Variant::Primary, QStringLiteral("shield")), true);
+    d->open();
+}
+
+void setupSteps(QPointer<QWidget> window, Services& s, const RunnerSpec& spec, const QList<SetupStep>& due, int i, std::function<void()> play)
+{
+    if (i >= due.size()) {
+        if (window)
+            play();
+        return;
+    }
+    const SetupStep step = due.at(i);
+    auto next = [window, &s, spec, due, i, play] { setupSteps(window, s, spec, due, i + 1, play); };
+    const bool started = s.runnerSetup.run(spec, step, RunnerSetup::Mode::Quiet, false, [window, &s, spec, step, next](const RunnerSetup::Result& r) {
+        if (r.outcome == SetupStep::Outcome::Done || r.outcome == SetupStep::Outcome::NotApplicable)
+            next();
+        else
+            askSetup(window, s, spec, step, r, next);
+    });
+    // already running (another Play's check, or its button on the Runners page): this Play stops here and
+    // says so, rather than start the game before the step has answered
+    if (!started && window) {
+        auto* d = new Dialog(window, 460);
+        d->setObjectName(QStringLiteral("runnerSetupBusy"));
+        begin(d, QStringLiteral("info"), Theme::Tone::Neutral, QStringLiteral("%1: its %2 is running now").arg(spec.name, step.label));
+        d->body()->addWidget(paragraph(QStringLiteral("Play again once it has finished.")));
+        d->addButton(closeButton(d, QStringLiteral("Close")));
+        d->open();
+    }
+}
+
+}
+
+void LaunchErrors::setupThenPlay(QWidget* window, Services& s, const Game& game, std::function<void()> play)
+{
+    const RunnerSpec* runner = s.emulator.runnerFor(game);
+    if (!runner || runner->setup.isEmpty()) {
+        play();
+        return;
+    }
+    const RunnerSpec spec = *runner;
+    setupSteps(window, s, spec, s.runnerSetup.due(spec, s.hardware.info().gpuVendorId), 0, std::move(play));
+}
+
+QString LaunchErrors::setupHint(Services& s, const RunnerSpec& runner)
+{
+    const SetupStep* step = s.runnerSetup.unsettled(runner, s.hardware.info().gpuVendorId);
+    if (!step)
+        return {};
+    return QStringLiteral("%1 needs the %2, which is not set on this PC: %3 on its card on the Runners page sets it.").arg(runner.name, step->label, step->action);
 }
 
 QString LaunchErrors::logsFolder(const Game& game)
@@ -634,6 +921,8 @@ LaunchErrors::ExitReport LaunchErrors::describeExit(const EmulatorController::Ex
         r.body = info.message.isEmpty() ? QStringLiteral("XSEmu Core reported an error while starting the game.") : info.message;
         break;
     }
+    if (!info.hint.isEmpty())
+        r.body += QLatin1Char(' ') + info.hint;
     const bool report = QFileInfo::exists(Paths::reportJson(info.game.titleId()));
     r.detailPath = QDir::toNativeSeparators(report ? Paths::reportJson(info.game.titleId()) : logsFolder(info.game));
     r.detailNote = report ? QStringLiteral("Exit code %1. The log and this crash report stay on this PC; nothing is uploaded.").arg(Format::exitCode(info.exitCode))

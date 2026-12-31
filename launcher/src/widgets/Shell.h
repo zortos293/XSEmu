@@ -49,6 +49,7 @@ public:
     void addHeaderAfterTitle(QWidget* w); // right after the title ("by DexNom")
     void setHeaderVisible(bool on);
     QWidget* iconView() const;
+    QWidget* header() const { return m_header; }
 
     Panel* panel() const { return m_panel; }
     QVBoxLayout* body() const;

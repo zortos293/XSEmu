@@ -26,7 +26,8 @@ private slots:
     void runProfileSettingsOwnedKeysWin();
     void runProfileValidation();
     void titleConfigAtLaunch();
-    void consolePinForDexNom();
+    void consolePinForOneConsoleRunner();
+    void consoleReachesTheCoreSettingsFile();
     void qualityPresets();
     void warmupClassification();
     void warmupResume();
@@ -157,6 +158,11 @@ void TestSettings::runCommandLine()
     QVERIFY(!on.contains(QStringLiteral("XCL_STORE")));
     QVERIFY(!on.contains(QStringLiteral("XCL_FULL_DUMP")));
     QCOMPARE(WarmupController::warmupArguments(true), (QStringList{QStringLiteral("warm-up"), QStringLiteral("--full"), QStringLiteral("--progress-json")}));
+    QCOMPARE(WarmupController::checkArguments(QStringLiteral("D:/Games/T")),
+             (QStringList{QStringLiteral("warm-up"), QStringLiteral("--check"), QStringLiteral("--progress-json"), QDir::toNativeSeparators(QStringLiteral("D:/Games/T"))}));
+    QCOMPARE(WarmupController::warmupArguments(false, QStringLiteral("D:/Games/T"), QStringLiteral("D:/xcl/T/core-settings.toml")),
+             (QStringList{QStringLiteral("warm-up"), QStringLiteral("--progress-json"), QStringLiteral("--settings"),
+                          QDir::toNativeSeparators(QStringLiteral("D:/xcl/T/core-settings.toml")), QDir::toNativeSeparators(QStringLiteral("D:/Games/T"))}));
 }
 
 void TestSettings::runProfileDefaults()
@@ -284,6 +290,85 @@ void TestSettings::runProfileValidation()
     QVERIFY(bad.errors[5].startsWith(QLatin1String("Line 7: \"\"")));
 }
 
+// the Console choice reaches the XSEmu Core as console.profile in its per-title settings file, and a
+// console.profile the Core reports changed (F3) becomes the game's Console choice, so the next launch
+// writes back the same value
+void TestSettings::consoleReachesTheCoreSettingsFile()
+{
+    QTemporaryDir dir;
+    qputenv("XCL_DATA_ROOT", dir.filePath(QStringLiteral("xcl")).toUtf8());
+    AppSettings s(dir.filePath(QStringLiteral("s.ini")));
+    const QString id = QStringLiteral("Northwind.Title");
+    const QString key = QLatin1String(LaunchConfig::kConsoleProfile);
+    const RunnerSpec core; // the protocol Core runs as either console
+    TitleConfig cfg(Paths::coreSettingsToml(id));
+
+    QCOMPARE(LaunchConfig::consoleProfile(QStringLiteral("lockhart")), QStringLiteral("series_s"));
+    QCOMPARE(LaunchConfig::consoleProfile(QStringLiteral("anaconda")), QStringLiteral("series_x"));
+    QCOMPARE(LaunchConfig::deviceTypeForProfile(QStringLiteral("series_s")), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::deviceTypeForProfile(QStringLiteral("series_x")), QStringLiteral("anaconda"));
+    QVERIFY(LaunchConfig::deviceTypeForProfile(QStringLiteral("series_z")).isEmpty());
+
+    // a fresh title: the file is created with the Series S default only
+    QVERIFY(!cfg.exists());
+    QVERIFY(LaunchConfig::prepareCoreSettings(s, id, core));
+    QCOMPARE(cfg.values(), (QVariantMap{{key, QStringLiteral("series_s")}}));
+
+    // the Settings default, then the game's own choice, which wins; every other line stays
+    QFile f(cfg.path());
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("# mine\n\"present.vsync\" = false\n\"console.profile\" = \"series_s\"\n\"overlay.corner\" = \"right\"\n");
+    f.close();
+    s.setDefaultDeviceType(QStringLiteral("anaconda"));
+    QVERIFY(LaunchConfig::prepareCoreSettings(s, id, core));
+    QCOMPARE(cfg.value(key).toString(), QStringLiteral("series_x"));
+    s.setGameOverride(id, QStringLiteral("device_type"), QStringLiteral("lockhart"));
+    QVERIFY(LaunchConfig::prepareCoreSettings(s, id, core));
+    {
+        // closed before the next write: Windows can't replace a file that is still open
+        QFile written(cfg.path());
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(written.readAll()),
+                 QStringLiteral("# mine\n\"present.vsync\" = false\n\"console.profile\" = \"series_s\"\n\"overlay.corner\" = \"right\"\n"));
+    }
+
+    // a hand-edited value the Core can't read is replaced
+    QVERIFY(cfg.set(key, 1));
+    QVERIFY(LaunchConfig::prepareCoreSettings(s, id, core));
+    QCOMPARE(cfg.value(key), QVariant(QStringLiteral("series_s")));
+
+    // a runner with one console preset writes that console
+    RunnerSpec pinned;
+    pinned.consoleOnly = QStringLiteral("anaconda");
+    QVERIFY(LaunchConfig::prepareCoreSettings(s, id, pinned));
+    QCOMPARE(cfg.value(key).toString(), QStringLiteral("series_x"));
+
+    // F3 picks Series X on a Series S game whose Settings default is S too: the game's Console choice
+    // follows, and the next launch keeps it
+    s.setDefaultDeviceType(QStringLiteral("lockhart"));
+    LaunchConfig::followCoreSetting(s, id, key, QStringLiteral("series_x"));
+    QCOMPARE(s.gameOverrides(id).value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
+    QVERIFY(cfg.set(key, QStringLiteral("series_x")));
+    QVERIFY(LaunchConfig::prepareCoreSettings(s, id, core));
+    QCOMPARE(cfg.value(key).toString(), QStringLiteral("series_x"));
+
+    // a value that already matches the choice leaves a game on Default; other ids and unknown values change nothing
+    s.setDefaultDeviceType(QStringLiteral("anaconda"));
+    s.clearGameOverride(id, QStringLiteral("device_type"));
+    LaunchConfig::followCoreSetting(s, id, key, QStringLiteral("series_x"));
+    QVERIFY(!s.gameOverrides(id).contains(QStringLiteral("device_type")));
+    LaunchConfig::followCoreSetting(s, id, key, QStringLiteral("series_z"));
+    LaunchConfig::followCoreSetting(s, id, key, 1);
+    LaunchConfig::followCoreSetting(s, id, QStringLiteral("present.vsync"), QStringLiteral("series_s"));
+    QVERIFY(!s.gameOverrides(id).contains(QStringLiteral("device_type")));
+    LaunchConfig::followCoreSetting(s, id, key, QStringLiteral("series_s"));
+    QCOMPARE(s.gameOverrides(id).value(QStringLiteral("device_type")).toString(), QStringLiteral("lockhart"));
+    // and picking the Settings default in F3 puts the game back on Default
+    LaunchConfig::followCoreSetting(s, id, key, QStringLiteral("series_x"));
+    QVERIFY(!s.gameOverrides(id).contains(QStringLiteral("device_type")));
+    QCOMPARE(LaunchConfig::chosenDeviceType(s, id), QStringLiteral("anaconda"));
+}
+
 void TestSettings::titleConfigAtLaunch()
 {
     QTemporaryDir dir;
@@ -332,7 +417,7 @@ void TestSettings::titleConfigAtLaunch()
     // launcher-only choices stay out of xcl.toml
     s.setGameOverride(id, QStringLiteral("device_type"), QStringLiteral("anaconda"));
     s.setGameOverride(id, QStringLiteral("log_level"), QStringLiteral("trace"));
-    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("kelvaroq"));
+    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("larp"));
     QVERIFY(LaunchConfig::prepareTitle(s, id));
     const QVariantMap chosen = cfg.values();
     QCOMPARE(chosen.value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
@@ -351,8 +436,8 @@ void TestSettings::titleConfigAtLaunch()
     QVERIFY(!QFileInfo::exists(Paths::xclToml(other)));
     s.setGameOverride(other, QStringLiteral("device_type"), QStringLiteral("anaconda"));
     QCOMPARE(LaunchConfig::deviceType(s, other), QStringLiteral("anaconda"));
-    const RunnerSpec& kelvaroq = *Runners::find(QStringLiteral("kelvaroq"));
-    const QStringList args = RunnerSpec::expand(kelvaroq.launchArgs, kelvaroq.tokens(dir.path(), dir.filePath(QStringLiteral("game.exe")), other, LaunchConfig::deviceType(s, other), 0));
+    const RunnerSpec& larp = *Runners::find(QStringLiteral("larp"));
+    const QStringList args = RunnerSpec::expand(larp.launchArgs, larp.tokens(dir.path(), dir.filePath(QStringLiteral("game.exe")), other, LaunchConfig::deviceType(s, other), 0));
     QVERIFY2(args.contains(QStringLiteral("series-x")), qPrintable(args.join(QLatin1Char(' '))));
     QVERIFY(!QFileInfo::exists(Paths::xclToml(other)));
     TitleConfig(Paths::xclToml(other)).set(QStringLiteral("device_type"), QStringLiteral("anaconda"));
@@ -360,49 +445,50 @@ void TestSettings::titleConfigAtLaunch()
     QCOMPARE(LaunchConfig::deviceType(s, other), QStringLiteral("lockhart"));
 }
 
-void TestSettings::consolePinForDexNom()
+void TestSettings::consolePinForOneConsoleRunner()
 {
     QTemporaryDir dir;
     qputenv("XCL_DATA_ROOT", dir.filePath(QStringLiteral("xcl")).toUtf8());
     AppSettings s(dir.filePath(QStringLiteral("s.ini")));
     const QString id = QStringLiteral("Northwind.Title");
+    s.setDefaultDeviceType(QStringLiteral("anaconda"));
 
     // nothing is pinned until a game runs with the runner that has one console
     QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QString());
-    QCOMPARE(LaunchConfig::chosenDeviceType(s, id), QStringLiteral("lockhart"));
-    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("lockhart"));
-
-    // a saved Series S stays the user's choice, but the game runs (and xcl.toml says) Series X
-    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("victory-dexnom"));
-    s.setGameOverride(id, QStringLiteral("device_type"), QStringLiteral("lockhart"));
-    QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QStringLiteral("anaconda"));
-    QCOMPARE(LaunchConfig::chosenDeviceType(s, id), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::chosenDeviceType(s, id), QStringLiteral("anaconda"));
     QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("anaconda"));
-    QCOMPARE(LaunchConfig::titleValues(s, id).value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
+
+    // a saved Series X stays the user's choice, but the game runs (and xcl.toml says) Series S
+    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("victory-lite"));
+    s.setGameOverride(id, QStringLiteral("device_type"), QStringLiteral("anaconda"));
+    QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::chosenDeviceType(s, id), QStringLiteral("anaconda"));
+    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::titleValues(s, id).value(QStringLiteral("device_type")).toString(), QStringLiteral("lockhart"));
     QCOMPARE(LaunchConfig::consoleLabel(QStringLiteral("anaconda")), QStringLiteral("Series X"));
     QCOMPARE(LaunchConfig::consoleLabel(QStringLiteral("lockhart")), QStringLiteral("Series S"));
     QVERIFY(LaunchConfig::prepareTitle(s, id));
-    QCOMPARE(TitleConfig(Paths::xclToml(id)).value(QStringLiteral("device_type")).toString(), QStringLiteral("anaconda"));
+    QCOMPARE(TitleConfig(Paths::xclToml(id)).value(QStringLiteral("device_type")).toString(), QStringLiteral("lockhart"));
 
-    // another runner keeps the saved Series S, and the launcher default is untouched
-    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("kelvaroq"));
+    // another runner keeps the saved Series X, and the launcher default is untouched
+    s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("sandbar"));
     QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QString());
-    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("lockhart"));
-    QCOMPARE(s.defaultDeviceType(), QStringLiteral("lockhart"));
-
-    // the same pin applies when DexNom is the launcher default
-    s.setDefaultRunner(QStringLiteral("victory-dexnom"));
-    s.clearGameOverride(id, QStringLiteral("runner"));
     QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("anaconda"));
+    QCOMPARE(s.defaultDeviceType(), QStringLiteral("anaconda"));
+
+    // the same pin applies when the one-console runner is the launcher default
+    s.setDefaultRunner(QStringLiteral("victory-lite"));
+    s.clearGameOverride(id, QStringLiteral("runner"));
+    QCOMPARE(LaunchConfig::deviceType(s, id), QStringLiteral("lockhart"));
 
     // a saved runner that was removed launches with a fallback runner, and that runner's pin applies
-    const RunnerSpec* dexnom = Runners::find(QStringLiteral("victory-dexnom"));
-    const RunnerSpec* kelvaroq = Runners::find(QStringLiteral("kelvaroq"));
-    QVERIFY(dexnom && kelvaroq);
+    const RunnerSpec* lite = Runners::find(QStringLiteral("victory-lite"));
+    const RunnerSpec* sandbar = Runners::find(QStringLiteral("sandbar"));
+    QVERIFY(lite && sandbar);
     s.setGameOverride(id, QStringLiteral("runner"), QStringLiteral("xsemu-core"));
     QCOMPARE(LaunchConfig::pinnedDeviceType(s, id), QString());
-    QCOMPARE(LaunchConfig::deviceType(s, id, *dexnom), QStringLiteral("anaconda"));
-    QCOMPARE(LaunchConfig::deviceType(s, id, *kelvaroq), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::deviceType(s, id, *lite), QStringLiteral("lockhart"));
+    QCOMPARE(LaunchConfig::deviceType(s, id, *sandbar), QStringLiteral("anaconda"));
 }
 
 void TestSettings::qualityPresets()

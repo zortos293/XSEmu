@@ -14,7 +14,7 @@ In a tree where the binary is still `xcl` the exe is `xcl.exe`; the options and 
 
 ```
 XSEmu.exe run [--host-hwnd <hex>] [--control-pipe <name>] [--settings <file.toml>] <game folder | file.exe> [-- game arguments]
-XSEmu.exe warm-up [--full] [--progress-json]
+XSEmu.exe warm-up [--full | --check] [--progress-json] [--settings <file.toml>] [<game folder>]
 ```
 
 - Launcher options sit between `run` and the game folder, so `XSEmu.exe run <folder> a b` still passes
@@ -35,7 +35,16 @@ XSEmu.exe warm-up [--full] [--progress-json]
   The outer process forwards the options to it (environment `XSEMU_HOST_HWND` and `XSEMU_CONTROL_PIPE`) and
   exits with the child's exit code, as today.
 - `warm-up --progress-json`: stdout carries only the JSON lines described under Warm-up; human text goes to
-  stderr. Commands arrive on stdin as JSON lines.
+  stderr. Commands arrive on stdin as JSON lines. The XSEmu Core builds the pipelines the game folder's title bound in earlier runs
+  (its pipeline record), with the game's Core settings file as `--settings`; with no game folder it reports an empty,
+  complete warm-up. With `--check` it builds nothing and prints one line, `warmup_check` with `pipelines` (the
+  recorded pipelines), `unwarmed` (those no warm-up has tried with this Core build and ray settings on this PC's
+  GPU and driver, or read back under this executable's name; a pipeline the GPU or the Core refuses counts as tried,
+  since the next run refuses it too) and `read_back_owed` (of all of them, those not yet read back under this
+  executable's name: the driver's own cache, kept per executable name, holds none of what they make), then exits 0. A
+  warm-up gives the driver each compiled pipeline the Core keeps that isn't read back under this name (`read_back` in
+  the progress and last lines), so the game doesn't pay for it.
+  It makes no device.
 
 ## Framing
 
@@ -114,6 +123,26 @@ top-level line per setting changed, keyed by its quoted id (`"present.frame_cap"
 `settings` are not saved, so a setting never changed keeps following the Core's default. The Core never
 writes the user's settings files.
 
+The launcher also keeps the last `schema` it received, so Game details can offer the Core's settings
+per game between runs (`launcher/src/core/GameOverrides`): a choice there is written to the same file,
+and Default takes the setting's line out of it.
+
+One setting has a second home in the launcher: `console.profile` (`series_s` or `series_x`), which is
+the game's Console choice on its details page (else Settings, Console; `lockhart` is Series S,
+`anaconda` Series X). The Core reads it only from the settings file, so that file is where the two
+meet. Before every run the launcher writes the game's Console choice there as
+`"console.profile" = "series_s"` (`LaunchConfig::prepareCoreSettings`), replacing only that line,
+so the file exists when the Core starts (a write that fails is said in the run's log). When the Core
+reports `console.profile` changed (F3, or the launcher's `set`), the launcher saves it in the file like
+any setting and also makes it the game's own Console choice, unless that already gives the same
+console; picking the Settings default puts the game back on Default (`LaunchConfig::followCoreSetting`).
+A Series X picked in F3 therefore shows on the details page and is written back unchanged on the next
+run, and a choice made on the details page between runs replaces the file's value. The Core applies
+`console.profile` on restart, so a change in F3 takes effect on the next run either way. A hand edit
+can still part them (a `[console]` table with its own `profile`, or a file that isn't valid TOML, which
+the Core ignores whole): when the `hello` of a v2 Core names another `device_type` than the game's
+Console choice, the launcher says so in the run's log.
+
 Launcher → Core:
 
 ```json
@@ -133,7 +162,8 @@ The Core also reads a profile at start with
 `run --settings <file.toml>`: `[present]` `frame_cap = 60`, or `"present.frame_cap" = 60`. When the
 game's Core settings file exists, the launcher passes it there, before the game folder:
 `run --host-hwnd <hex> --control-pipe <name> --settings <data root>\<title>\core-settings.toml <game folder>`.
-An entry the Core can't use is reported on its stderr and skipped; the rest still apply.
+An entry the Core can't use is reported on its stderr and skipped; the rest still apply. A file that
+isn't valid TOML is reported and ignored whole.
 
 ## Warm-up (`warm-up --progress-json`)
 
@@ -142,8 +172,9 @@ Emulator → launcher (stdout):
 | Message | Meaning |
 |---|---|
 | `{"ev":"warmup_start","total":41906,"full":false,"threads":16}` | Once the target list is known. `total`: the kept pipelines this pass builds (after `--full` resume and the stale filter); the giants and compute blobs are found when their phases start. |
-| `{"ev":"warmup_progress","done":27292,"total":41906,"keys_per_s":243.0,"eta_s":60,"ram_free_mb":12288,"giants_compiling":2,"in_flight":5,"failed":0,"phase":"bound","paused_for_ram":false}` | At most once a second, plus at the end. The same numbers as the existing progress window and console line. `done`/`total` count the current `phase` and start again at 0 of the next phase's total; `phase` is, in order, `starting`, `giants`, `bound`, `compute`, `compute_blobs`, `rest`. `keys_per_s` is the phase's average since it started and `eta_s` the rest of the phase at that rate, left out while the rate is 0. `failed` counts all phases so far. `giants_compiling` is the giants (1 MB of DXIL and up) among the `in_flight` driver compiles; there is no fixed number of giants at once, so no maximum is sent: every compile, giants included, starts when its expected peak fits in the RAM available less the peaks of those running and a 1 GB floor, and in the commit headroom (commit limit less commit charge, less the same peaks) with 1 GB kept. `paused_for_ram` is true when, since the last line, a compile was held back by either of those two memory tests; compiles held for other reasons (a bind waiting, the background limit, memory falling fast) do not set it. |
+| `{"ev":"warmup_progress","done":27292,"total":41906,"keys_per_s":243.0,"eta_s":60,"ram_free_mb":12288,"giants_compiling":2,"in_flight":5,"failed":0,"read_back":310,"phase":"bound","paused_for_ram":false}` | At most once a second, plus at the end. The same numbers as the existing progress window and console line. `done`/`total` count the current `phase` and start again at 0 of the next phase's total; `phase` is, in order, `starting`, `giants`, `bound`, `compute`, `compute_blobs`, `rest`. `keys_per_s` is the phase's average since it started and `eta_s` the rest of the phase at that rate, left out while the rate is 0. `failed` counts all phases so far. `giants_compiling` is the giants (1 MB of DXIL and up) among the `in_flight` driver compiles; there is no fixed number of giants at once, so no maximum is sent: every compile, giants included, starts when its expected peak fits in the RAM available less the peaks of those running and a 1 GB floor, and in the commit headroom (commit limit less commit charge, less the same peaks) with 1 GB kept. `present_done` and `present_total` count the pipelines of the pass a run of the title found writing what feeds the present (built first, nearest the present first, then those it bound before its first present, then the rest), and `present_ready` is true once all of them are built, so a run started then draws its picture without waiting on compiles; it stays false while the record knows of none. `paused_for_ram` is true when, since the last line, a compile was held back by either of those two memory tests; compiles held for other reasons (a bind waiting, the background limit, memory falling fast) do not set it. |
 | `{"ev":"warmup_done","built":41890,"failed":16,"too_big":0,"took_s":812.4,"complete":true,"cancelled":false,"code":0}` | Last line. `complete` false when a budget or cancel stopped it part way. |
+| `{"ev":"warmup_check","pipelines":1909,"unwarmed":12,"read_back_owed":7}` | `warm-up --check`'s only line: the game's recorded pipelines, those no warm-up has tried with this Core build, GPU and driver or read back under this executable's name, and of all of them those not yet read back. The launcher offers a warm-up at Play while `unwarmed` is above 0. |
 | `{"ev":"error","message":"another XCL process is running (xcl.exe 1234)"}` | Refused or failed before starting (exit code 3 for the one-process refusal, 2 for no D3D12 device). |
 
 Launcher → emulator (stdin): `{"cmd":"cancel"}`. The warm-up stops starting new compiles (one still waiting for

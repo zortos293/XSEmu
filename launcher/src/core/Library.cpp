@@ -52,8 +52,11 @@ void walk(const QString& dir, int depth, QSet<QString>& seen, GameList& out, boo
         return;
     QDir d(dir);
     const QStringList subs = d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
-    for (const QString& s : subs)
-        walk(d.filePath(s), depth - 1, seen, out, measureSize);
+    for (const QString& s : subs) {
+        // the linked folders a run with mods plays from (ModDeploy::linkedFolder) are not games of their own
+        if (s.compare(QLatin1String(".xsemu-mods"), Qt::CaseInsensitive) != 0)
+            walk(d.filePath(s), depth - 1, seen, out, measureSize);
+    }
 }
 
 }
@@ -167,6 +170,7 @@ Game Library::readGame(const QString& folder)
     g.configPath = configPath;
     g.identityName = GameManifest::attr(xml, QStringLiteral("Identity"), QStringLiteral("Name")).trimmed();
     g.version = GameManifest::attr(xml, QStringLiteral("Identity"), QStringLiteral("Version")).trimmed();
+    g.xboxTitleId = GameManifest::text(xml, QStringLiteral("TitleId"));
     g.displayName = cleanName(GameManifest::attr(xml, QStringLiteral("ShellVisuals"), QStringLiteral("DefaultDisplayName")));
     g.publisher = cleanName(GameManifest::attr(xml, QStringLiteral("ShellVisuals"), QStringLiteral("PublisherDisplayName")));
     g.executables = GameManifest::attrs(xml, QStringLiteral("Executable"), QStringLiteral("Name"));

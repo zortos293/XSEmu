@@ -7,6 +7,7 @@
 #include "core/Library.h"
 #include "core/ProcessGate.h"
 #include "core/RunnerManager.h"
+#include "core/RunnerSetup.h"
 #include "core/ShaderCacheMonitor.h"
 #include "core/Toolchains.h"
 #include "core/UpdateService.h"
@@ -27,6 +28,7 @@ public:
     AppSettings settings;
     ProcessGate gate;
     RunnerManager runners;
+    RunnerSetup runnerSetup;
     Library library;
     EmulatorController emulator;
     WarmupController warmup;

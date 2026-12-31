@@ -182,8 +182,58 @@ pub struct VertexBuffer {
     pub bytes: Vec<u8>,
 }
 
-/// [`console_fetch`]'s vertex buffers, one per slot, at [`VERTEX_BUFFERS`] plus 64 KiB per slot.
-pub fn fetch_buffers(attributes: &[[[f32; 4]; 3]]) -> Vec<VertexBuffer> {
+/// A console vertex program its driver finalized that draws what [`cover`] does: it reads the vertex-buffer table in
+/// `s[0:1]` (copied and its high half masked as the driver does), adds the base vertex in `s2` to its vertex index,
+/// and loads [`VERTICES`] from slot 0 and `attributes[k]` from slot `k + 1` ([`table_buffers`]), exported as `pos0`
+/// and `param<k>`.
+pub fn console_table(attributes: usize) -> Vec<u32> {
+    use crate::isa::{Exp, Fields, Operand::*};
+    let mut a = super::Asm::new();
+    a.sop1("s_mov_b64", Sgpr(8), Sgpr(0));
+    a.sop2("s_bfe_u32", Sgpr(9), Sgpr(9), Literal(0x80000));
+    a.v("v_add_nc_u32", 0, &[Sgpr(2), Vgpr(0)]);
+    for row in 0..=attributes as u8 {
+        a.smem("s_load_dwordx4", 12, 8, 16 * i32::from(row), None);
+        a.buffer("buffer_load_dwordx4", 4 + 4 * row, 0, 12, Int(0), 0, true, false);
+    }
+    for row in 0..=attributes as u8 {
+        let target = if row == 0 { 12 } else { 32 + row - 1 };
+        let e = Exp {
+            enable: 0xF,
+            target,
+            compr: false,
+            done: row == 0,
+            valid_mask: false,
+            src: std::array::from_fn(|c| 4 + 4 * row + c as u8),
+        };
+        a.inst(super::op("exp"), Fields::Exp(e));
+    }
+    a.finish()
+}
+
+/// [`console_table`]'s vertex buffers: slot 0 holds [`VERTICES`] and slot `k + 1` `attributes[k]`, each
+/// `R32G32B32A32_FLOAT` in a 16-byte vertex, from vertex `first` (the vertices before it are 0xEE bytes), at
+/// [`VERTEX_BUFFERS`] plus 64 KiB per slot.
+pub fn table_buffers(attributes: &[[[f32; 4]; 3]], first: u32) -> Vec<VertexBuffer> {
+    let f32s = |v: &[f32; 4]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    std::iter::once(&VERTICES)
+        .chain(attributes)
+        .map(|values| (16, values.iter().map(f32s).collect::<Vec<_>>().concat()))
+        .enumerate()
+        .map(|(k, (stride, bytes))| placed(k, stride, first, bytes))
+        .collect()
+}
+
+/// Slot `k`'s vertex buffer of `stride`-byte vertices: `vertices` from vertex `first`, 0xEE bytes before it.
+fn placed(k: usize, stride: u32, first: u32, vertices: Vec<u8>) -> VertexBuffer {
+    let bytes = [vec![0xEE; (stride * first) as usize], vertices].concat();
+    let at = VERTEX_BUFFERS + 0x1_0000 * k as u64;
+    VertexBuffer { v: crate::binding::vertex_buffer(at, bytes.len() as u32, stride), address: at, bytes }
+}
+
+/// [`console_fetch`]'s vertex buffers, one per slot, from vertex `first` (the vertices before it are 0xEE bytes), at
+/// [`VERTEX_BUFFERS`] plus 64 KiB per slot.
+pub fn fetch_buffers(attributes: &[[[f32; 4]; 3]], first: u32) -> Vec<VertexBuffer> {
     let f32s = |v: &[f32; 4]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
     let f16s = |v: &[f32; 4]| v.iter().flat_map(|&x| super::half_float::narrow(x.into()).to_le_bytes()).collect::<Vec<u8>>();
     let mut slots =
@@ -191,12 +241,5 @@ pub fn fetch_buffers(attributes: &[[[f32; 4]; 3]]) -> Vec<VertexBuffer> {
     for a in attributes.iter().skip(1) {
         slots.push((20, (0..3).flat_map(|i| [vec![0xEE; 4], f32s(&a[i])].concat()).collect()));
     }
-    slots
-        .into_iter()
-        .enumerate()
-        .map(|(k, (stride, bytes)): (usize, (u32, Vec<u8>))| {
-            let at = VERTEX_BUFFERS + 0x1_0000 * k as u64;
-            VertexBuffer { v: crate::binding::vertex_buffer(at, bytes.len() as u32, stride), address: at, bytes }
-        })
-        .collect()
+    slots.into_iter().enumerate().map(|(k, (stride, bytes)): (usize, (u32, Vec<u8>))| placed(k, stride, first, bytes)).collect()
 }

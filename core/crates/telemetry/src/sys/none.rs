@@ -25,3 +25,12 @@ pub(crate) fn close_thread(_: u64) {}
 pub(crate) fn duplicate_thread(_: u64) -> u64 {
     0
 }
+
+pub(crate) fn module_at(_: u64) -> Option<String> {
+    None
+}
+
+/// The committed private bytes in a range: not counted here.
+pub(crate) fn private_in(_: u64, _: u64) -> u64 {
+    0
+}

@@ -12,17 +12,34 @@ moves the pin to it when, and only when, nothing else has to change:
   * the runner installs from a release asset, or from a mirrored source archive (below), not from
     a Git commit,
   * the newest release publishes a digest (`sha256:...`) for its asset; Gitea and Forgejo publish
-    none, so there the release's own checksum file (below) is the digest, and without one the pin stays,
+    none, so there the release's own checksum file (below) is the digest, and without one the asset as
+    the runner's own forge serves it is downloaded and hashed (the forge's word for its file, as
+    GitHub's digest is GitHub's); a mirror's release without a checksum file leaves the pin,
   * the asset has the same file name the pin names, or the same name with the version and a commit
     id moved along (`VIctory-SandBar-0.3.0-e8d65e5a.zip` -> `VIctory-SandBar-0.4.0-1a2b3c4d.zip`);
     any other renamed asset is a layout change to review,
   * when the release also publishes a checksum file for the asset (`<asset stem>.sha256`), it names
     the same SHA-256 as the digest,
-  * the newest release is newer than the pin by version order.
+  * the newest release is newer than the pin by version order (a newest release that is not the pin
+    and does not sort above it, as when a repository changes its tag scheme, is reported for a person
+    to check rather than called current),
+  * the newest release is not a pre-release, neither by the forge's flag nor by its tag (a part of the
+    tag after the version such as rc.1, beta2 or test1: v1.3.1-rc.1 published without the flag, or
+    vodka-continued-1.1.0-rc.1 when the tag names the project before its version), and
+    is not a version the runner lists in brokenVersions (a release its author withdrew, or a test build),
+  * the runner sets no pinHeld: the reason a person gave for keeping the pin where it is, as when newer
+    releases need a launcher release first; it holds the Linux pin too, and is reported with the release.
 
-A runner with no Git home is built from a source archive on a mirror (install "source" with no
-commit, its assetUrl holding {tag}, such as Whiplash on files.zortos.me). Its newest release is read
-from the index.json beside the {tag} folders, which scripts/whiplash_mirror.py writes: the newest
+A runner's Linux package (its `linux` block's own releaseTag, assetName and assetSha256, from the same
+repository) is a pin of its own under the same rules, asked of the same newest release: when that
+release publishes the Linux asset too, the Linux pin moves with the Windows one, and its fileSha256
+is hashed out of the Linux asset. The launcher on Linux ignores brokenVersions, and so does this pin.
+
+A runner with no Git home is hosted as archives on a mirror: a source archive (install "source" with
+no commit) or a release asset (install "release" with no repo, such as larp), its assetUrl holding
+{tag}. Its newest release is read
+from the index.json beside the {tag} folders (every version, newest first, each with its archives'
+names and SHA-256s): the newest
 version that carries the pinned archive name, with that archive's SHA-256, under the same rules.
 
 A pin that also names files inside its asset (fileSha256) moves with them: the new asset is
@@ -32,6 +49,11 @@ executable is there, else the archive's one top-level folder when the executable
 stays when the asset is not a zip or a tar.gz, lacks the executable, a pinned file or a file the
 runner copies (copyFiles), names a member outside the archive or the same member twice, or would take
 more than MAX_MEMBER_BYTES per file or MAX_ARCHIVE_MEMBERS members to read.
+
+A runner whose `fetchLists` names some of those files (its own download script or list, which say
+what its `fetches` must be: a shader pack's files, a runtime's version and SHA-256) moves only to a
+release in which each of them hashes the same. A release that changes one is reported and left: its
+fetches have to move with the pin, and that is a person's change.
 
 A runner's `mirrors` (other homes of the same repository, such as its copy on the community mirror) are
 asked in order when its own forge fails: an HTTP error (a DMCA block's 451, a 404, a 5xx), no answer,
@@ -43,8 +65,8 @@ still ends the run, so the job goes red rather than reporting that nothing is be
 mirror index is reported too: nothing can look for a newer release of it.
 
 Every other case is reported with its reason and left alone. A rewrite changes the values of a
-runner's releaseTag and assetSha256, its assetName when the asset's name moved, and the SHA-256s in
-its fileSha256, and nothing else; the file is written with runner_catalog.dumps, so the diff is those
+runner's (or its linux block's) releaseTag and assetSha256, its assetName when the asset's name moved,
+and the SHA-256s in its fileSha256, and nothing else; the file is written with runner_catalog.dumps, so the diff is those
 lines. --verify-change compares two catalogs and passes only a change of that kind, which is how the
 daily workflow refuses anything wider before it builds.
 """
@@ -54,6 +76,7 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -114,9 +137,16 @@ class Pin:
     # (forge, repo) of each mirror with a repository, asked in order when its own forge fails
     mirrors: tuple[tuple[str, str], ...] = ()
     via: str = ""  # the mirror whose answer the last look used; empty: its own forge
+    broken: tuple[str, ...] = ()  # brokenVersions, lowercased: never a pin
+    part: str = ""  # the catalog block the pin is in: "" the runner's own (Windows), "linux" its linux block
+    fetch_lists: tuple[str, ...] = ()  # fetchLists: fileSha256 paths that must hash the same for the pin to move
+    held: str = ""  # pinHeld: why a person keeps the pin where it is; empty: it moves under the rules
+
+    def label(self) -> str:
+        return f"{self.runner_id} ({self.part})" if self.part else self.runner_id
 
     def describe(self) -> str:
-        return f"{self.runner_id} ({self.index or self.repo_label()}) {self.tag} {self.asset}"
+        return f"{self.label()} ({self.index or self.repo_label()}) {self.tag} {self.asset}"
 
     def repo_label(self) -> str:
         return _label(self.forge, self.repo)
@@ -165,35 +195,89 @@ def _inner_files(value) -> dict[str, str]:
     return dict(value)
 
 
+def _fetch_lists(value) -> tuple[str, ...]:
+    """A fetchLists list's paths; one no asset holds when it is not a list of plain paths, so the pin stays."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(path, str) and INNER_PATH.fullmatch(path) for path in value):
+        return ("fetchLists (not a list of plain paths)",)
+    return tuple(value)
+
+
+def _held(values: dict) -> str:
+    held = values.get("pinHeld")
+    return held.strip() if isinstance(held, str) else ""
+
+
+def mirror_index(values: dict) -> str:
+    """The index.json beside the {tag} folders of a runner with no Git home (a source archive with no
+    commit, or a release asset with no repo, its assetUrl holding {tag}); empty for any other runner."""
+    url = str(values.get("assetUrl") or "")
+    install = values.get("install")
+    homeless = (install == INSTALL_SOURCE and not values.get("commit")) or (install == INSTALL_RELEASE and not values.get("repo"))
+    return url[: url.index("{tag}")] + "index.json" if homeless and "{tag}" in url else ""
+
+
+def _linux_pin(values: dict) -> Pin | None:
+    """The pin of a release runner's Linux package (its linux block's own releaseTag, assetName and
+    assetSha256, from the runner's repository and its mirrors), read where the launcher on Linux reads
+    it (RunnerSpec::forLinux): the block's executable, else the runner's. None without one, or when the
+    block downloads from its own assetUrl, which no repository's release answers for."""
+    linux = values.get("linux")
+    if not isinstance(linux, dict) or linux.get("assetUrl"):
+        return None
+    if not all(isinstance(linux.get(key), str) and linux.get(key) for key in ("releaseTag", "assetName", "assetSha256")):
+        return None
+    return Pin(
+        runner_id=str(values.get("id", "")),
+        repo=str(values["repo"]),
+        tag=linux["releaseTag"],
+        asset=linux["assetName"],
+        sha256=linux["assetSha256"],
+        install=str(values["install"]),
+        forge=str(values.get("forge") or ""),
+        pins_inner_files="fileSha256" in linux,
+        inner_files=_inner_files(linux.get("fileSha256")),
+        executable=_inner_path(linux.get("executable") or values.get("executable")),
+        copy_from=_copy_from(values.get("copyFiles")),
+        mirrors=_mirrors(values.get("mirrors")),
+        part="linux",
+        held=_held(values),
+    )
+
+
 def read_pins(catalog: dict) -> list[Pin]:
-    """Every runner the catalog pins to a release or a mirrored source archive."""
+    """Every runner the catalog pins to a release or a mirrored archive, and every Linux package a
+    release runner pins in its linux block; a withdrawn runner's pin no longer moves."""
     pins: list[Pin] = []
     for values in _runners(catalog):
-        index = ""
-        url = str(values.get("assetUrl") or "")
-        if values.get("install") == INSTALL_SOURCE and not values.get("commit") and "{tag}" in url:
-            index = url[: url.index("{tag}")] + "index.json"
-        elif values.get("install") != INSTALL_RELEASE or not values.get("repo") or values.get("replacedBy"):
+        index = mirror_index(values)
+        if values.get("withdrawn") or (not index and (values.get("install") != INSTALL_RELEASE or not values.get("repo") or values.get("replacedBy"))):
             continue
-        if not values.get("releaseTag") or not values.get("assetSha256"):
-            continue
-        pins.append(
-            Pin(
-                runner_id=str(values.get("id", "")),
-                repo=str(values.get("repo") or ""),
-                tag=str(values["releaseTag"]),
-                asset=str(values.get("assetName") or ""),
-                sha256=str(values["assetSha256"]),
-                install=str(values["install"]),
-                index=index,
-                forge=str(values.get("forge") or ""),
-                pins_inner_files="fileSha256" in values,
-                inner_files=_inner_files(values.get("fileSha256")),
-                executable=_inner_path(values.get("executable")),
-                copy_from=_copy_from(values.get("copyFiles")),
-                mirrors=_mirrors(values.get("mirrors")),
+        linux = None if index else _linux_pin(values)
+        if values.get("releaseTag") and values.get("assetSha256"):
+            pins.append(
+                Pin(
+                    runner_id=str(values.get("id", "")),
+                    repo=str(values.get("repo") or ""),
+                    tag=str(values["releaseTag"]),
+                    asset=str(values.get("assetName") or ""),
+                    sha256=str(values["assetSha256"]),
+                    install=str(values["install"]),
+                    index=index,
+                    forge=str(values.get("forge") or ""),
+                    pins_inner_files="fileSha256" in values,
+                    inner_files=_inner_files(values.get("fileSha256")),
+                    executable=_inner_path(values.get("executable")),
+                    copy_from=_copy_from(values.get("copyFiles")),
+                    mirrors=_mirrors(values.get("mirrors")),
+                    broken=tuple(v.lower() for v in values.get("brokenVersions") or [] if isinstance(v, str)),
+                    fetch_lists=_fetch_lists(values.get("fetchLists")),
+                    held=_held(values),
+                )
             )
-        )
+        if linux:
+            pins.append(linux)
     return pins
 
 
@@ -201,10 +285,29 @@ def unhosted(catalog: dict) -> list[str]:
     """Release runners that name no repository and no mirror index (and are not replaced): nothing can
     look for a newer release of them, so their pin only ever moves by hand."""
     return [str(values.get("id", "")) for values in _runners(catalog)
-            if values.get("install") == INSTALL_RELEASE and not values.get("repo") and not values.get("replacedBy")]
+            if values.get("install") == INSTALL_RELEASE and not values.get("repo") and not values.get("replacedBy")
+            and not values.get("withdrawn") and not mirror_index(values)]
 
 
 VERSION = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?$")
+
+
+# A word in a tag's part after the version that marks a test build, published flagged or not:
+# v1.3.1-rc.1, v1.3.0-amd-rc.2, v2026.12.06-amd-4.3-test1. A plain label (amd, linux) is no such word.
+PRERELEASE_WORD = re.compile(r"(?:rc|alpha|beta|pre|preview|test|dev|nightly|snapshot)\d*", re.IGNORECASE)
+
+
+# The project's name before the version in a tag such as vodka-continued-1.0.2 or amd-4.7.3.
+NAMED_TAG = re.compile(r"^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z][A-Za-z0-9]*)*-(?=\d)")
+
+
+def prerelease_word(tag: str) -> str:
+    """The word that makes `tag` read as a pre-release, else empty."""
+    tag = tag.strip()
+    match = VERSION.fullmatch(tag) or VERSION.fullmatch(NAMED_TAG.sub("", tag, count=1))
+    if not match or not match.group(2):
+        return ""
+    return next((word for word in re.split(r"[.-]", match.group(2)) if PRERELEASE_WORD.fullmatch(word)), "")
 
 
 def numeric_parts(version: str) -> list[int]:
@@ -371,12 +474,64 @@ def with_checksum_digest(pin: Pin, release: dict | None, fetch_text) -> dict | N
     return release
 
 
+def hash_download(url: str, expected_size: int | None = None) -> str | None:
+    """The SHA-256 of the file at `url` as downloaded whole, or None when it could not be downloaded, is
+    larger than MAX_ASSET_BYTES, or ended short of the length the server announced or `expected_size`
+    (the size the release lists for the asset)."""
+    request = urllib.request.Request(url)
+    request.add_header("User-Agent", "xsemu-pin-runners")
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            announced = answer.headers.get("Content-Length") if answer.headers is not None else None
+            for chunk in iter(lambda: answer.read(1 << 20), b""):
+                size += len(chunk)
+                if size > MAX_ASSET_BYTES:
+                    return None
+                digest.update(chunk)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    if isinstance(announced, str) and announced.strip().isdigit() and int(announced) != size:
+        return None
+    if expected_size is not None and expected_size != size:
+        return None
+    return digest.hexdigest()
+
+
+def with_download_digest(pin: Pin, release: dict | None, hash_url) -> dict | None:
+    """A release from the runner's own Gitea or Forgejo that names no SHA-256 for the asset standing in
+    for the pin (no digest, no checksum file), with the SHA-256 of that asset as the forge serves it
+    filled in as its digest. Only a release decide() would otherwise take is downloaded, so a current
+    pin, a pre-release or a broken version costs nothing; an asset served from another host gets none."""
+    if release is None:
+        return None
+    tag = str(release.get("tag_name", "")).strip()
+    if (not tag or not TAG.fullmatch(tag) or release.get("draft") or release.get("prerelease") or prerelease_word(tag)
+            or tag.lower() in pin.broken or not is_newer(tag, pin.tag) or (pin.pins_inner_files and not pin.inner_files)):
+        return release
+    asset = matching_asset(pin, release)
+    if asset is None or asset.get("digest") or not ASSET.fullmatch(str(asset.get("name", ""))):
+        return release
+    url = str(asset.get("browser_download_url") or "")
+    forge_host = urllib.parse.urlsplit(pin.forge).hostname
+    if not url.startswith("https://") or not forge_host or urllib.parse.urlsplit(url).hostname != forge_host:
+        return release
+    listed = asset.get("size")
+    sha = hash_url(url, listed if isinstance(listed, int) and not isinstance(listed, bool) and listed > 0 else None)
+    if sha is not None and SHA256.fullmatch(sha):
+        asset["digest"] = "sha256:" + sha
+    return release
+
+
 def decide(pin: Pin, release: dict | None) -> tuple[str, str, str] | None:
     """(new tag, new digest, why) when the pin should move, else None with the reason in check()."""
     if release is None:
         return None
     tag = str(release.get("tag_name", "")).strip()
     if not tag or release.get("draft") or not is_newer(tag, pin.tag) or (pin.pins_inner_files and not pin.inner_files):
+        return None
+    if release.get("prerelease") or prerelease_word(tag) or tag.lower() in pin.broken or pin.held:
         return None
     asset = matching_asset(pin, release)
     if asset is None or not ASSET.fullmatch(str(asset.get("name", ""))):
@@ -400,10 +555,23 @@ def refusal(pin: Pin, release: dict | None) -> str | None:
         host = urllib.parse.urlsplit(pin.forge).hostname if pin.forge else "GitHub"
         return f"{host} did not answer with a release{', and neither did its mirrors' if pin.mirrors else ''}"
     tag = str(release.get("tag_name", "")).strip()
-    if not tag or not is_newer(tag, pin.tag):
+    if not tag or tag.lower() == pin.tag.lower():
         return None
+    if not is_newer(tag, pin.tag):
+        if release.get("draft") or release.get("prerelease") or prerelease_word(tag) or tag.lower() in pin.broken:
+            return None
+        return (f"the newest release is {tag}, not {pin.tag}, but it does not sort above the pin by version order "
+                "(a new tag scheme?), so a person checks it")
     if not TAG.fullmatch(tag):
         return f"{tag!r} is not a plain version tag, so it is never written into the catalog"
+    if release.get("prerelease"):
+        return f"{tag} is a pre-release, so it is never a pin"
+    if word := prerelease_word(tag):
+        return f"{tag} reads as a pre-release ({word}), so it is never a pin"
+    if tag.lower() in pin.broken:
+        return f"{tag} is listed in brokenVersions, so it is never a pin"
+    if pin.held:
+        return f"{tag} is newer, but the pin is held (pinHeld): {pin.held}"
     if pin.pins_inner_files and not pin.inner_files:
         return f"{tag} is newer, but the pin's fileSha256 is not all plain paths with SHA-256s, so only a person can move it"
     assets = release.get("assets") or []
@@ -456,7 +624,7 @@ def inner_hashes(archive: Path, asset_name: str, executable: str, files: list[st
                     elif m.name:
                         listed.append((m.name, False, 0, None))  # a link or device: present, never hashed
                 return _hash_listed(listed, asset_name, executable, files, copy_from, t.extractfile)
-    except (OSError, EOFError, zipfile.BadZipFile, tarfile.TarError) as error:
+    except (OSError, EOFError, RuntimeError, zipfile.BadZipFile, tarfile.TarError) as error:
         return f"{asset_name} could not be opened ({error})"
     return f"{asset_name} is not a zip or a tar.gz, so the files it pins inside cannot be hashed"
 
@@ -542,6 +710,12 @@ def moved_inner_files(pin: Pin, asset: dict, sha: str) -> dict[str, str] | str:
         return inner_hashes(archive, str(asset.get("name", "")), pin.executable, list(pin.inner_files), pin.copy_from or ())
 
 
+def changed_fetch_lists(pin: Pin, inner: dict[str, str]) -> list[str]:
+    """The files of the pin's fetchLists that the new asset changes, or lacks a hash of: while there is
+    one, the pin stays, because its fetches would no longer be what the new release downloads."""
+    return [path for path in pin.fetch_lists if not inner.get(path) or inner[path] != pin.inner_files.get(path)]
+
+
 def rewrite(catalog: dict, moves: list[tuple]) -> dict:
     """A copy of the catalog with each pin's tag and digest moved, its asset name when a move names
     another, and the SHA-256s of its fileSha256 entries when a move carries them ((pin, tag, sha),
@@ -551,6 +725,8 @@ def rewrite(catalog: dict, moves: list[tuple]) -> dict:
     entries = {str(r.get("id", "")): r for r in _runners(updated)}
     for pin, tag, sha, *rest in moves:
         entry = entries[pin.runner_id]
+        if pin.part:
+            entry = entry[pin.part]
         entry["releaseTag"] = tag
         entry["assetSha256"] = sha
         asset = rest[0] if rest else pin.asset
@@ -571,8 +747,38 @@ def _refuse_duplicates(pairs: list[tuple]) -> dict:
 
 
 def _without_pins(runner: dict) -> dict:
-    """The runner with each pin field's value blanked, its keys still in their places."""
-    return {key: (None if key in PIN_FIELDS else value) for key, value in runner.items()}
+    """The runner with each pin field's value blanked, its linux block's too, keys still in their places."""
+    blanked = {key: (None if key in PIN_FIELDS else value) for key, value in runner.items()}
+    if isinstance(runner.get("linux"), dict):
+        blanked["linux"] = {key: (None if key in PIN_FIELDS else value) for key, value in runner["linux"].items()}
+    return blanked
+
+
+def _pins_narrow(before: dict, after: dict, broken: list) -> bool:
+    """True when each pin value that changed between two forms of one block (a runner, or its linux
+    block) is a plain tag, asset name or SHA-256, no tag moved back or into `broken`, and fileSha256
+    kept its paths."""
+    plain = {"releaseTag": TAG, "assetSha256": SHA256, "assetName": ASSET}
+    for key, pattern in plain.items():
+        if key in after and after[key] != before[key] and not (isinstance(after[key], str) and pattern.fullmatch(after[key])):
+            return False
+    if "releaseTag" in after and after["releaseTag"] != before["releaseTag"]:
+        if _tag_numbers(after["releaseTag"]) < _tag_numbers(before["releaseTag"]):
+            return False
+        if str(after["releaseTag"]).lower() in {str(v).lower() for v in broken}:
+            return False
+    if "fileSha256" in after and after["fileSha256"] != before["fileSha256"]:
+        files, was = after["fileSha256"], before["fileSha256"]
+        if not isinstance(files, dict) or not isinstance(was, dict) or list(files) != list(was):
+            return False
+        if not all(isinstance(sha, str) and SHA256.fullmatch(sha) for sha in files.values()):
+            return False
+        held = after.get("fetchLists", [])
+        if not isinstance(held, list) or not all(isinstance(path, str) for path in held):
+            return False
+        if any(files.get(path) != was.get(path) for path in held):
+            return False
+    return True
 
 
 def _tag_numbers(tag: str) -> tuple[int, ...]:
@@ -582,8 +788,9 @@ def _tag_numbers(tag: str) -> tuple[int, ...]:
 
 def change_is_pins(old_text: str, new_text: str) -> bool:
     """True when both catalogs parse, list the same runners in the same order, and differ only in the
-    values of releaseTag, assetSha256, assetName and fileSha256 (the same paths), each changed value a
-    plain tag, asset name or SHA-256, and no tag moved to an older one."""
+    values of releaseTag, assetSha256, assetName and fileSha256 (the same paths), a runner's or its
+    linux block's, each changed value a plain tag, asset name or SHA-256, no tag moved to an older
+    one or (a runner's own) to one in brokenVersions, and no file of a runner's fetchLists changed."""
     try:
         old = json.loads(old_text, object_pairs_hook=_refuse_duplicates)
         new = json.loads(new_text, object_pairs_hook=_refuse_duplicates)
@@ -601,19 +808,11 @@ def change_is_pins(old_text: str, new_text: str) -> bool:
         return json.dumps(dict(catalog, runners=[_without_pins(r) for r in catalog["runners"]]))
     if blanked(old) != blanked(new):
         return False
-    plain = {"releaseTag": TAG, "assetSha256": SHA256, "assetName": ASSET}
     for before, after in zip(old_runners, new_runners):
-        for key, pattern in plain.items():
-            if key in after and after[key] != before[key] and not (isinstance(after[key], str) and pattern.fullmatch(after[key])):
-                return False
-        if "releaseTag" in after and after["releaseTag"] != before["releaseTag"] and _tag_numbers(after["releaseTag"]) < _tag_numbers(before["releaseTag"]):
+        if not _pins_narrow(before, after, after.get("brokenVersions") or []):
             return False
-        if "fileSha256" in after and after["fileSha256"] != before["fileSha256"]:
-            files, was = after["fileSha256"], before["fileSha256"]
-            if not isinstance(files, dict) or not isinstance(was, dict) or list(files) != list(was):
-                return False
-            if not all(isinstance(sha, str) and SHA256.fullmatch(sha) for sha in files.values()):
-                return False
+        if isinstance(after.get("linux"), dict) and not _pins_narrow(before["linux"], after["linux"], []):
+            return False
     return True
 
 
@@ -630,6 +829,8 @@ def latest_release(pin: Pin, github_api: str, token: str | None) -> dict | None:
         try:
             if forge:
                 release = with_checksum_digest(pin, fetch_latest(repo, forge.rstrip("/") + "/api/v1", None, accept="application/json"), fetch_text)
+                if index == 0:
+                    release = with_download_digest(pin, release, hash_download)
             else:
                 release = fetch_latest(repo, github_api, token)
         except (OSError, ValueError) as error:  # HTTPError and URLError are OSErrors; a body that is not JSON
@@ -745,50 +946,55 @@ def main(argv: list[str]) -> int:
             if pin.index:
                 index = fetch_index(pin.index)
                 if index is None:
-                    print(f"skip {pin.runner_id}: {pin.index} could not be read")
+                    print(f"skip {pin.label()}: {pin.index} could not be read")
                     continue
                 release = release_from_index(index, pin.asset)
             else:
                 release = latest_release(pin, args.api, token)
         except urllib.error.HTTPError as error:
-            if error.code in RUN_ENDING_STATUS:
+            from_forge = not pin.index and urllib.parse.urlsplit(error.url or "").hostname != urllib.parse.urlsplit(args.api).hostname
+            if error.code in RUN_ENDING_STATUS and not from_forge:
                 raise  # a bad token or a rate limit says nothing about this runner: the job goes red
             # one repository refused (a DMCA block's 451, a forge's 5xx): the others still get asked
-            print(f"skip {pin.runner_id}: {urllib.parse.urlsplit(error.url or '').hostname or 'its forge'} answered HTTP {error.code}")
+            print(f"skip {pin.label()}: {urllib.parse.urlsplit(error.url or '').hostname or 'its forge'} answered HTTP {error.code}")
             continue
         except (OSError, ValueError) as error:
             # a body that is not JSON, or a read that stalled after the headers
-            print(f"skip {pin.runner_id}: its forge's answer could not be read ({error.__class__.__name__}: {error})")
+            print(f"skip {pin.label()}: its forge's answer could not be read ({error.__class__.__name__}: {error})")
             continue
         decided = decide(pin, release)
         if decided is None:
             reason = refusal(pin, release)
             if reason:
-                print(f"skip {pin.runner_id}: {reason}")
+                print(f"skip {pin.label()}: {reason}")
             else:
-                print(f"keep {pin.runner_id}: {pin.tag} is current")
+                print(f"keep {pin.label()}: {pin.tag} is current")
             continue
         tag, sha, why = decided
         picked = matching_asset(pin, release)
         asset = str(picked["name"])
         if not pin.index and (disagrees := checksum_disagrees(release, asset, sha, fetch_text)):
-            print(f"skip {pin.runner_id}: {disagrees}")
+            print(f"skip {pin.label()}: {disagrees}")
             continue
         inner: dict[str, str] = {}
         if pin.inner_files:
             hashed = moved_inner_files(pin, picked, sha)
             if isinstance(hashed, str):
-                print(f"skip {pin.runner_id}: {tag} is newer, but {hashed}")
+                print(f"skip {pin.label()}: {tag} is newer, but {hashed}")
                 continue
             inner = hashed
-        print(f"bump {pin.runner_id}: {pin.tag} -> {tag} ({why}{'; ' + asset if asset != pin.asset else ''}"
+        if changed := changed_fetch_lists(pin, inner):
+            print(f"skip {pin.label()}: {tag} is newer, but it changes {' and '.join(changed)}, which "
+                  f"{'says' if len(changed) == 1 else 'say'} what its fetches are, so a person moves its fetches with the pin")
+            continue
+        print(f"bump {pin.label()}: {pin.tag} -> {tag} ({why}{'; ' + asset if asset != pin.asset else ''}"
               f"{'; from the mirror ' + pin.via if pin.via else ''}"
               f"{''.join(f'; {path} {digest}' for path, digest in inner.items())})")
         moves.append((pin, tag, sha, asset, inner))
 
     if args.report is not None:
         args.report.write_text(
-            json.dumps([{"id": pin.runner_id, "repo": pin.index or pin.repo_label(), "from": pin.tag, "to": tag, "sha256": sha, "asset": asset,
+            json.dumps([{"id": pin.label(), "repo": pin.index or pin.repo_label(), "from": pin.tag, "to": tag, "sha256": sha, "asset": asset,
                          "files": inner, "via": pin.via}
                         for pin, tag, sha, asset, inner in moves], indent=1),
             encoding="utf-8",

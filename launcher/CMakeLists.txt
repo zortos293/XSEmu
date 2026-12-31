@@ -79,9 +79,12 @@ add_library(xsemu_core STATIC
     src/core/Format.cpp src/core/Format.h
     src/core/Game.cpp src/core/Game.h
     src/core/GameManifest.cpp src/core/GameManifest.h
+    src/core/GameOverrides.cpp src/core/GameOverrides.h
     src/core/GraphicsPreset.cpp src/core/GraphicsPreset.h
     src/core/HardwareInfo.cpp src/core/HardwareInfo.h
     src/core/LaunchConfig.cpp src/core/LaunchConfig.h
+    src/core/ModDeploy.cpp src/core/ModDeploy.h
+    src/core/ModLibrary.cpp src/core/ModLibrary.h
     src/core/NativeWindow.cpp src/core/NativeWindow.h
     src/core/Library.cpp src/core/Library.h
     src/core/Paths.cpp src/core/Paths.h
@@ -93,13 +96,16 @@ add_library(xsemu_core STATIC
     src/core/ProgressParsers.cpp src/core/ProgressParsers.h
     src/core/Runner.cpp src/core/Runner.h
     src/core/RunnerCatalog.cpp src/core/RunnerCatalog.h "${XSEMU_RUNNER_CATALOG_CPP}"
+    src/core/RunnerDetect.cpp src/core/RunnerDetect.h
     src/core/RunnerInstall.cpp src/core/RunnerInstall.h
     src/core/RunnerManager.cpp src/core/RunnerManager.h
+    src/core/RunnerSetup.cpp src/core/RunnerSetup.h
     src/core/RunnerUpdate.cpp src/core/RunnerUpdate.h
     src/core/SaveArchive.cpp src/core/SaveArchive.h src/core/SaveData.h
     src/core/SaveImport.cpp src/core/SaveImport.h
     src/core/SaveNativeZip.cpp src/core/SaveNativeZip.h
     src/core/SaveStore.cpp src/core/SaveStore.h
+    src/core/SaveSync.cpp src/core/SaveSync.h
     src/core/SaveTransfer.cpp src/core/SaveTransfer.h
     src/core/SaveWgs.cpp src/core/SaveWgs.h
     src/core/Protocol.cpp src/core/Protocol.h
@@ -109,6 +115,7 @@ add_library(xsemu_core STATIC
     src/core/TitleConfig.cpp src/core/TitleConfig.h
     src/core/Toolchains.cpp src/core/Toolchains.h
     src/core/WarmupController.cpp src/core/WarmupController.h
+    src/core/WineLauncher.cpp src/core/WineLauncher.h
 )
 target_include_directories(xsemu_core PUBLIC src src/core)
 target_compile_definitions(xsemu_core PUBLIC XSEMU_VERSION="${XSEMU_LAUNCHER_VERSION}")
@@ -122,7 +129,7 @@ if(XSEMU_DEV_BUSY_MARKER)
 endif()
 target_link_libraries(xsemu_core PUBLIC Qt6::Core Qt6::Network PRIVATE xsemu_miniz)
 if(WIN32)
-    target_link_libraries(xsemu_core PUBLIC dxgi psapi user32)
+    target_link_libraries(xsemu_core PUBLIC dxgi psapi user32 shell32 ole32)
 elseif(UNIX AND NOT APPLE)
     # other processes' windows (NativeWindow) on X11
     find_package(PkgConfig QUIET)
@@ -133,6 +140,15 @@ elseif(UNIX AND NOT APPLE)
             target_compile_definitions(xsemu_core PRIVATE XSEMU_XCB)
         endif()
     endif()
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # the GPU from Vulkan (HardwareInfo): the headers only, the loader is opened at run time
+    find_path(XSEMU_VULKAN_INCLUDE vulkan/vulkan_core.h)
+    if(NOT XSEMU_VULKAN_INCLUDE)
+        message(FATAL_ERROR "The Vulkan headers are needed on Linux (Ubuntu: libvulkan-dev).")
+    endif()
+    target_include_directories(xsemu_core PRIVATE ${XSEMU_VULKAN_INCLUDE})
+    target_link_libraries(xsemu_core PUBLIC ${CMAKE_DL_LIBS})
 endif()
 xsemu_warnings(xsemu_core)
 

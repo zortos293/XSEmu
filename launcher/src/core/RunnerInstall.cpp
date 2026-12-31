@@ -6,6 +6,8 @@
 #include "ProcessTree.h"
 #include "ProgressParsers.h"
 
+#include "miniz.h"
+
 #ifdef Q_OS_WIN
 #include <windows.h>
 #else
@@ -22,8 +24,13 @@
 #include <QNetworkReply>
 #include <QProcess>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QUrl>
+
+#include <algorithm>
+#include <memory>
 
 namespace {
 
@@ -40,6 +47,59 @@ QString exe(const QString& name)
 #else
     return name;
 #endif
+}
+
+QString fileSha256(const QString& path)
+{
+    QFile f(path);
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    if (!f.open(QIODevice::ReadOnly) || !h.addData(&f))
+        return {};
+    return QString::fromLatin1(h.result().toHex());
+}
+
+// The folder of an unpacked release that its executable path is relative to: the staging folder, or the
+// one folder a release zip wraps everything in, as finishInstall finds it.
+QString packageRoot(const QString& stagingDir, const QString& executable)
+{
+    if (executable.isEmpty() || QFileInfo::exists(QDir(stagingDir).filePath(executable)))
+        return stagingDir;
+    const QStringList subdirs = QDir(stagingDir).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    if (subdirs.size() == 1 && QFileInfo::exists(QDir(stagingDir).filePath(subdirs.first() + QLatin1Char('/') + executable)))
+        return QDir(stagingDir).filePath(subdirs.first());
+    return stagingDir;
+}
+
+// The member of the zip archive written to a file; empty, or why it could not be.
+QString extractZipMember(const QString& archive, const QString& member, const QString& to)
+{
+    QFile in(archive);
+    if (!in.open(QIODevice::ReadOnly))
+        return in.errorString();
+    mz_zip_archive zip{};
+    zip.m_pIO_opaque = &in;
+    zip.m_pRead = [](void* opaque, mz_uint64 offset, void* buffer, size_t n) -> size_t {
+        auto* file = static_cast<QFile*>(opaque);
+        if (!file->seek(qint64(offset)))
+            return 0;
+        const qint64 got = file->read(static_cast<char*>(buffer), qint64(n));
+        return got < 0 ? 0 : size_t(got);
+    };
+    if (!mz_zip_reader_init(&zip, mz_uint64(in.size()), 0))
+        return QStringLiteral("it is not a zip archive");
+    const auto end = qScopeGuard([&zip] { mz_zip_reader_end(&zip); });
+    const int index = mz_zip_reader_locate_file(&zip, member.toUtf8().constData(), nullptr, 0);
+    if (index < 0)
+        return QStringLiteral("it has no %1").arg(member);
+    QFile out(to);
+    if (!QDir().mkpath(QFileInfo(to).absolutePath()) || !out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return out.errorString();
+    const auto write = [](void* opaque, mz_uint64, const void* buffer, size_t n) -> size_t {
+        return static_cast<QFile*>(opaque)->write(static_cast<const char*>(buffer), qint64(n)) == qint64(n) ? n : 0;
+    };
+    if (!mz_zip_reader_extract_to_callback(&zip, mz_uint(index), write, &out, 0) || !out.flush())
+        return QStringLiteral("%1 could not be unpacked").arg(member);
+    return {};
 }
 
 // Moves a file into place only while nothing is there, in one step the file system checks: a file that
@@ -107,6 +167,8 @@ RunnerInstall::RunnerInstall(const RunnerSpec& spec, QObject* parent)
                                 runProcess(unpackCommand(archive, staging), m_dir, {});
                             }};
         }
+        if (!spec.fetches.isEmpty())
+            m_steps << Step{QStringLiteral("Fetching the runner's files"), [this, staging] { fetchReleaseFiles(staging, 0); }};
         m_steps << Step{QStringLiteral("Finishing"), [this, staging] { finishWithRuntime(staging); }};
     } else {
         for (const QString& tool : spec.toolchains) {
@@ -228,6 +290,22 @@ QStringList RunnerInstall::unpackCommand(const QString& archive, const QString& 
         return {QStringLiteral("unzip"), QStringLiteral("-q"), QStringLiteral("-o"), QStringLiteral("-DD"), archive, QStringLiteral("-d"), intoDir};
     return {QStringLiteral("tar"), QStringLiteral("-m"), QStringLiteral("-xf"), archive, QStringLiteral("-C"), intoDir};
 #endif
+}
+
+bool RunnerInstall::finishedCleanly(const QStringList& command, int exitCode, const QString& output)
+{
+    if (exitCode == 0)
+        return true;
+    if (exitCode != 1 || command.value(0) != QLatin1String("unzip"))
+        return false;
+    QStringList said;
+    for (const QString& line : output.split(QLatin1Char('\n'))) {
+        if (!line.trimmed().isEmpty())
+            said << line;
+    }
+    return !said.isEmpty() && std::all_of(said.cbegin(), said.cend(), [](const QString& line) {
+        return line.contains(QLatin1String("appears to use backslashes as path separators"));
+    });
 }
 
 void RunnerInstall::start()
@@ -526,9 +604,13 @@ void RunnerInstall::runProcess(const QStringList& command, const QString& workDi
     m_process->setProcessEnvironment(m_env);
     m_process->setProcessChannelMode(QProcess::MergedChannels);
     m_progress.bytes = false;
-    connect(m_process, &QProcess::readyReadStandardOutput, this, [this, parser] {
+    // what this process printed, for finishedCleanly; past its cap it never reads as a lone warning
+    const auto output = std::make_shared<QString>();
+    connect(m_process, &QProcess::readyReadStandardOutput, this, [this, parser, output] {
         // git and cargo redraw progress with \r; treat it as a line end
-        const QString text = RunnerSpec::forPeople(QString::fromUtf8(m_process->readAllStandardOutput()).replace(QLatin1Char('\r'), QLatin1Char('\n')));
+        const QString printed = QString::fromUtf8(m_process->readAllStandardOutput()).replace(QLatin1Char('\r'), QLatin1Char('\n'));
+        *output += output->size() < 65536 ? printed : QStringLiteral("\n…\n");
+        const QString text = RunnerSpec::forPeople(printed);
         log(text);
         m_tail = (m_tail + text).right(4000); // what a look at a failure needs, without the whole log
         for (const QString& raw : text.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
@@ -559,16 +641,17 @@ void RunnerInstall::runProcess(const QStringList& command, const QString& workDi
         if (e == QProcess::FailedToStart)
             fail(QStringLiteral("Could not start %1 in %2: %3").arg(command.join(QLatin1Char(' ')), QDir::toNativeSeparators(workDir), m_process->errorString()));
     });
-    connect(m_process, &QProcess::finished, this, [this, command, then](int code, QProcess::ExitStatus status) {
+    connect(m_process, &QProcess::finished, this, [this, command, then, output](int code, QProcess::ExitStatus status) {
         m_process->deleteLater();
         if (m_cancelled || m_done)
             return;
         log(QStringLiteral("exit code %1").arg(code));
+        const bool ok = status == QProcess::NormalExit && finishedCleanly(command, code, *output);
         if (then) {
-            then(status == QProcess::NormalExit && code == 0);
+            then(ok);
             return;
         }
-        if (status != QProcess::NormalExit || code != 0) {
+        if (!ok) {
             // a missing toolchain reaches the card as what to install, not as the line cargo printed
             const QString plain = explainBuildFailure(m_tail);
             fail(QStringLiteral("%1 stopped with exit code %2%3").arg(QFileInfo(command.value(0)).fileName()).arg(code)
@@ -733,6 +816,36 @@ bool RunnerInstall::copyPlacedRuntime(const RunnerSpec& spec, const QString& old
     return true;
 }
 
+bool RunnerInstall::carrySetupState(const RunnerSpec& spec, const QString& fromInstallDir, const QString& toInstallDir)
+{
+    bool ok = true;
+    for (const RunnerSpec::SetupStep& step : spec.setup) {
+        for (const QString& file : step.state) {
+            const QString from = QDir(fromInstallDir).filePath(file);
+            const QString to = QDir(toInstallDir).filePath(file);
+            if (!QFileInfo(from).isFile()) {
+                if (QFileInfo::exists(to) && !QFile::remove(to))
+                    ok = false;
+                continue;
+            }
+            // copied under another name and renamed into place, so a copy cut short is never read as the state
+            const QString partial = to + QStringLiteral(".part");
+            QFile::remove(partial);
+            if (!QDir().mkpath(QFileInfo(to).absolutePath()) || !QFile::copy(from, partial)) {
+                QFile::remove(partial);
+                ok = false;
+                continue;
+            }
+            QFile::remove(to);
+            if (!QFile::rename(partial, to)) {
+                QFile::remove(partial);
+                ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
 bool RunnerInstall::ensurePlacedRuntime(const RunnerSpec& spec)
 {
     if (spec.runtimeFile.isEmpty())
@@ -782,6 +895,74 @@ void RunnerInstall::fetchNugetRuntime(const QString& stagingDir)
                 log(QStringLiteral("Could not place the Direct3D 12 runtime; put D3D12Core.dll beside the program by hand."));
             finish();
         });
+    });
+}
+
+// The release's fetches, one after another, into the unpacked package: a file the package carries is
+// its author's and is kept; one the installed copy has at the pinned SHA-256 is copied rather than
+// fetched again, so an update downloads only what changed. An archive is hashed once per run however
+// many members are taken from it, and each file is the event loop's next turn, so a cancel lands between them.
+void RunnerInstall::fetchReleaseFiles(const QString& stagingDir, int index)
+{
+    if (m_done || m_cancelled)
+        return;
+    const QString cache = QDir(m_dir).filePath(QStringLiteral("download/fetches"));
+    if (index >= m_spec.fetches.size()) {
+        QDir(cache).removeRecursively();
+        m_checkedArchives.clear();
+        next();
+        return;
+    }
+    const RunnerSpec::Fetch fetch = m_spec.fetches.at(index);
+    const QString root = packageRoot(stagingDir, m_spec.executable);
+    const QString target = QDir(root).filePath(fetch.to);
+    const auto then = [this, stagingDir, index] { QTimer::singleShot(0, this, [this, stagingDir, index] { fetchReleaseFiles(stagingDir, index + 1); }); };
+    if (QFileInfo::exists(target)) {
+        log(QStringLiteral("%1 is in the package; it is kept.").arg(fetch.to));
+        then();
+        return;
+    }
+    QDir().mkpath(QFileInfo(target).absolutePath());
+    // the install keeps a release's wrapping folder, as the staging folder has it
+    const QString installed = QDir(QDir(m_spec.installDir()).filePath(QDir(stagingDir).relativeFilePath(root))).filePath(fetch.to);
+    if (fileSha256(installed) == fetch.sha256 && QFile::copy(installed, target)) {
+        log(QStringLiteral("%1 is the installed copy's (the pinned SHA-256).").arg(fetch.to));
+        then();
+        return;
+    }
+    if (fetch.member.isEmpty()) {
+        download(fetch.url, target, fetch.sha256, 0, false, [this, then](bool ok) {
+            if (ok)
+                then();
+            else
+                fail(m_downloadError);
+        });
+        return;
+    }
+    const QString archive = QDir(cache).filePath(fetch.archiveSha256);
+    const auto extract = [this, fetch, archive, target, then] {
+        const QString why = extractZipMember(archive, fetch.member, target);
+        if (!why.isEmpty() || fileSha256(target) != fetch.sha256) {
+            QFile::remove(target);
+            fail(why.isEmpty() ? QStringLiteral("%1 from %2 does not match the pinned SHA-256, so it was not installed.").arg(fetch.member, QUrl(fetch.url).fileName())
+                               : QStringLiteral("Could not take %1 from %2: %3.").arg(fetch.member, QUrl(fetch.url).fileName(), why));
+            return;
+        }
+        log(QStringLiteral("%1 taken from %2.").arg(fetch.to, QUrl(fetch.url).fileName()));
+        then();
+    };
+    if (m_checkedArchives.contains(archive) || fileSha256(archive) == fetch.archiveSha256) {
+        m_checkedArchives.insert(archive);
+        extract();
+        return;
+    }
+    download(fetch.url, archive, fetch.archiveSha256, 0, false, [this, extract, archive](bool ok) {
+        if (!ok) {
+            fail(m_downloadError);
+            return;
+        }
+        m_checkedArchives.insert(archive);
+        extract();
     });
 }
 
@@ -875,6 +1056,8 @@ void RunnerInstall::finishInstall(const QString& stagingDir)
     }
     if (!copyPlacedRuntime(m_spec, old))
         log(QStringLiteral("%1 could not be copied from the previous copy of %2; place it beside the new copy again.").arg(m_spec.runtimeFile, m_spec.name));
+    if (QFileInfo(old).isDir() && !carrySetupState(m_spec, old, app))
+        log(QStringLiteral("What %1's setup steps kept could not all be copied from the previous copy; an undo may not find it.").arg(m_spec.name));
     QFile::setPermissions(QDir(app).filePath(executable), QFile::permissions(QDir(app).filePath(executable)) | QFile::ExeOwner);
     // the install record is what makes the runner Installed: a copy without one is not installed
     QSaveFile f(QDir(m_dir).filePath(QStringLiteral("runner.json")));

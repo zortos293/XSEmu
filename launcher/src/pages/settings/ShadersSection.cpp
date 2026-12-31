@@ -51,6 +51,17 @@ QWidget* SettingsSections::shaders(Services& s)
     const SettingsKit::Section sec = SettingsKit::makeSection(
         QStringLiteral("Shaders"), QStringLiteral("XSEmu Core translates console shaders to DXIL and keeps the result, so each one compiles once."));
     sec.caps(QStringLiteral("Warm-up"));
+    auto* offer = new Toggle;
+    offer->setObjectName(QStringLiteral("xsemuWarmup"));
+    offer->setChecked(s.settings.xsemuWarmup());
+    QObject::connect(offer, &Toggle::toggled, &s.settings, &AppSettings::setXsemuWarmup);
+    QObject::connect(&s.settings, &AppSettings::changed, sec.page, [&s, offer](const QString& key) {
+        if (key == QLatin1String(AppSettings::Key::XsemuWarmup))
+            offer->setChecked(s.settings.xsemuWarmup());
+    });
+    sec.row(QStringLiteral("Offer a warm-up at Play"),
+            QStringLiteral("XSEmu Core checks for shaders this PC hasn't compiled yet, and Play offers to compile them before the game starts. The Warm-up page can compile them any time. Off, games start at once and compile shaders as they need them."),
+            offer);
     auto* onChange = new Toggle;
     sec.row(QStringLiteral("Warm up when the translator changes"),
             QStringLiteral("Runs the blocking warm-up before launch after an XSEmu Core update. Skipped when nothing changed."), onChange)

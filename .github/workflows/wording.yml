@@ -1,0 +1,22 @@
+# The takedown-risk wording sweep (scripts/wording_sweep.py) on every pull request and every push to
+# main, whatever paths change: a hit can land in any file.
+name: wording
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Wording sweep
+        run: python3 scripts/wording_sweep.py --check

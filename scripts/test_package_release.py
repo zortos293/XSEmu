@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_release import LAUNCHER_ASSET, MANIFEST_ASSET, build, sha256_of
+from package_release import LAUNCHER_ASSET, LINUX_ASSET, LINUX_ENTRY, MANIFEST_ASSET, build, sha256_of
 
 
 def make_dist(root: Path) -> Path:
@@ -78,6 +78,9 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertIn("XSEmuLauncher/bin/XSEmuLauncher.exe", text)
         self.assertIn(manifest["launcher"]["sha256"], text)
         self.assertIn("THIRD_PARTY.md", text)
+        # every release says runners' files come under their own terms, which the player accepts first
+        self.assertIn("## Runners and their terms", text)
+        self.assertIn("you must accept those terms", text)
         self.assertNotIn("core/", text)
         self.assertNotIn("XSEmuCore", text)
 
@@ -103,6 +106,27 @@ class PackageReleaseTests(unittest.TestCase):
         redist.write_bytes(b"redist")
         build("0.1.0-pre.2", "v0.1.0-pre.2", self.dist, self.out, redist, None)
         self.assertIn("XSEmuLauncher/bin/vc_redist.x64.exe", self.names(LAUNCHER_ASSET))
+
+    def test_the_linux_appimage_is_published_with_its_own_entry(self):
+        appimage = self.root / "XSEmuLauncher-x86_64.AppImage"
+        appimage.write_bytes(b"\x7fELF appimage")
+        notes = self.root / "notes.md"
+        manifest = build("0.7.0", "v0.7.0", self.dist, self.out, None, notes, None, appimage)
+        self.assertEqual(sorted([LAUNCHER_ASSET, LINUX_ASSET, MANIFEST_ASSET]),
+                         sorted(p.name for p in self.out.iterdir() if p.is_file()))
+        entry = manifest[LINUX_ENTRY]
+        self.assertEqual({"version": "0.7.0", "asset": LINUX_ASSET, "sha256": sha256_of(appimage),
+                          "size": appimage.stat().st_size}, entry)
+        self.assertTrue((self.out / LINUX_ASSET).stat().st_mode & 0o111)
+        self.assertEqual(manifest, json.loads((self.out / MANIFEST_ASSET).read_text()))
+        text = notes.read_text()
+        self.assertIn(LINUX_ASSET, text)
+        self.assertIn(entry["sha256"], text)
+
+    def test_without_an_appimage_the_release_is_windows_only(self):
+        manifest, notes = self.run_build()
+        self.assertNotIn(LINUX_ENTRY, manifest)
+        self.assertNotIn("AppImage", notes.read_text())
 
     def test_a_dist_without_the_launcher_is_refused(self):
         (self.dist / "XSEmuLauncher.exe").unlink()

@@ -54,7 +54,10 @@ QString releaseAssetUrl(const QJsonObject& release, const QString& assetName);
 // A GitHub release object plus its xsemu-manifest.json asset. *why says what was wrong when the
 // result has no parts. A release without a manifest (or with a manifest for another tag) has none.
 // A "core" entry, which releases before the launcher-only ones carry, is ignored.
-ReleaseInfo parseRelease(const QJsonObject& release, const QJsonObject& manifest, QString* why);
+// entry is the manifest's launcher for this install: "launcher", the Windows zip, or "launcherLinux",
+// the Linux AppImage.
+ReleaseInfo parseRelease(const QJsonObject& release, const QJsonObject& manifest, QString* why,
+                         const QString& entry = QStringLiteral("launcher"));
 
 // The manifest for the GitHub release at tag. Side-effect free: the caller fetches the bytes.
 QJsonObject parseJsonObject(const QByteArray& bytes, QString* error);

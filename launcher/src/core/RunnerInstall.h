@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QProcessEnvironment>
+#include <QSet>
 
 #include <functional>
 
@@ -46,6 +47,9 @@ public:
     // The unpack command for an archive (Windows: the system tar.exe, which reads zip; elsewhere
     // unzip for .zip and tar for the rest), tested.
     static QStringList unpackCommand(const QString& archive, const QString& intoDir);
+    // Whether a command that exited so did its work: exit 0, or unzip's exit 1 when all it said is that
+    // a zip made on Windows separates folders with backslashes, which it unpacks as folders all the same.
+    static bool finishedCleanly(const QStringList& command, int exitCode, const QString& output);
     // The program a step runs, found on the PATH the step gets (env), not the launcher's: Windows looks
     // a bare name up on the parent's PATH, which lacks the Rust the install bootstrapped. Unchanged when
     // it is already a path or is not found there.
@@ -59,6 +63,12 @@ public:
     // folder keeps its copy, because the replaced program is kept for a rollback. False when a copy
     // failed, so the caller can leave the old folder alone rather than delete the only copy.
     static bool copyPlacedRuntime(const RunnerSpec& spec, const QString& oldInstallDir);
+    // Makes the setup steps' state files (SetupStep::state) in toInstallDir what they are in
+    // fromInstallDir: each one there is copied over, each one missing there is removed. An update and
+    // a rebuild carry them from the replaced copy, a rollback from the copy it puts aside, so an undo
+    // run from the copy that runs next still finds what its apply kept. The source keeps its files.
+    // False when a file could not be copied or removed.
+    static bool carrySetupState(const RunnerSpec& spec, const QString& fromInstallDir, const QString& toInstallDir);
     // Puts the runtime back from the copy kept for a rollback (<installDir>.old) when the installed
     // copy lost it: an update from before the carry, a crash between the swap and the copy, or a
     // deleted file. Warm-up and launch call this before refusing on a missing runtime, so the repair
@@ -95,6 +105,7 @@ private:
     void ensureGit();
     void ensureMsvc();
     void ensureRust();
+    void fetchReleaseFiles(const QString& stagingDir, int index);
     void finishWithRuntime(const QString& stagingDir);
     void fetchNugetRuntime(const QString& stagingDir);
     void finishInstall(const QString& appDir);
@@ -117,6 +128,7 @@ private:
     QString m_git = QStringLiteral("git");
     QString m_downloadError; // why the last download failed
     QString m_source;        // who served the pinned asset or commit (RunnerSpec::labelFor), for the install record
+    QSet<QString> m_checkedArchives; // fetch archives this run already held to their archiveSha256
     bool m_cancelled = false;
     bool m_done = false;
 };
