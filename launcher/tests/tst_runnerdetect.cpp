@@ -776,7 +776,12 @@ private slots:
         QVERIFY(save(install + u"/data"_s, slot(u"slot_1"_s, "leila in a prefix")));
         const QString theGame = driveC + u"/Games/leila"_s;
         QVERIFY(game(theGame));
-        const QJsonObject config{{u"installDir"_s, u"C:\\LeilaPrivate\\Runner"_s}, {u"gameDir"_s, u"C:\\Games\\leila"_s}};
+#ifdef Q_OS_WIN
+        const QString gameDir = u"C:\\Games\\leila"_s;
+#else
+        const QString gameDir = u"Z:"_s + QString(theGame).replace(u'/', u'\\');
+#endif
+        const QJsonObject config{{u"installDir"_s, u"C:\\LeilaPrivate\\Runner"_s}, {u"gameDir"_s, gameDir}};
         QVERIFY(put(user + u"/AppData/Roaming/Leila/config.json"_s, QJsonDocument(config).toJson()));
 
         const auto found = RunnerDetect::scan(places, specs());

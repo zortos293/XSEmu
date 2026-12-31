@@ -136,6 +136,11 @@ class Repack(unittest.TestCase):
         with self.assertRaisesRegex(leila_repack.RepackError, "used by the program's code"):
             leila_repack.read_table(leila(release(), dangling=True))
 
+    def test_a_truncated_launcher_is_refused(self) -> None:
+        data = leila(release())
+        with self.assertRaisesRegex(leila_repack.RepackError, "truncated"):
+            leila_repack.read_table(data[: len(data) - 40])
+
     def test_a_launcher_without_the_engine_is_refused(self) -> None:
         files = release()
         del files["leila.exe"]

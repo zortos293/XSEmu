@@ -83,6 +83,8 @@ class Image:
         for _ in range(count):
             name = data[at : at + 8].rstrip(b"\0").decode("ascii", "replace")
             size, va, raw_size, raw = struct.unpack_from("<IIII", data, at + 8)
+            if raw + raw_size > len(data):
+                raise RepackError(f"the file is truncated: its section {name} runs past its end")
             self.sections.append(Section(name, va, size, raw, raw_size))
             at += 40
 
