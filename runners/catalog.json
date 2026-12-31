@@ -5719,10 +5719,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v3.1.9",
-      "assetName": "Clancy-3.1.9.zip",
-      "assetSha256": "68ac3612716441e7e2f41d9bb58f90e23cfda497631325b7b01d70c074e0e5ef",
-      "fileSha256": {"bin/clancy.exe": "9178cbf0c1d77c1e5a378bf1f587d19756cb23c96d288ad8094440513ca90ccc"},
+      "releaseTag": "v3.1.14",
+      "assetName": "Clancy-3.1.14.zip",
+      "assetSha256": "478b3aa74a3de2b69c93e275e373158f0116f5aa56e42e6dcabdc3d56430c63f",
+      "fileSha256": {"bin/clancy.exe": "e73f1932e69a97eae62e704d516bbae734ee69dc275a80119e203487358542f7"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -12204,11 +12204,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "vodka-continued-1.1.4",
+      "releaseTag": "vodka-continued-1.1.5",
       "assetName": "vodka-continued-win64.zip",
-      "assetSha256": "53bab274f4f54d1a3e7fbef260e9fb7196be7a64b2b1ca7b32d7426ed1c6f892",
+      "assetSha256": "4326affaeb2796c209f64518490b2c024860bda5dbb43def6421dcdac7e570be",
       "fileSha256": {
-        "vodka-continued.exe": "59fa0bfb3f60358a9092093cff8f998de7a8219fa8295036833a3883dd54cbbd",
+        "vodka-continued.exe": "70414a14a0ca3fe88d0a6420f4a66acbef43332f0f5714fa4583eb1ff790c9ed",
         "scripts/get-runtimes.ps1": "794e86a3c2e29d827867a651a95a2888e48fd1d89c19570dd4e62a2f517b7820"
       },
       "fetchLists": ["scripts/get-runtimes.ps1"],
