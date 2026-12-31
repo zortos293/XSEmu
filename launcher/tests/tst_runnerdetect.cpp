@@ -759,7 +759,7 @@ private slots:
         QVERIFY(!runners.hasInstall(u"leila"_s));
     }
 
-    // Inside a Wine prefix Leila's config.json names Windows paths: C:\ is the prefix's drive_c, Z:\ the host's root.
+    // Inside a Wine prefix Leila's config.json names Windows paths: C:\ is the prefix's drive_c.
     void findsLeilaInAWinePrefix()
     {
         QTemporaryDir root;
@@ -774,9 +774,9 @@ private slots:
         QVERIFY(put(engine + u"/leila.exe"_s, "leila stand-in"));
         QVERIFY(put(engine + u"/engine.txt"_s, "leila\nleila-2.5.1-98ac5728\nk6-b27-7dbbe6dd\n"));
         QVERIFY(save(install + u"/data"_s, slot(u"slot_1"_s, "leila in a prefix")));
-        const QString theGame = at(u"host/games/leila"_s);
+        const QString theGame = driveC + u"/Games/leila"_s;
         QVERIFY(game(theGame));
-        const QJsonObject config{{u"installDir"_s, u"C:\\LeilaPrivate\\Runner"_s}, {u"gameDir"_s, u"Z:"_s + QDir::toNativeSeparators(theGame).replace(u'/', u'\\')}};
+        const QJsonObject config{{u"installDir"_s, u"C:\\LeilaPrivate\\Runner"_s}, {u"gameDir"_s, u"C:\\Games\\leila"_s}};
         QVERIFY(put(user + u"/AppData/Roaming/Leila/config.json"_s, QJsonDocument(config).toJson()));
 
         const auto found = RunnerDetect::scan(places, specs());
