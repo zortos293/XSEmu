@@ -727,7 +727,7 @@ private slots:
         QCOMPARE(found.installs.size(), 3);
         const auto* m = byId(found, u"leila"_s, movedEngine);
         QVERIFY(m);
-        QCOMPARE(m->program, movedEngine);
+        QVERIFY(m->program.isEmpty()); // its runtimes are beside engines\, so it is copied, never used in place
         QCOMPARE(m->executable, movedEngine + u"/leila.exe"_s);
         QCOMPARE(m->home, moved);
         QCOMPARE(m->cache, moved + u"/caches/k6-b27-7dbbe6dd"_s);
@@ -739,6 +739,7 @@ private slots:
         QCOMPARE(u->saves, 1);
         const auto* p = byId(found, u"leila"_s, pkg);
         QVERIFY(p);
+        QCOMPARE(p->program, pkg);
         QCOMPARE(p->home, pkg);
         QVERIFY(found.games.contains(theGame));
         QStringList data;
@@ -746,6 +747,44 @@ private slots:
             data << home.data;
         QVERIFY(data.contains(moved + u"/data"_s));
         QVERIFY(data.contains(usual + u"/data"_s));
+
+        // its own install is not laid out as the catalog's: the launcher copies it instead
+        AppSettings settings(m_temp.filePath(u"settings-leila.ini"_s));
+        RunnerManager runners;
+        runners.setSettings(&settings);
+        runners.acceptTerms(u"leila"_s, runners.spec(u"leila"_s)->termsKey());
+        QString error;
+        QVERIFY(!runners.adopt(*m, RunnerManager::Adoption::InPlace, &error));
+        QVERIFY2(error.contains(u"Copy it into XSEmu"_s), qPrintable(error));
+        QVERIFY(!runners.hasInstall(u"leila"_s));
+    }
+
+    // Inside a Wine prefix Leila's config.json names Windows paths: C:\ is the prefix's drive_c, Z:\ the host's root.
+    void findsLeilaInAWinePrefix()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        const QString driveC = at(u"pfx/drive_c"_s);
+        const QString user = driveC + u"/users/steamuser"_s;
+        RunnerDetect::Places places;
+        places.prefixes = {{driveC, user + u"/AppData/Roaming"_s, user + u"/AppData/Local"_s}};
+        const QString install = driveC + u"/LeilaPrivate/Runner"_s;
+        const QString engine = install + u"/engines/leila-2.5.1-98ac5728"_s;
+        QVERIFY(put(engine + u"/leila.exe"_s, "leila stand-in"));
+        QVERIFY(put(engine + u"/engine.txt"_s, "leila\nleila-2.5.1-98ac5728\nk6-b27-7dbbe6dd\n"));
+        QVERIFY(save(install + u"/data"_s, slot(u"slot_1"_s, "leila in a prefix")));
+        const QString theGame = at(u"host/games/leila"_s);
+        QVERIFY(game(theGame));
+        const QJsonObject config{{u"installDir"_s, u"C:\\LeilaPrivate\\Runner"_s}, {u"gameDir"_s, u"Z:"_s + QDir::toNativeSeparators(theGame).replace(u'/', u'\\')}};
+        QVERIFY(put(user + u"/AppData/Roaming/Leila/config.json"_s, QJsonDocument(config).toJson()));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        const auto* l = byId(found, u"leila"_s, engine);
+        QVERIFY(l);
+        QCOMPARE(l->home, install);
+        QCOMPARE(l->saves, 1);
+        QVERIFY2(found.games.contains(theGame), qPrintable(found.games.join(u", "_s)));
     }
 
     // larp-more-better's package is larp's layout (bin\larp.exe, launcher.cmd) with a BUILD.txt naming it, and

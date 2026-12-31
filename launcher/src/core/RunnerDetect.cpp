@@ -133,10 +133,23 @@ QJsonObject leilaConfig(const QString& appData)
     return QJsonDocument::fromJson(f.read(1 << 20)).object();
 }
 
-QStringList leilaRoots(const QString& appData, const QString& localAppData)
+// A Windows path a program in a Wine prefix saved, as a path here: C: is the prefix's drive_c, Z: the host's root;
+// outside a prefix (driveC empty) it is left as it is
+QString hostPath(const QString& saved, const QString& driveC)
+{
+    const QString path = clean(QString(saved).replace(QLatin1Char('\\'), QLatin1Char('/')));
+    static const QRegularExpression drive(QStringLiteral("^([A-Za-z]):(/.*)?$"));
+    const auto m = drive.match(path);
+    if (driveC.isEmpty() || !m.hasMatch())
+        return path;
+    const QChar letter = m.captured(1).at(0).toUpper();
+    return letter == QLatin1Char('C') ? clean(driveC + m.captured(2)) : letter == QLatin1Char('Z') ? clean(QLatin1Char('/') + m.captured(2)) : QString();
+}
+
+QStringList leilaRoots(const QString& appData, const QString& localAppData, const QString& driveC)
 {
     QStringList roots;
-    const QString named = clean(leilaConfig(appData).value(QStringLiteral("installDir")).toString());
+    const QString named = hostPath(leilaConfig(appData).value(QStringLiteral("installDir")).toString(), driveC);
     if (QDir::isAbsolutePath(named))
         roots << named;
     if (!localAppData.isEmpty())
@@ -262,13 +275,8 @@ void placeHome(Install& found, const Places& places)
         const QString shared = localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("jaxe"));
         if (jaxeSharesData(found.folder) && isDir(QDir(shared).filePath(QStringLiteral("data"))))
             found.home = shared;
-        QString saved = clean(readSetting(QDir(found.folder).filePath(QStringLiteral("jaxe.ini")), QStringLiteral("CacheDir")).replace(QLatin1Char('\\'), QLatin1Char('/')));
-        // inside a Wine prefix its paths are Windows ones: C: is the prefix's drive_c, Z: the host's root
-        static const QRegularExpression drive(QStringLiteral("^([A-Za-z]):(/.*)?$"));
-        if (const auto m = drive.match(saved); prefix && m.hasMatch()) {
-            const QChar letter = m.captured(1).at(0).toUpper();
-            saved = letter == QLatin1Char('C') ? clean(prefix->driveC + m.captured(2)) : letter == QLatin1Char('Z') ? clean(QLatin1Char('/') + m.captured(2)) : QString();
-        }
+        // inside a Wine prefix its paths are Windows ones
+        const QString saved = hostPath(readSetting(QDir(found.folder).filePath(QStringLiteral("jaxe.ini")), QStringLiteral("CacheDir")), prefix ? prefix->driveC : QString());
         const QString cache = QDir::isAbsolutePath(saved) ? saved : localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("jaxe/cache"));
         if (isDir(cache) && pathKey(cache) != pathKey(QDir(found.home).filePath(QStringLiteral("cache"))))
             found.cache = clean(cache);
@@ -308,6 +316,10 @@ void placeHome(Install& found, const Places& places)
         // engine.txt's third line, else its second
         const QString engines = clean(QFileInfo(found.folder).absolutePath());
         if (QFileInfo(engines).fileName().compare(QLatin1String("engines"), Qt::CaseInsensitive) == 0) {
+            // and keeps the runtimes the engine reads (nvidia\, xess\, mfg-unlocker\) beside engines\, not in the
+            // engine folder where the catalog names them: it is copied into XSEmu, never used in place, and the
+            // copy is offered its pin again for the files the catalog fetches
+            found.program.clear();
             found.home = clean(QFileInfo(engines).absolutePath());
             const QStringList lines = head(found.folder, QStringLiteral("engine.txt")).split(QLatin1Char('\n'));
             const QString build = lines.size() > 2 && !lines.at(2).trimmed().isEmpty() ? lines.at(2).trimmed() : lines.value(1).trimmed();
@@ -734,16 +746,15 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
     }
     // Leila's engines live in its install folder, %LOCALAPPDATA%\Leila unless its config.json names another
     // (in AppData, which the walk does not enter), on Windows and inside each Wine prefix
-    QList<QPair<QString, QString>> leilaHomes{{places.appData, places.localAppData}};
-    for (const Places::Prefix& prefix : places.prefixes)
-        leilaHomes.append({prefix.appData, prefix.localAppData});
+    QList<Places::Prefix> leilaHomes{{QString(), places.appData, places.localAppData}};
+    leilaHomes << places.prefixes;
     QStringList leilaInstalls;
-    for (const auto& [appData, localAppData] : std::as_const(leilaHomes)) {
+    for (const auto& [driveC, appData, localAppData] : std::as_const(leilaHomes)) {
         if (stopped()) {
             r.cancelled = true;
             break;
         }
-        for (const QString& root : leilaRoots(appData, localAppData)) {
+        for (const QString& root : leilaRoots(appData, localAppData, driveC)) {
             if (leilaInstalls.contains(pathKey(root)))
                 continue;
             leilaInstalls << pathKey(root);
@@ -753,7 +764,7 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
             }
             addSaves(r, seenSaves, QStringLiteral("Leila in %1").arg(QDir::toNativeSeparators(root)), QDir(root).filePath(QStringLiteral("data")));
         }
-        addGame(r, seenGames, gameRoot(clean(leilaConfig(appData).value(QStringLiteral("gameDir")).toString())));
+        addGame(r, seenGames, gameRoot(hostPath(leilaConfig(appData).value(QStringLiteral("gameDir")).toString(), driveC)));
     }
     if (r.cancelled)
         return r;
