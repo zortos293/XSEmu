@@ -13,10 +13,11 @@ int main(int argc, char** argv)
             return QDir().mkdir(QStringLiteral(".git")) ? 0 : 1;
         if (args.value(0) == QLatin1String("fetch"))
             return args.contains(QStringLiteral("https://github.com/fixture/victory.git")) && args.last() == QString(40, QLatin1Char('a')) ? 0 : 1;
-        if (args.value(0) == QLatin1String("rev-parse")) {
-            if (args.last().contains(QLatin1Char('{')))
+        if (args.value(0) == QLatin1String("rev-parse") || args.value(0) == QLatin1String("rev-list")) {
+            const QString rev = args.last() == QLatin1String("--") ? args.value(args.size() - 2) : args.last();
+            if (rev.contains(QLatin1Char('{')) || rev.contains(QLatin1Char('^')))
                 return 1;
-            QTextStream(stdout) << QString(40, args.last().endsWith(QLatin1String(":")) ? QLatin1Char('b') : QLatin1Char('a')) << Qt::endl;
+            QTextStream(stdout) << QString(40, rev.endsWith(QLatin1String(":")) ? QLatin1Char('b') : QLatin1Char('a')) << Qt::endl;
             return 0;
         }
         return args.value(0) == QLatin1String("clean") || (args.value(0) == QLatin1String("checkout") && args.last() == QString(40, QLatin1Char('a'))) ? 0 : 1;
