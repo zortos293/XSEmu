@@ -5719,10 +5719,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v3.1.15",
-      "assetName": "Clancy-3.1.15.zip",
-      "assetSha256": "64cfc2c1a77abcbb2ced268bc6c9d36af3bf83ca3509771bff6806a818f84f98",
-      "fileSha256": {"bin/clancy.exe": "c5fc015591d771b350ecde074342f61e395c2d415197f7a38efab259a200140a"},
+      "releaseTag": "v3.1.18",
+      "assetName": "Clancy-3.1.18.zip",
+      "assetSha256": "89e854747d2f83fbd55095bff30481700e886a3c4ea8dc72ce5cfe70edc1ae30",
+      "fileSha256": {"bin/clancy.exe": "d3543d63f65d0817ac17000ab82cbc3e9459bfb68ea5ac466ee1222b277fd3c6"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -14446,11 +14446,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "v1.0.0",
+      "releaseTag": "v1.1.0",
       "assetName": "tequila-win64.zip",
-      "assetSha256": "fa83e5d848ab4515a8db3a1ff28c05edd40586eb131fa777269af8dbef4d3111",
+      "assetSha256": "9c0351a85e716320be1e4ea5a320f755bcdf99bf065fac2903d67f9c13cc340a",
       "fileSha256": {
-        "tequila.exe": "a66959132ced9b140ac7fb92a4d37578949227238c0cb5080751b906bed7dd1a",
+        "tequila.exe": "6a50b6b6e61e05c389221ef54d3e6ea2f32e15ab1f695410da69070fd0326771",
         "scripts/get-runtimes.ps1": "bb70a005f23647c0ae188c6e7bd5049b5a8b5a2ac7dc06d445cfdfa6f5f407c7"
       },
       "fetchLists": ["scripts/get-runtimes.ps1"],
@@ -23226,11 +23226,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "v4.2.1",
-      "assetName": "Xiaohu-Victory-Nvidia-v4.2.1.zip",
-      "assetSha256": "ba17bc95da3c2f4431ef93d2fca223cf35259d4a42bf083e97e453aa1388bd55",
+      "releaseTag": "v4.2.4",
+      "assetName": "Xiaohu-Victory-Nvidia-v4.2.4.zip",
+      "assetSha256": "0d60b63b3ee935b6276c5637446ae1af979bc7c559eed08ecb0e8a36a9e5255b",
       "fileSha256": {
-        "target/release/victory.exe": "7689a12ee20986b5bc7fd9860963565f21c8fe3cdc3c0b18e959af74737239b9",
+        "target/release/victory.exe": "25cd5f6582d79109e3d1de76effe9eb6bb56554d199aad24577d6941e51c6562",
         "scripts/get-nvidia-sdks.ps1": "c2ff558ffe2801372b8343ffedb6c6febc6427db386868765b8725bc6b07dab1",
         "scripts/get-amd-fsr.ps1": "e92778e3a71c3de6bbbfa9d2e6f915dc37c8f9f6754212c404dc8b12c9fc8ae5",
         "scripts/get-intel-xess.ps1": "3f37a3150184ad3b4e542f1093e903b3bed723eca02e23c122c58ee1ccb4398b",
