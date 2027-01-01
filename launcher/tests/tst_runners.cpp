@@ -4259,6 +4259,7 @@ void TestRunners::aDownloadFallsBackToEachMirrorAndRecordsWhoServedIt()
     }
     RunnerSpec spec = *Runners::find(QStringLiteral("darner"));
     spec.id = QStringLiteral("mirrored-fixture");
+    spec.fetches.clear();
     spec.runtimeFile.clear();
     spec.runtimeFetchArgs.clear();
     spec.runtimeHint.clear();
