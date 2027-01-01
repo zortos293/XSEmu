@@ -7,7 +7,9 @@
 
 namespace SaveStore {
 
-enum class Format { Core, Victory };
+// Cnf: CNF's GameSave layout, <provider>/<fnv-1a-64 hex of the name>/v<N>/{manifest, 0, 1, ...} with the
+// blob count in its manifest (docs/launcher-saves.md).
+enum class Format { Core, Victory, Cnf };
 
 struct Entry {
     QString name;

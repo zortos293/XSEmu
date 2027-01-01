@@ -41,6 +41,8 @@ struct Places {
     // and its cache (LARP_LINUX_CACHE): ~/.local/share/larp and ~/.cache/larp by default.
     QString larpLinuxHome;
     QString larpLinuxCache;
+    // Linux: where CNF's own launch.sh keeps game.txt and the Wine prefix it runs in (prefix/): ~/.local/share/cnf
+    QString cnfLinuxHome;
     static Places thisPc();
     // The Linux part of thisPc() under this home (HOME, XDG_DATA_HOME, XDG_CACHE_HOME from env): the
     // shallow folders (~/Games, Downloads, Desktop, Documents, ~/.local/share without Steam's and the
@@ -70,7 +72,7 @@ struct Install {
     QString home;  // where it keeps data\ (saves and settings) and cache\: what {runnerDir} names
     QString cache; // its shader cache when that is not <home>\cache; empty otherwise
     QString how;   // what identified it, for people
-    int saves = 0; // save containers in <home>\data
+    int saves = 0; // save containers in <home>\data (CNF's: in <home>\GameSave)
     QString dataDir() const;
 };
 

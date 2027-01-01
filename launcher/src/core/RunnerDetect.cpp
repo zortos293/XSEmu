@@ -157,6 +157,22 @@ QStringList leilaRoots(const QString& appData, const QString& localAppData, cons
     return roots;
 }
 
+// CNF's data folder: the known folder %LOCALAPPDATA%\cnf, which no variable moves and every CNF build on the PC
+// shares, with its settings, saves (GameSave\) and game.txt, the game's program its configure script chose
+QString cnfData(const QString& localAppData) { return localAppData.isEmpty() ? QString() : clean(QDir(localAppData).filePath(QStringLiteral("cnf"))); }
+
+// The data folder in the Wine prefix CNF's own launch.sh runs it in (GE-Proton's steamuser)
+QString cnfLinuxData(const Places& places)
+{
+    return places.cnfLinuxHome.isEmpty() ? QString() : clean(QDir(places.cnfLinuxHome).filePath(QStringLiteral("prefix/pfx/drive_c/users/steamuser/AppData/Local/cnf")));
+}
+
+// CNF's build folder: its README.txt opens with "cnf", beside its launch.cmd
+bool cnfBuild(const QString& pkg)
+{
+    return has(pkg, QStringLiteral("launch.cmd")) && head(pkg, QStringLiteral("README.txt")).section(QLatin1Char('\n'), 0, 0).trimmed() == QLatin1String("cnf");
+}
+
 // One "key = value" line's value in an ini or toml file (quotes and doubled backslashes undone); empty
 // when the file or the key is missing. A UTF-8 byte order mark (PowerShell's Set-Content writes one)
 // does not hide a key on the first line.
@@ -206,6 +222,8 @@ bool marked(const QString& id, const QString& pkg)
         return has(pkg, QStringLiteral("jaxe Launcher.cmd")) || has(pkg, QStringLiteral("jaxe.ps1"));
     if (id == QLatin1String("leila"))
         return leilaEngine(pkg);
+    if (id == QLatin1String("cnf"))
+        return cnfBuild(pkg);
     return false;
 }
 
@@ -327,6 +345,11 @@ void placeHome(Install& found, const Places& places)
             if (!build.isEmpty() && isDir(cache))
                 found.cache = clean(cache);
         }
+    } else if (found.runnerId == QLatin1String("cnf")) {
+        // cnf.exe's data folder; on Linux a build outside any prefix runs through its own launch.sh, in its own prefix
+        const QString data = prefix || places.cnfLinuxHome.isEmpty() ? cnfData(localAppData) : cnfLinuxData(places);
+        if (isDir(data))
+            found.home = data;
     } else if (found.runnerId == QLatin1String("sandbar") || found.runnerId == QLatin1String("victory-lite") || found.runnerId == QLatin1String("xiaohu")) {
         // VICTORY_HOME's default, which every VIctory build shares
         if (isDir(victory))
@@ -417,7 +440,7 @@ bool skippedName(const QString& name)
 
 }
 
-QString RunnerDetect::Install::dataDir() const { return QDir(home).filePath(QStringLiteral("data")); }
+QString RunnerDetect::Install::dataDir() const { return runnerId == QLatin1String("cnf") ? home : QDir(home).filePath(QStringLiteral("data")); }
 
 RunnerDetect::Places RunnerDetect::Places::thisPc()
 {
@@ -453,6 +476,7 @@ RunnerDetect::Places RunnerDetect::Places::thisPc()
     p.prefixes = here.prefixes;
     p.larpLinuxHome = here.larpLinuxHome;
     p.larpLinuxCache = here.larpLinuxCache;
+    p.cnfLinuxHome = here.cnfLinuxHome;
 #endif
     p.skip << Paths::runnersDir();
     return p;
@@ -497,7 +521,8 @@ RunnerDetect::Places RunnerDetect::Places::linuxPc(const QProcessEnvironment& en
                 candidates << QDir(app.filePath()).filePath(QStringLiteral("pfx"));
         }
     }
-    candidates << QDir(home).filePath(QStringLiteral(".wine")) << QDir(data).filePath(QStringLiteral("larp/pfx/pfx"));
+    candidates << QDir(home).filePath(QStringLiteral(".wine")) << QDir(data).filePath(QStringLiteral("larp/pfx/pfx"))
+               << QDir(data).filePath(QStringLiteral("cnf/prefix/pfx"));
     QStringList seen;
     const QString user = env.value(QStringLiteral("USER"));
     for (const QString& candidate : std::as_const(candidates)) {
@@ -530,6 +555,7 @@ RunnerDetect::Places RunnerDetect::Places::linuxPc(const QProcessEnvironment& en
     }
     p.larpLinuxHome = clean(QDir(data).filePath(QStringLiteral("larp")));
     p.larpLinuxCache = clean(QDir(cache).filePath(QStringLiteral("larp")));
+    p.cnfLinuxHome = clean(QDir(data).filePath(QStringLiteral("cnf")));
     return p;
 }
 
@@ -556,6 +582,17 @@ RunnerDetect::Places RunnerDetect::Places::folder(const QString& dir)
 int RunnerDetect::saveCount(const QString& data)
 {
     int count = 0;
+    // CNF's: GameSave\<XUID>\scid-<SCID>\<container>, a deleted container's folder with an extension
+    const QDir cnf(QDir(data).filePath(QStringLiteral("GameSave")));
+    if (cnf.exists()) {
+        for (const QFileInfo& user : cnf.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            for (const QFileInfo& scid : QDir(user.filePath()).entryInfoList({QStringLiteral("scid-*")}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+                for (const QString& container : QDir(scid.filePath()).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+                    count += container.contains(QLatin1Char('.')) ? 0 : 1;
+            }
+        }
+        return count;
+    }
     for (const QFileInfo& title : QDir(data).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         for (const QFileInfo& user : QDir(QDir(title.filePath()).filePath(QStringLiteral("saves"))).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
             for (const QFileInfo& scid : QDir(user.filePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
@@ -766,10 +803,33 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
         }
         addGame(r, seenGames, gameRoot(hostPath(leilaConfig(appData).value(QStringLiteral("gameDir")).toString(), driveC)));
     }
+    // CNF's data folders: the game its configure script chose (game.txt), and the saves of those the launcher's own
+    // CNF does not run in: on Linux its own launch.sh's prefix and other prefixes (on Windows the one folder is its own)
+    struct CnfHome {
+        QString data;
+        QString driveC;
+        bool saves;
+    };
+    QList<CnfHome> cnfHomes{{cnfData(places.localAppData), QString(), false}};
+    for (const Places::Prefix& prefix : places.prefixes) {
+        if (!inside(prefix.driveC, WineLauncher::prefixDir(QStringLiteral("cnf"))))
+            cnfHomes << CnfHome{cnfData(prefix.localAppData), prefix.driveC, true};
+    }
+    if (!places.cnfLinuxHome.isEmpty())
+        addGame(r, seenGames, gameRoot(readFirstLine(QDir(places.cnfLinuxHome).filePath(QStringLiteral("game.txt")))));
+    for (const CnfHome& home : std::as_const(cnfHomes)) {
+        if (home.data.isEmpty())
+            continue;
+        addGame(r, seenGames, gameRoot(hostPath(readFirstLine(QDir(home.data).filePath(QStringLiteral("game.txt"))), home.driveC)));
+        if (home.saves)
+            addSaves(r, seenSaves, QStringLiteral("CNF in %1").arg(home.data), home.data);
+    }
     if (r.cancelled)
         return r;
     for (const Install& found : std::as_const(r.installs)) {
         const RunnerSpec* spec = findSpec(specs, found.runnerId);
+        if (found.runnerId == QLatin1String("cnf") && pathKey(found.home) == pathKey(cnfData(places.localAppData)))
+            continue; // the launcher's own CNF keeps its saves there too
         addSaves(r, seenSaves, QStringLiteral("%1 in %2").arg(spec ? spec->name : found.runnerId, QDir::toNativeSeparators(found.home)), found.dataDir());
     }
     // the homes standalone installs keep, even when the program itself is somewhere the scan did not go

@@ -5,6 +5,7 @@
 #include "Paths.h"
 #include "Runner.h"
 #include "SaveArchive.h"
+#include "WineLauncher.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -76,6 +77,32 @@ QList<SaveTransfer::Title> SaveTransfer::titles(const GameList& games)
 
 namespace {
 
+// CNF keeps its data in the known folder %LOCALAPPDATA%\cnf whatever it is started with (no variable moves it), on
+// Linux that folder in the runner's own Wine prefix, and its saves in GameSave\<XUID>\scid-<SCID> there, under
+// the one XUID it answers with.
+bool isCnf(const RunnerSpec& spec) { return QFileInfo(spec.executable).fileName().compare(QLatin1String("cnf.exe"), Qt::CaseInsensitive) == 0; }
+
+QString cnfData(const RunnerSpec& spec)
+{
+#ifdef Q_OS_WIN
+    Q_UNUSED(spec);
+    return QDir(Paths::localAppDataDir()).filePath(QStringLiteral("cnf"));
+#else
+    // Proton's steamuser, else this account's when plain Wine made the prefix
+    const QDir users(QDir(WineLauncher::driveC(WineLauncher::prefixDir(spec.id))).filePath(QStringLiteral("users")));
+    QString user = QStringLiteral("steamuser");
+    const QString account = qEnvironmentVariable("USER");
+    if (!QFileInfo(users.filePath(user)).isDir() && !account.isEmpty() && QFileInfo(users.filePath(account)).isDir())
+        user = account;
+    return users.filePath(user + QStringLiteral("/AppData/Local/cnf"));
+#endif
+}
+
+QString cnfProvider(const QString& data, const SaveTransfer::Title& title)
+{
+    return QDir(data).filePath(QStringLiteral("GameSave/000900002C4E0001/scid-") + title.scid());
+}
+
 QString coreDataRoot(const SaveTransfer::Title& title, const AppSettings& settings)
 {
     const auto env = LaunchConfig::runEnvironment(QProcessEnvironment::systemEnvironment(), settings, title.package);
@@ -125,8 +152,11 @@ QList<SaveTransfer::Target> SaveTransfer::retiredTargets(const Title& title, con
     const QMap<QString, QString> found = settings.foundSaves();
     for (auto it = found.cbegin(); it != found.cend(); ++it) {
         const QString root = QDir(it.value()).filePath(profile);
+        const QString cnf = cnfProvider(it.value(), title);
         if (QFileInfo(root).isDir())
             result.append(Target{QStringLiteral("found:") + it.key(), root, SaveStore::Format::Victory});
+        else if (QFileInfo(cnf).isDir())
+            result.append(Target{QStringLiteral("found:") + it.key(), cnf, SaveStore::Format::Cnf});
     }
     return result;
 }
@@ -141,6 +171,10 @@ QList<SaveTransfer::Target> SaveTransfer::targets(const Title& title, const AppS
             continue;
         if (spec->speaksCoreProtocol()) {
             result.append(Target{spec->id, QDir(coreData).filePath(title.package + QStringLiteral("/gamesave/") + scid), SaveStore::Format::Core});
+            continue;
+        }
+        if (isCnf(*spec)) {
+            result.append(Target{spec->id, cnfProvider(cnfData(*spec), title), SaveStore::Format::Cnf});
             continue;
         }
         // a runner's save layout is what its own spec declares: the VIctory lineage names

@@ -37262,6 +37262,325 @@
       ]
     },
     {
+      "id": "cnf",
+      "source": {"kind": "website", "label": "the community mirror", "url": "https://git.gtahub.st/recklessfish/cnf-v2"},
+      "name": "CNF",
+      "comments": [
+        "CNF v2 (the community mirror's recklessfish/cnf-v2, created 2027-01-01 by the mirror's admin as a copy of a file-host upload; no git history of its own) has one release, v2027.01.01.10.14 (published 2027-01-01 11:09 UTC, not a pre-release), whose only asset is cnf-ee424ca0e9.7z (226,021,277 bytes, sha256 300dce187989b66f324fe610236a0f3dbd07f81a77527418a548dc0d05726d62, the sha256 its release notes give). The same .7z is also a release of the admin's recklessfish/CNF-Larp. No licence is stated for CNF itself and its author is not named: the archive's only licence files are bin\\licenses\\* for its third-party parts, its README's LICENCES and CREDITS sections name only those, and cnf.exe carries no version resource or copyright notice. The user asked for it to be added all the same (2027-01-01), so its own term is \"unknown\".",
+        "Lineage and takedown risk: high. It is not the December CNF (recklessfish/CNF-Larp's v2026.12.05 larp.zip, a Rust VIctory descendant under GPL-3.0, whose engine Leila's notices credit as its base): v2 is a C++ codebase (src\\cnf\\main.cpp, lib\\core, lib\\runtime in its paths) with no larp or VIctory names, so that licence does not reach it. It is anonymous and binary-only with no home of its own, and it ships bin\\shaders.bin (599,027,184 bytes), the shader programs it swaps in for the title's ('cnf shader swap', DXIL inside), which read as ports of the title's own, and bin\\pipelines.cache, a list of the title's pipelines. If the community mirror removes it, XSEmu's copy is the only one left and the runner needs a decision.",
+        "Package: XSEmu hosts cnf-{commit}-xsemu.zip in its R2 bucket xsemu-runners under cnf/{tag}/, the .7z's 59 files byte for byte (each checked by SHA-256 and CRC against the .7z) in their folder cnf-ee424ca0e9\\ with their dates, and the .7z beside it; the launcher unpacks only zip and tar (RunnerInstall::unpackCommand). {installDir} is that folder (RunnerSpec::packageDir). Its third-party files are all in the package, byte for byte their publishers': the Agility SDK 1.618.5, DirectStorage 1.4.0, FidelityFX SDK 2.4.0's signed DLLs, DLSS 310.9.16 and Streamline 2.14.16, SDL3 3.4.22 and the Visual C++ runtime 14.51, with every licence in bin\\licenses\\ but the Visual C++ runtime's, whose term names Microsoft's page. So there are no fetches.",
+        "Launch: launch.cmd runs bin\\cnf.exe <the game's program> <its own arguments> with CNF_LOG_DIR=<build>\\logs, and nothing else; configure.cmd only keeps the game's program in %LOCALAPPDATA%\\cnf\\game.txt. cnf.exe takes no options of its own (argv[1] is the title image, the rest go to the title). It has no console choice and no native mode: it runs the game's own program, and nothing in it builds a program from game files.",
+        "Settings: its scripts set none. Its options are in %LOCALAPPDATA%\\cnf\\settings.ini, which its F11 menu writes (bin\\settings.md), outside the folders a catalog settings file may name. The rows are the start variables bin\\settings.md and README.txt document (CNF_UPSCALER, CNF_UPSCALE, CNF_RESOLUTION, CNF_NO_FRAME_GENERATION, CNF_NO_TEXTURE_CACHE, CNF_NO_ZLIB_CACHE), unset by default so F11's choice stays. Every other CNF_* name cnf.exe reads (diagnostics and test switches such as CNF_SKIP_PROGRAM, CNF_SOFT_DRAWS, CNF_SHADER_SWAP and the D3D12 debug layers) is cleared.",
+        "Add-ons: cnf.exe's store answers the game's own licence as active (not a trial) and every add-on, durable and product query with the store's offline error (E_GAMESTORE_NETWORK_ERROR); no variable, setting or file changes that, so it claims no add-on and there is no ownership variable to clear.",
+        "Data and saves: cnf.exe keeps its data in the known folder %LOCALAPPDATA%\\cnf (SHGetKnownFolderPath; the LOCALAPPDATA variable only names a fallback for logs), which no variable or argument moves, so XSEmu's CNF shares it with every CNF build on the PC, and on Linux it is in the runner's prefix. Its saves are GameSave\\000900002C4E0001\\scid-<SCID>\\<FNV-1a-64 hex of the container's name>\\v<N>\\ (manifest with a blob count, then 0, 1, ...), under the one user id it answers with: SaveStore::Format::Cnf (docs/launcher-saves.md).",
+        "Linux: its own launch.sh runs it under GE-Proton11-16 (proton.sh) with the variables the linux block sets; the launcher uses its own Proton or Wine and the runner's own prefix."
+      ],
+      "summary": "A new runtime written in C++ for NVIDIA RTX 20, AMD RX 6000 and Intel Arc cards and newer: DLSS or FSR upscaling, DLSS (2x to 4x) or FSR frame generation, Reflex, HDR10, DualSense haptics and trigger effects, an F11 options menu and an F10 performance overlay. No licence is stated for it, and its author is not named.",
+      "badge": "All GPUs",
+      "licence": "unknown",
+      "terms": [
+        {
+          "name": "CNF",
+          "licence": "unknown",
+          "from": "runner",
+          "note": "No licence is stated for it and its author is not named: its archive, its README and cnf.exe carry neither, and it was shared as a file-host upload that the community mirror re-uploaded; XSEmu hosts that archive's files unchanged."
+        },
+        {
+          "name": "Replacement shaders made from game files",
+          "licence": "unknown",
+          "from": "package",
+          "note": "bin\\shaders.bin, which cnf.exe swaps in for the game's own shader programs; they carry no licence of their own."
+        },
+        {
+          "name": "A list of the game's pipelines",
+          "licence": "unknown",
+          "from": "package",
+          "note": "bin\\pipelines.cache: the pipelines the game used in its author's runs, which cnf.exe makes before the loading screen ends; it carries no licence of its own."
+        },
+        {
+          "name": "Microsoft DirectX 12 Agility SDK 1.618.5",
+          "licence": "Microsoft Software License Terms (DirectX)",
+          "url": "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.618.5/License",
+          "from": "package",
+          "note": "bin\\D3D12\\D3D12Core.dll, Microsoft's own file; its licence is in bin\\licenses\\d3d12-agility-sdk."
+        },
+        {
+          "name": "Microsoft DirectStorage 1.4.0",
+          "licence": "Microsoft Software License Terms (DirectStorage SDK)",
+          "url": "https://www.nuget.org/packages/Microsoft.Direct3D.DirectStorage/1.4.0/License",
+          "from": "package",
+          "note": "dstorage.dll and dstoragecore.dll, Microsoft's own files; its licence and notices are in bin\\licenses\\directstorage."
+        },
+        {
+          "name": "Microsoft Visual C++ runtime 14.51",
+          "licence": "Microsoft Visual C++ Runtime license terms",
+          "url": "https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/",
+          "from": "package",
+          "note": "The runtime DLLs beside cnf.exe in bin\\, Microsoft's own files."
+        },
+        {
+          "name": "NVIDIA DLSS 310.9.16",
+          "licence": "NVIDIA RTX SDKs License",
+          "url": "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt",
+          "from": "package",
+          "note": "Super resolution, ray reconstruction and frame generation (nvngx_*.dll); its licence is in bin\\licenses\\nvidia-dlss."
+        },
+        {
+          "name": "NVIDIA Streamline 2.14.16",
+          "licence": "MIT (Streamline's licence)",
+          "url": "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt",
+          "from": "package",
+          "note": "sl.*.dll, NVIDIA's signed files; its licence and third-party licences are in bin\\licenses\\streamline."
+        },
+        {
+          "name": "NVIDIA Reflex",
+          "licence": "NVIDIA Reflex SDK License",
+          "url": "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/external/reflex-sdk-vk/reflex.license.txt",
+          "from": "package",
+          "note": "Through Streamline's sl.reflex.dll and sl.pcl.dll; its licence is in bin\\licenses\\nvidia-reflex."
+        },
+        {
+          "name": "NVIDIA Image Scaling",
+          "licence": "MIT",
+          "url": "https://github.com/NVIDIAGameWorks/NVIDIAImageScaling/blob/main/licence.txt",
+          "from": "package",
+          "note": "Through Streamline's sl.nis.dll; its licence is in bin\\licenses\\nvidia-image-scaling."
+        },
+        {
+          "name": "AMD FidelityFX SDK 2.4.0",
+          "licence": "AMD FidelityFX SDK License (binary redistribution)",
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md",
+          "from": "package",
+          "note": "Its signed loader, upscaler (FSR 4.1.2) and frame generation DLLs, byte for byte the SDK's; its licence is in bin\\licenses\\fidelityfx."
+        },
+        {
+          "name": "SDL3 3.4.22",
+          "licence": "Zlib",
+          "url": "https://github.com/libsdl-org/SDL/blob/release-3.4.22/LICENSE.txt",
+          "from": "package",
+          "note": "SDL3.dll, for Sony's controllers; its licence is in bin\\licenses\\sdl."
+        },
+        {
+          "name": "Inter font",
+          "licence": "OFL-1.1",
+          "url": "https://github.com/rsms/inter/blob/master/LICENSE.txt",
+          "from": "package",
+          "note": "The overlay's font, built into cnf.exe; its licence is in bin\\licenses\\inter."
+        },
+        {
+          "name": "Opus",
+          "licence": "BSD-3-Clause",
+          "url": "https://github.com/xiph/opus/blob/main/COPYING",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\opus."
+        },
+        {
+          "name": "zlib",
+          "licence": "Zlib",
+          "url": "https://github.com/madler/zlib/blob/develop/LICENSE",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\zlib."
+        },
+        {
+          "name": "zlib-ng",
+          "licence": "Zlib",
+          "url": "https://github.com/zlib-ng/zlib-ng/blob/develop/LICENSE.md",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\zlib-ng."
+        },
+        {
+          "name": "libdeflate",
+          "licence": "MIT",
+          "url": "https://github.com/ebiggers/libdeflate/blob/master/COPYING",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\libdeflate."
+        },
+        {
+          "name": "Zstandard",
+          "licence": "BSD-3-Clause",
+          "url": "https://github.com/facebook/zstd/blob/dev/LICENSE",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\zstd."
+        },
+        {
+          "name": "Zydis",
+          "licence": "MIT",
+          "url": "https://github.com/zyantific/zydis/blob/master/LICENSE",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\zydis."
+        },
+        {
+          "name": "Zycore",
+          "licence": "MIT",
+          "url": "https://github.com/zyantific/zycore-c/blob/master/LICENSE",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\zycore."
+        },
+        {
+          "name": "mimalloc",
+          "licence": "MIT",
+          "url": "https://github.com/microsoft/mimalloc/blob/main/LICENSE",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence is in bin\\licenses\\mimalloc."
+        },
+        {
+          "name": "D3D12 Memory Allocator",
+          "licence": "MIT",
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator/blob/master/LICENSE.txt",
+          "from": "package",
+          "note": "Built into cnf.exe; its licence and notices are in bin\\licenses\\d3d12-memory-allocator."
+        }
+      ],
+      "note": "XSEmu's copy of the build shared on the community mirror, every file unchanged (its .7z repacked as a zip). No licence is stated for CNF and its author is not named, so the terms it comes under are not known. It is a new runtime under the name of an earlier one, and it ships replacement shaders made from game files, so it may be taken down. It keeps its settings, saves and caches (up to 28 GB) in %LOCALAPPDATA%\\cnf, shared with every CNF build on the PC; its first start converts the game's audio there once (about a minute, 815 MB), and it asks for a gamertag when the Windows user name cannot be one. Its options are in its F11 menu. XSEmu's Console choice does nothing for it. cnf.exe is unsigned, so Windows and some antivirus programs warn about it.",
+      "linux": {
+        "support": "experimental",
+        "note": "Experimental on Linux: cnf.exe is a Windows program and runs through Proton here, as its own launch.sh runs it (its author tests GE-Proton11-16); nobody has reported it playing through XSEmu Launcher on Linux yet. On Linux a DualSense's haptics may not work.",
+        "wine": {
+          "environment": [
+            "VKD3D_DISABLE_EXTENSIONS=VK_EXT_descriptor_heap,VK_NV_memory_decompression",
+            "__GL_SHADER_DISK_CACHE_SIZE=68719476736",
+            "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1",
+            "MESA_SHADER_CACHE_MAX_SIZE=64G",
+            "MALLOC_ARENA_MAX=4"
+          ]
+        }
+      },
+      "install": "release",
+      "releaseTag": "v2027.01.01.10.14",
+      "assetName": "cnf-ee424ca0e9-xsemu.zip",
+      "assetUrl": "https://pub-da8e4edb40894fb6b3e26e9cdffb1688.r2.dev/cnf/{tag}/cnf-ee424ca0e9-xsemu.zip",
+      "assetSha256": "698b11090b01e0134ad14c62c29f42fdc01c5fb50c12615b28192bd321792110",
+      "fileSha256": {"bin/cnf.exe": "d12f1ea0795b69fc1db42f09c72f811963d143d10fc91fa756f1781616b7588a"},
+      "pinHeld": "CNF's only release is a .7z named after the commit it was built from, which XSEmu's launcher cannot unpack; XSEmu hosts each release's files unchanged as a zip on the community mirror under cnf/{tag}/, with the .7z beside it, so the pin moves only when a person has repacked and uploaded that release and audited the entry.",
+      "executable": "bin/cnf.exe",
+      "launchArgs": ["{gameExe}"],
+      "environment": ["CNF_LOG_DIR={installDir}/logs"],
+      "options": [
+        {
+          "key": "noFrameGeneration",
+          "label": "Leave out frame generation",
+          "category": "graphics",
+          "description": "CNF_NO_FRAME_GENERATION=1: Streamline does not load its frame generation plugin and FidelityFX's frame generation swap chain is not made, so the F11 menu's Frame generation does nothing this start. Its author gives it for captures that must hold none of their hooks. Off, as its scripts start it.",
+          "on": false,
+          "environment": ["CNF_NO_FRAME_GENERATION=1"]
+        },
+        {
+          "key": "noTextureCache",
+          "label": "No texture cache",
+          "category": "performance",
+          "description": "CNF_NO_TEXTURE_CACHE=1: this start neither reads nor writes %LOCALAPPDATA%\\cnf\\texture_cache (unpacked textures, up to 18 GB), and leaves its files; the processor unpacks every texture again. Off, as its scripts start it.",
+          "on": false,
+          "environment": ["CNF_NO_TEXTURE_CACHE=1"]
+        },
+        {
+          "key": "noDataCache",
+          "label": "No data cache",
+          "category": "performance",
+          "description": "CNF_NO_ZLIB_CACHE=1: this start neither reads nor writes %LOCALAPPDATA%\\cnf\\zlib_cache (other unpacked game data, up to 10 GB), and leaves its files. Off, as its scripts start it.",
+          "on": false,
+          "environment": ["CNF_NO_ZLIB_CACHE=1"]
+        }
+      ],
+      "settings": [
+        {
+          "key": "upscaler",
+          "label": "Upscaler",
+          "category": "graphics",
+          "description": "CNF_UPSCALER: which upscaler runs, for this start only, whatever the F11 menu saved. Default leaves it to the F11 menu (auto: DLSS on an NVIDIA card that runs it, else FSR), which also sets a choice that ended the game back at the next start; a choice set here is neither marked nor set back (bin\\settings.md).",
+          "choices": [
+            {"label": "Default (F11's)", "value": ""},
+            {"label": "Auto", "value": "auto"},
+            {"label": "DLSS", "value": "dlss"},
+            {"label": "FSR", "value": "fsr"}
+          ],
+          "variable": "CNF_UPSCALER"
+        },
+        {
+          "key": "upscaleQuality",
+          "label": "Upscale quality",
+          "category": "graphics",
+          "description": "CNF_UPSCALE: the render size the upscaler takes, for this start only, whatever the F11 menu saved. Native runs it at the output size. Default leaves it to the F11 menu.",
+          "choices": [
+            {"label": "Default (F11's)", "value": ""},
+            {"label": "Native", "value": "native"},
+            {"label": "Ultra quality", "value": "ultra_quality"},
+            {"label": "Quality", "value": "quality"},
+            {"label": "Balanced", "value": "balanced"},
+            {"label": "Performance", "value": "performance"},
+            {"label": "Ultra performance", "value": "ultra_performance"}
+          ],
+          "variable": "CNF_UPSCALE"
+        },
+        {
+          "key": "outputSize",
+          "label": "Output size",
+          "category": "display",
+          "description": "CNF_RESOLUTION: the size the game renders and upscales to, and the display size, for this start only, whatever the F11 menu saved (each side 360 pixels or more). Default leaves it to the F11 menu, whose own default is the desktop's size.",
+          "choices": [
+            {"label": "Default (F11's)", "value": ""},
+            {"label": "1280 x 720", "value": "1280x720"},
+            {"label": "1600 x 900", "value": "1600x900"},
+            {"label": "1920 x 1080", "value": "1920x1080"},
+            {"label": "2560 x 1080", "value": "2560x1080"},
+            {"label": "2560 x 1440", "value": "2560x1440"},
+            {"label": "3440 x 1440", "value": "3440x1440"},
+            {"label": "3840 x 2160", "value": "3840x2160"}
+          ],
+          "variable": "CNF_RESOLUTION"
+        }
+      ],
+      "keys": [
+        {
+          "keys": "F11",
+          "action": "The options menu (RB + Up on a controller, R1 + Up on a PlayStation pad): picture size, upscaler, frame rate, enhancements, picture, display, controller, storage and overlay; saved for the next start"
+        },
+        {"keys": "F10", "action": "Shows or hides the performance overlay"},
+        {"keys": "Shift + F10", "action": "Switches the performance overlay's preset"},
+        {
+          "keys": "Alt + Enter",
+          "action": "Switches between a borderless full-screen window and a window; kept for the next start"
+        }
+      ],
+      "mods": {"gameFiles": "linkedFolder"},
+      "stop": "closeWindow",
+      "stopGraceMs": 10000,
+      "embed": "docked",
+      "clearEnvironment": [
+        "CNF_BOUND_PIPELINES",
+        "CNF_CAPTURE_VERIFY",
+        "CNF_D3D12_DEBUG",
+        "CNF_D3D12_DEBUG_CONTINUE",
+        "CNF_D3D12_DRED",
+        "CNF_D3D12_GBV",
+        "CNF_DEVICE_LOST_WAIT_MS",
+        "CNF_FULL_RESET",
+        "CNF_GPU_MARKERS",
+        "CNF_GPU_TIMEOUT_MS",
+        "CNF_LARGE_DUMPS",
+        "CNF_LOCAL_BUDGET_MIB",
+        "CNF_LOG",
+        "CNF_LOG_FILE",
+        "CNF_MEMORY_BREAKDOWN",
+        "CNF_NO_FRAME_GENERATION",
+        "CNF_NO_TEXTURE_CACHE",
+        "CNF_NO_ZLIB_CACHE",
+        "CNF_PIPELINE_BLOBS",
+        "CNF_PIPELINE_WAIT_MS",
+        "CNF_RESOLUTION",
+        "CNF_RT_CHECK_INPUTS",
+        "CNF_SHADER_SWAP",
+        "CNF_SKIP_PROGRAM",
+        "CNF_SOFT_DRAWS",
+        "CNF_STREAMLINE_LOG",
+        "CNF_TRACE_PAD",
+        "CNF_TRACE_PROGRAM",
+        "CNF_UPSCALE",
+        "CNF_UPSCALER",
+        "CNF_WATCHDOG_HOST_CALL_S",
+        "CNF_WATCHDOG_S"
+      ]
+    },
+    {
       "id": "darner",
       "source": {"kind": "website", "label": "the community mirror", "url": "https://git.gtahub.st/TrustNo1/Darner"},
       "name": "Darner",

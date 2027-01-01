@@ -44,6 +44,10 @@ std::optional<SaveStore::Format> nativeFormat(const QDir& dir)
         return SaveStore::Format::Victory;
 
     QDir parent(dir);
+    // CNF's container: a folder named by its name's hash, in GameSave\<XUID>\scid-<SCID>
+    if (account.match(dir.dirName()).hasMatch() && parent.cdUp() && parent.dirName().startsWith(u"scid-"_s, Qt::CaseInsensitive))
+        return SaveStore::Format::Cnf;
+    parent = QDir(dir);
     if (parent.cdUp() && config.match(parent.dirName()).hasMatch() && parent.cdUp()) {
         if (parent.dirName().compare(u"gamesave"_s, Qt::CaseInsensitive) == 0
             && (QFileInfo(dir.filePath(u"b"_s)).isDir() || QFileInfo::exists(dir.filePath(u"display"_s))))

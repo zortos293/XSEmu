@@ -143,6 +143,7 @@ private slots:
     void tequilaIsItsAuthorsPackageFromGitHubWithTheFilesItsLauncherFetchesAndItsClassicVersionOnly();
     void xiaohuIsItsAuthorsPackageFromGitHubWithTheFilesItsScriptsFetchAndItsClassicEngineOnly();
     void leilaIsItsEngineFromTheCommunityMirrorWithItsFetchesAndHeldPin();
+    void cnfIsItsBuildFromTheCommunityMirrorWithItsLicencesAndHeldPin();
     void jaxeIsItsAuthorsPackageFromTheCommunityMirrorWithItsLicencesAndXess();
     void larpMoreBetterIsItsAuthorsGitHubPackageForEveryGpuWithItsLicences();
     void categoriesAreReadAndOneMissingOrUnknownIsOther();
@@ -1182,7 +1183,7 @@ void TestRunnerCatalog::theLinuxBlockIsReadAndForLinuxAppliesIt()
     QCOMPARE(twice.assetName, onLinux.assetName);
     QCOMPARE(twice.disclaimer, onLinux.disclaimer);
 
-    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "tequila", "jaxe", "larp-more-better", "sandbar", "xiaohu", "leila", "darner"}) {
+    for (const char* id : {"larp", "larp-amd", "larp-gimzzy", "clancy", "vodka", "vodka-rdna", "vodka-continued", "tequila", "jaxe", "larp-more-better", "sandbar", "xiaohu", "leila", "cnf", "darner"}) {
         const RunnerSpec r = byId(id);
         QCOMPARE(r.linuxBuild.support, S::Experimental);
         const RunnerSpec l = r.forLinux();
@@ -2033,6 +2034,53 @@ void TestRunnerCatalog::leilaIsItsEngineFromTheCommunityMirrorWithItsFetchesAndH
     QCOMPARE(l.setup.size(), 1);
     QCOMPARE(l.setup.first().apply.args.first(), QStringLiteral("nv-profile"));
     QCOMPARE(l.mods.pluginsInto, QStringLiteral("{installDir}/mods"));
+}
+
+// CNF's only release is a .7z shared on the community mirror, with no licence stated and no author named: the
+// catalog installs XSEmu's zip of those files unchanged from the community mirror, says plainly that its own terms are
+// unknown, lists every third-party part with the licence the package carries beside it, and holds the pin.
+void TestRunnerCatalog::cnfIsItsBuildFromTheCommunityMirrorWithItsLicencesAndHeldPin()
+{
+    const RunnerCatalog c = RunnerCatalog::parse(RunnerCatalog::builtIn());
+    const auto it = std::find_if(c.runners.begin(), c.runners.end(), [](const RunnerSpec& r) { return r.id == QLatin1String("cnf"); });
+    QVERIFY(it != c.runners.end());
+    const RunnerSpec& n = *it;
+    QCOMPARE(n.name, QStringLiteral("CNF"));
+    QVERIFY(n.repo.isEmpty());
+    QCOMPARE(n.source.label, QStringLiteral("the community mirror"));
+    QVERIFY(!n.source.url.contains(QLatin1String("r2.dev")));
+    QCOMPARE(n.licence, QStringLiteral("unknown"));
+    QVERIFY(n.summary.contains(QLatin1String("No licence is stated")));
+    QVERIFY(n.note.contains(QLatin1String("No licence is stated")));
+    QVERIFY(n.assetName.endsWith(QLatin1String("-xsemu.zip")));
+    QVERIFY(n.assetUrl.contains(QLatin1String("/cnf/{tag}/")));
+    QVERIFY(n.downloadUrl().endsWith(QStringLiteral("/cnf/%1/%2").arg(n.releaseTag, n.assetName)));
+    QCOMPARE(n.recommendFor, RunnerSpec::Vendor::Any);
+    QVERIFY(!n.isBrokenVersion(n.releaseTag));
+    QCOMPARE(n.executable, QStringLiteral("bin/cnf.exe"));
+    QVERIFY(std::any_of(n.fileSha256.cbegin(), n.fileSha256.cend(), [&n](const auto& f) { return f.first == n.executable; }));
+    QVERIFY(n.fetches.isEmpty());
+
+    QVERIFY(!n.terms.isEmpty());
+    QCOMPARE(n.terms.first().name, QStringLiteral("CNF"));
+    QCOMPARE(n.terms.first().from, RunnerSpec::Term::From::Runner);
+    QVERIFY(n.terms.first().unknown());
+    QVERIFY(std::any_of(n.terms.cbegin(), n.terms.cend(), [](const RunnerSpec::Term& term) {
+        return term.from == RunnerSpec::Term::From::Package && term.name.contains(QStringLiteral("shaders")) && term.unknown();
+    }));
+    for (const char* part : {"Agility SDK", "DirectStorage", "Visual C++", "DLSS", "Streamline", "Reflex", "Image Scaling", "FidelityFX", "SDL3",
+                             "Inter", "Opus", "zlib", "zlib-ng", "libdeflate", "Zstandard", "Zydis", "Zycore", "mimalloc", "Memory Allocator"}) {
+        QVERIFY2(std::any_of(n.terms.cbegin(), n.terms.cend(), [part](const RunnerSpec::Term& term) {
+                     return term.from == RunnerSpec::Term::From::Package && term.name.contains(QLatin1String(part)) && !term.unknown() && term.url.startsWith(QLatin1String("https://"));
+                 }),
+                 part);
+    }
+    for (const RunnerSpec::Term& term : n.terms)
+        QVERIFY2(!term.url.contains(QLatin1String("gtahub.st")) && !term.url.contains(QLatin1String("r2.dev")), qPrintable(term.url));
+    QVERIFY(n.setup.isEmpty());
+    QVERIFY(n.precache.isEmpty());
+    QVERIFY(n.mods.gameFiles);
+    QVERIFY(n.mods.pluginsInto.isEmpty());
 }
 
 // jaxe's package carries its third-party DLLs but not their licences, and leaves XeSS to its own
