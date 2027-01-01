@@ -18,6 +18,8 @@ pub mod bindless;
 pub mod binds;
 pub mod call_times;
 pub mod capture;
+#[cfg(windows)]
+mod casting;
 pub mod clamp;
 #[cfg(windows)]
 mod code;

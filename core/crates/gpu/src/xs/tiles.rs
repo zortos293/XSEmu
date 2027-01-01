@@ -274,6 +274,8 @@ mod win {
     use xsemu_telemetry::{Charge, Domain, Owner, charge};
 
     use super::{Book, HEAP_TILES, Range, TILE, coordinate};
+    use crate::formats::dxgi::Casts;
+    use crate::xs::casting::Maker;
 
     struct Heap {
         heap: ID3D12Heap,
@@ -356,23 +358,21 @@ mod win {
 
         /// A reserved host texture for `desc` in `state` with no tiles mapped, and its units; `None` when the host's
         /// tiled resources can't hold it (reads of unmapped tiles must return zeros, tier 2; a volume needs tier 3)
-        /// or the host refused it.
+        /// or the host refused it. \`maker\` makes it, with the formats it was made castable to.
         pub fn reserve(
             self: &Arc<Self>,
-            device: &ID3D12Device,
+            maker: &Maker,
             desc: &D3D12_RESOURCE_DESC,
             state: D3D12_RESOURCE_STATES,
-        ) -> Option<(ID3D12Resource, Reserved)> {
+        ) -> Option<((ID3D12Resource, Casts), Reserved)> {
+            let device = maker.gpu;
             let volume = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
             let need = if volume { D3D12_TILED_RESOURCES_TIER_3 } else { D3D12_TILED_RESOURCES_TIER_2 };
             if self.tier(device) < need.0 || desc.SampleDesc.Count > 1 {
                 return None;
             }
             let reserved = D3D12_RESOURCE_DESC { Layout: D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE, Alignment: 0, ..*desc };
-            let mut r: Option<ID3D12Resource> = None;
-            // SAFETY: a valid device and description.
-            unsafe { device.CreateReservedResource(&reserved, state, None, &mut r) }.ok()?;
-            let host = r?;
+            let (host, casts) = maker.reserved(&reserved, state).ok()?;
             // SAFETY: a valid resource.
             let made = unsafe { host.GetDesc() };
             let mips = u32::from(made.MipLevels);
@@ -412,7 +412,7 @@ mod win {
                 }
             }
             let mapped = Mutex::new(units.iter().map(|_| None).collect());
-            Some((host, Reserved { tiles: self.clone(), units, of, mapped }))
+            Some(((host, casts), Reserved { tiles: self.clone(), units, of, mapped }))
         }
     }
 

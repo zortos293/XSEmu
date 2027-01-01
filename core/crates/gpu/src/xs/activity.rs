@@ -3,7 +3,7 @@
 //! `gpu.activity` thread logs what each counter gained every [`PERIOD`] and the host queues' load, and the host
 //! descriptors the console's slots and the directory's raw views hold, by kind.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -356,6 +356,31 @@ fn written_before(values: &mut HashSet<u64>, words: &[u32; 8], held: usize) -> b
     !values.insert(hash)
 }
 
+/// T# views the descriptor mirror made null because their resource's host format can't be viewed in the T#'s format,
+/// by host DXGI format and T# GFX10 format, since counting started.
+static REFUSED_VIEWS: Mutex<BTreeMap<(u32, u32), u64>> = Mutex::new(BTreeMap::new());
+
+/// The mirror made a T# of GFX10 format `gfx10` over a host resource in DXGI format `host` a null view, since the host
+/// can't view the resource in that format: counted while counting is on.
+pub fn view_refused(host: u32, gfx10: u32) {
+    if on() {
+        *REFUSED_VIEWS.lock().unwrap_or_else(|e| e.into_inner()).entry((host, gfx10)).or_default() += 1;
+    }
+}
+
+/// The line naming each pair of formats [`view_refused`] counted, with the DXGI format the T#'s reads as; none when
+/// none was.
+pub fn refused_views_line(refused: &BTreeMap<(u32, u32), u64>) -> Option<String> {
+    let pairs: Vec<String> = refused
+        .iter()
+        .map(|(&(host, gfx10), n)| match crate::formats::dxgi::dxgi_for_gfx10(gfx10) {
+            0 => format!("{host} as GFX10 {gfx10} {n}"),
+            dxgi => format!("{host} as {dxgi} (GFX10 {gfx10}) {n}"),
+        })
+        .collect();
+    (!pairs.is_empty()).then(|| format!("T# views null for their resource's format, host DXGI format as the T#'s: {}", pairs.join(", ")))
+}
+
 /// The kinds of host descriptors a console slot holds: a read and a write view, a read view only or a write view
 /// only, each of a buffer or of an image.
 pub const SLOT_KINDS: usize = 6;
@@ -497,6 +522,10 @@ pub fn start() {
                 "xsemu-core: gpu activity: {}",
                 raw_pages_line(RAW_PAGES[0].load(Ordering::Relaxed), RAW_PAGES[1].load(Ordering::Relaxed))
             );
+            let refused = REFUSED_VIEWS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(l) = refused_views_line(&refused) {
+                eprintln!("xsemu-core: gpu activity: {l}");
+            }
             if let Some(l) = super::call_times::take_line() {
                 eprintln!("xsemu-core: gpu activity: call times: {l}");
             }
@@ -534,6 +563,16 @@ mod tests {
     #[test]
     fn the_raw_pages_line_gives_those_held_by_nothing_else() {
         assert_eq!(raw_pages_line(131_072, 900), "raw-view pages: 131072 in the directory, 900 of them held by no resource");
+    }
+
+    #[test]
+    fn the_refused_views_line_names_each_pair_of_formats() {
+        assert_eq!(refused_views_line(&BTreeMap::new()), None);
+        let refused = BTreeMap::from([((42, 132), 7), ((0, 9999), 1)]);
+        assert_eq!(
+            refused_views_line(&refused).unwrap(),
+            "T# views null for their resource's format, host DXGI format as the T#'s: 0 as GFX10 9999 1, 42 as 67 (GFX10 132) 7"
+        );
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub struct Target {
     pub offset: u64,
     /// The host resource's DXGI format.
     pub host_format: u32,
+    /// The formats beyond its typeless family the host resource was made castable to.
+    pub castable: dxgi::Casts,
 }
 
 /// A host texture view's dimension.
@@ -165,7 +167,10 @@ fn typed(b: &BufferDescriptor, first_byte: u64, bytes: u64) -> Option<View> {
 fn texture(t: &TextureDescriptor, target: Option<Target>) -> Twins {
     let Some(r) = target else { return Twins::NULL };
     let v = &r.viewed;
-    let Some(format) = dxgi::view_format(t.format, r.host_format) else { return Twins::NULL };
+    let Some(format) = dxgi::view_format_cast(t.format, r.host_format, r.castable) else {
+        super::activity::view_refused(r.host_format, t.format);
+        return Twins::NULL;
+    };
     let source = dxgi::view_source(t.format, format);
     let total_mips = v.mips().max(1);
     let first_mip = t.base_level.min(total_mips - 1);
@@ -321,13 +326,13 @@ mod tests {
             samples: 1,
             sw_mode: SW_LINEAR,
         };
-        Target { viewed, offset, host_format: 0 }
+        Target { viewed, offset, host_format: 0, castable: dxgi::Casts::NONE }
     }
 
     fn texture_at(dimension: u32, w: u64, h: u32, slices: u32, mips: u32, format: u32) -> Target {
         let viewed =
             Viewed { dimension, width: w, height: h, depth_or_array: slices, mips, format, ..buffer_at(0x5_0000_0000, 0, 0).viewed };
-        Target { viewed, offset: 0, host_format: format }
+        Target { viewed, offset: 0, host_format: format, castable: dxgi::Casts::NONE }
     }
 
     fn one(t: Target) -> impl Fn(u64, bool) -> Option<Target> {
@@ -419,6 +424,18 @@ mod tests {
         let t = slot(&views::srv(Some(&stored.viewed), None), one(stored));
         let xyz1 = 0x1000 | 5 << 9 | 2 << 6 | 1 << 3;
         assert!(matches!(t.read, View::Texture(Tex { format: 10, mapping, .. }) if mapping == xyz1), "{:?}", t.read);
+    }
+
+    #[test]
+    fn a_shared_exponent_t_over_a_32_bit_integer_texture_reads_through_its_castable_list() {
+        const R32_UINT: u32 = 42;
+        let written = texture_at(DIMENSION_TEXTURE2D, 16, 16, 1, 1, R32_UINT);
+        let viewed = Viewed { format: 67, ..written.viewed };
+        let tsharp = views::srv(Some(&viewed), None);
+        assert_eq!(slot(&tsharp, one(written)), Twins::NULL, "no castable list: a null view");
+        let castable = Target { castable: dxgi::host_casts(R32_UINT, &[], true), ..written };
+        let t = slot(&tsharp, one(castable));
+        assert!(matches!(t.read, View::Texture(Tex { format: 67, mapping: DEFAULT_MAPPING, .. })), "{:?}", t.read);
     }
 
     #[test]
