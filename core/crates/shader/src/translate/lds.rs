@@ -289,14 +289,19 @@ pub(super) fn counter(cx: &mut Ctx<'_, '_>, op: Op, d: &Ds) -> Result<()> {
         return Err(Refusal::Form(op, "more LDS than a host workgroup's 32 KiB"));
     }
     let layout = cx.layout();
-    if layout == Layout::Halves {
+    let exchanging = cx.exchanging();
+    if layout == Layout::Halves && !exchanging {
         return Err(Refusal::Form(op, "a wave split into halves"));
     }
     let count = |cx: &mut Ctx<'_, '_>, mask: Value| cx.op_call("dx.op.unaryBits.i32", 31, cx.t.i32, &[cx.t.i32], super::RN, &[mask]);
-    let exec = cx.get(EXEC);
+    let (exec, high) = if exchanging {
+        let own = cx.own_mask(EXEC);
+        cx.exchange(&[own])[0]
+    } else {
+        (cx.get(EXEC), cx.get(EXEC + 1))
+    };
     let mut n = count(cx, exec);
-    if matches!(layout, Layout::Pairs | Layout::Lower) {
-        let high = cx.get(EXEC + 1);
+    if exchanging || matches!(layout, Layout::Pairs | Layout::Lower) {
         let high = count(cx, high);
         n = cx.b.bin(BinOp::Add, n, high);
     }
@@ -306,7 +311,14 @@ pub(super) fn counter(cx: &mut Ctx<'_, '_>, op: Op, d: &Ds) -> Result<()> {
     let lds = array(cx);
     let size = cx.i32(i64::from(cx.lds_bytes.div_ceil(4)) * 4);
     let inside = cx.b.cmp(Pred::IUlt, a, size);
-    let leader = cx.op_call("dx.op.waveIsFirstLane", 110, cx.t.i1, &[], NU, &[]);
+    let mut leader = cx.op_call("dx.op.waveIsFirstLane", 110, cx.t.i1, &[], NU, &[]);
+    if exchanging {
+        // The lower half's first lane counts for the whole wave; the upper half takes the value it got.
+        let half = cx.half().expect("halves know their half");
+        let yes = cx.b.module.i1(true);
+        let lower = cx.b.bin(BinOp::Xor, half, yes);
+        leader = cx.b.bin(BinOp::And, leader, lower);
+    }
     let zero = cx.i32(0);
     let some = cx.b.cmp(Pred::INe, n, zero);
     let ok = cx.b.bin(BinOp::And, inside, leader);
@@ -317,7 +329,10 @@ pub(super) fn counter(cx: &mut Ctx<'_, '_>, op: Op, d: &Ds) -> Result<()> {
     let ptr = cx.b.gep(lds, vec![zero, index]);
     let delta = if op == Op::DsConsume { cx.b.bin(BinOp::Sub, zero, n) } else { n };
     let old = cx.guarded(ok, |cx| Some(cx.b.atomic_rmw(RmwOp::Add, ptr, delta))).expect("an add gives the value before it");
-    let old = cx.op_call("dx.op.waveReadLaneFirst.i32", 118, cx.t.i32, &[cx.t.i32], NU, &[old]);
+    let mut old = cx.op_call("dx.op.waveReadLaneFirst.i32", 118, cx.t.i32, &[cx.t.i32], NU, &[old]);
+    if exchanging {
+        old = cx.exchange(&[old])[0].0;
+    }
     match layout {
         Layout::Pairs => {
             for sub in 0..2 {
@@ -329,12 +344,40 @@ pub(super) fn counter(cx: &mut Ctx<'_, '_>, op: Op, d: &Ds) -> Result<()> {
     Ok(())
 }
 
-/// The groupshared array, declared at its first use: the allocation's dwords, at least one.
-fn array(cx: &mut Ctx<'_, '_>) -> Value {
+/// Whether `op` only reads the program's LDS.
+pub(super) fn reads_only(op: Op) -> bool {
+    matches!(
+        op,
+        Op::DsRead2B32
+            | Op::DsRead2B64
+            | Op::DsRead2st64B32
+            | Op::DsRead2st64B64
+            | Op::DsReadAddtidB32
+            | Op::DsReadB128
+            | Op::DsReadB32
+            | Op::DsReadB64
+            | Op::DsReadB96
+            | Op::DsReadI16
+            | Op::DsReadI8
+            | Op::DsReadI8D16
+            | Op::DsReadI8D16Hi
+            | Op::DsReadU16
+            | Op::DsReadU16D16
+            | Op::DsReadU16D16Hi
+            | Op::DsReadU8
+            | Op::DsReadU8D16
+            | Op::DsReadU8D16Hi
+    )
+}
+
+/// The groupshared array, declared at its first use: the allocation's dwords, at least one, and after them the dwords
+/// halves that exchange exchange through.
+pub(super) fn array(cx: &mut Ctx<'_, '_>) -> Value {
     if let Some(a) = cx.lds {
         return a;
     }
-    let dwords = cx.lds_bytes.div_ceil(4).max(1);
+    let exchanged = if cx.exchanging() { super::EXCHANGE_DWORDS } else { 0 };
+    let dwords = (cx.lds_bytes.div_ceil(4) + exchanged).max(1);
     let m = &mut *cx.b.module;
     let ty = m.ty(Type::Array(u64::from(dwords), cx.t.i32));
     let init = m.constant(Const::Undef(ty));
