@@ -1076,6 +1076,7 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         {"panelScale", "LARP_PANEL_SCALE", "150%"},
         {"panelOpacity", "LARP_PANEL_OPACITY", "50%"},
         {"hudPlacement", "LARP_HUD_PLACEMENT", "screen edges"},
+        {"xboxTriggers", "LARP_IMPULSE_TRIGGERS", "0"},
         // F10's own default (bindings.ini's for the prompts) as a choice of its own, over what F10 saved
         {"hdr", "LARP_HDR", "off"},
         {"upscalerMode", "LARP_UPSCALER_SCALE", "0.667"},
@@ -1121,7 +1122,7 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
     // never the window mode or monitor XSEmu docks, nor what needs a file the entry does not fetch, nor the variables only the native version reads
     for (const RunnerSpec::Setting& s : t->settings) {
         for (const char* left : {"LARP_DISPLAY_MODE", "LARP_DISPLAY", "LARP_NEURAL_RENDERING", "LARP_FRAME_WARP_MAX_DEG", "LARP_XEMFG", "LARP_OPTISCALER_XEFG",
-                                 "LARP_IMPULSE_TRIGGERS", "LARP_PAD_MENU_CHORD"})
+                                 "LARP_PAD_MENU_CHORD"})
             QVERIFY2(s.variable != QLatin1String(left), left);
     }
 }
