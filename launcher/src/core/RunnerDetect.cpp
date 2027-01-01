@@ -453,7 +453,7 @@ RunnerDetect::Places RunnerDetect::Places::thisPc()
     p.shallow << clean(QDir::home().filePath(QStringLiteral("Games")));
 #ifdef Q_OS_WIN
     p.appData = clean(qEnvironmentVariable("APPDATA"));
-    p.localAppData = clean(qEnvironmentVariable("LOCALAPPDATA"));
+    p.localAppData = clean(Paths::knownLocalAppDataDir());
     for (const QStorageInfo& volume : QStorageInfo::mountedVolumes()) {
         const QString root = volume.rootPath();
         if (!volume.isValid() || !volume.isReady() || GetDriveTypeW(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(root).utf16())) != DRIVE_FIXED)

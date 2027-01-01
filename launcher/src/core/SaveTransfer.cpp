@@ -82,18 +82,26 @@ namespace {
 // the one XUID it answers with.
 bool isCnf(const RunnerSpec& spec) { return QFileInfo(spec.executable).fileName().compare(QLatin1String("cnf.exe"), Qt::CaseInsensitive) == 0; }
 
-QString cnfData(const RunnerSpec& spec)
+QString cnfData(const RunnerSpec& spec, const AppSettings& settings)
 {
 #ifdef Q_OS_WIN
     Q_UNUSED(spec);
-    return QDir(Paths::localAppDataDir()).filePath(QStringLiteral("cnf"));
+    Q_UNUSED(settings);
+    const QString local = Paths::knownLocalAppDataDir();
+    return local.isEmpty() ? QString() : QDir(local).filePath(QStringLiteral("cnf"));
 #else
-    // Proton's steamuser, else this account's when plain Wine made the prefix
+    // the profile the prefix has, else the one the tool that runs CNF makes: Proton's steamuser, plain Wine's this account
     const QDir users(QDir(WineLauncher::driveC(WineLauncher::prefixDir(spec.id))).filePath(QStringLiteral("users")));
-    QString user = QStringLiteral("steamuser");
     const QString account = qEnvironmentVariable("USER");
-    if (!QFileInfo(users.filePath(user)).isDir() && !account.isEmpty() && QFileInfo(users.filePath(account)).isDir())
-        user = account;
+    QString user = QStringLiteral("steamuser");
+    if (!QFileInfo(users.filePath(user)).isDir() && !account.isEmpty()) {
+        const WineLauncher::Prefs prefs = WineLauncher::prefs(settings);
+        const WineLauncher::Tool tool = prefs.tool != WineLauncher::Tool::Auto
+            ? prefs.tool
+            : WineLauncher::choose(WineLauncher::discover(QProcessEnvironment::systemEnvironment()), prefs, 0).tool;
+        if (QFileInfo(users.filePath(account)).isDir() || tool == WineLauncher::Tool::Wine)
+            user = account;
+    }
     return users.filePath(user + QStringLiteral("/AppData/Local/cnf"));
 #endif
 }
@@ -174,7 +182,7 @@ QList<SaveTransfer::Target> SaveTransfer::targets(const Title& title, const AppS
             continue;
         }
         if (isCnf(*spec)) {
-            result.append(Target{spec->id, cnfProvider(cnfData(*spec), title), SaveStore::Format::Cnf});
+            result.append(Target{spec->id, cnfProvider(cnfData(*spec, settings), title), SaveStore::Format::Cnf});
             continue;
         }
         // a runner's save layout is what its own spec declares: the VIctory lineage names

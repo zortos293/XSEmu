@@ -377,6 +377,24 @@ private slots:
         QCOMPARE(missingSetupTools(spec, home.filePath(QStringLiteral("p")), choice, found), (QStringList{QStringLiteral("winetricks"), QStringLiteral("cabextract")}));
     }
 
+    // A CNF started outside the launcher (its own launch.sh, or by hand) counts as another runner playing,
+    // so nothing writes into the saves it shares with the launcher's CNF while it runs.
+    void aStandaloneCnfIsAnotherRunnerPlaying()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString program = dir.filePath(QStringLiteral("cnf.exe"));
+        QVERIFY(QFile::link(QStringLiteral("/bin/sleep"), program));
+        QProcess cnf;
+        cnf.start(program, {QStringLiteral("30")});
+        QVERIFY(cnf.waitForStarted());
+        const QString entry = QStringLiteral("cnf.exe %1").arg(cnf.processId());
+        QTRY_VERIFY_WITH_TIMEOUT(runningEmulatorProcesses(-1, true).contains(entry), 5000);
+        QVERIFY(!runningEmulatorProcesses(-1, false).contains(entry));
+        cnf.kill();
+        cnf.waitForFinished();
+    }
+
     void treeMembersFollowParentsAndTheTag()
     {
         const QList<ProcessTree::Entry> all{{10, 1, false}, {11, 10, false}, {12, 11, false}, {20, 1, true}, {21, 20, false}, {30, 1, false}, {31, 30, false}};

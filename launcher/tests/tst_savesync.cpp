@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTimeZone>
 #include <QTest>
@@ -260,7 +261,8 @@ private slots:
         QVERIFY(temp.isValid());
         qputenv("XSEMU_LAUNCHER_DATA", temp.filePath(u"launcher"_s).toUtf8());
         qputenv("XSEMU_RUNNERS_DIR", temp.filePath(u"runners"_s).toUtf8());
-        qputenv("LOCALAPPDATA", temp.filePath(u"local"_s).toUtf8());
+        Paths::setKnownLocalAppDataDir(temp.filePath(u"local"_s));
+        const auto known = qScopeGuard([] { Paths::setKnownLocalAppDataDir({}); });
         AppSettings settings(temp.filePath(u"settings.ini"_s));
         const QString data = temp.filePath(u"launcher"_s);
         QList<const RunnerSpec*> runners;
