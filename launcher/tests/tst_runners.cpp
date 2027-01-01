@@ -1305,10 +1305,10 @@ void TestRunners::jaxeOffersItsLaunchersOwnRows()
     const RunnerSpec* j = Runners::find(QStringLiteral("jaxe"));
     QVERIFY(j);
     const auto tokens = j->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
-    const QStringList newOptions{QStringLiteral("crashFixOff"),    QStringLiteral("directObjects"),  QStringLiteral("directPieces"),
+    const QStringList newOptions{QStringLiteral("crashFixOff"),    QStringLiteral("directObjects"),  QStringLiteral("noDirectPieces"),
                                  QStringLiteral("frameWarpWithFg"), QStringLiteral("noRadioScroll"), QStringLiteral("softBloom"),
                                  QStringLiteral("preciseGlare"),    QStringLiteral("preciseBloom"),  QStringLiteral("steadyExposure"),
-                                 QStringLiteral("upscalerAutoExposure"), QStringLiteral("debugMode")};
+                                 QStringLiteral("upscalerAutoExposure"), QStringLiteral("debugMode"), QStringLiteral("nativeLensEffects")};
     for (const QString& key : newOptions) {
         const auto it = std::find_if(j->options.cbegin(), j->options.cend(), [&key](const RunnerSpec::Option& o) { return o.key == key; });
         QVERIFY2(it != j->options.cend(), qPrintable(key));
@@ -1331,7 +1331,8 @@ void TestRunners::jaxeOffersItsLaunchersOwnRows()
                              "JAXE_EXPOSURE_WAIT", "JAXE_UPSCALER_AUTO_EXPOSURE", "JAXE_ANISOTROPY", "JAXE_FRAME_WARP", "JAXE_FRAME_WARP_EDGE",
                              "JAXE_FRAME_WARP_OVERSCAN", "JAXE_FRAME_WARP_STRENGTH", "JAXE_FRAME_WARP_WITH_FG", "JAXE_PROBE_OPT",
                              "JAXE_OBJECT_DIRECT", "JAXE_PIECES_DIRECT", "JAXE_UPLOAD_RESERVE_MB", "JAXE_GPU_UPLOAD", "JAXE_LEGACY_GPU",
-                             "JAXE_RADIO_SCROLL", "JAXE_LOG", "JAXE_STACKS", "JAXE_PERF_LOG", "JAXE_CARD_TIMES", "JAXE_HEAP_FIRST_LANE"})
+                             "JAXE_RADIO_SCROLL", "JAXE_LOG", "JAXE_STACKS", "JAXE_PERF_LOG", "JAXE_CARD_TIMES", "JAXE_HEAP_FIRST_LANE",
+                             "JAXE_FOCUSED_FLARES", "JAXE_FAST_SIM"})
         QVERIFY2(!defaults.contains(QString::fromLatin1(name)), name);
     QCOMPARE(defaults.value(QStringLiteral("JAXE_FEED_DIRECT")), QStringLiteral("1"));
 
@@ -1363,6 +1364,10 @@ void TestRunners::jaxeOffersItsLaunchersOwnRows()
     QCOMPARE(lens.value(QStringLiteral("JAXE_STARBURST")), QStringLiteral("25"));
     QCOMPARE(lens.value(QStringLiteral("JAXE_LENS_GHOSTS")), QStringLiteral("50"));
     QCOMPARE(lens.value(QStringLiteral("JAXE_SOFT_BLOOM")), QStringLiteral("1"));
+    QCOMPARE(lens.value(QStringLiteral("JAXE_FOCUSED_FLARES")), QStringLiteral("0"));
+    // jaxe.exe's own Focused is the default; Native leaves it
+    const QProcessEnvironment native = j->processEnvironment(tokens, {{QStringLiteral("nativeLensEffects"), true}}, false);
+    QCOMPARE(native.value(QStringLiteral("JAXE_FOCUSED_FLARES")), QStringLiteral("0"));
     const QProcessEnvironment custom = j->processEnvironment(tokens,
                                                              {{QStringLiteral("softBloom"), true}, {QStringLiteral("preciseGlare"), true},
                                                               {QStringLiteral("preciseBloom"), true}, {QStringLiteral("steadyExposure"), true},
@@ -1388,20 +1393,22 @@ void TestRunners::jaxeOffersItsLaunchersOwnRows()
     QCOMPARE(noFix.value(QStringLiteral("JAXE_RX6000_QUAD_EDGES")), QStringLiteral("0"));
 
     const QProcessEnvironment rest = j->processEnvironment(tokens,
-                                                           {{QStringLiteral("directObjects"), true}, {QStringLiteral("directPieces"), true},
+                                                           {{QStringLiteral("directObjects"), true}, {QStringLiteral("noDirectPieces"), true},
                                                             {QStringLiteral("noRadioScroll"), true}, {QStringLiteral("debugMode"), true}},
                                                            false,
                                                            {{QStringLiteral("shaderOptimizer"), QStringLiteral("base")},
                                                             {QStringLiteral("gpuUploads"), QStringLiteral("0")},
                                                             {QStringLiteral("uploadHeadroom"), QStringLiteral("1024")},
-                                                            {QStringLiteral("olderGraphicsCards"), QStringLiteral("experimental")}});
+                                                            {QStringLiteral("olderGraphicsCards"), QStringLiteral("experimental")},
+                                                            {QStringLiteral("fastSimulation"), QStringLiteral("0")}});
     QCOMPARE(rest.value(QStringLiteral("JAXE_PROBE_OPT")), QStringLiteral("base"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_FEED_DIRECT")), QStringLiteral("0"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_UPLOAD_RESERVE_MB")), QStringLiteral("1024"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_LEGACY_GPU")), QStringLiteral("experimental"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_OBJECT_DIRECT")), QStringLiteral("1"));
-    QCOMPARE(rest.value(QStringLiteral("JAXE_PIECES_DIRECT")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_PIECES_DIRECT")), QStringLiteral("0"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_RADIO_SCROLL")), QStringLiteral("0"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_FAST_SIM")), QStringLiteral("0"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_LOG")), QStringLiteral("info,jaxe_gpu=debug,jaxe_hle=debug,jaxe=debug"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_D3D12_DRED")), QStringLiteral("1"));
     QCOMPARE(rest.value(QStringLiteral("JAXE_CARD_TIMES")), QStringLiteral("1"));
