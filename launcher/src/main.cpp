@@ -60,13 +60,13 @@ int main(int argc, char** argv)
     window.resize(Metrics::WindowWidth, 800);
     window.show();
 
-    // The update check runs a few seconds in, so the library is usable at once, and nothing is ever
-    // installed without the user asking for it. The test lever checks whether or not the user's
-    // settings ask for checks: the point of the lever is to run the whole path in a scratch folder
-    // with a settings file it wrote itself.
+    // The update check starts as soon as the window is shown, so the library is usable at once, and
+    // nothing is ever installed without the user asking for it. The test lever checks whether or not
+    // the user's settings ask for checks: the point of the lever is to run the whole path in a
+    // scratch folder with a settings file it wrote itself.
     if (testLever == QLatin1String("install")
         || (services.settings.checkForUpdates() && services.settings.firstLaunchDone()))
-        QTimer::singleShot(6000, &services.updates, [&services] { services.updates.check(false); });
+        QTimer::singleShot(0, &services.updates, [&services] { services.updates.check(false); });
     // The runner list from main (runners/catalog.json), once per start: a runner added there or a pin
     // moved there reaches this launcher without a release of it. The saved or built-in list is in use
     // until the answer comes, and stays when there is none.

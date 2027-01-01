@@ -38,7 +38,7 @@ QWidget* SettingsSections::updates(Services& s)
     automatic->setChecked(s.settings.checkForUpdates());
     QObject::connect(automatic, &Toggle::toggled, &s.settings, &AppSettings::setCheckForUpdates);
     sec.row(QStringLiteral("Check for updates automatically"),
-            QStringLiteral("Asks GitHub for the newest release a few seconds after the launcher starts. The update itself is never installed without you."),
+            QStringLiteral("Asks GitHub for the newest release when the launcher starts. The update itself is never installed without you."),
             automatic);
     auto* prereleases = new Toggle;
     prereleases->setChecked(s.settings.prereleaseUpdates());
@@ -65,7 +65,7 @@ QWidget* SettingsSections::updates(Services& s)
 
         QString message = st.message;
         if (st.error.isEmpty() && message.isEmpty())
-            message = QStringLiteral("Updates are checked a few seconds after the launcher starts.");
+            message = QStringLiteral("Updates are checked when the launcher starts.");
         if (st.busy() && st.total > 0 && st.done >= 0)
             message += QStringLiteral(" %1%").arg(qRound(100.0 * double(st.done) / double(st.total)));
         note->setText(message);

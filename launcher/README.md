@@ -139,7 +139,7 @@ build a newer commit; your runner does not track the branch automatically.
 The launcher updates itself from the releases of `zortos293/XSEmu` (`src/core/UpdateService.cpp`).
 A release publishes the launcher only; XSEmu Core is not updated through it. Settings → Updates shows
 the launcher's version, checks on request, and turns the automatic check and pre-release versions on
-or off. The automatic check runs a few seconds after the launcher starts when it is on; a build that
+or off. The automatic check runs when the launcher starts when it is on; a build that
 is itself a pre-release (`XSEMU_LAUNCHER_VERSION` with `-`) offers pre-releases by default, and
 nothing is ever installed without the user pressing Update.
 
