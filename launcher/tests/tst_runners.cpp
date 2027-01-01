@@ -106,6 +106,7 @@ private slots:
     void tequilaOffersItsLaunchersRowsUnsetUntilChosen();
     void xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn();
     void leilaLaunchesItsClassicEngineAndClaimsNoAddOn();
+    void cnfLaunchesAsItsScriptAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
@@ -391,7 +392,7 @@ void TestRunners::curatedList()
                                  QStringLiteral("larp-amd"), QStringLiteral("clancy"), QStringLiteral("vodka"), QStringLiteral("vodka-rdna"), QStringLiteral("vodka-continued"),
                                  QStringLiteral("tequila"), QStringLiteral("jaxe"),
                                  QStringLiteral("larp-more-better"), QStringLiteral("sandbar"), QStringLiteral("xiaohu"), QStringLiteral("leila"),
-                                 QStringLiteral("darner"), QStringLiteral("victory-lite")};
+                                 QStringLiteral("cnf"), QStringLiteral("darner"), QStringLiteral("victory-lite")};
     const QStringList fixtureIds{QStringLiteral("fixture-release"), QStringLiteral("fixture-wrong-hash"), QStringLiteral("fixture-source"),
                                  QStringLiteral("fixture-remotes"), QStringLiteral("fixture-archive"), QStringLiteral("fixture-archive-wrong-hash"),
                                  QStringLiteral("fixture-replaced")};
@@ -870,6 +871,47 @@ void TestRunners::leilaLaunchesItsClassicEngineAndClaimsNoAddOn()
         declared << s.variable;
     const QString all = declared.join(QLatin1Char(' '));
     for (const char* word : {"OWNED", "DLC", "ENTITLE", "DURABLE", "LEILA_PT_", "LEILA_NATIVE_CAN=1"})
+        QVERIFY2(!all.contains(QLatin1String(word)), word);
+}
+
+// CNF starts as its launch.cmd starts it: cnf.exe <game exe>, with its logs beside the package. None of the
+// diagnostics, test or start variables cnf.exe reads reaches it from the launcher's own environment, and nothing
+// it is given names an add-on.
+void TestRunners::cnfLaunchesAsItsScriptAndClaimsNoAddOn()
+{
+    const RunnerSpec* n = Runners::find(QStringLiteral("cnf"));
+    QVERIFY(n);
+    QCOMPARE(n->executable, QStringLiteral("bin/cnf.exe"));
+    QCOMPARE(n->recommendFor, RunnerSpec::Vendor::Any);
+    const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
+    const auto tokens = n->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    QCOMPARE(n->runArguments(tokens, {}, {}), QStringList{exe});
+
+    const QStringList guarded{QStringLiteral("CNF_SKIP_PROGRAM"), QStringLiteral("CNF_SOFT_DRAWS"), QStringLiteral("CNF_SHADER_SWAP"),
+                              QStringLiteral("CNF_D3D12_DEBUG"), QStringLiteral("CNF_UPSCALER"), QStringLiteral("CNF_RESOLUTION"),
+                              QStringLiteral("CNF_NO_FRAME_GENERATION"), QStringLiteral("CNF_LOG_FILE")};
+    for (const QString& name : guarded)
+        qputenv(name.toLatin1(), "1");
+    const QProcessEnvironment env = n->processEnvironment(tokens, {}, false);
+    for (const QString& name : guarded) {
+        qunsetenv(name.toLatin1());
+        QVERIFY2(!env.contains(name), qPrintable(name));
+    }
+    const auto native = [](QString value) { return QDir::toNativeSeparators(value.replace(QLatin1Char('\\'), QLatin1Char('/'))); };
+    QCOMPARE(native(env.value(QStringLiteral("CNF_LOG_DIR"))), QDir::toNativeSeparators(QDir(n->packageDir()).filePath(QStringLiteral("logs"))));
+
+    QStringList declared;
+    for (const auto& [name, value] : n->environment)
+        declared << name + QLatin1Char('=') + value;
+    for (const RunnerSpec::Option& o : n->options) {
+        QVERIFY(!o.on);
+        for (const auto& [name, value] : o.environment)
+            declared << name + QLatin1Char('=') + value;
+    }
+    for (const RunnerSpec::Setting& s : n->settings)
+        declared << s.variable;
+    const QString all = declared.join(QLatin1Char(' '));
+    for (const char* word : {"OWNED", "DLC", "ENTITLE", "DURABLE", "LICENSE", "ADDON"})
         QVERIFY2(!all.contains(QLatin1String(word)), word);
 }
 

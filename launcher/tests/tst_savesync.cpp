@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTimeZone>
 #include <QTest>
@@ -260,6 +261,8 @@ private slots:
         QVERIFY(temp.isValid());
         qputenv("XSEMU_LAUNCHER_DATA", temp.filePath(u"launcher"_s).toUtf8());
         qputenv("XSEMU_RUNNERS_DIR", temp.filePath(u"runners"_s).toUtf8());
+        Paths::setKnownLocalAppDataDir(temp.filePath(u"local"_s));
+        const auto known = qScopeGuard([] { Paths::setKnownLocalAppDataDir({}); });
         AppSettings settings(temp.filePath(u"settings.ini"_s));
         const QString data = temp.filePath(u"launcher"_s);
         QList<const RunnerSpec*> runners;
@@ -270,14 +273,17 @@ private slots:
         QStringList ids;
         for (const SaveTransfer::Target& t : targets) {
             ids << t.runner;
-            QVERIFY2(t.format == SaveStore::Format::Victory, qPrintable(t.runner));
-            QVERIFY2(QDir::cleanPath(t.root).startsWith(QDir::cleanPath(Paths::runnerDir(t.runner)) + u'/'), qPrintable(t.root));
+            // CNF keeps its saves in its own data folder, in its own layout
+            const bool cnf = t.runner == u"cnf"_s;
+            QVERIFY2(t.format == (cnf ? SaveStore::Format::Cnf : SaveStore::Format::Victory), qPrintable(t.runner));
+            QVERIFY2(QDir::cleanPath(t.root).startsWith(QDir::cleanPath(cnf ? temp.path() : Paths::runnerDir(t.runner)) + u'/'), qPrintable(t.root));
         }
         QVERIFY(ids.contains(u"larp-community"_s));
+        QVERIFY(ids.contains(u"cnf"_s));
 
         auto played = slot(u"slot_1"_s, "first");
         QString error;
-        QVERIFY2(SaveStore::write(targets.first().root, SaveStore::Format::Victory, played, &error), qPrintable(error));
+        QVERIFY2(SaveStore::write(targets.first().root, *targets.first().format, played, &error), qPrintable(error));
         for (int lap = 0; lap < 2; ++lap) {
             for (qsizetype i = 1; i <= targets.size(); ++i) {
                 const SaveTransfer::Target& next = targets.at(i % targets.size());
@@ -292,7 +298,7 @@ private slots:
                 QVERIFY2(sameSave(*readSave(next, played.name), played), qPrintable(next.runner));
                 // the runner plays on: a new save there is what the next one gets
                 played = slot(u"slot_1"_s, QByteArray("played on ") + next.runner.toUtf8() + QByteArray::number(lap));
-                QVERIFY2(SaveStore::write(next.root, SaveStore::Format::Victory, played, &error), qPrintable(error));
+                QVERIFY2(SaveStore::write(next.root, *next.format, played, &error), qPrintable(error));
             }
         }
         for (const SaveTransfer::Target& t : targets)

@@ -34,6 +34,9 @@ constexpr qsizetype kMaxBlobs = 1024;
 constexpr qint64 kMaxBytes = 256 * 1024 * 1024;
 constexpr qint64 kMaxManifest = kMaxDisplay + (kMaxBlobs + 1) * (kMaxName + 4) + 4;
 constexpr qsizetype kMaxDirectoryEntries = 4096;
+// cnf.exe names a new container's folder after its name's hash, or the hash plus one while that one is taken, and
+// takes any folder up to 15 above the hash whose manifest names the container
+constexpr quint64 kCnfProbes = 16;
 const auto kMarker = u"~xclsave.current"_s;
 const auto kSlot0 = u"~xclsave.0"_s;
 const auto kSlot1 = u"~xclsave.1"_s;
@@ -143,16 +146,36 @@ bool validName(const QString& name, Format format, bool container)
     return valid.match(name).hasMatch() && !leaf.endsWith(u'.') && !leaf.contains(u".."_s);
 }
 
-QString physicalContainer(const QString& name, Format format)
+quint64 nameHash(const QByteArray& bytes)
 {
-    const auto bytes = name.toUtf8();
-    const auto encoded = percentName(bytes, format);
-    if (format == Format::Core)
-        return encoded;
     quint64 hash = UINT64_C(0xcbf29ce484222325);
     for (char c : bytes)
         hash = (hash ^ static_cast<unsigned char>(c)) * UINT64_C(0x100000001b3);
-    return encoded.left(100) + u'~' + QString::number(hash, 16).rightJustified(16, u'0');
+    return hash;
+}
+
+QString hashFolder(quint64 hash) { return QString::number(hash, 16).rightJustified(16, u'0'); }
+
+QString physicalContainer(const QString& name, Format format)
+{
+    const auto bytes = name.toUtf8();
+    if (format == Format::Cnf)
+        return hashFolder(nameHash(bytes));
+    const auto encoded = percentName(bytes, format);
+    if (format == Format::Core)
+        return encoded;
+    return encoded.left(100) + u'~' + hashFolder(nameHash(bytes));
+}
+
+// A CNF container folder's place above its name's hash (0 to 15), or nothing when the folder is not one that
+// cnf.exe would take for that name.
+std::optional<quint64> cnfProbe(const QString& folder, const QString& name)
+{
+    static const QRegularExpression hex(u"\\A[0-9a-fA-F]{16}\\z"_s);
+    if (!hex.match(folder).hasMatch())
+        return std::nullopt;
+    const quint64 at = folder.toULongLong(nullptr, 16) - nameHash(name.toUtf8());
+    return at < kCnfProbes ? std::optional<quint64>(at) : std::nullopt;
 }
 
 QString hostKey(QString name)
@@ -387,7 +410,7 @@ std::optional<QString> manifestField(QByteArrayView& bytes, qsizetype max)
     return result;
 }
 
-std::optional<NativeEntry> victoryVersion(const QFileInfo& directory, const QString& parentName, QString& error)
+std::optional<NativeEntry> victoryVersion(const QFileInfo& directory, const QString& parentName, Format format, QString& error)
 {
     const auto files = keyedChildren(directory, error);
     if (!files)
@@ -398,12 +421,23 @@ std::optional<NativeEntry> victoryVersion(const QFileInfo& directory, const QStr
     QByteArrayView bytes(*manifest);
     const auto name = manifestField(bytes, kMaxName);
     const auto display = manifestField(bytes, kMaxDisplay);
-    if (!name || !display || !validName(*name, Format::Victory, true)
-        || physicalContainer(*name, Format::Victory) != parentName)
+    const bool cnf = format == Format::Cnf;
+    if (!name || !display || !validName(*name, format, true)
+        || (cnf ? !cnfProbe(parentName, *name) : physicalContainer(*name, format) != parentName))
         return fail(error, u"The runner manifest is invalid or belongs to a different container."_s);
+    // CNF's manifest counts its blob names; the VIctory lineage's runs to the end of the file
+    quint32 count = 0;
+    if (cnf) {
+        if (bytes.size() < 4)
+            return fail(error, u"The runner manifest has no blob count."_s);
+        count = qFromLittleEndian<quint32>(bytes.data());
+        bytes = bytes.sliced(4);
+        if (count > quint32(kMaxBlobs))
+            return fail(error, u"The runner manifest names too many blobs."_s);
+    }
     NativeEntry native{{*name, *display, directory.lastModified()}, {}, {}, 0, {}};
     QSet<QString> names;
-    while (!bytes.isEmpty()) {
+    while (cnf ? quint32(names.size()) < count : !bytes.isEmpty()) {
         const auto blob = manifestField(bytes, kMaxName);
         if (!blob || !validName(*blob, Format::Victory, false))
             return fail(error, u"The runner manifest has an invalid blob name."_s);
@@ -414,12 +448,14 @@ std::optional<NativeEntry> victoryVersion(const QFileInfo& directory, const QStr
         if (!addBlob(native, names, *blob, info, error))
             return std::nullopt;
     }
+    if (!bytes.isEmpty())
+        return fail(error, u"The runner manifest has bytes after its blob names."_s);
     if (files->size() != native.blobs.size() + 1)
         return fail(error, u"The runner generation has files not named by its manifest."_s);
     return native;
 }
 
-std::optional<NativeEntry> victoryEntry(const QFileInfo& directory, QString& error)
+std::optional<NativeEntry> victoryEntry(const QFileInfo& directory, Format format, QString& error)
 {
     const auto files = keyedChildren(directory, error);
     if (!files)
@@ -438,7 +474,7 @@ std::optional<NativeEntry> victoryEntry(const QFileInfo& directory, QString& err
         if (it.value().fileName() != u'v' + QString::number(it.key()))
             continue;
         QString reason;
-        auto native = victoryVersion(it.value(), directory.fileName(), reason);
+        auto native = victoryVersion(it.value(), directory.fileName(), format, reason);
         if (native) {
             native->victoryVersion = it.key();
             if (it.key() != versions.lastKey())
@@ -479,8 +515,8 @@ std::optional<NativeEntry> victoryLegacy(const QFileInfo& directory, const QStri
 std::optional<NativeEntry> inspect(const QFileInfo& directory, Format format, QString& error)
 {
     const auto physical = directory.fileName();
-    if (format == Format::Victory && physical.contains(u'~'))
-        return victoryEntry(directory, error);
+    if ((format == Format::Victory && physical.contains(u'~')) || format == Format::Cnf)
+        return victoryEntry(directory, format, error);
     const auto name = decodeName(physical);
     if (!name || !validName(*name, format, true) || percentName(name->toUtf8(), format) != physical)
         return fail(error, u"A save container name is malformed or aliased."_s);
@@ -489,7 +525,7 @@ std::optional<NativeEntry> inspect(const QFileInfo& directory, Format format, QS
 
 std::optional<QString> logicalAlias(const QString& physical, Format format)
 {
-    if (format == Format::Victory && physical.contains(u'~'))
+    if ((format == Format::Victory && physical.contains(u'~')) || format == Format::Cnf)
         return std::nullopt;
     const auto decoded = decodeName(physical);
     return decoded ? std::optional<QString>(decoded->toCaseFolded()) : std::nullopt;
@@ -504,6 +540,19 @@ std::optional<QList<QFileInfo>> targets(const QString& root, Format format, cons
     const auto files = children(dir, error);
     if (!files)
         return std::nullopt;
+    if (format == Format::Cnf) {
+        // the folders cnf.exe would look in for this name, each confirmed by the name in its manifest; one it
+        // cannot read still holds its place
+        for (const auto& info : *files) {
+            if (!cnfProbe(info.fileName(), name))
+                continue;
+            QString reason;
+            const auto native = inspect(info, format, reason);
+            if (!native || native->entry.name == name)
+                result.append(info);
+        }
+        return result;
+    }
     const auto canonical = hostKey(physicalContainer(name, format));
     const auto flat = hostKey(percentName(name.toUtf8(), format));
     const auto logical = name.toCaseFolded();
@@ -610,9 +659,13 @@ bool stagePayload(const QString& dir, Format format, const Saves::Snapshot& snap
         manifest.append(reinterpret_cast<const char*>(&length), sizeof(length));
         manifest.append(field);
     };
-    if (format == Format::Victory) {
+    if (format != Format::Core) {
         append(snapshot.name.toUtf8());
         append(snapshot.display.toUtf8());
+    }
+    if (format == Format::Cnf) {
+        const auto count = qToLittleEndian(quint32(snapshot.blobs.size()));
+        manifest.append(reinterpret_cast<const char*>(&count), sizeof(count));
     }
     qsizetype index = 0;
     for (auto it = snapshot.blobs.cbegin(); it != snapshot.blobs.cend(); ++it) {
@@ -620,7 +673,7 @@ bool stagePayload(const QString& dir, Format format, const Saves::Snapshot& snap
                                                  : QString::number(index++);
         if (!writeFile(path, it.value()))
             return false;
-        if (format == Format::Victory)
+        if (format != Format::Core)
             append(it.key().toUtf8());
     }
     return format == Format::Core ? writeFile(u"display"_s, snapshot.display.toUtf8())
@@ -699,7 +752,7 @@ bool publishCore(const QString& path, const NativeEntry& old, const Saves::Snaps
     return false;
 }
 
-bool publishVictory(const QString& path, quint64 current, const Saves::Snapshot& snapshot, QString& error)
+bool publishVictory(const QString& path, Format format, quint64 current, const Saves::Snapshot& snapshot, QString& error)
 {
     if (current == std::numeric_limits<quint64>::max()) {
         error = u"The runner generation number is exhausted."_s;
@@ -712,7 +765,7 @@ bool publishVictory(const QString& path, quint64 current, const Saves::Snapshot&
         return false;
     }
     const auto staged = temporary.filePath(u"generation"_s);
-    if (!stagePayload(staged, Format::Victory, snapshot, error))
+    if (!stagePayload(staged, format, snapshot, error))
         return false;
     if (QDir().rename(staged, container.filePath(u'v' + QString::number(current + 1))))
         return true;
@@ -743,7 +796,8 @@ QList<Entry> list(const QString& providerRoot, Format format, QString* warning)
     }
     for (const auto& file : *files) {
         const auto physical = file.fileName();
-        if (physical.startsWith(kStage) || (format == Format::Victory && physical.endsWith(u".gone"_s)))
+        if (physical.startsWith(kStage) || (format == Format::Victory && physical.endsWith(u".gone"_s))
+            || (format == Format::Cnf && physical.contains(u'.')))
             continue;
         QString error;
         auto native = inspect(file, format, error);
@@ -753,6 +807,17 @@ QList<Entry> list(const QString& providerRoot, Format format, QString* warning)
             continue;
         }
         const auto name = native->entry.name;
+        if (format == Format::Cnf) {
+            const auto taken = targets(*root, format, name, error);
+            if (!taken || taken->size() != 1) {
+                notice = u"Multiple paths alias a save container. Those entries were skipped."_s;
+                continue;
+            }
+            if (notice.isEmpty())
+                notice = native->readOnly;
+            result.append(native->entry);
+            continue;
+        }
         const auto canonical = hostKey(physicalContainer(name, format));
         const auto flat = hostKey(percentName(name.toUtf8(), format));
         const auto logicalCount = logicalCounts.value(name.toCaseFolded());
@@ -850,7 +915,19 @@ bool write(const QString& providerRoot, Format format, const Saves::Snapshot& sn
             why = u"Could not create the save provider directory."_s;
             return false;
         }
-        return publishNew(*root, QDir(*root).filePath(physicalContainer(snapshot.name, format)), format, snapshot, why);
+        QString folder = physicalContainer(snapshot.name, format);
+        if (format == Format::Cnf) {
+            const quint64 hash = nameHash(snapshot.name.toUtf8());
+            quint64 at = 0;
+            while (at < kCnfProbes && (QFileInfo::exists(QDir(*root).filePath(hashFolder(hash + at))) || linked(QFileInfo(QDir(*root).filePath(hashFolder(hash + at))))))
+                ++at;
+            if (at == kCnfProbes) {
+                why = u"Every folder CNF would keep this save in is taken."_s;
+                return false;
+            }
+            folder = hashFolder(hash + at);
+        }
+        return publishNew(*root, QDir(*root).filePath(folder), format, snapshot, why);
     }
     const auto old = checkedEntry(*candidates, format, snapshot.name, why);
     if (!old)
@@ -861,7 +938,7 @@ bool write(const QString& providerRoot, Format format, const Saves::Snapshot& sn
     }
     const auto path = candidates->first().absoluteFilePath();
     return format == Format::Core ? publishCore(path, *old, snapshot, why)
-                                  : publishVictory(path, old->victoryVersion, snapshot, why);
+                                  : publishVictory(path, format, old->victoryVersion, snapshot, why);
 }
 
 }

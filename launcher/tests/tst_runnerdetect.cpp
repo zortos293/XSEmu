@@ -759,6 +759,105 @@ private slots:
         QVERIFY(!runners.hasInstall(u"leila"_s));
     }
 
+    // A CNF build is one folder: bin\cnf.exe with a README.txt that opens with "cnf" and launch.cmd beside bin\. Every
+    // build keeps its settings, saves (GameSave\) and game.txt, the game's program its configure script chose, in
+    // the known folder %LOCALAPPDATA%\cnf, which is also where the launcher's own CNF keeps them: no other saves.
+    void findsCnf()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        RunnerDetect::Places places;
+        places.shallow = {at(u"Downloads"_s)};
+        places.appData = at(u"AppData/Roaming"_s);
+        places.localAppData = at(u"AppData/Local"_s);
+        const QString pkg = at(u"Downloads/cnf-ee424ca0e9"_s);
+        QVERIFY(put(pkg + u"/bin/cnf.exe"_s, "cnf stand-in"));
+        QVERIFY(put(pkg + u"/launch.cmd"_s, "@echo off\r\n"));
+        QVERIFY(put(pkg + u"/README.txt"_s, "cnf\n\nRuns the game on PC, on D3D12.\n"));
+        const QString theGame = at(u"F/Elsewhere/cnf/game"_s);
+        QVERIFY(game(theGame));
+        const QString data = places.localAppData + u"/cnf"_s;
+        QVERIFY(put(data + u"/game.txt"_s, QDir::toNativeSeparators(theGame + u"/game.exe"_s).toUtf8() + "\r\n"));
+        QString error;
+        QVERIFY2(SaveStore::write(data + u"/GameSave/000900002C4E0001/scid-00000000-0000-0000-0000-00001a2b3c4d"_s, SaveStore::Format::Cnf,
+                                  slot(u"slot_1"_s, "cnf"), &error),
+                 qPrintable(error));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        const auto* c = byId(found, u"cnf"_s, pkg);
+        QVERIFY(c);
+        QCOMPARE(c->executable, pkg + u"/bin/cnf.exe"_s);
+        QCOMPARE(c->program, pkg);
+        QCOMPARE(c->home, data);
+        QCOMPARE(c->saves, 1);
+        QVERIFY2(found.games.contains(theGame), qPrintable(found.games.join(u", "_s)));
+        for (const auto& home : found.saves)
+            QVERIFY2(QDir::cleanPath(home.data) != data, qPrintable(home.data));
+
+        // used in place, {installDir} is the build folder
+        AppSettings settings(m_temp.filePath(u"settings-cnf.ini"_s));
+        RunnerManager runners;
+        runners.setSettings(&settings);
+        runners.acceptTerms(u"cnf"_s, runners.spec(u"cnf"_s)->termsKey());
+        QVERIFY2(runners.adopt(*c, RunnerManager::Adoption::InPlace, &error), qPrintable(error));
+        QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(runners.spec(u"cnf"_s)->packageDir())), pkg);
+        QSignalSpy gone(&runners, &RunnerManager::uninstalled);
+        QVERIFY2(runners.uninstall(u"cnf"_s, &error), qPrintable(error));
+        QVERIFY(gone.wait(10000));
+        QVERIFY(QFileInfo::exists(pkg + u"/bin/cnf.exe"_s));
+    }
+
+    // In a Wine prefix CNF's data folder is the prefix's AppData\Local\cnf, with game.txt naming a Windows path, and
+    // its saves there are a source for the launcher's save sync in CNF's own layout.
+    void findsCnfInAWinePrefix()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto at = [&root](const QString& rel) { return QDir::cleanPath(root.filePath(rel)); };
+        const QString driveC = at(u"pfx/drive_c"_s);
+        const QString user = driveC + u"/users/steamuser"_s;
+        RunnerDetect::Places places;
+        places.prefixes = {{driveC, user + u"/AppData/Roaming"_s, user + u"/AppData/Local"_s}};
+        places.shallow = {driveC + u"/Games"_s};
+        const QString pkg = driveC + u"/Games/cnf-ee424ca0e9"_s;
+        QVERIFY(put(pkg + u"/bin/cnf.exe"_s, "cnf stand-in"));
+        QVERIFY(put(pkg + u"/launch.cmd"_s, ""));
+        QVERIFY(put(pkg + u"/README.txt"_s, "cnf\n"));
+        const QString theGame = driveC + u"/Games/cnf/game"_s;
+        QVERIFY(game(theGame));
+#ifdef Q_OS_WIN
+        const QByteArray gameExe = "C:\\Games\\cnf\\game\\game.exe";
+#else
+        const QByteArray gameExe = "Z:" + QString(theGame + u"/game.exe"_s).replace(u'/', u'\\').toUtf8();
+#endif
+        const QString data = user + u"/AppData/Local/cnf"_s;
+        QVERIFY(put(data + u"/game.txt"_s, gameExe + "\r\n"));
+        const QString provider = data + u"/GameSave/000900002C4E0001/scid-00000000-0000-0000-0000-00001a2b3c4d"_s;
+        QString error;
+        QVERIFY2(SaveStore::write(provider, SaveStore::Format::Cnf, slot(u"slot_1"_s, "cnf in a prefix"), &error), qPrintable(error));
+
+        const auto found = RunnerDetect::scan(places, specs());
+        const auto* c = byId(found, u"cnf"_s, pkg);
+        QVERIFY(c);
+        QCOMPARE(c->home, data);
+        QCOMPARE(c->saves, 1);
+        QVERIFY2(found.games.contains(theGame), qPrintable(found.games.join(u", "_s)));
+        QMap<QString, QString> homes;
+        for (const auto& home : found.saves)
+            homes.insert(home.label, home.data);
+        QCOMPARE(homes.size(), 1);
+        QCOMPARE(QDir::cleanPath(homes.first()), data);
+
+        AppSettings settings(m_temp.filePath(u"settings-cnf-prefix.ini"_s));
+        settings.addFoundSaves(homes);
+        const auto sources = SaveTransfer::retiredTargets(kTitle, settings, specs());
+        QCOMPARE(sources.size(), 1);
+        QCOMPARE(sources.first().format, SaveStore::Format::Cnf);
+        QCOMPARE(QDir::cleanPath(sources.first().root), provider);
+        QVERIFY(SaveStore::read(sources.first().root, SaveStore::Format::Cnf, u"slot_1"_s, &error));
+    }
+
     // Inside a Wine prefix Leila's config.json names Windows paths: C:\ is the prefix's drive_c.
     void findsLeilaInAWinePrefix()
     {

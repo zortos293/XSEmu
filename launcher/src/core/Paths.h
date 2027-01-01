@@ -53,6 +53,10 @@ void setRunnersFolder(const QString& dir); // empty: the default
 void setRunnerLocations(const QHash<QString, QString>& folderById);
 QString runnerLocation(const QString& runnerId); // the folder that holds runnerDir(runnerId)
 QString localAppDataDir(); // %LOCALAPPDATA% (Linux: ~/.local/share), where runners keep their caches
+// The known folder Local AppData (SHGetKnownFolderPath, whatever LOCALAPPDATA says), where a runner that asks
+// Windows for it keeps its data; elsewhere localAppDataDir(). A test sets its own with setKnownLocalAppDataDir.
+QString knownLocalAppDataDir();
+void setKnownLocalAppDataDir(const QString& dir); // empty: the PC's
 QString runnerDir(const QString& runnerId); // <runnerLocation(id)>\\<id>
 // A runner the player set up before the launcher, adopted where it is (RunnerManager::adopt): its
 // adopted.json in runnerDir(id). The launcher keeps its records in runnerDir(id) and never deletes

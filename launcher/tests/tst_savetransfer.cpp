@@ -8,6 +8,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -65,6 +66,35 @@ private slots:
         QCOMPARE(titles.at(1).id, QStringLiteral("5A6D0C41"));
     }
 
+#ifndef Q_OS_WIN
+    // On Linux CNF's data folder is in its prefix, in the profile the prefix has, else in the one the tool
+    // that will make it makes: Proton's steamuser, plain Wine's this account.
+    void cnfSavesAreInTheProfileItsToolMakes()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        qputenv("XSEMU_LAUNCHER_DATA", temp.filePath(QStringLiteral("launcher")).toUtf8());
+        qputenv("XSEMU_RUNNERS_DIR", temp.filePath(QStringLiteral("runners")).toUtf8());
+        const QByteArray user = qgetenv("USER");
+        qputenv("USER", "player");
+        const auto restore = qScopeGuard([&user] { qputenv("USER", user); });
+        AppSettings settings(temp.filePath(QStringLiteral("settings.ini")));
+        const RunnerSpec* cnf = Runners::find(QStringLiteral("cnf"));
+        QVERIFY(cnf);
+        const QString users = temp.filePath(QStringLiteral("launcher/prefixes/cnf/pfx/drive_c/users/"));
+        const QString saves = QStringLiteral("/AppData/Local/cnf/GameSave/000900002C4E0001/scid-00000000-0000-0000-0000-00001a2b3c4d");
+        const auto root = [&] { return QDir::cleanPath(SaveTransfer::targets(kTitle, settings, {cnf}).value(0).root); };
+
+        settings.setLinuxTool(QStringLiteral("proton"));
+        QCOMPARE(root(), QDir::cleanPath(users + QStringLiteral("steamuser") + saves));
+        settings.setLinuxTool(QStringLiteral("wine"));
+        QCOMPARE(root(), QDir::cleanPath(users + QStringLiteral("player") + saves));
+        // a prefix already made keeps its profile, whatever the tool is now
+        QVERIFY(QDir().mkpath(users + QStringLiteral("steamuser")));
+        QCOMPARE(root(), QDir::cleanPath(users + QStringLiteral("steamuser") + saves));
+    }
+#endif
+
     void usesLauncherSavePaths()
     {
         QTemporaryDir temp;
@@ -72,6 +102,8 @@ private slots:
         qputenv("XSEMU_LAUNCHER_DATA", temp.filePath(QStringLiteral("launcher")).toUtf8());
         qputenv("XSEMU_RUNNERS_DIR", temp.filePath(QStringLiteral("runners")).toUtf8());
         qputenv("XCL_DATA_ROOT", temp.filePath(QStringLiteral("core")).toUtf8());
+        Paths::setKnownLocalAppDataDir(temp.filePath(QStringLiteral("local")));
+        const auto known = qScopeGuard([] { Paths::setKnownLocalAppDataDir({}); });
         AppSettings settings;
         QList<const RunnerSpec*> curated;
         for (const RunnerSpec& spec : Runners::curated())
@@ -82,6 +114,16 @@ private slots:
             if (target.runner == QLatin1String("xsemu")) {
                 QCOMPARE(target.format, SaveStore::Format::Core);
                 QVERIFY(target.root.startsWith(temp.filePath(QStringLiteral("core/"))));
+            } else if (target.runner == QLatin1String("cnf")) {
+                // CNF's own data folder, %LOCALAPPDATA%\cnf (on Linux in the runner's prefix), under the one XUID it answers
+                QCOMPARE(target.format, SaveStore::Format::Cnf);
+#ifdef Q_OS_WIN
+                const QString data = temp.filePath(QStringLiteral("local/cnf"));
+#else
+                const QString data = temp.filePath(QStringLiteral("launcher/prefixes/cnf/pfx/drive_c/users/steamuser/AppData/Local/cnf"));
+#endif
+                QCOMPARE(QDir::cleanPath(target.root),
+                         QDir::cleanPath(data + QStringLiteral("/GameSave/000900002C4E0001/scid-00000000-0000-0000-0000-00001a2b3c4d")));
             } else {
                 QCOMPARE(target.format, SaveStore::Format::Victory);
                 QVERIFY(target.root.startsWith(QDir(Paths::runnerDir(target.runner)).filePath(QStringLiteral("data/1A2B3C4D/saves/"))));

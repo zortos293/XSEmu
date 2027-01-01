@@ -6,6 +6,11 @@
 #include <QHash>
 #include <QStandardPaths>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shlobj.h>
+#endif
+
 namespace {
 
 QString env(const char* name)
@@ -117,6 +122,28 @@ void setRunnerLocations(const QHash<QString, QString>& folderById)
 QString runnerLocation(const QString& runnerId) { return g_runnerLocations.value(runnerId, runnersDir()); }
 
 QString localAppDataDir() { return localAppData(); }
+
+namespace {
+QString g_knownLocalAppData;
+}
+
+QString knownLocalAppDataDir()
+{
+    if (!g_knownLocalAppData.isEmpty())
+        return g_knownLocalAppData;
+#ifdef Q_OS_WIN
+    PWSTR path = nullptr;
+    QString dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &path)))
+        dir = QDir::fromNativeSeparators(QString::fromWCharArray(path));
+    CoTaskMemFree(path);
+    return dir;
+#else
+    return localAppData();
+#endif
+}
+
+void setKnownLocalAppDataDir(const QString& dir) { g_knownLocalAppData = dir.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(dir)); }
 
 QString runnerDir(const QString& runnerId) { return join(runnerLocation(runnerId), runnerId); }
 

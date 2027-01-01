@@ -275,7 +275,7 @@ QStringList runningEmulatorProcesses(qint64 excludePid, bool includeRunners)
     QStringList known{QStringLiteral("XSEmu.exe"), QStringLiteral("xcl.exe"), QStringLiteral("game_scarlett_master.exe")};
     if (includeRunners)
         known << QStringLiteral("victory.exe") << QStringLiteral("leonida.exe") << QStringLiteral("kelvaroq-engine.exe") << QStringLiteral("xvboot.exe")
-              << QStringLiteral("openscarlett.exe");
+              << QStringLiteral("openscarlett.exe") << QStringLiteral("cnf.exe");
 #ifdef Q_OS_WIN
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE)

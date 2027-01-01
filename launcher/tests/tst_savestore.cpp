@@ -64,6 +64,17 @@ bool victoryFixture(const QString& path)
         && put(path + u"/1"_s, snap.blobs.value(kData));
 }
 
+// CNF's manifest: the container's name and display name, then the count of its blob names, then those names
+QByteArray cnfManifest(const QByteArray& name, const QByteArray& display, std::initializer_list<QByteArray> blobs)
+{
+    QByteArray bytes = manifest({name, display});
+    const auto count = qToLittleEndian(quint32(blobs.size()));
+    bytes.append(reinterpret_cast<const char*>(&count), sizeof(count));
+    for (const auto& blob : blobs)
+        bytes += manifest({blob});
+    return bytes;
+}
+
 }
 
 class TestSaveStore : public QObject {
@@ -78,11 +89,108 @@ private slots:
     void victoryCorruptManifest_data();
     void victoryCorruptManifest();
     void victoryLegacyIsReadOnly();
+    void cnfReadsAndWritesItsOwnLayout();
+    void cnfRefusesOtherManifests();
     void aliasesAreOccupied();
     void linksAreNotFollowed();
     void stagingFailureKeepsCommit_data();
     void stagingFailureKeepsCommit();
 };
+
+// CNF names a container's folder after the FNV-1a-64 hash of its name (or up to 15 above it while that is taken), keeps
+// numbered versions v<N> in it, and counts the blob names in each version's manifest; a deleted container is renamed
+// to <folder>.deleted and a version being written is v<N>.tmp.
+void TestSaveStore::cnfReadsAndWritesItsOwnLayout()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto provider = root.path() + u"/scid-00000000-0000-0000-0000-00001a2b3c4d"_s;
+    const auto original = sample();
+    const auto folder = provider + u"/333dc56ddffd8ea0"_s;
+    QVERIFY(put(folder + u"/v3/manifest"_s, cnfManifest("Player", "Fictional checkpoint", {"Save Game Header", "Save Game Data"})));
+    QVERIFY(put(folder + u"/v3/0"_s, original.blobs.value(kHeader)));
+    QVERIFY(put(folder + u"/v3/1"_s, original.blobs.value(kData)));
+    QVERIFY(put(folder + u"/v4.tmp/manifest"_s, "half written"));
+    QVERIFY(put(provider + u"/333dc56ddffd8ea1.deleted/v1/manifest"_s, cnfManifest("Player", "gone", {})));
+
+    QString error;
+    const auto entries = SaveStore::list(provider, Format::Cnf, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.first().name, kPlayer);
+    QCOMPARE(entries.first().display, u"Fictional checkpoint"_s);
+    QCOMPARE(entries.first().bytes, 9);
+    QVERIFY(SaveStore::exists(provider, Format::Cnf, kPlayer));
+    const auto read = SaveStore::read(provider, Format::Cnf, kPlayer, &error);
+    QVERIFY2(read, qPrintable(error));
+    QCOMPARE(read->blobs, original.blobs);
+
+    // a new version goes in beside the old one, in cnf.exe's own form, and is the one read
+    auto next = original;
+    next.display = u"Later checkpoint"_s;
+    next.blobs[kData] = QByteArray::fromHex("0102030405");
+    QVERIFY2(SaveStore::write(provider, Format::Cnf, next, &error), qPrintable(error));
+    QCOMPARE(get(folder + u"/v4/manifest"_s), cnfManifest("Player", "Later checkpoint", {"Save Game Data", "Save Game Header"}));
+    QCOMPARE(get(folder + u"/v4/0"_s), next.blobs.value(kData));
+    QCOMPARE(get(folder + u"/v4/1"_s), next.blobs.value(kHeader));
+    QCOMPARE(QDir(folder + u"/v4"_s).entryList(QDir::Files).size(), 3);
+    QVERIFY(QFileInfo::exists(folder + u"/v3/manifest"_s));
+    const auto after = SaveStore::read(provider, Format::Cnf, kPlayer, &error);
+    QVERIFY2(after, qPrintable(error));
+    QCOMPARE(after->display, next.display);
+    QCOMPARE(after->blobs, next.blobs);
+
+    // into an empty provider: the hash's folder, version 1; and from there into the VIctory layout and back
+    const auto fresh = root.path() + u"/fresh"_s;
+    QVERIFY2(SaveStore::write(fresh, Format::Cnf, original, &error), qPrintable(error));
+    QCOMPARE(QDir(fresh).entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{u"333dc56ddffd8ea0"_s});
+    QCOMPARE(get(fresh + u"/333dc56ddffd8ea0/v1/manifest"_s), cnfManifest("Player", "Fictional checkpoint", {"Save Game Data", "Save Game Header"}));
+    const auto victory = root.path() + u"/victory"_s;
+    QVERIFY2(SaveStore::write(victory, Format::Victory, *SaveStore::read(fresh, Format::Cnf, kPlayer, &error), &error), qPrintable(error));
+    const auto back = SaveStore::read(victory, Format::Victory, kPlayer, &error);
+    QVERIFY2(back, qPrintable(error));
+    QCOMPARE(back->blobs, original.blobs);
+
+    // a container cnf.exe put one above its hash, as when the hash's folder was taken, is found by its manifest
+    const auto moved = root.path() + u"/moved"_s;
+    QVERIFY(put(moved + u"/333dc56ddffd8ea1/v1/manifest"_s, cnfManifest("Player", "Fictional checkpoint", {"Save Game Data"})));
+    QVERIFY(put(moved + u"/333dc56ddffd8ea1/v1/0"_s, original.blobs.value(kData)));
+    const auto found = SaveStore::read(moved, Format::Cnf, kPlayer, &error);
+    QVERIFY2(found, qPrintable(error));
+    QCOMPARE(found->blobs.value(kData), original.blobs.value(kData));
+}
+
+void TestSaveStore::cnfRefusesOtherManifests()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto sampleSave = sample();
+    QString error;
+    // a VIctory manifest (no count), a count past the names, bytes after them, and a file it does not name
+    const QList<QByteArray> manifests{manifest({"Player", "Fictional checkpoint", "Save Game Header"}),
+                                      cnfManifest("Player", "Fictional checkpoint", {"Save Game Header"}).replace(8 + 6 + 20, 1, "\x02"),
+                                      cnfManifest("Player", "Fictional checkpoint", {"Save Game Header"}) + "x"};
+    int index = 0;
+    for (const QByteArray& bytes : manifests) {
+        const auto provider = root.path() + u"/case"_s + QString::number(index++);
+        QVERIFY(put(provider + u"/333dc56ddffd8ea0/v1/manifest"_s, bytes));
+        QVERIFY(put(provider + u"/333dc56ddffd8ea0/v1/0"_s, sampleSave.blobs.value(kHeader)));
+        QVERIFY2(!SaveStore::read(provider, Format::Cnf, kPlayer, &error), qPrintable(provider));
+        // one it cannot read still holds the folder: nothing is written over it
+        QVERIFY(SaveStore::exists(provider, Format::Cnf, kPlayer));
+        QVERIFY(!SaveStore::write(provider, Format::Cnf, sampleSave, &error));
+        QCOMPARE(get(provider + u"/333dc56ddffd8ea0/v1/manifest"_s), bytes);
+    }
+    const auto extra = root.path() + u"/extra"_s;
+    QVERIFY(put(extra + u"/333dc56ddffd8ea0/v1/manifest"_s, cnfManifest("Player", "Fictional checkpoint", {"Save Game Header"})));
+    QVERIFY(put(extra + u"/333dc56ddffd8ea0/v1/0"_s, sampleSave.blobs.value(kHeader)));
+    QVERIFY(put(extra + u"/333dc56ddffd8ea0/v1/1"_s, sampleSave.blobs.value(kData)));
+    QVERIFY(!SaveStore::read(extra, Format::Cnf, kPlayer, &error));
+    // a folder of another hash is not this container's
+    const auto other = root.path() + u"/other"_s;
+    QVERIFY(put(other + u"/0000000000000001/v1/manifest"_s, cnfManifest("Player", "Fictional checkpoint", {})));
+    QVERIFY(!SaveStore::exists(other, Format::Cnf, kPlayer));
+}
 
 void TestSaveStore::roundTripBothWays()
 {
