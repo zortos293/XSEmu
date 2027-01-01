@@ -414,7 +414,17 @@ std::optional<NativeEntry> victoryVersion(const QFileInfo& directory, const QStr
         if (!addBlob(native, names, *blob, info, error))
             return std::nullopt;
     }
-    if (files->size() != native.blobs.size() + 1)
+    // Newer LARP generations store the manifest's blob count as a little-endian u32.
+    auto expectedFiles = native.blobs.size() + 1;
+    if (files->contains(u"blobs"_s)) {
+        const auto count = fileBytes(files->value(u"blobs"_s), u"blobs"_s, 4, error);
+        if (!count)
+            return std::nullopt;
+        if (count->size() != 4 || qFromLittleEndian<quint32>(count->constData()) != quint32(native.blobs.size()))
+            return fail(error, u"The runner blob count does not match its manifest."_s);
+        ++expectedFiles;
+    }
+    if (files->size() != expectedFiles)
         return fail(error, u"The runner generation has files not named by its manifest."_s);
     return native;
 }
