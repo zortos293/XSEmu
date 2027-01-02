@@ -203,6 +203,9 @@ fn main_loop(
         eprintln!("xsemu-core: gpu.dred: {e}");
     }
     let gpu = Gpu::new(opts.warp)?;
+    if gpu.info.vendor_id == 0x10de {
+        xsemu_gpu::nvprofile::at_start();
+    }
     xsemu_telemetry::gpu::register_probe(gpu.clone());
     let mut renderer = xsemu_overlay::d3d12::Renderer::new(&gpu.device)?;
     let mut overlay = Overlay::new(store.clone()).map_err(invalid)?;

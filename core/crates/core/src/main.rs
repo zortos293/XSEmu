@@ -170,6 +170,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(Command::NvProfile(what)) => nvprofile(what),
         Err(e) => {
             eprintln!("xsemu-core: {e}\n\n{}", cli::HELP);
             ExitCode::from(2)
@@ -193,6 +194,28 @@ fn warm_up(opts: &cli::WarmUpOptions) -> ExitCode {
         eprintln!("xsemu-core: the warm-up builds on Windows only.");
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(windows)]
+fn nvprofile(what: cli::NvProfile) -> ExitCode {
+    use xsemu_gpu::nvprofile::{self, Outcome};
+    let (outcome, said) = match what {
+        cli::NvProfile::Set { mb } => nvprofile::apply(mb),
+        cli::NvProfile::Remove => nvprofile::remove(),
+        cli::NvProfile::Check => match nvprofile::read() {
+            Ok(Some(heap)) => (Outcome::Done, format!("shader heap {}", heap.describe())),
+            Ok(None) => (Outcome::NothingToDo, "no NVIDIA driver".into()),
+            Err(e) => (Outcome::Failed, e.to_string()),
+        },
+    };
+    println!("xsemu-core: nvprofile: {said}");
+    ExitCode::from(outcome as u8)
+}
+
+#[cfg(not(windows))]
+fn nvprofile(_what: cli::NvProfile) -> ExitCode {
+    println!("xsemu-core: nvprofile: NVIDIA's driver profiles are Windows only: nothing to do");
+    ExitCode::from(xsemu_gpu::nvprofile::Outcome::NothingToDo as u8)
 }
 
 #[cfg(windows)]

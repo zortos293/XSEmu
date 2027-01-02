@@ -35,6 +35,13 @@ Usage:
       --threads compile threads (default 8). With --progress-json, stdout carries the launcher's warm-up
       lines and stdin takes {\"cmd\":\"cancel\"}. No game folder, or no record yet: an empty, complete warm-up.
       --check builds nothing: it counts the recorded pipelines no warm-up has tried for this Core build, adapter and driver.
+  xsemu-core nvprofile [--mb <MiB> | --check | --remove]
+      NVIDIA's shader heap for xsemu-core.exe (driver setting 0x001ABC0F, 512 MiB by default), which a title
+      making many pipelines fills. Sets it (default 2048 MiB) in the profile naming this executable, or in a
+      profile of its own, \"XSEmu Core (shader heap)\"; --check reads it; --remove deletes that profile.
+      Setting and removing need administrator rights. Exit: 0 set, 1 failed, 2 needs administrator rights,
+      3 nothing to do (no NVIDIA driver, or nothing to remove). Where another program's profile claims the
+      executable (a wildcard entry), it changes nothing, names that profile and exits 1.
   xsemu-core --version | --help
 
 Options:
@@ -96,6 +103,18 @@ pub enum Command {
     Run(RunOptions),
     Inspect { path: PathBuf, map: bool },
     Shaders { paths: Vec<PathBuf> },
+    NvProfile(NvProfile),
+}
+
+/// `nvprofile`: NVIDIA's shader heap for this executable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NvProfile {
+    /// Sets it to this many MiB.
+    Set { mb: u32 },
+    /// Reads it only.
+    Check,
+    /// Takes away the profile `nvprofile` made.
+    Remove,
 }
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
@@ -135,6 +154,17 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             [] => Err("shaders takes one or more files or folders".into()),
             paths if paths.iter().any(|p| p.starts_with("--")) => Err("shaders takes no options".into()),
             paths => Ok(Command::Shaders { paths: paths.iter().map(PathBuf::from).collect() }),
+        },
+        "nvprofile" => match &args[1..] {
+            [] => Ok(Command::NvProfile(NvProfile::Set { mb: xsemu_gpu::nvprofile::DEFAULT_MB })),
+            [flag] if flag == "--check" => Ok(Command::NvProfile(NvProfile::Check)),
+            [flag] if flag == "--remove" => Ok(Command::NvProfile(NvProfile::Remove)),
+            [flag, mb] if flag == "--mb" => {
+                let mb = mb.parse().map_err(|_| format!("--mb: {mb} isn't a count of MiB"))?;
+                xsemu_gpu::nvprofile::value_for(mb)?;
+                Ok(Command::NvProfile(NvProfile::Set { mb }))
+            }
+            _ => Err("nvprofile takes --mb <MiB>, --check or --remove".into()),
         },
         "run" | "harness" => {
             let mut o = RunOptions::default();
@@ -255,5 +285,12 @@ mod tests {
         assert_eq!(parse(&args(&["shaders", "a", "b"])), Ok(Command::Shaders { paths: vec!["a".into(), "b".into()] }));
         assert!(parse(&args(&["shaders"])).is_err());
         assert!(parse(&args(&["shaders", "--json", "a"])).is_err());
+        assert_eq!(parse(&args(&["nvprofile"])), Ok(Command::NvProfile(NvProfile::Set { mb: 2048 })));
+        assert_eq!(parse(&args(&["nvprofile", "--mb", "1024"])), Ok(Command::NvProfile(NvProfile::Set { mb: 1024 })));
+        assert_eq!(parse(&args(&["nvprofile", "--check"])), Ok(Command::NvProfile(NvProfile::Check)));
+        assert_eq!(parse(&args(&["nvprofile", "--remove"])), Ok(Command::NvProfile(NvProfile::Remove)));
+        assert!(parse(&args(&["nvprofile", "--mb", "512"])).is_err());
+        assert!(parse(&args(&["nvprofile", "--mb"])).is_err());
+        assert!(parse(&args(&["nvprofile", "--bogus"])).is_err());
     }
 }
