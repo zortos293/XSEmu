@@ -5719,10 +5719,10 @@
         }
       },
       "install": "release",
-      "releaseTag": "v3.1.18",
-      "assetName": "Clancy-3.1.18.zip",
-      "assetSha256": "89e854747d2f83fbd55095bff30481700e886a3c4ea8dc72ce5cfe70edc1ae30",
-      "fileSha256": {"bin/clancy.exe": "d3543d63f65d0817ac17000ab82cbc3e9459bfb68ea5ac466ee1222b277fd3c6"},
+      "releaseTag": "v3.1.21",
+      "assetName": "Clancy-3.1.21.zip",
+      "assetSha256": "1108773866a400e095c88137dec90a1df05ff19bc8c1d8d0c662d89e5616f80d",
+      "fileSha256": {"bin/clancy.exe": "dbf253452e3f366092c95cf3ae6542c54e3b216d9a37e99002e54885f5ea6a4b"},
       "fetches": [
         {
           "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -23401,11 +23401,11 @@
         }
       },
       "install": "release",
-      "releaseTag": "v4.2.4",
-      "assetName": "Xiaohu-Victory-Nvidia-v4.2.4.zip",
-      "assetSha256": "0d60b63b3ee935b6276c5637446ae1af979bc7c559eed08ecb0e8a36a9e5255b",
+      "releaseTag": "v4.3.1",
+      "assetName": "Xiaohu-Victory-Nvidia-v4.3.1.zip",
+      "assetSha256": "bac44ae120a9c372820e316e24d00286ec5c21d27723fd5ce59c5b6bad0e1904",
       "fileSha256": {
-        "target/release/victory.exe": "25cd5f6582d79109e3d1de76effe9eb6bb56554d199aad24577d6941e51c6562",
+        "target/release/victory.exe": "94696c68bf4b2cb7eca7024110bd5796f9033ecc284fa6bdaab8174eff85c54a",
         "scripts/get-nvidia-sdks.ps1": "c2ff558ffe2801372b8343ffedb6c6febc6427db386868765b8725bc6b07dab1",
         "scripts/get-amd-fsr.ps1": "e92778e3a71c3de6bbbfa9d2e6f915dc37c8f9f6754212c404dc8b12c9fc8ae5",
         "scripts/get-intel-xess.ps1": "3f37a3150184ad3b4e542f1093e903b3bed723eca02e23c122c58ee1ccb4398b",
