@@ -1186,10 +1186,15 @@ class VodkaContinued(unittest.TestCase):
 class Tequila(unittest.TestCase):
     """The catalog's own Tequila pin: GitHub with the community mirror's read-only copy as its mirror, one zip name
     in every release, a pre-release never its pin (by its flag, or by a word after the version as in its own
-    v0.3.0-pre), and the runtime list in its zip (fetchLists) holds the pin when it changes."""
+    v0.3.0-pre), and the runtime list in its zip (fetchLists) holds the pin when it changes. Its pin is held while
+    its releases have only the native version (pinHeld, brokenVersions); the rules below are those it moves by
+    once the hold is lifted."""
 
     def setUp(self):
-        self.catalog = runner_catalog.load()
+        self.held = runner_catalog.load()
+        self.held_pin = next(p for p in pin_runners.read_pins(self.held) if p.runner_id == "tequila")
+        self.catalog = copy.deepcopy(self.held)
+        entry(self.catalog, "tequila").pop("pinHeld", None)
         self.pin = next(p for p in pin_runners.read_pins(self.catalog) if p.runner_id == "tequila")
         number = self.pin.tag[1:].split(".")
         self.next_tag = "v" + ".".join(number[:-1] + [str(int(number[-1]) + 1)])
@@ -1209,6 +1214,16 @@ class Tequila(unittest.TestCase):
             moved = pin_runners.decide(self.pin, self.release(tag))
             self.assertIsNotNone(moved, tag)
             self.assertEqual(moved[:2], (tag, "ab" * 32))
+
+    def test_its_held_pin_never_moves_and_its_native_only_releases_are_never_its_pin(self):
+        self.assertTrue(self.held_pin.held)
+        self.assertTrue(self.held_pin.broken)
+        for tag in (self.next_tag, self.next_minor):
+            self.assertIsNone(pin_runners.decide(self.held_pin, self.release(tag)), tag)
+            self.assertIn("the pin is held (pinHeld)", pin_runners.refusal(self.held_pin, self.release(tag)))
+        for tag in entry(self.held, "tequila")["brokenVersions"]:
+            self.assertIsNone(pin_runners.decide(self.pin, self.release(tag)), tag)
+            self.assertIn("listed in brokenVersions", pin_runners.refusal(self.held_pin, self.release(tag)))
 
     def test_a_pre_release_is_never_its_pin(self):
         self.assertIsNone(pin_runners.decide(self.pin, self.release(self.next_tag, prerelease=True)))
